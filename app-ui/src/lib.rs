@@ -5,6 +5,8 @@
 mod shell;
 mod theme;
 
+use std::path::PathBuf;
+
 use gpui_kit::{
     App, AppContext, Bounds, Global, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
@@ -25,6 +27,7 @@ pub fn run() {
         }
     };
 
+    let vault = std::env::args_os().nth(1).map(PathBuf::from);
     gpui_kit::application().run(move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
         gpui_kit::init(cx);
@@ -42,7 +45,7 @@ pub fn run() {
                 ..Default::default()
             },
             cx,
-            |_window, cx| cx.new(|_| shell::Shell::new()),
+            |window, cx| cx.new(|cx| shell::Shell::new(vault, window, cx)),
         );
         if let Err(error) = opened {
             eprintln!("sic: failed to open the window: {error}");
