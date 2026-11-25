@@ -13,8 +13,11 @@ name = "sic"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
 app-core = { version = "0.0.0", path = "../app-core" }
 app-runtime = { version = "0.0.0", path = "../app-runtime" }
+clap = { version = "4", features = ["derive"] }
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"
