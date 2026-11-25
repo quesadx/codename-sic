@@ -2,9 +2,9 @@
 id: M2-007
 title: Live-preview integration
 phase: M2
-status: todo
+status: doing
 depends_on: [M2-006]
-branch: ""
+branch: "task/M2-007-live-preview"
 ---
 
 ## Goal
@@ -60,6 +60,7 @@ Record the mode toggle, a live edit in preview, and the bytes written on save.
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-007-live-preview`; started.
 
 ## Result
 
