@@ -7,39 +7,177 @@
 use std::path::{Path, PathBuf};
 
 use app_core::vault::{NoteContent, Vault, VaultError};
+use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
-    AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement,
-    KeyBinding, KeyDownEvent, ParentElement, Render, Role, Styled, Subscription, TestSupportExt,
-    Window, div, prelude::*, px,
+    Action, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla,
+    IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render, Role, Styled,
+    Subscription, TestSupportExt, Window, div, prelude::*, px,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes]);
+gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
-const UNSAVED_SWITCH: &str = "Unsaved changes: save with ctrl-s before switching.";
+const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
 const RAW_MODE: &str = "RAW · f5 preview";
 const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 
-/// Fixed command mode until M2-008 makes commands user-configurable.
+/// Fixed M2 command set; command registration is outside M2-008's scope.
 const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
 
-pub fn init(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("ctrl-p", OpenNotes, None),
-        KeyBinding::new("ctrl-shift-p", OpenCommands, None),
-        KeyBinding::new("ctrl-s", SaveNote, None),
+const CONFIGURABLE_ACTIONS: [&str; 4] = [
+    "palette::OpenNotes",
+    "palette::OpenCommands",
+    "note::SaveNote",
+    "palette::Quit",
+];
+
+pub fn init(cx: &mut App, keymap: &Keymap) {
+    let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
-    ]);
+    ];
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "palette::OpenNotes",
+        "ctrl-p",
+        OpenNotes,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "palette::OpenCommands",
+        "ctrl-shift-p",
+        OpenCommands,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::SaveNote",
+        "ctrl-s",
+        SaveNote,
+    ));
+    bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
+
+    let unknown = keymap
+        .bindings
+        .keys()
+        .filter(|action| !CONFIGURABLE_ACTIONS.contains(&action.as_str()))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        tracing::warn!(
+            actions = %unknown.join(", "),
+            "ignoring unknown keymap actions; configurable actions: {}",
+            CONFIGURABLE_ACTIONS.join(", ")
+        );
+    }
+    cx.bind_keys(bindings);
+}
+
+fn bind_action<A: Action>(
+    cx: &App,
+    keymap: &Keymap,
+    action_id: &str,
+    default: &'static str,
+    action: A,
+) -> Vec<KeyBinding> {
+    let Some(keys) = keymap.bindings.get(action_id) else {
+        return vec![KeyBinding::new(default, action, None)];
+    };
+    if keys.is_empty() {
+        return Vec::new();
+    }
+
+    let mut bindings = Vec::new();
+    for key in keys {
+        let key = key.trim();
+        // Chords are deliberately outside M2-008's scope.
+        if key.split_whitespace().count() != 1 {
+            tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring keymap entry; expected one keystroke, not a chord"
+            );
+            continue;
+        }
+        let known = Keystroke::parse_with_os(key, cx.platform_info().os)
+            .is_ok_and(|stroke| is_known_key(&stroke.key));
+        if !known {
+            tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring unknown keymap key; use modifiers such as ctrl-shift followed by a character or named key"
+            );
+            continue;
+        }
+        match KeyBinding::load(key, action.boxed_clone(), None, false, None, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring unknown keymap key: {error}"
+            ),
+        }
+    }
+    if bindings.is_empty() {
+        vec![KeyBinding::new(default, action, None)]
+    } else {
+        bindings
+    }
+}
+
+// shortcut: standard named keys only, upgrade when platform-specific XKB keys are needed.
+fn is_known_key(key: &str) -> bool {
+    if key.chars().count() == 1 {
+        return true;
+    }
+    if matches!(
+        key,
+        "enter"
+            | "escape"
+            | "tab"
+            | "space"
+            | "backspace"
+            | "delete"
+            | "left"
+            | "right"
+            | "up"
+            | "down"
+            | "pageup"
+            | "pagedown"
+            | "insert"
+            | "home"
+            | "end"
+            | "back"
+            | "forward"
+            | "cut"
+            | "copy"
+            | "paste"
+            | "new"
+            | "open"
+            | "save"
+            | "shift"
+            | "control"
+            | "alt"
+            | "platform"
+            | "function"
+    ) {
+        return true;
+    }
+    key.strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|number| (1..=35).contains(number))
+        .is_some_and(|number| key == format!("f{number}"))
 }
 
 pub struct Shell {
@@ -668,7 +806,7 @@ impl Shell {
                                 .pb_2()
                                 .text_xs()
                                 .text_color(accent)
-                                .child("● unsaved — ctrl-s to save"),
+                                .child("● unsaved — save"),
                         )
                     })
                     .when_some(message, |this, message| {
@@ -875,6 +1013,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
                 div()
                     .flex_1()
@@ -1008,8 +1147,16 @@ mod tests {
         vault: Option<PathBuf>,
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, Entity<Shell>) {
+        open_shell_with_keymap(vault, &Keymap::default(), cx)
+    }
+
+    fn open_shell_with_keymap(
+        vault: Option<PathBuf>,
+        keymap: &Keymap,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<Shell>) {
         cx.update(gpui_kit::init);
-        cx.update(crate::shell::init);
+        cx.update(|cx| crate::shell::init(cx, keymap));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),
@@ -1042,10 +1189,26 @@ mod tests {
     fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            crate::theme::init(cx);
+            crate::theme::init(cx, app_runtime::Theme::Dark);
 
             let theme = Theme::global(cx);
             assert_eq!(theme.mode, ThemeMode::Dark);
+            assert_eq!(
+                theme.colors.accent,
+                gpui_kit::rgb(crate::theme::ACCENT).into()
+            );
+            assert_eq!(theme.colors.primary, theme.colors.accent);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn light_theme_keeps_the_single_accent(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::init(cx, app_runtime::Theme::Light);
+
+            let theme = Theme::global(cx);
+            assert_eq!(theme.mode, ThemeMode::Light);
             assert_eq!(
                 theme.colors.accent,
                 gpui_kit::rgb(crate::theme::ACCENT).into()
@@ -1355,6 +1518,115 @@ mod tests {
             assert_eq!(window.find("note-1").selected(), Some(false));
         })
         .expect("selected note");
+    }
+
+    #[gpui_kit::test]
+    fn keymap_override_replaces_the_default_and_dispatches(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let keymap = Keymap {
+            bindings: [(
+                "palette::OpenNotes".to_owned(),
+                vec![
+                    "ctrl-o".to_owned(),
+                    "ctrl-shift-o".to_owned(),
+                    "f6".to_owned(),
+                ],
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let (handle, _) = open_shell_with_keymap(Some(temp.path().to_path_buf()), &keymap, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-p", cx);
+            assert!(window.try_find("palette").is_none());
+
+            window.press("ctrl-o", cx);
+            assert!(window.try_find("palette").is_some());
+            window.press("escape", cx);
+            assert!(window.try_find("palette").is_none());
+
+            window.press("ctrl-shift-o", cx);
+            assert!(window.try_find("palette").is_some());
+            window.press("escape", cx);
+
+            window.press("f6", cx);
+            assert!(window.try_find("palette").is_some());
+        })
+        .expect("custom note switcher keys");
+    }
+
+    #[gpui_kit::test]
+    fn save_keymap_override_dispatches_instead_of_ctrl_s(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let keymap = Keymap {
+            bindings: [("note::SaveNote".to_owned(), vec!["ctrl-shift-s".to_owned()])]
+                .into_iter()
+                .collect(),
+        };
+        let (handle, _) = open_shell_with_keymap(Some(temp.path().to_path_buf()), &keymap, cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+            .expect("old save key");
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("unsaved note"),
+            "# Alpha\n\n- one\n- two"
+        );
+
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-shift-s", cx))
+            .expect("custom save key");
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("saved note"),
+            "# Alpha\n\n- one\n- two!"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn unknown_actions_and_keys_leave_defaults_working(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let keymap = Keymap {
+            bindings: [
+                ("future::Action".to_owned(), vec!["ctrl-o".to_owned()]),
+                (
+                    "palette::OpenNotes".to_owned(),
+                    vec!["ctrl-banana".to_owned()],
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let (handle, _) = open_shell_with_keymap(Some(temp.path().to_path_buf()), &keymap, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-o", cx);
+            assert!(window.try_find("palette").is_none());
+            window.press("ctrl-p", cx);
+            assert!(window.try_find("palette").is_some());
+        })
+        .expect("invalid entries fall back to defaults");
+    }
+
+    #[gpui_kit::test]
+    fn empty_binding_array_disables_an_action(cx: &mut TestAppContext) {
+        let keymap = Keymap {
+            bindings: [("palette::OpenNotes".to_owned(), Vec::new())]
+                .into_iter()
+                .collect(),
+        };
+        let (handle, _) = open_shell_with_keymap(None, &keymap, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-p", cx);
+            assert!(window.try_find("palette").is_none());
+        })
+        .expect("empty override disables the action");
     }
 
     #[gpui_kit::test]

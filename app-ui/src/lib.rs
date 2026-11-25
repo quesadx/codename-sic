@@ -18,6 +18,10 @@ struct AppRuntime {
 
 impl Global for AppRuntime {}
 
+fn startup_vault(cli: Option<PathBuf>, settings: &app_runtime::Settings) -> Option<PathBuf> {
+    cli.or_else(|| settings.vault.clone())
+}
+
 pub fn run() {
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
@@ -27,12 +31,16 @@ pub fn run() {
         }
     };
 
-    let vault = std::env::args_os().nth(1).map(PathBuf::from);
+    let config = app_runtime::Config::load(&runtime.paths);
+    let vault = startup_vault(
+        std::env::args_os().nth(1).map(PathBuf::from),
+        &config.settings,
+    );
     gpui_kit::application().run(move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
         gpui_kit::init(cx);
-        shell::init(cx);
-        theme::init(cx);
+        shell::init(cx, &config.keymap);
+        theme::init(cx, config.settings.theme);
 
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
         let opened = gpui_kit::open_window(
@@ -55,4 +63,23 @@ pub fn run() {
 
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_vault_overrides_settings_and_settings_are_used_without_cli() {
+        let settings = app_runtime::Settings {
+            vault: Some("/configured".into()),
+            theme: app_runtime::Theme::Light,
+        };
+
+        assert_eq!(
+            startup_vault(Some("/cli".into()), &settings),
+            Some("/cli".into())
+        );
+        assert_eq!(startup_vault(None, &settings), Some("/configured".into()));
+    }
 }

@@ -3,7 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** M1 complete (headless vault with CLI search); M2 next.
+**Status:** M2 walking skeleton complete; M3 next.
 
 ## Development
 
@@ -22,6 +22,36 @@ Without an interactive shell:
 ```sh
 nix develop -c ./scripts/check.sh
 ```
+
+## Configuration
+
+The desktop app reads optional `settings.json` and `keymap.json` from the `sic`
+config directory (`$XDG_CONFIG_HOME/sic` on Linux, or `$SIC_CONFIG_DIR` when set).
+The files support JSONC comments and trailing commas. Missing or broken files fall
+back to defaults; the app never creates or rewrites them.
+
+```jsonc
+// settings.json
+{
+  "vault": "~/notes",
+  "theme": "light",
+}
+```
+
+```jsonc
+// keymap.json
+{
+  "palette::OpenNotes": ["ctrl-p", "ctrl-o"],
+  "palette::OpenCommands": "ctrl-shift-p",
+  "note::SaveNote": "ctrl-s",
+  "palette::Quit": "ctrl-q",
+}
+```
+
+A relative vault path resolves against the config directory. A vault passed as the
+first command-line argument overrides `settings.json`. Keymap entries replace the
+defaults for that action; an empty array disables it. See
+[D-0013](docs/decisions/0013-settings-keymap.md) for the accepted syntax and limits.
 
 ## Docs
 

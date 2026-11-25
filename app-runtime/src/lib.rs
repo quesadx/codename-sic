@@ -4,6 +4,7 @@
 //! It must never depend on GPUI; UI code calls into it through plain paths and
 //! functions.
 
+mod config;
 mod logging;
 mod paths;
 pub mod watch;
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use app_core::index::{Index, IndexError, SyncStats};
 use app_core::vault::Vault;
 
+pub use config::{Config, Keymap, Settings, Theme};
 pub use paths::AppPaths;
 pub use watch::{VaultWatcher, WatchError};
 
