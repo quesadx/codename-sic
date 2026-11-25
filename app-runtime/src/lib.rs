@@ -1,14 +1,28 @@
 //! Application runtime services shared by the CLI and the UI.
 //!
-//! This crate owns logging and filesystem locations. It must never depend on GPUI;
-//! UI code calls into it through plain paths and functions.
+//! This crate owns logging, filesystem locations and background index maintenance.
+//! It must never depend on GPUI; UI code calls into it through plain paths and
+//! functions.
 
 mod logging;
 mod paths;
+pub mod watch;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use app_core::index::{Index, IndexError, SyncStats};
+use app_core::vault::Vault;
 
 pub use paths::AppPaths;
+pub use watch::{VaultWatcher, WatchError};
+
+/// Reconcile a vault's index with its files, without a watcher.
+///
+/// Used at startup and whenever watching is unavailable or unreliable.
+pub fn rescan(vault: &Vault, index_path: &Path) -> Result<SyncStats, IndexError> {
+    let mut index = Index::open(index_path)?;
+    index.rescan(vault)
+}
 
 /// Startup failures that should stop the process with a clear message.
 #[derive(Debug, thiserror::Error)]

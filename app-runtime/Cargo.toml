@@ -12,6 +12,9 @@ workspace = true
 app-core = { version = "0.0.0", path = "../app-core" }
 blake3 = "1"
 dirs = "6"
+ignore = "0.4"
+notify = "8.2"
+notify-debouncer-full = "0.6.0"
 thiserror = "2"
 tracing = "0.1"
 tracing-appender = "0.2"

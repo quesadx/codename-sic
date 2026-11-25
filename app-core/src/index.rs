@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::frontmatter::{self, Frontmatter};
 use crate::markdown;
-use crate::vault::{Vault, VaultError};
+use crate::vault::{NoteContent, Vault, VaultError};
 
 const SCHEMA: &str = "
 CREATE TABLE notes (
@@ -129,6 +129,14 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
+/// What an incremental update or rescan changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SyncStats {
+    pub indexed: usize,
+    pub unchanged: usize,
+    pub removed: usize,
+}
+
 /// An open index. Migrations run on open; `rebuild` replaces all content.
 pub struct Index {
     connection: Connection,
@@ -168,110 +176,113 @@ impl Index {
         transaction.execute("DELETE FROM notes", [])?;
 
         for path in &paths {
-            let content = vault.read_note(path)?;
-            let metadata =
-                fs::metadata(vault.root().join(path)).map_err(|source| IndexError::Metadata {
-                    path: path.clone(),
-                    source,
-                })?;
-            let split = frontmatter::split(&content.text);
-            let data = split
-                .frontmatter
-                .as_ref()
-                .and_then(|block| frontmatter::parse(&content.text[block.yaml.clone()]).ok());
-            let facts = markdown::parse_at(split.body, split.body_offset);
-            let title = data
-                .as_ref()
-                .and_then(|data| data.title.clone())
-                .or_else(|| facts.headings.first().map(|heading| heading.text.clone()))
-                .unwrap_or_else(|| {
-                    Path::new(path)
-                        .file_stem()
-                        .and_then(|stem| stem.to_str())
-                        .unwrap_or(path)
-                        .to_owned()
-                });
-
-            transaction.execute(
-                "INSERT INTO notes (path, title, hash, mtime_ns, size) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    path,
-                    title,
-                    content.hash.to_hex().to_string(),
-                    mtime_ns(&metadata),
-                    metadata.len() as i64
-                ],
-            )?;
-            let note_id = transaction.last_insert_rowid();
-
-            for (ordinal, heading) in facts.headings.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO headings (note_id, ordinal, level, text, start, end)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![
-                        note_id,
-                        ordinal as i64,
-                        heading.level,
-                        heading.text,
-                        heading.range.start as i64,
-                        heading.range.end as i64
-                    ],
-                )?;
-            }
-
-            for (ordinal, link) in facts.links.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
-                     VALUES (?1, 'markdown', ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![
-                        note_id,
-                        ordinal as i64,
-                        link.destination,
-                        link.text,
-                        resolver.markdown(path, &link.destination),
-                        link.range.start as i64,
-                        link.range.end as i64
-                    ],
-                )?;
-            }
-            for (ordinal, link) in facts.wikilinks.iter().enumerate() {
-                transaction.execute(
-                    "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
-                     VALUES (?1, 'wikilink', ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![
-                        note_id,
-                        ordinal as i64,
-                        link.target,
-                        link.alias,
-                        resolver.wikilink(&link.target),
-                        link.range.start as i64,
-                        link.range.end as i64
-                    ],
-                )?;
-            }
-
-            if let Some(data) = &data {
-                for tag in data.tags.iter().filter_map(|tag| normalized_tag(tag)) {
-                    insert_tag(&transaction, note_id, tag)?;
-                }
-                insert_frontmatter(&transaction, note_id, data)?;
-            }
-            for tag in &facts.tags {
-                insert_tag(&transaction, note_id, &tag.tag)?;
-            }
-
-            transaction.execute(
-                "INSERT INTO notes_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
-                params![note_id, title, split.body],
-            )?;
-            transaction.execute(
-                "INSERT INTO notes_fts_trigram (rowid, title, body) VALUES (?1, ?2, ?3)",
-                params![note_id, title, split.body],
-            )?;
+            let (content, metadata) = read_note(vault, path)?;
+            insert_note(&transaction, path, &content, &metadata, &resolver)?;
         }
 
         transaction.commit()?;
         Ok(paths.len())
+    }
+
+    /// Update only the listed paths, skipping notes whose bytes did not change.
+    ///
+    /// Paths that are no longer notes are removed when the index has them and
+    /// ignored otherwise, so watcher events for unrelated files are harmless.
+    pub fn sync_paths(&mut self, vault: &Vault, paths: &[String]) -> Result<SyncStats, IndexError> {
+        let current = vault.list_notes()?;
+        let current_set: BTreeSet<&str> = current.iter().map(String::as_str).collect();
+        let indexed: BTreeSet<String> = self.note_paths()?.into_iter().collect();
+
+        let mut upserts = BTreeSet::new();
+        let mut removals = BTreeSet::new();
+        for path in paths {
+            if current_set.contains(path.as_str()) {
+                upserts.insert(path.clone());
+            } else if indexed.contains(path) {
+                removals.insert(path.clone());
+            }
+        }
+        let upserts: Vec<String> = upserts.into_iter().collect();
+        let removals: Vec<String> = removals.into_iter().collect();
+        self.apply(vault, &current, &upserts, &removals)
+    }
+
+    /// Compare the whole vault with the index and update only what differs.
+    ///
+    /// This is the fallback when native watching is unavailable or unreliable.
+    pub fn rescan(&mut self, vault: &Vault) -> Result<SyncStats, IndexError> {
+        let current = vault.list_notes()?;
+        let current_set: BTreeSet<&str> = current.iter().map(String::as_str).collect();
+        let removals: Vec<String> = self
+            .note_paths()?
+            .into_iter()
+            .filter(|path| !current_set.contains(path.as_str()))
+            .collect();
+        self.apply(vault, &current, &current, &removals)
+    }
+
+    /// Indexed note paths in sorted order.
+    pub fn note_paths(&self) -> Result<Vec<String>, IndexError> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT path FROM notes ORDER BY path")?;
+        let rows = statement.query_map([], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
+    fn apply(
+        &mut self,
+        vault: &Vault,
+        current: &[String],
+        upserts: &[String],
+        removals: &[String],
+    ) -> Result<SyncStats, IndexError> {
+        let resolver = Resolver::new(current);
+        let transaction = self.connection.transaction()?;
+        let mut stats = SyncStats::default();
+        let mut structural = false;
+
+        for path in removals {
+            if delete_note(&transaction, path)? {
+                stats.removed += 1;
+                structural = true;
+            }
+        }
+
+        for path in upserts {
+            let existing = transaction
+                .query_row(
+                    "SELECT id, hash FROM notes WHERE path = ?1",
+                    [path],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()?;
+            let (content, metadata) = read_note(vault, path)?;
+            let hash = content.hash.to_hex().to_string();
+            if existing
+                .as_ref()
+                .is_some_and(|(_, previous)| previous == &hash)
+            {
+                stats.unchanged += 1;
+                continue;
+            }
+            if let Some((id, _)) = existing {
+                delete_note_rows(&transaction, id)?;
+            } else {
+                structural = true;
+            }
+            insert_note(&transaction, path, &content, &metadata, &resolver)?;
+            stats.indexed += 1;
+        }
+
+        // A new or removed path can make links in untouched notes resolve or stop
+        // resolving, so redo resolution once for the whole vault.
+        if structural {
+            resolve_all_links(&transaction, current)?;
+        }
+
+        transaction.commit()?;
+        Ok(stats)
     }
 
     /// One note by exact vault path.
@@ -363,6 +374,176 @@ impl Index {
         hits.truncate(limit);
         Ok(hits)
     }
+}
+
+fn read_note(vault: &Vault, path: &str) -> Result<(NoteContent, fs::Metadata), IndexError> {
+    let content = vault.read_note(path)?;
+    let metadata =
+        fs::metadata(vault.root().join(path)).map_err(|source| IndexError::Metadata {
+            path: path.to_owned(),
+            source,
+        })?;
+    Ok((content, metadata))
+}
+
+fn insert_note(
+    transaction: &rusqlite::Transaction<'_>,
+    path: &str,
+    content: &NoteContent,
+    metadata: &fs::Metadata,
+    resolver: &Resolver,
+) -> Result<(), IndexError> {
+    let split = frontmatter::split(&content.text);
+    let data = split
+        .frontmatter
+        .as_ref()
+        .and_then(|block| frontmatter::parse(&content.text[block.yaml.clone()]).ok());
+    let facts = markdown::parse_at(split.body, split.body_offset);
+    let title = data
+        .as_ref()
+        .and_then(|data| data.title.clone())
+        .or_else(|| facts.headings.first().map(|heading| heading.text.clone()))
+        .unwrap_or_else(|| {
+            Path::new(path)
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or(path)
+                .to_owned()
+        });
+
+    transaction.execute(
+        "INSERT INTO notes (path, title, hash, mtime_ns, size) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            path,
+            title,
+            content.hash.to_hex().to_string(),
+            mtime_ns(metadata),
+            metadata.len() as i64
+        ],
+    )?;
+    let note_id = transaction.last_insert_rowid();
+
+    for (ordinal, heading) in facts.headings.iter().enumerate() {
+        transaction.execute(
+            "INSERT INTO headings (note_id, ordinal, level, text, start, end)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                note_id,
+                ordinal as i64,
+                heading.level,
+                heading.text,
+                heading.range.start as i64,
+                heading.range.end as i64
+            ],
+        )?;
+    }
+
+    for (ordinal, link) in facts.links.iter().enumerate() {
+        transaction.execute(
+            "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
+             VALUES (?1, 'markdown', ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                note_id,
+                ordinal as i64,
+                link.destination,
+                link.text,
+                resolver.markdown(path, &link.destination),
+                link.range.start as i64,
+                link.range.end as i64
+            ],
+        )?;
+    }
+    for (ordinal, link) in facts.wikilinks.iter().enumerate() {
+        transaction.execute(
+            "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
+             VALUES (?1, 'wikilink', ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                note_id,
+                ordinal as i64,
+                link.target,
+                link.alias,
+                resolver.wikilink(&link.target),
+                link.range.start as i64,
+                link.range.end as i64
+            ],
+        )?;
+    }
+
+    if let Some(data) = &data {
+        for tag in data.tags.iter().filter_map(|tag| normalized_tag(tag)) {
+            insert_tag(transaction, note_id, tag)?;
+        }
+        insert_frontmatter(transaction, note_id, data)?;
+    }
+    for tag in &facts.tags {
+        insert_tag(transaction, note_id, &tag.tag)?;
+    }
+
+    transaction.execute(
+        "INSERT INTO notes_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
+        params![note_id, title, split.body],
+    )?;
+    transaction.execute(
+        "INSERT INTO notes_fts_trigram (rowid, title, body) VALUES (?1, ?2, ?3)",
+        params![note_id, title, split.body],
+    )?;
+    Ok(())
+}
+
+fn delete_note(transaction: &rusqlite::Transaction<'_>, path: &str) -> rusqlite::Result<bool> {
+    let id = transaction
+        .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
+            row.get::<_, i64>(0)
+        })
+        .optional()?;
+    match id {
+        Some(id) => {
+            delete_note_rows(transaction, id)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn delete_note_rows(transaction: &rusqlite::Transaction<'_>, note_id: i64) -> rusqlite::Result<()> {
+    transaction.execute("DELETE FROM notes_fts WHERE rowid = ?1", [note_id])?;
+    transaction.execute("DELETE FROM notes_fts_trigram WHERE rowid = ?1", [note_id])?;
+    transaction.execute("DELETE FROM notes WHERE id = ?1", [note_id])?;
+    Ok(())
+}
+
+fn resolve_all_links(
+    transaction: &rusqlite::Transaction<'_>,
+    paths: &[String],
+) -> Result<(), IndexError> {
+    let resolver = Resolver::new(paths);
+    let links = {
+        let mut statement = transaction.prepare(
+            "SELECT l.rowid, n.path, l.kind, l.target
+             FROM links l JOIN notes n ON n.id = l.note_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for (rowid, source, kind, target) in links {
+        let resolved = if kind == "markdown" {
+            resolver.markdown(&source, &target)
+        } else {
+            resolver.wikilink(&target)
+        };
+        transaction.execute(
+            "UPDATE links SET resolved_path = ?1 WHERE rowid = ?2",
+            params![resolved, rowid],
+        )?;
+    }
+    Ok(())
 }
 
 fn search_table(
@@ -797,6 +978,182 @@ mod tests {
                 .expect("search")
                 .iter()
                 .all(|hit| hit.path != "daily-note.md")
+        );
+    }
+
+    fn note_id(index: &Index, path: &str) -> i64 {
+        index
+            .connection
+            .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
+                row.get(0)
+            })
+            .expect("note id")
+    }
+
+    fn fts_count(index: &Index) -> i64 {
+        index
+            .connection
+            .query_row("SELECT count(*) FROM notes_fts", [], |row| row.get(0))
+            .expect("fts count")
+    }
+
+    #[test]
+    fn index_sync_paths_updates_changed_notes_and_skips_unchanged_bytes() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        let id = note_id(&index, "plain.md");
+
+        let stats = index
+            .sync_paths(&vault, &["plain.md".to_owned()])
+            .expect("unchanged sync");
+        assert_eq!(
+            stats,
+            SyncStats {
+                indexed: 0,
+                unchanged: 1,
+                removed: 0
+            }
+        );
+        assert_eq!(
+            note_id(&index, "plain.md"),
+            id,
+            "unchanged save rewrote rows"
+        );
+
+        fs::write(
+            vault.root().join("plain.md"),
+            "## Plain note\n\nA fresh needle.\n",
+        )
+        .expect("edit note");
+        let stats = index
+            .sync_paths(&vault, &["plain.md".to_owned()])
+            .expect("changed sync");
+        assert_eq!(
+            stats,
+            SyncStats {
+                indexed: 1,
+                unchanged: 0,
+                removed: 0
+            }
+        );
+        assert_eq!(
+            index.search("fresh", 10).expect("search")[0].path,
+            "plain.md"
+        );
+        assert!(index.search("real-tag", 10).expect("old tag").is_empty());
+    }
+
+    #[test]
+    fn index_sync_paths_removes_deleted_and_renamed_notes_without_stale_fts() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+
+        fs::remove_file(vault.root().join("daily-note.md")).expect("delete note");
+        let stats = index
+            .sync_paths(&vault, &["daily-note.md".to_owned()])
+            .expect("delete sync");
+        assert_eq!(stats.removed, 1);
+        assert!(index.note("daily-note.md").expect("note").is_none());
+        assert!(
+            index
+                .search("journal", 10)
+                .expect("search")
+                .iter()
+                .all(|hit| hit.path != "daily-note.md")
+        );
+
+        fs::rename(
+            vault.root().join("Projects/Sic.md"),
+            vault.root().join("Projects/Renamed.md"),
+        )
+        .expect("rename note");
+        let stats = index
+            .sync_paths(
+                &vault,
+                &[
+                    "Projects/Sic.md".to_owned(),
+                    "Projects/Renamed.md".to_owned(),
+                ],
+            )
+            .expect("rename sync");
+        assert_eq!(
+            stats,
+            SyncStats {
+                indexed: 1,
+                unchanged: 0,
+                removed: 1
+            }
+        );
+        assert!(index.note("Projects/Sic.md").expect("old").is_none());
+        assert!(index.note("Projects/Renamed.md").expect("new").is_some());
+        assert!(
+            index
+                .backlinks("Projects/Sic.md")
+                .expect("links")
+                .is_empty()
+        );
+        assert_eq!(
+            index.search("someVeryLongIdentifier", 10).expect("search")[0].path,
+            "Projects/Renamed.md"
+        );
+        assert_eq!(
+            fts_count(&index),
+            index.note_paths().expect("paths").len() as i64
+        );
+    }
+
+    #[test]
+    fn index_rescan_diffs_changes_without_a_watcher() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+
+        fs::write(vault.root().join("plain.md"), "## Plain note\n\nedited\n").expect("edit");
+        fs::write(vault.root().join("added.md"), "# Added\n\nnew body\n").expect("add");
+        fs::remove_file(vault.root().join("unclosed.md")).expect("delete");
+
+        let stats = index.rescan(&vault).expect("rescan");
+        assert_eq!(
+            stats,
+            SyncStats {
+                indexed: 2,
+                unchanged: 4,
+                removed: 1
+            }
+        );
+        assert!(index.note("unclosed.md").expect("deleted").is_none());
+        assert!(index.note("added.md").expect("added").is_some());
+        assert_eq!(index.search("new", 10).expect("search")[0].path, "added.md");
+
+        let stats = index.rescan(&vault).expect("second rescan");
+        assert_eq!(
+            stats,
+            SyncStats {
+                indexed: 0,
+                unchanged: 6,
+                removed: 0
+            }
+        );
+    }
+
+    #[test]
+    fn index_sync_resolves_links_after_a_target_appears() {
+        let (directory, vault) = fixture_vault();
+        fs::write(vault.root().join("Home.md"), "# Home\n\nSee [[Target]].\n").expect("home");
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        assert!(index.backlinks("Target.md").expect("backlinks").is_empty());
+
+        fs::write(vault.root().join("Target.md"), "# Target\n").expect("new target");
+        let stats = index
+            .sync_paths(&vault, &["Target.md".to_owned()])
+            .expect("sync");
+        assert_eq!(stats.indexed, 1);
+        assert_eq!(
+            index.backlinks("Target.md").expect("backlinks"),
+            ["Home.md"]
         );
     }
 
