@@ -125,6 +125,5 @@ JSONC keymaps replace the four M2 action bindings before the window opens. Missi
 broken config cannot block startup, and user config files are never written. Theme,
 CLI precedence, real key dispatch, atomic custom-key save and fallback behavior are
 covered by tests and Linux desktop evidence. D-0013 documents the accepted format and
-the deliberate standard-named-key limit. Follow-ups: none new. M3 task files are not
-cut yet; the next planning step is the M3 task parser/index work described in
-`docs/PLAN.md`.
+the deliberate standard-named-key limit. Follow-ups: none new. M3-001 cuts the task
+parser/index work identified in this Result and is tracked in `docs/PLAN.md`.

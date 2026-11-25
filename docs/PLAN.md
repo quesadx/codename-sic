@@ -87,6 +87,19 @@ Evidence: M2-005/M2-007/M2-008 task logs and D-0013.
 
 M2-006 is the preview risk gate: it may end in a no-go and name the fallback for M2-007.
 M2-008 depends on the palette and editor actions being real.
+M3 task files are cut as M3 approaches its gate; M3-001 is the task parser/index work
+named by M2-008.
+
+## M3 — Tasks
+
+Gate: not met. Tasks must round-trip and appear in the agenda.
+
+| Task | Title |
+|---|---|
+| [M3-001](tasks/M3-001-task-parser.md) | Markdown task parser and index |
+
+M3-001 covers checkbox parsing and indexing only. Task views, quick capture, VTODO mapping
+and the agenda follow once the model and index exist.
 
 ## M3–M7
 
