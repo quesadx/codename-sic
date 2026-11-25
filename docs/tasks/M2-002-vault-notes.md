@@ -2,9 +2,9 @@
 id: M2-002
 title: Vault open and note list
 phase: M2
-status: todo
+status: doing
 depends_on: [M2-001, M1-002]
-branch: ""
+branch: task/M2-002-vault-notes
 ---
 
 ## Goal
