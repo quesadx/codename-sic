@@ -3,6 +3,8 @@
 //! This crate must never depend on GPUI. UI types stay in `app-ui`; this crate exchanges
 //! plain strings, byte offsets and file paths.
 
+pub mod vault;
+
 /// The workspace version, for diagnostics.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

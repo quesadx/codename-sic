@@ -1,0 +1,279 @@
+//! Vault discovery and safe note I/O.
+//!
+//! A vault is a plain folder of Markdown files. This module never writes outside
+//! that folder and never rewrites a note without going through the atomic write
+//! path.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Component, Path, PathBuf};
+
+use ignore::WalkBuilder;
+
+/// A note's text plus the hash of the exact bytes that were read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteContent {
+    pub text: String,
+    pub hash: blake3::Hash,
+}
+
+/// An opened vault. The root is canonicalized, so all operations compare real paths.
+#[derive(Clone, Debug)]
+pub struct Vault {
+    root: PathBuf,
+}
+
+impl Vault {
+    /// Open an existing vault folder.
+    pub fn open(path: impl Into<PathBuf>) -> Result<Self, VaultError> {
+        let path = path.into();
+        let metadata = fs::metadata(&path).map_err(|source| match source.kind() {
+            io::ErrorKind::NotFound => VaultError::NotFound(path.clone()),
+            _ => VaultError::Io {
+                action: "inspect vault",
+                path: path.clone(),
+                source,
+            },
+        })?;
+        if !metadata.is_dir() {
+            return Err(VaultError::NotADirectory(path));
+        }
+        let root = fs::canonicalize(&path).map_err(|source| VaultError::Io {
+            action: "canonicalize vault",
+            path,
+            source,
+        })?;
+        Ok(Self { root })
+    }
+
+    /// Create a vault folder if needed, then open it.
+    pub fn create(path: impl Into<PathBuf>) -> Result<Self, VaultError> {
+        let path = path.into();
+        if let Err(source) = fs::create_dir_all(&path) {
+            if path.is_file() {
+                return Err(VaultError::NotADirectory(path));
+            }
+            return Err(VaultError::Io {
+                action: "create vault",
+                path,
+                source,
+            });
+        }
+        Self::open(path)
+    }
+
+    /// Canonical vault root.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// List Markdown notes as sorted, `/`-separated paths relative to the root.
+    ///
+    /// `.git`, `.obsidian` and `target` are skipped, as are `.gitignore` matches.
+    /// Dotfiles elsewhere are skipped too, matching Obsidian's file browser, and
+    /// symlinked entries are not followed or listed.
+    // shortcut: non-UTF-8 note names are omitted, upgrade when paths leave `String`.
+    pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
+        let mut notes = Vec::new();
+        let mut builder = WalkBuilder::new(&self.root);
+        builder
+            .require_git(false)
+            .git_global(false)
+            .git_exclude(false)
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || !matches!(
+                        entry.file_name().to_str(),
+                        Some(".git" | ".obsidian" | "target")
+                    )
+            });
+
+        for entry in builder.build() {
+            let entry = entry?;
+            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+                continue;
+            }
+            if entry.path().extension() != Some(OsStr::new("md")) {
+                continue;
+            }
+            let Ok(relative) = entry.path().strip_prefix(&self.root) else {
+                continue;
+            };
+            if let Some(relative) = relative_string(relative) {
+                notes.push(relative);
+            }
+        }
+        notes.sort();
+        Ok(notes)
+    }
+
+    /// Read a note as UTF-8. The hash covers the exact on-disk bytes.
+    pub fn read_note(&self, relative: &str) -> Result<NoteContent, VaultError> {
+        let path = self.resolve(relative)?;
+        let bytes = fs::read(&path).map_err(|source| VaultError::Io {
+            action: "read note",
+            path: path.clone(),
+            source,
+        })?;
+        let text = String::from_utf8(bytes).map_err(|_| VaultError::InvalidUtf8(path.clone()))?;
+        let hash = blake3::hash(text.as_bytes());
+        Ok(NoteContent { text, hash })
+    }
+
+    /// Atomically replace a note and return the hash of the written text.
+    ///
+    /// The note's parent directory must already exist. The temporary file lives in
+    /// that directory; the rename preserves an existing file's permissions. Callers
+    /// compare the returned hash with the one from `read_note` to spot a concurrent
+    /// change.
+    pub fn write_note(&self, relative: &str, text: &str) -> Result<blake3::Hash, VaultError> {
+        let path = self.resolve(relative)?;
+        atomic_write(&path, text.as_bytes()).map_err(|source| VaultError::Io {
+            action: "write note",
+            path,
+            source,
+        })?;
+        Ok(blake3::hash(text.as_bytes()))
+    }
+
+    /// Resolve an untrusted relative path, rejecting traversal and symlink escapes.
+    fn resolve(&self, relative: &str) -> Result<PathBuf, VaultError> {
+        let requested = Path::new(relative);
+        if relative.is_empty() || requested.is_absolute() {
+            return Err(VaultError::InvalidPath(relative.to_owned()));
+        }
+
+        let mut clean = PathBuf::new();
+        for component in requested.components() {
+            match component {
+                Component::Normal(part) => clean.push(part),
+                Component::CurDir => {}
+                Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                    return Err(VaultError::InvalidPath(relative.to_owned()));
+                }
+            }
+        }
+        if clean.as_os_str().is_empty() {
+            return Err(VaultError::InvalidPath(relative.to_owned()));
+        }
+
+        let joined = self.root.join(clean);
+        let resolved = match fs::canonicalize(&joined) {
+            Ok(path) => path,
+            Err(source) if source.kind() == io::ErrorKind::NotFound => {
+                // A new note: the parent must exist and must resolve inside the vault.
+                let parent = joined
+                    .parent()
+                    .ok_or_else(|| VaultError::InvalidPath(relative.to_owned()))?;
+                let parent = fs::canonicalize(parent).map_err(|source| VaultError::Io {
+                    action: "resolve note directory",
+                    path: parent.to_path_buf(),
+                    source,
+                })?;
+                let name = joined
+                    .file_name()
+                    .ok_or_else(|| VaultError::InvalidPath(relative.to_owned()))?;
+                parent.join(name)
+            }
+            Err(source) => {
+                return Err(VaultError::Io {
+                    action: "resolve note",
+                    path: joined,
+                    source,
+                });
+            }
+        };
+
+        if resolved.starts_with(&self.root) {
+            Ok(resolved)
+        } else {
+            Err(VaultError::OutsideVault(relative.to_owned()))
+        }
+    }
+}
+
+fn relative_string(relative: &Path) -> Option<String> {
+    let mut result = String::new();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return None;
+        };
+        if !result.is_empty() {
+            result.push('/');
+        }
+        result.push_str(part.to_str()?);
+    }
+    Some(result)
+}
+
+/// Write via a same-directory temp file, sync it, then rename over the target.
+fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no parent"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no file name"))?;
+
+    let mut attempt = 0u32;
+    let (temp_path, file) = loop {
+        let mut temp_name = OsString::from(".");
+        temp_name.push(name);
+        temp_name.push(format!(".{}.{attempt}.tmp", std::process::id()));
+        let candidate = parent.join(temp_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(source) if source.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(source) => return Err(source),
+        }
+    };
+
+    match write_and_rename(path, &temp_path, file, bytes) {
+        Ok(()) => Ok(()),
+        Err(source) => {
+            let _ = fs::remove_file(&temp_path);
+            Err(source)
+        }
+    }
+}
+
+fn write_and_rename(path: &Path, temp_path: &Path, mut file: File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    if let Ok(metadata) = fs::metadata(path) {
+        fs::set_permissions(temp_path, metadata.permissions())?;
+    }
+    file.sync_all()?;
+    drop(file);
+    fs::rename(temp_path, path)
+}
+
+/// Errors from vault I/O and path validation.
+#[derive(Debug, thiserror::Error)]
+pub enum VaultError {
+    #[error("vault does not exist: {0}")]
+    NotFound(PathBuf),
+    #[error("vault path is not a directory: {0}")]
+    NotADirectory(PathBuf),
+    #[error("note path must stay relative and inside the vault: {0:?}")]
+    InvalidPath(String),
+    #[error("note path resolves outside the vault: {0:?}")]
+    OutsideVault(String),
+    #[error("note is not valid UTF-8: {0}")]
+    InvalidUtf8(PathBuf),
+    #[error("failed to {action} {path}: {source}")]
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error(transparent)]
+    Walk(#[from] ignore::Error),
+}

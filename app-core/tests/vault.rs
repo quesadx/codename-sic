@@ -1,0 +1,227 @@
+#![allow(clippy::unwrap_used)]
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::Path;
+
+use app_core::vault::{Vault, VaultError};
+use tempfile::TempDir;
+
+const EXPECTED: [&str; 2] = ["alpha.md", "folder/beta.md"];
+
+fn write_file(path: &Path, contents: impl AsRef<[u8]>) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, contents).unwrap();
+}
+
+fn fixture() -> (TempDir, Vault) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("vault");
+    write_file(&root.join("alpha.md"), "alpha");
+    write_file(&root.join("folder/beta.md"), "beta");
+    write_file(&root.join(".obsidian/workspace.md"), "config");
+    write_file(&root.join(".git/hooks/note.md"), "git");
+    write_file(&root.join("target/generated.md"), "build");
+    write_file(&root.join("ignored.md"), "ignored");
+    write_file(&root.join("scratch/nested.md"), "scratch");
+    write_file(&root.join("image.png"), "not markdown");
+    write_file(&root.join(".gitignore"), "ignored.md\nscratch/\n");
+    let vault = Vault::open(&root).unwrap();
+    (temp, vault)
+}
+
+#[test]
+fn missing_vault_is_not_found() {
+    let temp = tempfile::tempdir().unwrap();
+    let result = Vault::open(temp.path().join("missing"));
+    assert!(matches!(result, Err(VaultError::NotFound(_))));
+}
+
+#[test]
+fn file_instead_of_directory_is_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("vault.md");
+    fs::write(&path, "not a folder").unwrap();
+
+    assert!(matches!(
+        Vault::open(&path),
+        Err(VaultError::NotADirectory(_))
+    ));
+    assert!(matches!(
+        Vault::create(&path),
+        Err(VaultError::NotADirectory(_))
+    ));
+}
+
+#[test]
+fn create_makes_and_reopens_the_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("nested/vault");
+    let vault = Vault::create(&root).unwrap();
+
+    assert!(vault.root().is_dir());
+    assert_eq!(vault.root(), fs::canonicalize(&root).unwrap());
+    assert!(Vault::create(&root).is_ok());
+}
+
+#[test]
+fn lists_markdown_notes_and_respects_ignore_rules() {
+    let (_temp, vault) = fixture();
+    assert_eq!(vault.list_notes().unwrap(), EXPECTED);
+
+    // A simulated sync/git checkout changes the tree without changing the vault.
+    write_file(&vault.root().join("folder/new.md"), "new");
+    assert_eq!(
+        vault.list_notes().unwrap(),
+        ["alpha.md", "folder/beta.md", "folder/new.md"]
+    );
+}
+
+#[test]
+fn round_trip_is_byte_exact() {
+    let (_temp, vault) = fixture();
+    let text = "first\r\nsecond\nno trailing newline 🦀";
+
+    let hash = vault.write_note("folder/round.md", text).unwrap();
+    assert_eq!(hash, blake3::hash(text.as_bytes()));
+
+    let note = vault.read_note("folder/round.md").unwrap();
+    assert_eq!(note.text, text);
+    assert_eq!(note.hash, hash);
+    assert_eq!(
+        fs::read(vault.root().join("folder/round.md")).unwrap(),
+        text.as_bytes()
+    );
+}
+
+#[test]
+fn read_preserves_existing_bytes() {
+    let (_temp, vault) = fixture();
+    let bytes = b"crlf\r\nline\nno newline at end";
+    write_file(&vault.root().join("folder/preset.md"), bytes);
+
+    let note = vault.read_note("folder/preset.md").unwrap();
+    assert_eq!(note.text.as_bytes(), bytes);
+    assert_eq!(note.hash, blake3::hash(bytes));
+}
+
+#[test]
+fn write_leaves_no_temp_file() {
+    let (_temp, vault) = fixture();
+    vault.write_note("folder/beta.md", "updated").unwrap();
+
+    let names: Vec<_> = fs::read_dir(vault.root().join("folder"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(names, [OsStr::new("beta.md")]);
+}
+
+#[cfg(unix)]
+#[test]
+fn write_preserves_existing_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temp, vault) = fixture();
+    let path = vault.root().join("alpha.md");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+    vault.write_note("alpha.md", "mode").unwrap();
+
+    let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640);
+}
+
+#[test]
+fn traversal_is_rejected() {
+    let (temp, vault) = fixture();
+    let outside = temp.path().join("outside.md");
+
+    for bad in [
+        "../outside.md",
+        "folder/../../outside.md",
+        "/etc/passwd",
+        "",
+    ] {
+        assert!(
+            matches!(vault.read_note(bad), Err(VaultError::InvalidPath(_))),
+            "read accepted {bad:?}"
+        );
+        assert!(
+            matches!(vault.write_note(bad, "x"), Err(VaultError::InvalidPath(_))),
+            "write accepted {bad:?}"
+        );
+    }
+    assert!(!outside.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_escape_is_rejected() {
+    use std::os::unix::fs::symlink;
+
+    let (temp, vault) = fixture();
+    let outside = temp.path().join("outside");
+    write_file(&outside.join("secret.md"), "secret");
+    symlink(outside.join("secret.md"), vault.root().join("link.md")).unwrap();
+    symlink(&outside, vault.root().join("linkdir")).unwrap();
+
+    assert!(matches!(
+        vault.read_note("link.md"),
+        Err(VaultError::OutsideVault(_))
+    ));
+    assert!(matches!(
+        vault.read_note("linkdir/secret.md"),
+        Err(VaultError::OutsideVault(_))
+    ));
+    assert!(matches!(
+        vault.write_note("link.md", "overwritten"),
+        Err(VaultError::OutsideVault(_))
+    ));
+    assert_eq!(
+        fs::read_to_string(outside.join("secret.md")).unwrap(),
+        "secret"
+    );
+    assert_eq!(vault.list_notes().unwrap(), EXPECTED);
+}
+
+#[test]
+fn invalid_utf8_is_a_typed_error() {
+    let (_temp, vault) = fixture();
+    write_file(&vault.root().join("bad.md"), [0x66, 0x6f, 0x80]);
+
+    match vault.read_note("bad.md") {
+        Err(VaultError::InvalidUtf8(path)) => {
+            assert_eq!(path, vault.root().join("bad.md"));
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn permission_denied_write_is_an_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_temp, vault) = fixture();
+    let dir = vault.root().join("folder");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+    if fs::write(dir.join("probe"), b"x").is_ok() {
+        // Running as root: the OS permits the write, so the scenario cannot be set up.
+        fs::remove_file(dir.join("probe")).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+
+    let result = vault.write_note("folder/beta.md", "denied");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+
+    match result {
+        Err(VaultError::Io { source, .. }) => {
+            assert_eq!(source.kind(), std::io::ErrorKind::PermissionDenied);
+        }
+        other => panic!("unexpected result: {other:?}"),
+    }
+    assert_eq!(vault.read_note("folder/beta.md").unwrap().text, "beta");
+}
