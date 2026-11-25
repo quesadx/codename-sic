@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M1 complete (M1-006 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
+Status: M2 complete (M2-008 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -70,8 +70,9 @@ M2 task files are cut when M1 is close to its gate.
 
 ## M2 — Walking skeleton UI
 
-Gate: **open.** Edit a real vault from the app and save without data loss, with preview
-and editable defaults in place.
+Gate: **met on 2026-11-25.** A real fixture vault was edited and saved without data
+loss, preview works, and editable vault/theme/keymap defaults load before the window.
+Evidence: M2-005/M2-007/M2-008 task logs and D-0013.
 
 | Task | Title |
 |---|---|

@@ -2,7 +2,7 @@
 id: M2-008
 title: Minimal JSONC settings and keymap
 phase: M2
-status: doing
+status: done
 depends_on: [M2-003, M2-005]
 branch: task/M2-008-settings-keymap
 ---
@@ -46,13 +46,13 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] A hand-written `settings.json` picks the vault and theme on launch; no CLI argument
+- [x] A hand-written `settings.json` picks the vault and theme on launch; no CLI argument
       still opens that vault.
-- [ ] A `keymap.json` override changes the effective key for at least one M2 action.
-- [ ] Missing, malformed or unknown entries leave the app running with defaults and one
+- [x] A `keymap.json` override changes the effective key for at least one M2 action.
+- [x] Missing, malformed or unknown entries leave the app running with defaults and one
       actionable warning.
-- [ ] Config files are never modified or created implicitly.
-- [ ] `./scripts/check.sh` passes.
+- [x] Config files are never modified or created implicitly.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -68,7 +68,63 @@ the log.
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-008-settings-keymap`; started.
+- 2026-11-25 agent: added read-only `app-runtime::Config` loading for JSONC
+  `settings.json`/`keymap.json` with `serde` + `serde_json_lenient 0.2.4`. Settings
+  resolve absolute, `~` and config-relative vault paths; the first CLI argument wins.
+  Malformed files warn once and fall back independently. Unknown settings fields,
+  actions and keys warn and are ignored. No config file is created or rewritten.
+  D-0013 records the format, dependencies and deferred `schemars` work.
+- 2026-11-25 agent: the four configurable actions are `palette::OpenNotes`
+  (`ctrl-p`), `palette::OpenCommands` (`ctrl-shift-p`), `note::SaveNote` (`ctrl-s`) and
+  `palette::Quit` (`ctrl-q`). Overrides replace defaults; arrays allow alternatives,
+  an empty array disables an action, and all-invalid entries restore the default.
+  GPUI validates dynamic keystrokes in `app-ui`; standard named/function keys and
+  single characters are accepted, chords remain out of scope. Theme mode now flows
+  through `theme::init` without changing the single accent. Removed the hard-coded
+  `ctrl-s` save hint so custom bindings do not show misleading UI copy.
+- 2026-11-25 agent: `nix develop -c cargo test -p app-ui --locked` passes 27/27,
+  including custom switcher array/function-key dispatch, custom save dispatch,
+  unknown-entry fallback, empty-array unbinding, dark/light accent checks and CLI
+  precedence. `nix develop -c cargo test -p app-runtime --locked` passes 14 tests
+  with one existing manual watcher test ignored, including JSONC comments/trailing
+  commas, independent malformed fallback, missing-file non-creation and path
+  resolution.
+- 2026-11-25 agent: desktop fixture
+  `/tmp/opencode/sic-m2-008-config/settings.json` contains
+  `"vault": "../sic-m2-008-vault", "theme": "light"`; it resolved to
+  `/tmp/opencode/sic-m2-008-vault`. Its `keymap.json` maps OpenNotes to
+  `["ctrl-o", "f6"]`, OpenCommands to `ctrl-shift-o`, SaveNote to `ctrl-shift-s`
+  and Quit to `ctrl-shift-q`. A 10-second Wayland run stayed alive with no config
+  warnings. X11 screenshots confirmed the relative vault and light theme;
+  `ctrl-p` did nothing while `ctrl-o` opened the note palette. After typing
+  ` EDITED`, `ctrl-s` left `alpha.md` unchanged and dirty; `ctrl-shift-s` wrote the
+  exact fourth line ` EDITED` and cleared dirty state. `ctrl-shift-o` opened the
+  command palette and `ctrl-shift-q` exited. Settings/keymap SHA-256 hashes were
+  unchanged before/after. Screenshots: `/tmp/opencode/sic-m2-008-initial.png`,
+  `-old-key.png`, `-custom-key.png`, `-dirty.png`, `-old-save.png`, `-saved.png`,
+  `-commands.png`.
+- 2026-11-25 agent: a second X11 launch passed
+  `/tmp/opencode/sic-m2-008-cli-vault` alongside the same settings file. The status
+  bar showed `sic-m2-008-cli-vault · 1 note` and only `cli.md`, proving CLI precedence
+  (`/tmp/opencode/sic-m2-008-cli-override.png`). Separate malformed and unknown
+  fixture runs each stayed alive for eight seconds: each malformed file emitted one
+  actionable warning, and `futureOption`, `future::Action` and `ctrl-banana` were
+  reported and ignored (`/tmp/opencode/sic-m2-008-malformed.log`,
+  `/tmp/opencode/sic-m2-008-unknown.log`).
+- 2026-11-25 agent: `SIC_CONFIG_DIR=/tmp/opencode/sic-m2-008-config ... nix develop
+  -c cargo run -p app-ui --locked` stayed alive for the 10-second verification window.
+  `nix develop -c ./scripts/check.sh` passes fmt, clippy, nextest, doctests, machete,
+  deny, audit, task board and dependency policy. Audit reports the existing nine
+  allowed unmaintained-crate warnings and no vulnerabilities.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+M2 ships editable startup defaults: read-only JSONC settings choose vault/theme and
+JSONC keymaps replace the four M2 action bindings before the window opens. Missing or
+broken config cannot block startup, and user config files are never written. Theme,
+CLI precedence, real key dispatch, atomic custom-key save and fallback behavior are
+covered by tests and Linux desktop evidence. D-0013 documents the accepted format and
+the deliberate standard-named-key limit. Follow-ups: none new. M3 task files are not
+cut yet; the next planning step is the M3 task parser/index work described in
+`docs/PLAN.md`.
