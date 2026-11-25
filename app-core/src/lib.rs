@@ -3,6 +3,9 @@
 //! This crate must never depend on GPUI. UI types stay in `app-ui`; this crate exchanges
 //! plain strings, byte offsets and file paths.
 
+pub mod frontmatter;
+pub mod markdown;
+pub mod note;
 pub mod vault;
 
 /// The workspace version, for diagnostics.

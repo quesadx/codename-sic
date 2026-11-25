@@ -2,7 +2,7 @@
 id: M1-003
 title: Markdown and frontmatter parsing
 phase: M1
-status: doing
+status: done
 depends_on: [M1-002]
 branch: task/M1-003-markdown
 ---
@@ -40,13 +40,13 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Frontmatter splits correctly with and without a closing fence, CRLF and BOM.
-- [ ] Typed fields parse; unknown keys are retained in the generic map; invalid YAML
+- [x] Frontmatter splits correctly with and without a closing fence, CRLF and BOM.
+- [x] Typed fields parse; unknown keys are retained in the generic map; invalid YAML
       returns an error without modifying anything.
-- [ ] Headings/links/wikilinks/tags report byte offsets that slice the original text.
-- [ ] Code fences do not produce false tags or wikilinks.
-- [ ] Proptest and fixtures pass; parsing a 1 MB note is not pathological (record time).
-- [ ] `./scripts/check.sh` passes.
+- [x] Headings/links/wikilinks/tags report byte offsets that slice the original text.
+- [x] Code fences do not produce false tags or wikilinks.
+- [x] Proptest and fixtures pass; parsing a 1 MB note is not pathological (record time).
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -59,5 +59,23 @@ nix develop -c ./scripts/check.sh
 ## Log
 
 - 2026-11-25 agent: task created at the M0/M1 boundary.
+- 2026-11-25 agent: added `frontmatter`, `markdown` and `note` modules to `app-core`;
+  dependencies and options recorded in D-0007. Obsidian corpus in
+  `app-core/tests/fixtures/obsidian/`, unit/proptest coverage in the modules and
+  `app-core/tests/markdown_corpus.rs`.
+- 2026-11-25 agent: 1,000,008-byte note parsed in 188 ms (debug build). Targeted suites
+  and `./scripts/check.sh` pass.
 
 ## Result
+
+`app-core` now parses notes without touching them. `frontmatter::split` handles BOM,
+CRLF, empty blocks, unclosed fences and non-first-line fences; `frontmatter::parse`
+returns the typed fields (`title`, `tags`, `aliases`, `created`, `updated`) plus an
+`extra` map of unknown keys, and reports invalid YAML as an error. `markdown::parse`
+collects headings, links, images, code spans, fenced languages, quotes/callouts and
+lists from pulldown-cmark `ENABLE_GFM` events, and scans wikilinks, embeds and tags
+outside code, HTML and link ranges. `note::parse` combines both with full-note byte
+offsets. Ranges are covered by a fixture corpus and proptest (valid char boundaries,
+within the source, deterministic).
+
+Follow-up: M1-004 consumes `note::parse` for the SQLite/FTS index.
