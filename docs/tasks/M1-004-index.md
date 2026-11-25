@@ -2,9 +2,9 @@
 id: M1-004
 title: SQLite index and FTS5
 phase: M1
-status: todo
+status: doing
 depends_on: [M1-003]
-branch: ""
+branch: task/M1-004-index
 ---
 
 ## Goal
