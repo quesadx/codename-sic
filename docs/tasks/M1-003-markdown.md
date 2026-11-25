@@ -2,9 +2,9 @@
 id: M1-003
 title: Markdown and frontmatter parsing
 phase: M1
-status: todo
+status: doing
 depends_on: [M1-002]
-branch: ""
+branch: task/M1-003-markdown
 ---
 
 ## Goal
