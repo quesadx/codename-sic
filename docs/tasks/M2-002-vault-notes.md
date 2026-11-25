@@ -2,7 +2,7 @@
 id: M2-002
 title: Vault open and note list
 phase: M2
-status: doing
+status: done
 depends_on: [M2-001, M1-002]
 branch: task/M2-002-vault-notes
 ---
@@ -41,11 +41,11 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `cargo run -p app-ui -- <fixture>` lists the fixture notes sorted in the sidebar.
-- [ ] Arrow keys and clicks change the selection; the status bar shows the count.
-- [ ] A missing vault path shows an actionable message and the app keeps running.
-- [ ] Headless tests cover the temp-vault list, selection and error state.
-- [ ] `./scripts/check.sh` passes.
+- [x] `cargo run -p app-ui -- <fixture>` lists the fixture notes sorted in the sidebar.
+- [x] Arrow keys and clicks change the selection; the status bar shows the count.
+- [x] A missing vault path shows an actionable message and the app keeps running.
+- [x] Headless tests cover the temp-vault list, selection and error state.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -60,7 +60,41 @@ Record the fixture contents, the rendered list, and selection changes in the log
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-002-vault-notes`; started.
+- 2026-11-25 agent: `app-ui` now takes an optional vault path, opens it with
+  `Vault::open`, lists sorted notes with `Vault::list_notes` at startup, and keeps
+  `name`, `notes` and `selected` in the shell. The sidebar renders `/`-separated paths
+  in a scrollable column with a selected-row background and click selection; the root
+  focus handles Up/Down/Home/End. The status bar shows `vault · N notes` (left) and the
+  version (right). Open and walk errors render in the sidebar with a hint and leave the
+  shell usable. `app-core` is now an `app-ui` dependency; `tempfile` is a dev-only one.
+- 2026-11-25 agent: `cargo test -p app-ui` passes 6/6, including the new
+  `lists_a_temp_vault_sorted`, `selection_moves_with_keys_and_clicks`,
+  `empty_vault_has_no_selection` and `missing_vault_shows_an_error_and_stays_usable`.
+  The sorted test uses `zeta.md`, `alpha.md`, `folder/beta.md` and expects
+  `alpha.md`, `folder/beta.md`, `zeta.md`; the selection test checks Down, End, Home,
+  Up clamping and a click.
+- 2026-11-25 agent: `/tmp/sic-fixture` held `alpha.md`, `folder/beta.md`, `zeta.md` and
+  `notes.txt`. `SIC_STATE_DIR=... timeout 45 cargo run -p app-ui -- /tmp/sic-fixture`
+  stayed alive until the timeout (exit 124) and wrote the startup line; a Wayland run is
+  verified by liveness and logs. Under X11 the frame shows the three notes sorted with
+  `alpha.md` highlighted, `No note open` in the content pane, and
+  `sic-fixture · 3 notes` / `sic 0.0.0` in the status bar. A run with
+  `/tmp/sic-fixture-missing` shows the red `vault does not exist: ...` message, the
+  `Pass a vault folder as the first argument.` hint, and a usable shell.
+  `end.png` from the same session shows `zeta.md` selected after `xdotool key End`, so
+  the native key path fired at least once; repeated synthetic arrow clicks/keys under
+  XWayland were unreliable on this host, so selection and click behaviour is evidenced
+  by the headless tests above.
+- 2026-11-25 agent: `./scripts/check.sh` passes (fmt, clippy, nextest, doctests,
+  machete, deny, audit, dependency policy).
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+`app-ui [VAULT]` now opens a real vault and shows its sorted Markdown notes in the
+scrollable sidebar, with Up/Down/Home/End and click selection kept in the shell for
+M2-004. The status bar reports the vault folder and note count; open/walk errors render
+inline and never panic or exit. Files remain the source of truth: startup reads the
+directory through `Vault::list_notes`, with no index or database. Follow-ups: M2-004
+shows the selected note read-only, M2-003 adds palette actions including reload, and
+selection auto-scroll into view can wait for a long-list task.
