@@ -1,0 +1,17 @@
+//! Domain logic for sic.
+//!
+//! This crate must never depend on GPUI. UI types stay in `app-ui`; this crate exchanges
+//! plain strings, byte offsets and file paths.
+
+/// The workspace version, for diagnostics.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    use super::VERSION;
+
+    #[test]
+    fn version_is_present() {
+        assert!(!VERSION.is_empty());
+    }
+}

@@ -1,0 +1,101 @@
+# sic — development plan
+
+Status: bootstrap (2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
+Stack: [../stack_revision_2.md](../stack_revision_2.md).
+Rules and workflow: [../AGENTS.md](../AGENTS.md).
+
+## How this plan works
+
+One file per task in `docs/tasks/`; the task file is the durable record (goal, scope,
+acceptance criteria, verification, dated log, result). `scripts/status.sh` derives the
+board from task frontmatter, so nobody hand-maintains a status list. Decisions are one
+file each in `docs/decisions/`.
+
+- **Stable here:** phase order, exit gates, task-selection rules, spec map.
+- **Mutable in task files:** status, branch, log, result.
+- **Never silent:** stack deviations need an ADR and user sign-off.
+
+Task selection: the user names a task, or an agent takes the first `todo` in the current
+phase whose `depends_on` are all `done`. Do not start a later phase before the current
+phase gate is met, unless a task is explicitly marked as a parallel spike.
+
+Task sizing: one task should fit one agent session and one mergeable change. If it does
+not, split it before starting. Tasks are written one phase ahead, not all at once.
+
+## Phases and exit gates
+
+| Phase | Outcome | Exit gate |
+|---|---|---|
+| **M0 Foundation** | Dev shell, workspace, GPUI proof, quality gates | Window opens on Linux/Wayland; `./scripts/check.sh` green |
+| **M1 Headless vault** | Vault I/O, Markdown/frontmatter parse, SQLite+FTS index, CLI | Fixture vault indexed and searchable via `sic`; index rebuild deterministic |
+| **M2 Walking skeleton UI** | App shell, note list, quick switcher, command palette, editor + save | Edit a real vault from the app without data loss |
+| **M3 Tasks** | Checkbox parsing, task views, quick capture, VTODO mapping, agenda | Tasks round-trip and appear in the agenda |
+| **M4 Calendar** | vdir storage, month/week views, events, reminders, ICS, CalDAV | Two-way sync against local Radicale, then Nextcloud |
+| **M5 Projects + git** | Project notes/views, git2 status/branches/log, forge follow-ups | A real repo is linked and follow-ups resolve |
+| **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring | Nextcloud two-way sync; conflicts handled without data loss |
+| **M7 Export + packaging** | HTML/ICS/CSV, Typst PDF spike, DOCX, installer, updater, a11y | Installable builds; exports tested |
+
+Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5–M6, **v1.0** = M7.
+
+## M0 — Foundation
+
+Gate: a GPUI window opens on this Linux/Wayland machine and the full check passes.
+
+| Task | Title |
+|---|---|
+| [M0-001](tasks/M0-001-dev-shell.md) | Dev shell and repo hygiene |
+| [M0-002](tasks/M0-002-gpui-smoke.md) | GPUI smoke window |
+| [M0-003](tasks/M0-003-workspace.md) | Workspace skeleton |
+| [M0-004](tasks/M0-004-quality-gates.md) | Quality gates and CI |
+
+M0-002 is the risk gate. If the pinned GPUI route fails, record findings and a proposed
+ADR before changing the stack; M1 does not depend on GPUI and can proceed regardless.
+
+## M1 — Headless vault
+
+Planned order (task files are cut when M0 closes):
+
+1. `app-runtime`: tracing, log file, config/data paths, error conventions.
+2. Vault open/create, ignore-aware walk, note read, atomic write.
+3. Markdown parse: frontmatter split, headings/links/wikilinks/tags/task offsets.
+4. SQLite index and migrations, FTS5, deterministic rebuild.
+5. Incremental updates and a file watcher with rescan fallback.
+6. `app-cli`: `sic vault info`, `sic note ls|show`, `sic search`.
+
+## M2 — Walking skeleton UI
+
+Planned order: app shell and theme; vault open + note list; command palette and quick
+switcher; read-only note view; editor with dirty state and atomic save; live-preview
+spike (`zorite-editor` vs `gpui-component`/custom) and integration; minimal JSONC
+settings and keymap.
+
+## M3–M7
+
+M3: task parser (winnow), index, task views, quick capture, VTODO mapping, agenda.
+M4: calcard event model, vdir store, month/week views, event editor, reminders, ICS
+import/export, CalDAV via libdav. M5: project notes/views, git2 local operations, repo
+linking, `Forge` trait + GitHub, follow-ups. M6: `RemoteStore`, OpenDAL WebDAV and
+Drive, three-way merge/conflict copies, PKCE loopback OAuth, keyring. M7: HTML/ICS/CSV
+export, Typst PDF spike, DOCX, cargo-packager installers, updater, diagnostics,
+accessibility and performance hardening.
+
+## Spec map
+
+Read only what the task needs.
+
+| Topic | Section |
+|---|---|
+| Hardening rules | [§1](../stack_revision_2.md) |
+| Language and toolchain | §2 |
+| UI layer / GPUI route | §3 |
+| Markdown and editing | §4 |
+| Storage, index, search | §5 |
+| Calendar and time | §6 |
+| Tasks and projects | §7 |
+| Git and developer integration | §8 |
+| Cloud sync and OAuth | §9 |
+| Export and import | §10 |
+| Extensibility | §11 |
+| Build, test, release | §12 |
+| Workspace layout | §13 |
+| Risks and spikes | §14 |

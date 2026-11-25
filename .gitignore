@@ -1,0 +1,19 @@
+/target/
+
+# Nix
+result
+result-*
+.direnv/
+
+# Local worktrees and manual test vaults
+/.worktrees/
+/vaults/
+
+# Local state
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# OS noise
+.DS_Store
