@@ -70,10 +70,22 @@ M2 task files are cut when M1 is close to its gate.
 
 ## M2 — Walking skeleton UI
 
-Planned order: app shell and theme; vault open + note list; command palette and quick
-switcher; read-only note view; editor with dirty state and atomic save; live-preview
-spike (`zorite-editor` vs `gpui-component`/custom) and integration; minimal JSONC
-settings and keymap.
+Gate: **open.** Edit a real vault from the app and save without data loss, with preview
+and editable defaults in place.
+
+| Task | Title |
+|---|---|
+| [M2-001](tasks/M2-001-shell-theme.md) | App shell and theme |
+| [M2-002](tasks/M2-002-vault-notes.md) | Vault open and note list |
+| [M2-003](tasks/M2-003-palette.md) | Quick switcher and command palette |
+| [M2-004](tasks/M2-004-note-view.md) | Read-only note view |
+| [M2-005](tasks/M2-005-editor-save.md) | Editor, dirty state and atomic save |
+| [M2-006](tasks/M2-006-live-preview-spike.md) | Live-preview editor spike |
+| [M2-007](tasks/M2-007-live-preview.md) | Live-preview integration |
+| [M2-008](tasks/M2-008-settings-keymap.md) | Minimal JSONC settings and keymap |
+
+M2-006 is the preview risk gate: it may end in a no-go and name the fallback for M2-007.
+M2-008 depends on the palette and editor actions being real.
 
 ## M3–M7
 
