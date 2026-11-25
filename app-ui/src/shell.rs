@@ -8,16 +8,21 @@ use std::path::{Path, PathBuf};
 
 use app_core::vault::{NoteContent, Vault, VaultError};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement, KeyBinding,
-    KeyDownEvent, ParentElement, Render, Role, Styled, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement,
+    KeyBinding, KeyDownEvent, ParentElement, Render, Role, Styled, Subscription, TestSupportExt,
+    Window, div, prelude::*, px,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes]);
+gpui_kit::actions!(note, [SaveNote]);
+
+/// Shown when a switch is refused because the buffer has unsaved text.
+const UNSAVED_SWITCH: &str = "Unsaved changes: save with ctrl-s before switching.";
 
 /// Fixed command mode until M2-008 makes commands user-configurable.
 const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
@@ -26,6 +31,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-p", OpenNotes, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
+        KeyBinding::new("ctrl-s", SaveNote, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
@@ -55,16 +61,65 @@ impl VaultView {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct NoteView {
     path: String,
     body: NoteBody,
+    /// Kept so replacing the view removes the change observer.
+    _editor_events: Option<Subscription>,
+    /// Set when the on-disk bytes changed under us; save asks the user to choose.
+    conflict: bool,
+    /// Inline save/switch error, cleared on the next successful action.
+    message: Option<String>,
+}
+
+impl NoteView {
+    fn loading(path: String) -> Self {
+        Self {
+            path,
+            body: NoteBody::Loading,
+            _editor_events: None,
+            conflict: false,
+            message: None,
+        }
+    }
+
+    fn new(
+        path: String,
+        result: Result<NoteContent, VaultError>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        let (body, _editor_events) = match result {
+            Ok(content) => {
+                let editor =
+                    cx.new(|cx| TextareaState::new(window, cx).default_value(content.text.clone()));
+                let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                });
+                (NoteBody::Loaded { content, editor }, Some(events))
+            }
+            Err(error) => (NoteBody::Error(error.to_string()), None),
+        };
+        Self {
+            path,
+            body,
+            _editor_events,
+            conflict: false,
+            message: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 enum NoteBody {
     Loading,
-    Loaded(NoteContent),
+    Loaded {
+        content: NoteContent,
+        editor: Entity<TextareaState>,
+    },
     Error(String),
 }
 
@@ -104,7 +159,12 @@ impl Shell {
         };
         let note = vault.as_ref().and_then(|view| {
             let path = view.selected_path()?.to_owned();
-            Some(load_note(&view.vault, path))
+            Some(NoteView::new(
+                path.clone(),
+                view.vault.read_note(&path),
+                window,
+                cx,
+            ))
         });
         Self {
             focus,
@@ -117,7 +177,7 @@ impl Shell {
     }
 
     /// Re-read the selected note without blocking the UI thread.
-    fn load_selected(&mut self, cx: &mut Context<Self>) {
+    fn load_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_id = self.load_id.wrapping_add(1);
         let load_id = self.load_id;
         let Some((vault, path)) = self
@@ -130,27 +190,173 @@ impl Shell {
             return;
         };
 
-        self.note = Some(NoteView {
-            path: path.clone(),
-            body: NoteBody::Loading,
-        });
-        cx.spawn(async move |this, cx| {
+        self.note = Some(NoteView::loading(path.clone()));
+        cx.spawn_in(window, async move |this, cx| {
             let read_path = path.clone();
             let result = cx
-                .background_executor()
-                .spawn(async move { vault.read_note(&read_path) })
+                .background_spawn(async move { vault.read_note(&read_path) })
                 .await;
-            let _ = this.update(cx, |shell, cx| {
+            let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.load_id == load_id {
-                    shell.note = Some(NoteView {
-                        path,
-                        body: note_body(result),
-                    });
+                    shell.note = Some(NoteView::new(path, result, window, cx));
                     cx.notify();
                 }
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Move the selection to `index`, refusing while the buffer is dirty.
+    ///
+    /// Re-selecting the open note re-reads it, unless the buffer has unsaved text.
+    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        if vault.selected == Some(index) {
+            if self.is_dirty(cx) {
+                self.refuse_switch(cx);
+            } else {
+                self.load_selected(window, cx);
+            }
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.refuse_switch(cx);
+            return;
+        }
+        if let Some(vault) = &mut self.vault {
+            vault.selected = Some(index);
+        }
+        self.load_selected(window, cx);
+    }
+
+    fn refuse_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.note.as_mut() {
+            note.message = Some(UNSAVED_SWITCH.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// The live buffer differs from the bytes we loaded or last wrote.
+    fn is_dirty(&self, cx: &App) -> bool {
+        let Some(note) = &self.note else {
+            return false;
+        };
+        match &note.body {
+            NoteBody::Loaded { content, editor } => {
+                editor.read(cx).value().as_str() != content.text
+            }
+            _ => false,
+        }
+    }
+
+    /// Hand keyboard focus to the selected note's editor.
+    fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        if let Some(note) = &self.note
+            && let NoteBody::Loaded { editor, .. } = &note.body
+        {
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// ctrl-s: re-read the file, then write only if nobody changed it under us.
+    // shortcut: the guard read and the save run on the UI thread; move them to the
+    // background executor when notes grow large or sync makes writes slow.
+    fn save_note(&mut self, _: &SaveNote, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(note) = self.note.as_mut() else {
+            return;
+        };
+        // A detected conflict stays until the user reloads or overwrites.
+        if note.conflict {
+            return;
+        }
+        let (loaded_hash, editor, text) = match &note.body {
+            NoteBody::Loaded { content, editor } => (
+                content.hash,
+                editor.clone(),
+                editor.read(cx).value().to_string(),
+            ),
+            _ => return,
+        };
+        match vault.read_note(&note.path) {
+            Ok(disk) if disk.hash == loaded_hash => {}
+            _ => {
+                note.conflict = true;
+                note.message = None;
+                cx.notify();
+                return;
+            }
+        }
+        match vault.write_note(&note.path, &text) {
+            Ok(hash) => {
+                note.body = NoteBody::Loaded {
+                    content: NoteContent { text, hash },
+                    editor,
+                };
+                note.message = None;
+            }
+            Err(error) => note.message = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// Take the on-disk version, dropping the buffer.
+    fn reload_note(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(path) = self.note.as_ref().map(|note| note.path.clone()) else {
+            return;
+        };
+        match vault.read_note(&path) {
+            Ok(content) => {
+                self.note = Some(NoteView::new(path, Ok(content), window, cx));
+            }
+            Err(error) => {
+                if let Some(note) = self.note.as_mut() {
+                    note.message = Some(error.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Explicitly write the buffer over a newer on-disk version.
+    fn overwrite_note(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(note) = self.note.as_mut() else {
+            return;
+        };
+        let (editor, text) = match &note.body {
+            NoteBody::Loaded { editor, .. } => {
+                (editor.clone(), editor.read(cx).value().to_string())
+            }
+            _ => return,
+        };
+        match vault.write_note(&note.path, &text) {
+            Ok(hash) => {
+                note.body = NoteBody::Loaded {
+                    content: NoteContent { text, hash },
+                    editor,
+                };
+                note.conflict = false;
+                note.message = None;
+            }
+            Err(error) => note.message = Some(error.to_string()),
+        }
         cx.notify();
     }
 
@@ -199,17 +405,19 @@ impl Shell {
         match mode {
             PaletteMode::Notes => {
                 if let Some(path) = path
-                    && let Some(vault) = &mut self.vault
+                    && let Some(index) = self
+                        .vault
+                        .as_ref()
+                        .and_then(|vault| vault.notes.iter().position(|note| note == &path))
                 {
-                    vault.selected = vault.notes.iter().position(|note| note == &path);
-                    self.load_selected(cx);
+                    self.select(index, window, cx);
                 }
                 self.close_palette(window, cx);
             }
             PaletteMode::Commands => match index.row {
                 0 => {
                     self.close_palette(window, cx);
-                    self.reload(cx);
+                    self.reload(window, cx);
                 }
                 1 => self.open_palette(PaletteMode::Notes, window, cx),
                 _ => {
@@ -220,7 +428,11 @@ impl Shell {
         }
     }
 
-    fn reload(&mut self, cx: &mut Context<Self>) {
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_dirty(cx) {
+            self.refuse_switch(cx);
+            return;
+        }
         let Some(root) = self
             .vault
             .as_ref()
@@ -244,15 +456,15 @@ impl Shell {
                     selected,
                 });
                 self.error = None;
-                self.load_selected(cx);
+                self.load_selected(window, cx);
             }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
     }
 
-    fn move_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(vault) = &mut self.vault else {
+    fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = &self.vault else {
             return;
         };
         let Some(last) = vault.notes.len().checked_sub(1) else {
@@ -266,8 +478,7 @@ impl Shell {
             "end" => last,
             _ => return,
         };
-        vault.selected = Some(next);
-        self.load_selected(cx);
+        self.select(next, window, cx);
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -338,56 +549,121 @@ impl Shell {
             .child(body)
     }
 
-    fn content(&self, cx: &App) -> impl IntoElement {
+    fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let body = match (&self.vault, &self.note) {
-            (None, _) => centered_message(
-                "content",
-                "Open a vault to begin".to_owned(),
-                theme.muted_foreground,
-            )
-            .into_any_element(),
-            (Some(_), None) => centered_message(
-                "content-empty",
-                "No note open".to_owned(),
-                theme.muted_foreground,
-            )
-            .into_any_element(),
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let accent = theme.accent;
+        let dirty = self.is_dirty(cx);
+
+        let body = match (&self.vault, self.note.as_ref()) {
+            (None, _) => centered_message("content", "Open a vault to begin".to_owned(), muted)
+                .into_any_element(),
+            (Some(_), None) => centered_message("content-empty", "No note open".to_owned(), muted)
+                .into_any_element(),
             (Some(_), Some(note)) => {
-                let header = div()
-                    .id("note-path")
-                    .test_support()
-                    .aria_label(note.path.clone())
-                    .px_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child(note.path.clone());
+                let path = note.path.clone();
+                let message = note.message.clone();
+                let conflict = note.conflict;
                 let body = match &note.body {
-                    NoteBody::Loading => centered_message(
-                        "note-loading",
-                        "Loading note…".to_owned(),
-                        theme.muted_foreground,
-                    )
-                    .into_any_element(),
-                    NoteBody::Loaded(content) => div()
-                        .id("note-body")
+                    NoteBody::Loading => {
+                        centered_message("note-loading", "Loading note…".to_owned(), muted)
+                            .into_any_element()
+                    }
+                    NoteBody::Error(error) => {
+                        centered_message("note-error", error.clone(), danger).into_any_element()
+                    }
+                    NoteBody::Loaded { editor, .. } => div()
+                        .id("note-editor")
                         .test_support()
                         .flex_1()
                         .min_h_0()
                         .min_w_0()
                         .p_4()
                         .child(
-                            TextView::markdown("note-text", content.text.clone()).scrollable(true),
+                            Textarea::new(editor)
+                                .appearance(false)
+                                .bordered(false)
+                                .h_full(),
                         )
                         .into_any_element(),
-                    NoteBody::Error(error) => {
-                        centered_message("note-error", error.clone(), theme.danger_foreground)
-                            .into_any_element()
-                    }
                 };
+                let header = div()
+                    .flex()
+                    .flex_col()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .id("note-path")
+                            .test_support()
+                            .aria_label(path)
+                            .px_4()
+                            .py_2()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(note.path.clone()),
+                    )
+                    .when(dirty, |this| {
+                        this.child(
+                            div()
+                                .id("note-dirty")
+                                .test_support()
+                                .aria_label("unsaved")
+                                .px_4()
+                                .pb_2()
+                                .text_xs()
+                                .text_color(accent)
+                                .child("● unsaved — ctrl-s to save"),
+                        )
+                    })
+                    .when_some(message, |this, message| {
+                        this.child(
+                            div()
+                                .id("note-message")
+                                .test_support()
+                                .aria_label(message.clone())
+                                .px_4()
+                                .pb_2()
+                                .text_xs()
+                                .text_color(danger)
+                                .child(message),
+                        )
+                    })
+                    .when(conflict, |this| {
+                        this.child(
+                            div()
+                                .id("note-conflict")
+                                .test_support()
+                                .aria_label("File changed on disk")
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .px_4()
+                                .pb_2()
+                                .text_xs()
+                                .text_color(danger)
+                                .child("File changed on disk")
+                                .child(
+                                    div()
+                                        .id("note-reload")
+                                        .test_support()
+                                        .aria_label("Reload")
+                                        .on_click(cx.listener(Self::reload_note))
+                                        .child("Reload"),
+                                )
+                                .child(
+                                    div()
+                                        .id("note-overwrite")
+                                        .test_support()
+                                        .aria_label("Overwrite")
+                                        .on_click(cx.listener(Self::overwrite_note))
+                                        .child("Overwrite"),
+                                ),
+                        )
+                    });
                 div()
                     .flex()
                     .flex_col()
@@ -406,7 +682,7 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(theme.background)
+            .bg(background)
             .child(body)
     }
 
@@ -471,20 +747,24 @@ impl Shell {
             .into_any_element()
     }
 
-    fn status_bar(&self) -> impl IntoElement {
+    fn status_bar(&self, cx: &App) -> impl IntoElement {
         let left = match &self.vault {
             Some(vault) => {
                 let mut left = format!("{} · {}", vault.name, note_count(vault.notes.len()));
                 if let Some(NoteView {
-                    body: NoteBody::Loaded(content),
+                    body: NoteBody::Loaded { editor, .. },
                     ..
                 }) = &self.note
                 {
+                    let text = editor.read(cx).value();
                     left.push_str(&format!(
                         " · {} · {}",
-                        count_label(content.text.split_whitespace().count(), "word"),
-                        count_label(content.text.chars().count(), "char")
+                        count_label(text.split_whitespace().count(), "word"),
+                        count_label(text.chars().count(), "char")
                     ));
+                }
+                if self.is_dirty(cx) {
+                    left.push_str(" · unsaved");
                 }
                 left
             }
@@ -522,11 +802,17 @@ impl Render for Shell {
             .bg(background)
             .text_color(foreground)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
-                if this.palette.is_some() {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
-                this.move_selection(&event.keystroke.key, cx);
+                // Enter opens the selected note; while typing, the editor's own
+                // bindings handle Enter as a newline.
+                if event.keystroke.key == "enter" {
+                    this.focus_editor(window, cx);
+                    return;
+                }
+                this.move_selection(&event.keystroke.key, window, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
@@ -535,6 +821,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
                 this.open_palette(PaletteMode::Commands, window, cx)
             }))
+            .on_action(cx.listener(Self::save_note))
             .child(
                 div()
                     .flex_1()
@@ -543,7 +830,7 @@ impl Render for Shell {
                     .child(self.sidebar(cx))
                     .child(self.content(cx)),
             )
-            .child(self.status_bar())
+            .child(self.status_bar(cx))
             .child(self.palette(cx))
     }
 }
@@ -557,17 +844,6 @@ fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
         .map_or_else(|| vault.root().display().to_string(), str::to_owned);
     let notes = vault.list_notes().map_err(|error| error.to_string())?;
     Ok((vault, name, notes))
-}
-
-fn load_note(vault: &Vault, path: String) -> NoteView {
-    NoteView {
-        body: note_body(vault.read_note(&path)),
-        path,
-    }
-}
-
-fn note_body(result: Result<NoteContent, VaultError>) -> NoteBody {
-    result.map_or_else(|error| NoteBody::Error(error.to_string()), NoteBody::Loaded)
 }
 
 /// Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
@@ -656,11 +932,8 @@ fn note_row(
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
         .hover(|row| row.bg(hover_background))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
-            if let Some(vault) = &mut this.vault {
-                vault.selected = Some(index);
-            }
-            this.load_selected(cx);
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.select(index, window, cx);
             cx.notify();
         }))
         .child(path.to_owned())
@@ -861,7 +1134,15 @@ mod tests {
     fn loaded_note(shell: &Shell) -> (String, NoteContent) {
         let note = shell.note.as_ref().expect("note view");
         match &note.body {
-            NoteBody::Loaded(content) => (note.path.clone(), content.clone()),
+            NoteBody::Loaded { content, .. } => (note.path.clone(), content.clone()),
+            other => panic!("note is not loaded: {other:?}"),
+        }
+    }
+
+    fn editor_value(shell: &Shell, cx: &App) -> String {
+        let note = shell.note.as_ref().expect("note view");
+        match &note.body {
+            NoteBody::Loaded { editor, .. } => editor.read(cx).value().to_string(),
             other => panic!("note is not loaded: {other:?}"),
         }
     }
@@ -887,7 +1168,7 @@ mod tests {
             window.render_frame(cx);
 
             assert_eq!(window.find("note-path").label(), Some("alpha.md"));
-            assert!(window.try_find("note-body").is_some());
+            assert!(window.try_find("note-editor").is_some());
             let status = window.find("status-vault");
             let status = status.label().expect("status label");
             assert!(status.contains("6 words"), "status was {status:?}");
@@ -919,7 +1200,7 @@ mod tests {
             window.render_frame(cx);
 
             assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
-            assert!(window.try_find("note-body").is_some());
+            assert!(window.try_find("note-editor").is_some());
             let status = window.find("status-vault");
             let status = status.label().expect("status label");
             assert!(status.contains("2 words"), "status was {status:?}");
@@ -963,7 +1244,7 @@ mod tests {
 
             assert!(window.try_find("note-error").is_none());
             assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
-            assert!(window.try_find("note-body").is_some());
+            assert!(window.try_find("note-editor").is_some());
             let (_, content) = loaded_note(shell.read(cx));
             assert_eq!(content.text, "Beta body\n");
         })
@@ -1102,5 +1383,211 @@ mod tests {
         cx.run_until_parked();
 
         cx.update(|cx| assert!(shell.read(cx).palette.is_none()));
+    }
+
+    /// Press Enter to focus the editor, then append `text` to the buffer.
+    fn append_to_editor(handle: AnyWindowHandle, text: &str, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("ctrl-end", cx);
+            window.input(text, cx);
+        })
+        .expect("edit note");
+    }
+
+    #[gpui_kit::test]
+    fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-dirty").is_none());
+        })
+        .expect("clean start");
+
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("unsaved"), "status was {status:?}");
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            window.press("ctrl-s", cx);
+        })
+        .expect("save note");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("read saved note"),
+            "# Alpha\n\n- one\n- two!"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-dirty").is_none());
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(!status.contains("unsaved"), "status was {status:?}");
+        })
+        .expect("clean after save");
+        let (_, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+        assert_eq!(
+            content,
+            Vault::open(temp.path())
+                .expect("open fixture")
+                .read_note("alpha.md")
+                .expect("read saved note")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn external_change_refuses_save_and_reload_takes_the_disk_version(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        write(&temp.path().join("alpha.md"), "changed elsewhere\n");
+
+        append_to_editor(handle, "!", cx);
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+            .expect("refused save");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
+            "changed elsewhere\n"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-conflict").is_some());
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            assert_eq!(
+                editor_value(shell.read(cx), cx),
+                "# Alpha\n\n- one\n- two!",
+                "the user buffer must survive the refusal"
+            );
+        })
+        .expect("conflict shown");
+
+        cx.update_window(handle, |_, window, cx| window.click("note-reload", cx))
+            .expect("reload");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-conflict").is_none());
+            assert!(window.try_find("note-dirty").is_none());
+            assert_eq!(editor_value(shell.read(cx), cx), "changed elsewhere\n");
+        })
+        .expect("disk version loaded");
+    }
+
+    #[gpui_kit::test]
+    fn explicit_overwrite_replaces_the_newer_disk_version(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        write(&temp.path().join("alpha.md"), "changed elsewhere\n");
+
+        append_to_editor(handle, "!", cx);
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+            .expect("refused save");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.click("note-overwrite", cx))
+            .expect("overwrite");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("read written note"),
+            "# Alpha\n\n- one\n- two!"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-conflict").is_none());
+            assert!(window.try_find("note-dirty").is_none());
+            assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+        })
+        .expect("conflict resolved");
+    }
+
+    #[gpui_kit::test]
+    fn switching_with_unsaved_text_is_refused_until_saved(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        append_to_editor(handle, "!", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("note-0").selected(), Some(true));
+            assert_eq!(window.find("note-1").selected(), Some(false));
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            let message = window.find("note-message");
+            let message = message.label().expect("switch message");
+            assert!(message.contains("Unsaved"), "message was {message:?}");
+
+            window.press("ctrl-s", cx);
+            window.click("note-1", cx);
+        })
+        .expect("blocked then saved");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-1").selected(), Some(true));
+            assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        })
+        .expect("switch after save");
+    }
+
+    #[gpui_kit::test]
+    fn failed_save_keeps_the_buffer_and_dirty_state(cx: &mut TestAppContext) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        append_to_editor(handle, "!", cx);
+        let dir = temp.path().to_path_buf();
+        let permissions = fs::metadata(&dir).expect("vault metadata").permissions();
+        let mut readonly = permissions.clone();
+        readonly.set_mode(0o555);
+        fs::set_permissions(&dir, readonly).expect("make vault read-only");
+
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+            .expect("failed save");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("note-message");
+            let message = message.label().expect("save error");
+            assert!(message.contains("write note"), "message was {message:?}");
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+        })
+        .expect("save error shown");
+
+        fs::set_permissions(&dir, permissions).expect("restore vault permissions");
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+            .expect("retry save");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("read saved note"),
+            "# Alpha\n\n- one\n- two!"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-dirty").is_none());
+            assert!(window.try_find("note-message").is_none());
+        })
+        .expect("clean after retry");
     }
 }

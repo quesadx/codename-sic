@@ -2,9 +2,9 @@
 id: M2-005
 title: Editor, dirty state and atomic save
 phase: M2
-status: todo
+status: done
 depends_on: [M2-004, M1-002]
-branch: ""
+branch: "task/M2-005-editor-save"
 ---
 
 ## Goal
@@ -44,12 +44,12 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Loading, editing and `ctrl-s` on a fixture note writes the exact edited bytes.
-- [ ] Dirty state is visible and clears only on a successful save.
-- [ ] A file changed on disk is never overwritten by an unaware save; the user is told
+- [x] Loading, editing and `ctrl-s` on a fixture note writes the exact edited bytes.
+- [x] Dirty state is visible and clears only on a successful save.
+- [x] A file changed on disk is never overwritten by an unaware save; the user is told
       and can reload or discard.
-- [ ] Switching notes cannot silently drop unsaved text.
-- [ ] `./scripts/check.sh` passes.
+- [x] Switching notes cannot silently drop unsaved text.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -65,7 +65,58 @@ refusal in the log. This is the M2 gate demo; M2-007/M2-008 add preview and sett
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-005-editor-save`; started.
+- 2026-11-25 agent: the read-only `TextView` is replaced by
+  `gpui_component::input::Textarea` over a `TextareaState` created with the note text
+  when the read completes. `NoteBody::Loaded` now carries the editor entity; a
+  `Subscribe`d `InputEvent::Change` re-renders the shell, and dirty is derived by
+  comparing the live buffer with the loaded text (so reverting an edit clears it).
+  `ctrl-s` re-reads the file, refuses the write when the blake3 hash differs from the
+  loaded one, and otherwise calls `Vault::write_note`, replacing the stored text and
+  hash. A refused save shows `File changed on disk` with `Reload` (take disk bytes) and
+  `Overwrite` (explicitly save the buffer). Save errors keep the buffer and dirty flag
+  and show the `VaultError` text in the header.
+- 2026-11-25 agent: switch rule chosen: **block**. `Shell::select` refuses any selection
+  change while dirty (`Unsaved changes: save with ctrl-s before switching.`), so
+  keys, clicks and the palette cannot drop text. The palette's reload command is blocked
+  the same way. `Enter` on the sidebar hands focus to the editor; while the editor is
+  focused the arrows, Enter and Escape stay with the input.
+- 2026-11-25 agent: `cargo test -p app-ui` passes 18/18. New coverage:
+  `editing_then_ctrl_s_writes_the_exact_buffer` (type `!`, dirty marker + status
+  `unsaved`, ctrl-s, file is `# Alpha\n\n- one\n- two!` byte-for-byte, dirty clears,
+  stored `NoteContent` equals `Vault::read_note`),
+  `external_change_refuses_save_and_reload_takes_the_disk_version` (disk changed to
+  `changed elsewhere\n`; ctrl-s leaves it untouched, conflict banner + buffer kept;
+  Reload swaps in `changed elsewhere\n` and clears dirty),
+  `explicit_overwrite_replaces_the_newer_disk_version` (Overwrite writes the buffer),
+  `switching_with_unsaved_text_is_refused_until_saved` (click a row: selection stays,
+  message shown; ctrl-s then the click switches to `folder/beta.md`), and
+  `failed_save_keeps_the_buffer_and_dirty_state` (vault dir mode `0555`: inline
+  `failed to write note ...`, buffer and dirty kept; after `0755` the retry saves).
+- 2026-11-25 agent: X11 run against `/tmp/sic-fixture` (alpha.md = heading, a paragraph
+  with bold/link, checklist and numbered list; beta.md in `folder/`). `Enter` focused
+  the editor (no working pointer warps on this host, so the keyboard path was used),
+  `ctrl+End` + typing ` EDITED` showed the blue `● unsaved — ctrl-s to save` line and
+  the status bar `sic-fixture · 2 notes · 23 words · 139 chars · unsaved`, and `ctrl+s`
+  wrote `...2. second step\n EDITED` to disk and cleared both markers. After
+  `printf 'EXTERNAL CHANGE\n' > alpha.md`, typing `!` and `ctrl+s` left the disk file
+  untouched and showed `File changed on disk  Reload  Overwrite`, buffer and
+  `· unsaved` intact. `ctrl+p` → `beta` → `Enter` left `alpha.md` selected with
+  `Unsaved changes: save with ctrl-s before switching.`. Screenshots:
+  `/tmp/sic-m2-005-initial.png`, `/tmp/sic-m2-005-dirty.png`,
+  `/tmp/sic-m2-005-saved.png`, `/tmp/sic-m2-005-conflict.png`,
+  `/tmp/sic-m2-005-switch-blocked.png`.
+- 2026-11-25 agent: `./scripts/check.sh` passes (fmt, clippy, nextest, doctests,
+  machete, deny, audit, dependency policy).
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The content pane is now the editor: a `Textarea` over the selected note, with the path
+header, dirty marker (`● unsaved — ctrl-s to save`) and a status-bar `· unsaved` suffix.
+`ctrl-s` saves through `Vault::write_note`, updating the stored text + blake3 hash so
+dirty clears only after a successful write; failures keep buffer, dirty flag and show the
+error inline. Saves re-read the file first and, when its hash differs, refuse and offer
+`Reload` (disk wins) or `Overwrite` (buffer wins), never a silent clobber. The switch rule
+is block: any selection change while dirty is refused with a message, across keys, clicks
+and the palette. `Enter` on the sidebar focuses the editor. Follow-ups: none new;
+M2-006/M2-007 (live preview) and M2-008 (settings/keymap) build on this editor.
