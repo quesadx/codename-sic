@@ -1,0 +1,148 @@
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::RuntimeError;
+
+/// App-specific directories. Files here are app state, never vault content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPaths {
+    config: PathBuf,
+    data: PathBuf,
+    state: PathBuf,
+}
+
+impl AppPaths {
+    /// Resolve from `SIC_*_DIR` overrides, then the OS conventions.
+    pub fn resolve() -> Result<Self, RuntimeError> {
+        Self::resolve_with(|name| std::env::var_os(name))
+    }
+
+    fn resolve_with(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, RuntimeError> {
+        let config = resolve_dir(
+            &lookup,
+            "SIC_CONFIG_DIR",
+            || dirs::config_dir().map(sic_dir),
+            "config",
+        )?;
+        let data = resolve_dir(
+            &lookup,
+            "SIC_DATA_DIR",
+            || dirs::data_dir().map(sic_dir),
+            "data",
+        )?;
+        let state = resolve_dir(
+            &lookup,
+            "SIC_STATE_DIR",
+            || dirs::state_dir().or_else(dirs::data_local_dir).map(sic_dir),
+            "state",
+        )?;
+        Ok(Self::from_dirs(config, data, state))
+    }
+
+    /// Use explicit app directories. Each path is the `sic` directory itself.
+    pub fn from_dirs(config: PathBuf, data: PathBuf, state: PathBuf) -> Self {
+        Self {
+            config,
+            data,
+            state,
+        }
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data
+    }
+
+    pub fn state_dir(&self) -> &Path {
+        &self.state
+    }
+
+    pub fn log_dir(&self) -> PathBuf {
+        self.state.join("logs")
+    }
+
+    pub fn ensure_dirs(&self) -> Result<(), RuntimeError> {
+        for (kind, dir) in [
+            ("config", &self.config),
+            ("data", &self.data),
+            ("state", &self.state),
+        ] {
+            create_dir(kind, dir)?;
+        }
+        create_dir("log", &self.log_dir())?;
+        Ok(())
+    }
+}
+
+fn sic_dir(base: PathBuf) -> PathBuf {
+    base.join("sic")
+}
+
+fn resolve_dir<F: Fn(&str) -> Option<OsString>>(
+    lookup: &F,
+    env_var: &'static str,
+    fallback: impl FnOnce() -> Option<PathBuf>,
+    kind: &'static str,
+) -> Result<PathBuf, RuntimeError> {
+    if let Some(value) = lookup(env_var) {
+        return Ok(PathBuf::from(value));
+    }
+    fallback().ok_or(RuntimeError::MissingDir(kind))
+}
+
+fn create_dir(kind: &'static str, path: &Path) -> Result<(), RuntimeError> {
+    std::fs::create_dir_all(path).map_err(|source| RuntimeError::CreateDir {
+        kind,
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_dirs_are_used_verbatim() {
+        let paths = AppPaths::from_dirs("/c".into(), "/d".into(), "/s".into());
+        assert_eq!(paths.config_dir(), Path::new("/c"));
+        assert_eq!(paths.data_dir(), Path::new("/d"));
+        assert_eq!(paths.state_dir(), Path::new("/s"));
+        assert_eq!(paths.log_dir(), Path::new("/s/logs"));
+    }
+
+    #[test]
+    fn env_overrides_are_used_as_app_directories() {
+        let paths = AppPaths::resolve_with(|name| match name {
+            "SIC_CONFIG_DIR" => Some(OsString::from("/cfg")),
+            "SIC_DATA_DIR" => Some(OsString::from("/data")),
+            "SIC_STATE_DIR" => Some(OsString::from("/state")),
+            _ => None,
+        })
+        .expect("paths");
+
+        assert_eq!(paths.config_dir(), Path::new("/cfg"));
+        assert_eq!(paths.data_dir(), Path::new("/data"));
+        assert_eq!(paths.state_dir(), Path::new("/state"));
+    }
+
+    #[test]
+    fn ensure_dirs_creates_every_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::from_dirs(
+            temp.path().join("config"),
+            temp.path().join("data"),
+            temp.path().join("state"),
+        );
+
+        paths.ensure_dirs().expect("directories");
+
+        assert!(paths.config_dir().is_dir());
+        assert!(paths.data_dir().is_dir());
+        assert!(paths.state_dir().is_dir());
+        assert!(paths.log_dir().is_dir());
+    }
+}

@@ -14,3 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 app-core = { version = "0.0.0", path = "../app-core" }
+app-runtime = { version = "0.0.0", path = "../app-runtime" }
+
+[dev-dependencies]
+tempfile = "3"
