@@ -2,9 +2,9 @@
 id: M2-008
 title: Minimal JSONC settings and keymap
 phase: M2
-status: todo
+status: doing
 depends_on: [M2-003, M2-005]
-branch: ""
+branch: task/M2-008-settings-keymap
 ---
 
 ## Goal
