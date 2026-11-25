@@ -2,7 +2,7 @@
 id: M2-003
 title: Quick switcher and command palette
 phase: M2
-status: doing
+status: done
 depends_on: [M2-002]
 branch: "task/M2-003-palette"
 ---
@@ -42,11 +42,11 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `ctrl-p` opens the note switcher, typing filters live and Enter selects the note.
-- [ ] `ctrl-shift-p` opens the command palette; reload and quit work from the keyboard.
-- [ ] `nucleo-matcher` is the only new external dependency and passes `cargo deny`.
-- [ ] Headless tests cover matching order, confirm, cancel and command dispatch.
-- [ ] `./scripts/check.sh` passes.
+- [x] `ctrl-p` opens the note switcher, typing filters live and Enter selects the note.
+- [x] `ctrl-shift-p` opens the command palette; reload and quit work from the keyboard.
+- [x] `nucleo-matcher` is the only new external dependency and passes `cargo deny`.
+- [x] Headless tests cover matching order, confirm, cancel and command dispatch.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -62,7 +62,43 @@ Record the typed queries and the observed ranked rows in the log.
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
 - 2026-11-25 agent: branch `task/M2-003-palette`; started.
+- 2026-11-25 agent: added `nucleo-matcher` 0.3.1 to `app-ui` (the only new
+  dependency), with an MPL-2.0 exception in `deny.toml` and D-0011 for the matcher,
+  licence and default keymap. `Shell` now owns an optional palette that reuses
+  `gpui_component::command` for the input, list, selection and scrolling. Note mode runs
+  it with `filterable(false)`; `on_query` re-ranks the vault paths with
+  `Pattern::parse(..., CaseMatching::Smart, Normalization::Smart)` and
+  `Config::DEFAULT.match_paths()`, sorted by score then path. Command mode keeps three
+  fixed entries: reload notes, switch to note mode, quit. `ctrl-p`, `ctrl-shift-p` and
+  Enter select/run; reload re-walks the vault and keeps the selected path when it still
+  exists, and quit closes the overlay and calls `cx.quit()`. `DismissPalette` is bound
+  to Escape in the `Command` context after `gpui_kit::init`, so Escape closes on the
+  first press even with a query, instead of the component's clear-then-cancel. Closing
+  restores focus to the shell, so sidebar keys keep working.
+- 2026-11-25 agent: `cargo test -p app-ui` passes 10/10, including
+  `palette_ranks_hme_and_enter_selects_the_note` (fixture `Home.md`, `ahme.md`,
+  `zeta.md`; typing `hme` yields `Home.md` then `ahme.md`, Enter selects `Home.md`),
+  `escape_closes_the_palette_before_clearing_the_query`,
+  `command_palette_reloads_notes`, and `command_palette_switches_mode_and_quits`.
+- 2026-11-25 agent: X11 run against `/tmp/sic-fixture` (which held `Home.md`,
+  `ahme.md`, `alpha.md`, `folder/beta.md`, `zeta.md`): `ctrl-p` + typed `hme` showed
+  exactly `Home.md` and `ahme.md`, with `Home.md` highlighted; Enter closed the overlay
+  and left `Home.md` selected. Repeating with a non-empty query, Escape closed the
+  overlay and returned focus to the shell. `ctrl-shift-p` showed `Reload notes`,
+  `Switch to note mode`, `Quit`; adding `reloaded.md` outside the app and pressing Enter
+  on Reload closed the palette and the status bar changed to `sic-fixture · 6 notes`.
+  Down, Down, Enter on Quit exited the process. Screenshots are under `/tmp`:
+  `sic-m2-003-initial.png`, `sic-m2-003-hme2.png`, `sic-m2-003-enter.png`,
+  `sic-m2-003-escape.png`, `sic-m2-003-commands.png`, `sic-m2-003-reload.png`.
+- 2026-11-25 agent: `./scripts/check.sh` passes (fmt, clippy, nextest, doctests,
+  machete, deny with the new MPL exception, audit, dependency policy).
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The app now has one keyboard-first overlay: `ctrl-p` fuzzy-finds vault-relative note
+paths with `nucleo-matcher` and Enter moves the sidebar selection; `ctrl-shift-p` runs
+reload, switch-to-note-mode and quit. It reuses `gpui_component::command` and adds only
+`nucleo-matcher` 0.3.1, recorded with its MPL-2.0 exception in D-0011. Escape closes on
+the first press, and closing returns focus to the shell. Ranking reads the note list
+already in memory, not the index. Follow-ups: M2-004 shows the selected note, M2-008
+moves the hard-coded keys and command list into settings.

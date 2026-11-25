@@ -31,6 +31,7 @@ pub fn run() {
     gpui_kit::application().run(move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
         gpui_kit::init(cx);
+        shell::init(cx);
         theme::init(cx);
 
         let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);

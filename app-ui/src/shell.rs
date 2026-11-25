@@ -1,27 +1,60 @@
 //! The application shell: sidebar, note list, content pane and status bar.
 //!
-//! The vault is read once at startup, on this thread, from the filesystem; no
-//! index is involved. Note bodies arrive with M2-004.
+//! The vault is read on this thread, from the filesystem, at startup and on the
+//! palette's reload command; no index is involved. Note bodies arrive with M2-004.
 
 use std::path::{Path, PathBuf};
 
 use app_core::vault::Vault;
-use gpui_kit::component::{ActiveTheme, status_bar::StatusBar};
+use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
-    App, ClickEvent, Context, FocusHandle, Hsla, IntoElement, KeyDownEvent, ParentElement, Render,
-    Role, Styled, TestSupportExt, Window, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement, KeyBinding,
+    KeyDownEvent, ParentElement, Render, Role, Styled, TestSupportExt, Window, div, prelude::*, px,
 };
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32Str};
+
+gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes]);
+
+/// Fixed command mode until M2-008 makes commands user-configurable.
+const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-p", OpenNotes, None),
+        KeyBinding::new("ctrl-shift-p", OpenCommands, None),
+        // gpui-component clears a palette query before cancelling. Binding the
+        // same context later makes Escape close our overlay on the first press.
+        KeyBinding::new("escape", DismissPalette, Some("Command")),
+    ]);
+}
 
 pub struct Shell {
     focus: FocusHandle,
     vault: Option<VaultView>,
     error: Option<String>,
+    palette: Option<Palette>,
 }
 
 struct VaultView {
+    root: PathBuf,
     name: String,
     notes: Vec<String>,
     selected: Option<usize>,
+}
+
+struct Palette {
+    state: Entity<CommandState>,
+    mode: PaletteMode,
+    /// Note paths in the order the component shows them.
+    ranked: Vec<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PaletteMode {
+    Notes,
+    Commands,
 }
 
 impl Shell {
@@ -31,10 +64,11 @@ impl Shell {
 
         let (vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
-            Some(Ok((name, notes))) => {
+            Some(Ok((root, name, notes))) => {
                 let selected = (!notes.is_empty()).then_some(0);
                 (
                     Some(VaultView {
+                        root,
                         name,
                         notes,
                         selected,
@@ -48,7 +82,100 @@ impl Shell {
             focus,
             vault,
             error,
+            palette: None,
         }
+    }
+
+    fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
+        let ranked = match (mode, &self.vault) {
+            (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
+            _ => Vec::new(),
+        };
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        state.update(cx, |state, cx| state.focus(window, cx));
+        self.palette = Some(Palette {
+            state,
+            mode,
+            ranked,
+        });
+        cx.notify();
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn dismiss_palette(&mut self, _: &DismissPalette, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_palette(window, cx);
+    }
+
+    fn rank_notes(&mut self, query: &str, cx: &mut Context<Self>) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        let ranked = rank_paths(&vault.notes, query);
+        if let Some(palette) = &mut self.palette {
+            palette.ranked = ranked;
+        }
+        cx.notify();
+    }
+
+    fn confirm_palette(&mut self, index: IndexPath, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let mode = palette.mode;
+        let path = palette.ranked.get(index.row).cloned();
+        match mode {
+            PaletteMode::Notes => {
+                if let Some(path) = path
+                    && let Some(vault) = &mut self.vault
+                {
+                    vault.selected = vault.notes.iter().position(|note| note == &path);
+                }
+                self.close_palette(window, cx);
+            }
+            PaletteMode::Commands => match index.row {
+                0 => {
+                    self.close_palette(window, cx);
+                    self.reload(cx);
+                }
+                1 => self.open_palette(PaletteMode::Notes, window, cx),
+                _ => {
+                    self.close_palette(window, cx);
+                    cx.quit();
+                }
+            },
+        }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+            return;
+        };
+        match open_vault(&root) {
+            Ok((root, name, notes)) => {
+                let selected_path = self.vault.as_ref().and_then(|vault| {
+                    vault
+                        .selected
+                        .and_then(|selected| vault.notes.get(selected).cloned())
+                });
+                let selected = selected_path
+                    .and_then(|path| notes.iter().position(|note| note == &path))
+                    .or((!notes.is_empty()).then_some(0));
+                self.vault = Some(VaultView {
+                    root,
+                    name,
+                    notes,
+                    selected,
+                });
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
     }
 
     fn move_selection(&mut self, key: &str) {
@@ -158,6 +285,67 @@ impl Shell {
             .child(label)
     }
 
+    fn palette(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(palette) = &self.palette else {
+            return div().into_any_element();
+        };
+        let confirm = cx.entity().downgrade();
+        let on_query = confirm.clone();
+        let cancel = confirm.clone();
+
+        let command = match palette.mode {
+            PaletteMode::Notes => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Go to a note")
+                .items(
+                    palette
+                        .ranked
+                        .iter()
+                        .map(|path| CommandItem::new().label(path.clone())),
+                )
+                .on_query(move |query, _, cx| {
+                    let query = query.to_owned();
+                    let _ = on_query.update(cx, |shell, cx| shell.rank_notes(&query, cx));
+                })
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::Commands => Command::new(&palette.state)
+                .placeholder("Run a command")
+                .items(
+                    COMMANDS
+                        .iter()
+                        .map(|label| CommandItem::new().label(*label)),
+                )
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+        };
+
+        div()
+            .id("palette")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(96.))
+            .bg(gpui_kit::hsla(0., 0., 0., 0.35))
+            .on_action(cx.listener(Self::dismiss_palette))
+            .child(div().w(px(560.)).max_w_full().child(command))
+            .into_any_element()
+    }
+
     fn status_bar(&self) -> impl IntoElement {
         let left = match &self.vault {
             Some(vault) => format!("{} · {}", vault.name, note_count(vault.notes.len())),
@@ -189,14 +377,24 @@ impl Render for Shell {
         let foreground = cx.theme().foreground;
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(background)
             .text_color(foreground)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _window, cx| {
+                if this.palette.is_some() {
+                    return;
+                }
                 this.move_selection(&event.keystroke.key);
                 cx.notify();
+            }))
+            .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
+                this.open_palette(PaletteMode::Notes, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
+                this.open_palette(PaletteMode::Commands, window, cx)
             }))
             .child(
                 div()
@@ -207,10 +405,11 @@ impl Render for Shell {
                     .child(self.content(cx)),
             )
             .child(self.status_bar())
+            .child(self.palette(cx))
     }
 }
 
-fn open_vault(path: &Path) -> Result<(String, Vec<String>), String> {
+fn open_vault(path: &Path) -> Result<(PathBuf, String, Vec<String>), String> {
     let vault = Vault::open(path).map_err(|error| error.to_string())?;
     let name = vault
         .root()
@@ -218,7 +417,30 @@ fn open_vault(path: &Path) -> Result<(String, Vec<String>), String> {
         .and_then(|name| name.to_str())
         .map_or_else(|| vault.root().display().to_string(), str::to_owned);
     let notes = vault.list_notes().map_err(|error| error.to_string())?;
-    Ok((name, notes))
+    Ok((vault.root().to_path_buf(), name, notes))
+}
+
+/// Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
+fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return notes.to_vec();
+    }
+
+    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
+    let mut buf = Vec::new();
+    let mut scored: Vec<(u32, &String)> = notes
+        .iter()
+        .filter_map(|path| {
+            let haystack = Utf32Str::new(path, &mut buf);
+            pattern
+                .score(haystack, &mut matcher)
+                .map(|score| (score, path))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    scored.into_iter().map(|(_, path)| path.clone()).collect()
 }
 
 fn note_count(count: usize) -> String {
@@ -280,7 +502,7 @@ mod tests {
     use std::fs;
 
     use gpui_kit::component::{Theme, ThemeMode};
-    use gpui_kit::test::TestWindowExt;
+    use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
         AnyWindowHandle, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, size,
     };
@@ -291,6 +513,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, Entity<Shell>) {
         cx.update(gpui_kit::init);
+        cx.update(crate::shell::init);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),
@@ -456,5 +679,139 @@ mod tests {
             window.press("down", cx);
         })
         .expect("render missing vault");
+    }
+
+    fn palette_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("Home.md"), "home");
+        write(&temp.path().join("ahme.md"), "also matches");
+        write(&temp.path().join("zeta.md"), "zeta");
+        temp
+    }
+
+    fn command_rows(window: &Window) -> Vec<String> {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .into_iter()
+            .filter_map(|row| row.label().map(str::to_owned))
+            .collect()
+    }
+
+    #[gpui_kit::test]
+    fn palette_ranks_hme_and_enter_selects_the_note(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            assert_eq!(window.find("note-1").selected(), Some(true));
+
+            window.press("ctrl-p", cx);
+            assert!(window.try_find("palette").is_some());
+            window.input("hme", cx);
+        })
+        .expect("type query");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Home.md", "ahme.md"]);
+        })
+        .expect("rank notes");
+
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+            .expect("confirm note");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("palette").is_none());
+            assert_eq!(window.find("note-0").selected(), Some(true));
+            assert_eq!(window.find("note-1").selected(), Some(false));
+        })
+        .expect("selected note");
+    }
+
+    #[gpui_kit::test]
+    fn escape_closes_the_palette_before_clearing_the_query(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-p", cx);
+            window.input("hme", cx);
+            assert!(window.try_find("palette").is_some());
+
+            window.press("escape", cx);
+            assert!(window.try_find("palette").is_none());
+
+            // Focus returns to the shell, so sidebar keys work again.
+            window.press("down", cx);
+            assert_eq!(window.find("note-1").selected(), Some(true));
+        })
+        .expect("escape closes palette");
+    }
+
+    #[gpui_kit::test]
+    fn command_palette_reloads_notes(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            assert_eq!(
+                command_rows(window),
+                ["Reload notes", "Switch to note mode", "Quit"]
+            );
+        })
+        .expect("command palette");
+
+        write(&temp.path().join("added.md"), "added");
+
+        cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+            .expect("run reload");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("palette").is_none());
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("4 notes"), "status was {status:?}");
+        })
+        .expect("reloaded notes");
+    }
+
+    #[gpui_kit::test]
+    fn command_palette_switches_mode_and_quits(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("switch to note mode");
+        cx.run_until_parked();
+
+        let mode = cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode));
+        assert_eq!(mode, Some(PaletteMode::Notes));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-shift-p", cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("run quit");
+        cx.run_until_parked();
+
+        cx.update(|cx| assert!(shell.read(cx).palette.is_none()));
     }
 }

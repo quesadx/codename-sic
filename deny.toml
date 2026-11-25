@@ -45,6 +45,13 @@ allow = ["MPL-2.0"]
 name = "option-ext"
 version = "0.2.0"
 
+# M2-003: nucleo-matcher is MPL-2.0, used unmodified for the palette's fuzzy
+# ranking; see D-0011.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "nucleo-matcher"
+version = "0.3.1"
+
 # wgpu's fuzzing harness, present only because cargo-deny runs with all features.
 [[licenses.exceptions]]
 allow = ["NCSA"]
