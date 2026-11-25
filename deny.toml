@@ -22,9 +22,34 @@ allow = [
     "MIT",
     "OFL-1.1",
     "Unicode-3.0",
+    "Zlib",
 ]
 confidence-threshold = 0.8
 unused-allowed-license = "allow"
+
+# D-0004: unavoidable GPUI transitive dependencies with MPL-2.0. They are
+# unmodified; cbindgen is Apple-only build tooling, dwrote is the Windows font
+# backend, and option-ext is a tiny OsString helper used by zed-font-kit.
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "cbindgen"
+version = "0.28.0"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "dwrote"
+version = "0.11.5"
+
+[[licenses.exceptions]]
+allow = ["MPL-2.0"]
+name = "option-ext"
+version = "0.2.0"
+
+# wgpu's fuzzing harness, present only because cargo-deny runs with all features.
+[[licenses.exceptions]]
+allow = ["NCSA"]
+name = "libfuzzer-sys"
+version = "0.4.13"
 
 [licenses.private]
 # Workspace crates are unpublished; their own licence is decided before release.

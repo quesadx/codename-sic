@@ -26,8 +26,9 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 - Exact-pin `gpui-kit` (`=0.11.0`), `gpui-pre` and OpenDAL. Never run `cargo update` on
   them; upgrades are dedicated tasks with a decision record.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`.
-- Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL).
-  No GPL/AGPL/EUPL. New dependencies need a decision record.
+- Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,
+  Zlib). No GPL/AGPL/EUPL. The only exceptions are three unmodified MPL-2.0 crates
+  pulled by GPUI (D-0004); new dependencies need a decision record.
 - No telemetry, no required account, no secrets in the repository or config files.
 - `jiff` for time outside `app-calendar`; `chrono` only inside `app-calendar` at the
   `calcard` boundary.

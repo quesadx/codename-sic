@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: bootstrap (2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
+Status: M0 complete (2026-11-25); M1 next. Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -39,7 +39,8 @@ Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5–M6, **v1.0** =
 
 ## M0 — Foundation
 
-Gate: a GPUI window opens on this Linux/Wayland machine and the full check passes.
+Gate: **met on 2026-11-25.** A GPUI window opens on this Linux/Wayland machine and the
+full check passes. Evidence: `docs/spikes/gpui-smoke.md`, D-0001–D-0004.
 
 | Task | Title |
 |---|---|
@@ -53,14 +54,19 @@ ADR before changing the stack; M1 does not depend on GPUI and can proceed regard
 
 ## M1 — Headless vault
 
-Planned order (task files are cut when M0 closes):
+Gate: a fixture vault is indexed and searchable via `sic`, and the index rebuild is
+deterministic.
 
-1. `app-runtime`: tracing, log file, config/data paths, error conventions.
-2. Vault open/create, ignore-aware walk, note read, atomic write.
-3. Markdown parse: frontmatter split, headings/links/wikilinks/tags/task offsets.
-4. SQLite index and migrations, FTS5, deterministic rebuild.
-5. Incremental updates and a file watcher with rescan fallback.
-6. `app-cli`: `sic vault info`, `sic note ls|show`, `sic search`.
+| Task | Title |
+|---|---|
+| [M1-001](tasks/M1-001-runtime.md) | Runtime foundation |
+| [M1-002](tasks/M1-002-vault-io.md) | Vault discovery and safe note I/O |
+| [M1-003](tasks/M1-003-markdown.md) | Markdown and frontmatter parsing |
+| [M1-004](tasks/M1-004-index.md) | SQLite index and FTS5 |
+| [M1-005](tasks/M1-005-watcher.md) | Incremental indexing and file watching |
+| [M1-006](tasks/M1-006-cli.md) | CLI vault and search commands |
+
+M2 task files are cut when M1 is close to its gate.
 
 ## M2 — Walking skeleton UI
 

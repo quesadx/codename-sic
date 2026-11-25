@@ -3,8 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** pre-alpha. The repo contains the development system and foundation
-scaffolding; no usable app yet.
+**Status:** M0 foundation complete (2026-11-25). M1 is next.
 
 ## Development
 
@@ -15,6 +14,7 @@ cargo-nextest, cargo-deny, and the native libraries GPUI needs:
 nix develop
 ./scripts/check.sh
 cargo run -p app-cli -- --version
+cargo run -p app-ui        # GPUI smoke window
 ```
 
 Without an interactive shell:

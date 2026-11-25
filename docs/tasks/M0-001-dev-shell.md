@@ -75,10 +75,17 @@ Record the exact versions and the first-entry build time in the log.
   cargo-deny 0.21.0, cargo-machete 0.10.0, cmake 4.4.4, pkg-config 0.29.2.
 - 2026-11-25 agent: `nix flake check --all-systems` passes for all three declared
   systems. Removed deprecated `stdenv.isLinux`/`xorg.*` names while testing.
+- 2026-11-25 agent (follow-up from M0-002): GPUI `dlopen`s Vulkan/EGL, so the shellHook
+  now exports `LD_LIBRARY_PATH` from the dev-shell libraries and, on NixOS, adds the
+  Mesa DRI path plus `VK_ICD_FILENAMES`. Without this the app failed with "Failed to
+  create surface for any enabled backend". Added `xdotool` for UI input tests;
+  ImageMagick for screenshots is invoked ad hoc via `nix shell`, not baked into the
+  shell closure.
 
 ## Result
 
 Dev shell and repo hygiene are in place. The flake provides Rust 1.99.1 (cargo 1.99.0,
 the nixpkgs pairing), nextest/deny/audit/machete, gcc/cmake/pkg-config, and the Linux
-Wayland/X11/Vulkan/font libraries GPUI needs. `flake.lock` is committed, `README.md` and
-`.gitignore` exist, and D-0001 records the toolchain choice. No follow-ups.
+Wayland/X11/Vulkan/font libraries GPUI needs, including the runtime loader paths.
+`flake.lock` is committed, `README.md` and `.gitignore` exist, and D-0001 records the
+toolchain choice. No follow-ups.

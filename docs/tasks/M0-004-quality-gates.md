@@ -71,11 +71,18 @@ Record the output summary and the temporary-dependency guard test in the log.
   it and regenerated `Cargo.lock` (0 openssl references).
 - 2026-11-25 agent: `status.sh` correctly exits 1 for an invalid status and for a
   missing `title`. Full check green; cargo-audit loaded 1568 advisories.
+- 2026-11-25 agent (follow-up after M0-002): GPUI adds 855 packages. The licence gate
+  found three unavoidable MPL-2.0 crates; user-approved per-crate exceptions are in
+  D-0004. Zlib is allowed globally and NCSA only for the all-features `libfuzzer-sys`
+  artifact. Re-ran the full check green; cargo-audit reports 9 unmaintained warnings
+  and no vulnerabilities.
 
 ## Result
 
 `./scripts/check.sh` is the single local gate: fmt, clippy `-D warnings`, nextest,
 doctests, cargo-deny, cargo-audit (warn-only for unmaintained), task-board validation
-and an OpenSSL/aws-lc tree guard. `deny.toml` allows only the spec's licences, denies
-wildcards, unknown registries/git and both forbidden crypto crates. CI runs the same
-script on the three OSes once a remote exists. Follow-up: none.
+and an OpenSSL/aws-lc tree guard. `deny.toml` allows only the spec's licences plus
+Zlib, denies wildcards, unknown registries/git and both forbidden crypto crates, and
+carries D-0004's three version-pinned MPL-2.0 exceptions. CI runs the same script on the
+three OSes once a remote exists. Follow-up: re-check the MPL exceptions at each GPUI
+upgrade.
