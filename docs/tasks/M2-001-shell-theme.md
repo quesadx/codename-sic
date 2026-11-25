@@ -2,7 +2,7 @@
 id: M2-001
 title: App shell and theme
 phase: M2
-status: doing
+status: done
 depends_on: [M0-002, M1-001]
 branch: task/M2-001-shell-theme
 ---
@@ -41,12 +41,12 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `nix develop -c cargo run -p app-ui` opens the shell on Wayland; sidebar, content
+- [x] `nix develop -c cargo run -p app-ui` opens the shell on Wayland; sidebar, content
       and status bar are visible with the empty states.
-- [ ] Startup writes its line under `SIC_STATE_DIR`; a failed runtime init exits 1 with
+- [x] Startup writes its line under `SIC_STATE_DIR`; a failed runtime init exits 1 with
       one `sic: ...` message.
-- [ ] Headless test asserts dark mode, the accent colour and the shell regions.
-- [ ] No `gpui` dependency outside `app-ui`; `./scripts/check.sh` passes.
+- [x] Headless test asserts dark mode, the accent colour and the shell regions.
+- [x] No `gpui` dependency outside `app-ui`; `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -62,8 +62,33 @@ capture with `nix shell nixpkgs#imagemagick -c import -window <frame-id> /tmp/si
 
 ## Log
 
-- 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: task created at the M1/M2 boundary; branch
+  `task/M2-001-shell-theme` from main after cutting the M2 task files.
+- 2026-11-25 agent: `app-ui` now initializes `app-runtime` before GPUI and keeps its
+  logging guard in a GPUI global. `theme.rs` switches gpui-component to dark and sets
+  `primary`, `accent` and `sidebar_primary` to `0x5b9dff`; `shell.rs` replaces the smoke
+  view with a 240px sidebar, flexible content pane and component `StatusBar`. The window
+  is 1200x800, titled `sic`, native decorations. Decision recorded in D-0010.
+- 2026-11-25 agent: headless tests pass 2/2. `theme_is_dark_with_the_single_accent`
+  checks the dark mode and the three accent fields; `shell_renders_its_regions_and_empty_state`
+  renders an 800x600 window and checks the sidebar/content/status labels and a non-zero
+  sidebar width.
+- 2026-11-25 agent: Wayland launch with `SIC_STATE_DIR` in a temp dir stayed alive until
+  killed by `timeout` (exit 124), selected the RADV Renoir Vulkan adapter, and wrote
+  `sic starting version="0.0.0"` to `state/logs/sic.log.2026-11-25`. For a visual check
+  under XWayland, the frame captured with ImageMagick shows the title `sic`, the `sic`
+  brand and `No vault open` in the sidebar, `Open a vault to begin` centered, and the
+  status bar with `No vault open` / `sic 0.0.0`.
+- 2026-11-25 agent: failure path checked with `SIC_STATE_DIR=/proc/sic-nope`; the app
+  printed `sic: failed to create state directory /proc/sic-nope: No such file or
+  directory (os error 2)` once and exited 1 without opening a window.
+- 2026-11-25 agent: `cargo machete`, `cargo deny`, `cargo audit` (9 unmaintained warnings,
+  no vulnerabilities) and the dependency policy pass; `./scripts/check.sh` is green.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The walking-skeleton frame is in place. `app-ui` starts through `app-runtime`, owns the
+only GPUI dependency, opens a dark shell with one accent, and exposes stable region ids
+for UI tests. `gpui-component`'s theme is the single colour source (D-0010), so M2-002 can
+add the vault list without introducing tokens or layout wrappers. Follow-ups: M2-002 adds
+vault/note state to this shell; M2-008 will make the theme mode configurable.
