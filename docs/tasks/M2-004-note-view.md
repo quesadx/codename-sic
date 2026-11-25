@@ -2,9 +2,9 @@
 id: M2-004
 title: Read-only note view
 phase: M2
-status: todo
+status: doing
 depends_on: [M2-002]
-branch: ""
+branch: "task/M2-004-note-view"
 ---
 
 ## Goal
