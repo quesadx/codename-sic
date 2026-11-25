@@ -2,9 +2,9 @@
 id: M2-006
 title: Live-preview editor spike
 phase: M2
-status: todo
+status: done
 depends_on: [M2-005]
-branch: ""
+branch: "task/M2-006-live-preview-spike"
 ---
 
 ## Goal
@@ -45,12 +45,12 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The candidate builds or its failure is recorded with the exact error and version.
-- [ ] Licence, transitive dependencies and duplicate-crate impact are recorded.
-- [ ] Real editing/save/dirty behaviour and large-file behaviour are observed, not assumed.
-- [ ] ADR is accepted with a go/no-go and M2-007's scope.
-- [ ] `./scripts/check.sh` stays green; the workspace pin set is unchanged unless adopted.
-- [ ] Follow-ups are task files or explicit out-of-scope notes.
+- [x] The candidate builds or its failure is recorded with the exact error and version.
+- [x] Licence, transitive dependencies and duplicate-crate impact are recorded.
+- [x] Real editing/save/dirty behaviour and large-file behaviour are observed, not assumed.
+- [x] ADR is accepted with a go/no-go and M2-007's scope.
+- [x] `./scripts/check.sh` stays green; the workspace pin set is unchanged unless adopted.
+- [x] Follow-ups are task files or explicit out-of-scope notes.
 
 ## Verification
 
@@ -65,7 +65,44 @@ from the log.
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-006-live-preview-spike`; started.
+- 2026-11-25 agent: scratch crate `/tmp/sic-spike/live-preview` with
+  `gpui-kit =0.11.0`, `gpui-pre =0.3.14`, `zorite-editor =0.11.7`, `app-core` (path).
+  `cargo build` fails: `gpui-bidi 0.1.2` (and 0.1.1/0.1.0) hit
+  `E0119: conflicting implementations of trait IntoElement for type RtlText` against
+  `gpui-pre 0.3.14`'s blanket `impl<T: Element> IntoElement`. A local throwaway patch
+  (delete the redundant impl in `gpui-bidi` and the identical one for `EditorElement`
+  in `zorite-editor` 0.11.7) builds and runs; the published crates target
+  `gpui-pre 0.3.12` (zorite's own lock). Full evidence and code: S2
+  [docs/spikes/live-preview.md](../spikes/live-preview.md).
+- 2026-11-25 agent: with the patch, live preview rendered headings, emphasis, inline
+  code, links/wiki-links/tags, task checkboxes, a table, a blockquote and a rust code
+  fence; markers revealed on the caret line and hid when the caret moved away; undo
+  fired `Changed`; `ctrl-s` wrote 14182 bytes through `Vault::write_note` and cleared
+  dirty. IME was not exercised (no IME on this host). The editor auto-grows: the outer
+  scroll container did not follow `ctrl+End`, so the host must implement scroll-into-view.
+- 2026-11-25 agent: large-file measurement (real X11 key input, `Changed` timestamps):
+  106,877 bytes → ~0.77 s per keystroke; 401,302 bytes → ~11 s per keystroke. Unusable
+  at the product's size target, so the candidate is a no-go even if the build issue is
+  fixed.
+- 2026-11-25 agent: dependency/licence check on the scratch graph: new packages are
+  `zorite-editor` (MIT), `zorite-markdown` (MIT), `gpui-bidi` (MIT), `sha2 0.11.2`
+  (MIT OR Apache-2.0); `cargo tree -d` adds no new duplicate crate names. All on the
+  allow-list. `gpui-base 0.11.0`'s `text::editor_host` is present but is a render +
+  geometry seam for a host-owned editor, not an editing engine.
+- 2026-11-25 agent: decision recorded as accepted D-0012
+  ([0012-live-preview.md](../decisions/0012-live-preview.md)): no `zorite-editor`, no
+  fork; M2-007 uses the `TextView` preview fallback with an `f5` raw/preview toggle over
+  the unchanged M2-005 editor buffer. The workspace Cargo.toml/Cargo.lock are untouched.
 
 ## Result
 
-Filled when done: the decision, evidence, and follow-up IDs.
+No-go for `zorite-editor 0.11.7` against `gpui-kit 0.11.0` / `gpui-pre 0.3.14`: the
+published crate (and every published `gpui-bidi`) fails to compile on the pinned snapshot
+with redundant `IntoElement` impls, and a patched local build showed live preview works
+but costs ~0.77 s per keystroke at 107 KB and ~11 s at 401 KB. The accepted decision
+(D-0012) keeps the M2-005 raw editor and gives M2-007 the `TextView`-from-buffer preview
+toggle (`f5`), with no new dependency and no pin change. Evidence and reproduction:
+[docs/spikes/live-preview.md](../spikes/live-preview.md). Follow-up: M2-007 implements
+the fallback; re-spike zorite only when it supports the then-current `gpui-pre` and
+large-file typing proves acceptable.
