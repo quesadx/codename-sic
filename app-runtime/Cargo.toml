@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 app-core = { version = "0.0.0", path = "../app-core" }
+blake3 = "1"
 dirs = "6"
 thiserror = "2"
 tracing = "0.1"

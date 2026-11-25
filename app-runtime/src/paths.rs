@@ -64,6 +64,14 @@ impl AppPaths {
         self.state.join("logs")
     }
 
+    /// Derived index file for a vault, kept under the data directory.
+    ///
+    /// One index per canonical vault root; deleting the file only loses cache.
+    pub fn index_path(&self, vault_root: &Path) -> PathBuf {
+        let key = blake3::hash(vault_root.as_os_str().as_encoded_bytes()).to_hex();
+        self.data.join(format!("index-{key}.sqlite3"))
+    }
+
     pub fn ensure_dirs(&self) -> Result<(), RuntimeError> {
         for (kind, dir) in [
             ("config", &self.config),
@@ -127,6 +135,20 @@ mod tests {
         assert_eq!(paths.config_dir(), Path::new("/cfg"));
         assert_eq!(paths.data_dir(), Path::new("/data"));
         assert_eq!(paths.state_dir(), Path::new("/state"));
+    }
+
+    #[test]
+    fn index_path_is_stable_and_per_vault() {
+        let paths = AppPaths::from_dirs("/c".into(), "/d".into(), "/s".into());
+        let one = paths.index_path(Path::new("/vaults/one"));
+
+        assert!(one.starts_with(paths.data_dir()));
+        assert_eq!(
+            one.extension().and_then(|extension| extension.to_str()),
+            Some("sqlite3")
+        );
+        assert_eq!(one, paths.index_path(Path::new("/vaults/one")));
+        assert_ne!(one, paths.index_path(Path::new("/vaults/two")));
     }
 
     #[test]

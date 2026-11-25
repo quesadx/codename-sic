@@ -1,0 +1,814 @@
+//! Rebuildable SQLite index of a vault.
+//!
+//! Files are the source of truth. Every row here is derived from note bytes, so the
+//! database can be deleted and rebuilt at any time. Bodies live only in the FTS
+//! tables; the other tables hold lookup facts.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite_migration::{M, Migrations};
+use serde_json::{Value, json};
+
+use crate::frontmatter::{self, Frontmatter};
+use crate::markdown;
+use crate::vault::{Vault, VaultError};
+
+const SCHEMA: &str = "
+CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    size INTEGER NOT NULL
+);
+
+CREATE TABLE headings (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    level INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    PRIMARY KEY (note_id, ordinal)
+);
+
+CREATE TABLE links (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('markdown', 'wikilink')),
+    ordinal INTEGER NOT NULL,
+    target TEXT NOT NULL,
+    text TEXT,
+    resolved_path TEXT,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    PRIMARY KEY (note_id, kind, ordinal)
+);
+CREATE INDEX links_resolved ON links(resolved_path);
+
+CREATE TABLE tags (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    tag TEXT NOT NULL,
+    PRIMARY KEY (note_id, tag)
+);
+CREATE INDEX tags_tag ON tags(tag);
+
+CREATE TABLE frontmatter (
+    note_id INTEGER NOT NULL REFERENCES notes(id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY (note_id, key)
+);
+
+CREATE VIRTUAL TABLE notes_fts USING fts5(
+    title,
+    body,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+
+CREATE VIRTUAL TABLE notes_fts_trigram USING fts5(
+    title,
+    body,
+    tokenize = 'trigram'
+);
+";
+
+const SEARCH_UNICODE: &str = "
+SELECT n.path, n.title, snippet(notes_fts, -1, '[', ']', '…', 32), bm25(notes_fts)
+FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
+WHERE notes_fts MATCH ?1
+ORDER BY 4, n.path
+LIMIT ?2";
+
+const SEARCH_TRIGRAM: &str = "
+SELECT n.path, n.title, snippet(notes_fts_trigram, -1, '[', ']', '…', 32),
+       bm25(notes_fts_trigram)
+FROM notes_fts_trigram JOIN notes n ON n.id = notes_fts_trigram.rowid
+WHERE notes_fts_trigram MATCH ?1
+ORDER BY 4, n.path
+LIMIT ?2";
+
+fn migrations() -> Migrations<'static> {
+    Migrations::new(vec![M::up(SCHEMA)])
+}
+
+/// One note row in the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteRecord {
+    pub path: String,
+    pub title: String,
+    /// Lowercase hex of the note's `blake3` hash.
+    pub hash: String,
+    pub mtime_ns: i64,
+    pub size: u64,
+}
+
+/// A link or embed leaving a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkRecord {
+    /// `markdown` for `[text](target)`, `wikilink` for `[[target]]`.
+    pub kind: String,
+    pub target: String,
+    pub text: Option<String>,
+    /// Vault path this target resolves to, if the note exists.
+    pub resolved_path: Option<String>,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// One bounded full-text search result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    pub path: String,
+    pub title: String,
+    pub snippet: String,
+}
+
+/// An open index. Migrations run on open; `rebuild` replaces all content.
+pub struct Index {
+    connection: Connection,
+}
+
+impl Index {
+    /// Open or create an index file and bring its schema up to date.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, IndexError> {
+        Self::from_connection(Connection::open(path)?)
+    }
+
+    /// Open a throwaway in-memory index (tests, previews).
+    pub fn open_in_memory() -> Result<Self, IndexError> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(mut connection: Connection) -> Result<Self, IndexError> {
+        // WAL returns "memory" for in-memory databases; only the journal mode matters.
+        connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        migrations().to_latest(&mut connection)?;
+        Ok(Self { connection })
+    }
+
+    /// Replace the whole index with a fresh parse of every note, atomically.
+    ///
+    /// Unreadable or invalid-UTF-8 notes fail the rebuild and leave the previous
+    /// index untouched. Invalid YAML only loses that note's frontmatter rows.
+    pub fn rebuild(&mut self, vault: &Vault) -> Result<usize, IndexError> {
+        let paths = vault.list_notes()?;
+        let resolver = Resolver::new(&paths);
+
+        let transaction = self.connection.transaction()?;
+        transaction.execute("DELETE FROM notes_fts", [])?;
+        transaction.execute("DELETE FROM notes_fts_trigram", [])?;
+        transaction.execute("DELETE FROM notes", [])?;
+
+        for path in &paths {
+            let content = vault.read_note(path)?;
+            let metadata =
+                fs::metadata(vault.root().join(path)).map_err(|source| IndexError::Metadata {
+                    path: path.clone(),
+                    source,
+                })?;
+            let split = frontmatter::split(&content.text);
+            let data = split
+                .frontmatter
+                .as_ref()
+                .and_then(|block| frontmatter::parse(&content.text[block.yaml.clone()]).ok());
+            let facts = markdown::parse_at(split.body, split.body_offset);
+            let title = data
+                .as_ref()
+                .and_then(|data| data.title.clone())
+                .or_else(|| facts.headings.first().map(|heading| heading.text.clone()))
+                .unwrap_or_else(|| {
+                    Path::new(path)
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or(path)
+                        .to_owned()
+                });
+
+            transaction.execute(
+                "INSERT INTO notes (path, title, hash, mtime_ns, size) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    path,
+                    title,
+                    content.hash.to_hex().to_string(),
+                    mtime_ns(&metadata),
+                    metadata.len() as i64
+                ],
+            )?;
+            let note_id = transaction.last_insert_rowid();
+
+            for (ordinal, heading) in facts.headings.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO headings (note_id, ordinal, level, text, start, end)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        note_id,
+                        ordinal as i64,
+                        heading.level,
+                        heading.text,
+                        heading.range.start as i64,
+                        heading.range.end as i64
+                    ],
+                )?;
+            }
+
+            for (ordinal, link) in facts.links.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
+                     VALUES (?1, 'markdown', ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        note_id,
+                        ordinal as i64,
+                        link.destination,
+                        link.text,
+                        resolver.markdown(path, &link.destination),
+                        link.range.start as i64,
+                        link.range.end as i64
+                    ],
+                )?;
+            }
+            for (ordinal, link) in facts.wikilinks.iter().enumerate() {
+                transaction.execute(
+                    "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
+                     VALUES (?1, 'wikilink', ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        note_id,
+                        ordinal as i64,
+                        link.target,
+                        link.alias,
+                        resolver.wikilink(&link.target),
+                        link.range.start as i64,
+                        link.range.end as i64
+                    ],
+                )?;
+            }
+
+            if let Some(data) = &data {
+                for tag in data.tags.iter().filter_map(|tag| normalized_tag(tag)) {
+                    insert_tag(&transaction, note_id, tag)?;
+                }
+                insert_frontmatter(&transaction, note_id, data)?;
+            }
+            for tag in &facts.tags {
+                insert_tag(&transaction, note_id, &tag.tag)?;
+            }
+
+            transaction.execute(
+                "INSERT INTO notes_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
+                params![note_id, title, split.body],
+            )?;
+            transaction.execute(
+                "INSERT INTO notes_fts_trigram (rowid, title, body) VALUES (?1, ?2, ?3)",
+                params![note_id, title, split.body],
+            )?;
+        }
+
+        transaction.commit()?;
+        Ok(paths.len())
+    }
+
+    /// One note by exact vault path.
+    pub fn note(&self, path: &str) -> Result<Option<NoteRecord>, IndexError> {
+        self.connection
+            .query_row(
+                "SELECT path, title, hash, mtime_ns, size FROM notes WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok(NoteRecord {
+                        path: row.get(0)?,
+                        title: row.get(1)?,
+                        hash: row.get(2)?,
+                        mtime_ns: row.get(3)?,
+                        size: row.get::<_, i64>(4)?.max(0) as u64,
+                    })
+                },
+            )
+            .optional()
+            .map_err(IndexError::from)
+    }
+
+    /// Notes whose indexed title matches exactly (ASCII case-insensitive).
+    pub fn notes_by_title(&self, title: &str) -> Result<Vec<String>, IndexError> {
+        query_paths(
+            &self.connection,
+            "SELECT path FROM notes WHERE title = ?1 COLLATE NOCASE ORDER BY path",
+            title,
+        )
+    }
+
+    /// Notes carrying a tag, with or without a leading `#`.
+    pub fn notes_with_tag(&self, tag: &str) -> Result<Vec<String>, IndexError> {
+        let Some(tag) = normalized_tag(tag) else {
+            return Ok(Vec::new());
+        };
+        query_paths(
+            &self.connection,
+            "SELECT n.path FROM tags t JOIN notes n ON n.id = t.note_id
+             WHERE t.tag = ?1 ORDER BY n.path",
+            tag,
+        )
+    }
+
+    /// Links and embeds leaving a note, in source order.
+    pub fn outgoing(&self, path: &str) -> Result<Vec<LinkRecord>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT kind, target, text, resolved_path, start, end
+             FROM links
+             WHERE note_id = (SELECT id FROM notes WHERE path = ?1)
+             ORDER BY kind, ordinal",
+        )?;
+        let rows = statement.query_map([path], |row| {
+            Ok(LinkRecord {
+                kind: row.get(0)?,
+                target: row.get(1)?,
+                text: row.get(2)?,
+                resolved_path: row.get(3)?,
+                start: row.get::<_, i64>(4)?.max(0) as usize,
+                end: row.get::<_, i64>(5)?.max(0) as usize,
+            })
+        })?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
+    /// Notes that link to `path` through a resolved Markdown or wiki link.
+    pub fn backlinks(&self, path: &str) -> Result<Vec<String>, IndexError> {
+        query_paths(
+            &self.connection,
+            "SELECT DISTINCT n.path FROM links l JOIN notes n ON n.id = l.note_id
+             WHERE l.resolved_path = ?1 ORDER BY n.path",
+            path,
+        )
+    }
+
+    /// Full-text search over titles and bodies with bounded snippets.
+    ///
+    /// Word matches come first, then substring-only matches from the trigram index.
+    pub fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, IndexError> {
+        let Some(query) = match_query(query) else {
+            return Ok(Vec::new());
+        };
+        let fetch = limit.try_into().unwrap_or(i64::MAX);
+        let mut hits = search_table(&self.connection, SEARCH_UNICODE, &query, fetch)?;
+        let seen: BTreeSet<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+        let mut extra = search_table(&self.connection, SEARCH_TRIGRAM, &query, fetch)?;
+        extra.retain(|hit| !seen.contains(hit.path.as_str()));
+        hits.extend(extra);
+        hits.truncate(limit);
+        Ok(hits)
+    }
+}
+
+fn search_table(
+    connection: &Connection,
+    sql: &str,
+    query: &str,
+    limit: i64,
+) -> Result<Vec<SearchHit>, IndexError> {
+    let mut statement = connection.prepare(sql)?;
+    let rows = statement.query_map(params![query, limit], |row| {
+        Ok(SearchHit {
+            path: row.get(0)?,
+            title: row.get(1)?,
+            snippet: row.get(2)?,
+        })
+    })?;
+    rows.collect::<Result<_, _>>().map_err(IndexError::from)
+}
+
+fn query_paths(
+    connection: &Connection,
+    sql: &str,
+    parameter: &str,
+) -> Result<Vec<String>, IndexError> {
+    let mut statement = connection.prepare(sql)?;
+    let rows = statement.query_map([parameter], |row| row.get(0))?;
+    rows.collect::<Result<_, _>>().map_err(IndexError::from)
+}
+
+fn insert_tag(
+    transaction: &rusqlite::Transaction<'_>,
+    note_id: i64,
+    tag: &str,
+) -> rusqlite::Result<()> {
+    transaction.execute(
+        "INSERT OR IGNORE INTO tags (note_id, tag) VALUES (?1, ?2)",
+        params![note_id, tag],
+    )?;
+    Ok(())
+}
+
+fn insert_frontmatter(
+    transaction: &rusqlite::Transaction<'_>,
+    note_id: i64,
+    data: &Frontmatter,
+) -> rusqlite::Result<()> {
+    let mut fields: Vec<(&str, Value)> = Vec::new();
+    if let Some(title) = &data.title {
+        fields.push(("title", Value::String(title.clone())));
+    }
+    if !data.tags.is_empty() {
+        let tags: Vec<&str> = data
+            .tags
+            .iter()
+            .filter_map(|tag| normalized_tag(tag))
+            .collect();
+        fields.push(("tags", json!(tags)));
+    }
+    if !data.aliases.is_empty() {
+        fields.push(("aliases", json!(data.aliases)));
+    }
+    if let Some(created) = &data.created {
+        fields.push(("created", Value::String(created.clone())));
+    }
+    if let Some(updated) = &data.updated {
+        fields.push(("updated", Value::String(updated.clone())));
+    }
+    for (key, value) in &data.extra {
+        fields.push((key.as_str(), value.clone()));
+    }
+    for (key, value) in fields {
+        transaction.execute(
+            "INSERT OR REPLACE INTO frontmatter (note_id, key, value) VALUES (?1, ?2, ?3)",
+            params![note_id, key, value.to_string()],
+        )?;
+    }
+    Ok(())
+}
+
+fn normalized_tag(tag: &str) -> Option<&str> {
+    let tag = tag.trim().trim_start_matches('#');
+    (!tag.is_empty()).then_some(tag)
+}
+
+fn mtime_ns(metadata: &fs::Metadata) -> i64 {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| i64::try_from(duration.as_nanos()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
+
+/// Quote every term so FTS5 syntax characters in user input cannot break the query.
+fn match_query(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" AND "))
+}
+
+/// Maps link targets to vault paths so backlinks need no query-time resolution.
+struct Resolver {
+    /// Lowercase path without `.md`, or file stem, to vault path.
+    by_name: BTreeMap<String, String>,
+}
+
+impl Resolver {
+    fn new(paths: &[String]) -> Self {
+        let mut by_name = BTreeMap::new();
+        for path in paths {
+            let without_extension = path.strip_suffix(".md").unwrap_or(path);
+            by_name
+                .entry(without_extension.to_lowercase())
+                .or_insert_with(|| path.clone());
+            if let Some(stem) = Path::new(path).file_stem().and_then(|stem| stem.to_str()) {
+                by_name
+                    .entry(stem.to_lowercase())
+                    .or_insert_with(|| path.clone());
+            }
+        }
+        Self { by_name }
+    }
+
+    fn wikilink(&self, target: &str) -> Option<&str> {
+        let target = target.split(['#', '^']).next().unwrap_or_default().trim();
+        self.lookup(target)
+    }
+
+    fn markdown(&self, source: &str, destination: &str) -> Option<&str> {
+        let destination = destination
+            .split(['#', '?'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+        if destination.is_empty() || has_scheme(destination) {
+            return None;
+        }
+        let joined = match destination.strip_prefix('/') {
+            Some(absolute) => PathBuf::from(absolute),
+            None => Path::new(source).parent().map_or_else(
+                || PathBuf::from(destination),
+                |parent| parent.join(destination),
+            ),
+        };
+        let normalized = normalize(&joined)?;
+        self.lookup(normalized.to_str()?)
+    }
+
+    fn lookup(&self, name: &str) -> Option<&str> {
+        let name = name.strip_suffix(".md").unwrap_or(name);
+        self.by_name.get(&name.to_lowercase()).map(String::as_str)
+    }
+}
+
+fn has_scheme(destination: &str) -> bool {
+    destination.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme.chars().all(|character| {
+                character.is_ascii_alphanumeric() || matches!(character, '+' | '-' | '.')
+            })
+    })
+}
+
+fn normalize(path: &Path) -> Option<PathBuf> {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => normalized.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    (!normalized.as_os_str().is_empty()).then_some(normalized)
+}
+
+/// Errors from opening, rebuilding or querying the index.
+#[derive(Debug, thiserror::Error)]
+pub enum IndexError {
+    #[error(transparent)]
+    Sql(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Migration(#[from] rusqlite_migration::Error),
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+    #[error("failed to inspect note {path}: {source}")]
+    Metadata { path: String, source: io::Error },
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::{TempDir, tempdir};
+
+    use super::*;
+    use crate::note;
+
+    const DAILY: &str = include_str!("../tests/fixtures/obsidian/daily-note.md");
+    const PLAIN: &str = include_str!("../tests/fixtures/obsidian/plain.md");
+    const UNCLOSED: &str = include_str!("../tests/fixtures/obsidian/unclosed.md");
+
+    fn fixture_vault() -> (TempDir, Vault) {
+        let directory = tempdir().expect("temp dir");
+        let root = directory.path().join("vault");
+        let write = |relative: &str, text: &str| {
+            let path = root.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).expect("note directory");
+            }
+            fs::write(path, text).expect("write note");
+        };
+
+        write("daily-note.md", DAILY);
+        write("plain.md", PLAIN);
+        write("unclosed.md", UNCLOSED);
+        write(
+            "Home.md",
+            "# Home\n\nSee [[Projects/Sic]] and [plain](plain.md).\n",
+        );
+        write(
+            "Projects/Sic.md",
+            "# Sic\n\nfn someVeryLongIdentifier() {}\n",
+        );
+        write(
+            "long.md",
+            &format!("{} needle {}", "filler ".repeat(500), "tail ".repeat(500)),
+        );
+
+        let vault = Vault::open(&root).expect("vault");
+        (directory, vault)
+    }
+
+    fn open_index(directory: &TempDir) -> (PathBuf, Index) {
+        let path = directory.path().join("index.sqlite3");
+        let index = Index::open(&path).expect("index");
+        (path, index)
+    }
+
+    fn version(index: &Index) -> i64 {
+        index
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("schema version")
+    }
+
+    fn dump(index: &Index) -> Vec<String> {
+        [
+            "SELECT id, path, title, hash, mtime_ns, size FROM notes ORDER BY path",
+            "SELECT n.path, h.ordinal, h.level, h.text, h.start, h.end
+             FROM headings h JOIN notes n ON n.id = h.note_id
+             ORDER BY n.path, h.ordinal",
+            "SELECT n.path, l.kind, l.ordinal, l.target, coalesce(l.text, ''),
+                    coalesce(l.resolved_path, ''), l.start, l.end
+             FROM links l JOIN notes n ON n.id = l.note_id
+             ORDER BY n.path, l.kind, l.ordinal",
+            "SELECT n.path, t.tag FROM tags t JOIN notes n ON n.id = t.note_id
+             ORDER BY n.path, t.tag",
+            "SELECT n.path, f.key, f.value FROM frontmatter f JOIN notes n ON n.id = f.note_id
+             ORDER BY n.path, f.key",
+            "SELECT rowid FROM notes_fts ORDER BY rowid",
+            "SELECT rowid FROM notes_fts_trigram ORDER BY rowid",
+        ]
+        .into_iter()
+        .flat_map(|sql| dump_table(&index.connection, sql))
+        .collect()
+    }
+
+    fn dump_table(connection: &Connection, sql: &str) -> Vec<String> {
+        let mut statement = connection.prepare(sql).expect("prepare dump");
+        let columns = statement.column_count();
+        let rows = statement
+            .query_map([], |row| {
+                let mut values = Vec::with_capacity(columns);
+                for column in 0..columns {
+                    values.push(match row.get_ref(column)? {
+                        rusqlite::types::ValueRef::Null => "NULL".to_owned(),
+                        rusqlite::types::ValueRef::Integer(value) => value.to_string(),
+                        rusqlite::types::ValueRef::Real(value) => value.to_string(),
+                        rusqlite::types::ValueRef::Text(value) => {
+                            String::from_utf8_lossy(value).into_owned()
+                        }
+                        rusqlite::types::ValueRef::Blob(value) => format!("{value:?}"),
+                    });
+                }
+                Ok(values.join("|"))
+            })
+            .expect("query dump");
+        rows.map(|row| row.expect("dump row")).collect()
+    }
+
+    #[test]
+    fn index_migrations_run_on_empty_and_existing_files() {
+        let directory = tempdir().expect("temp dir");
+        let path = directory.path().join("index.sqlite3");
+
+        {
+            let index = Index::open(&path).expect("create index");
+            assert_eq!(version(&index), 1);
+        }
+        {
+            let index = Index::open(&path).expect("reopen index");
+            assert_eq!(version(&index), 1);
+        }
+    }
+
+    #[test]
+    fn index_rebuild_is_deterministic_and_survives_deletion() {
+        let (directory, vault) = fixture_vault();
+        let (path, mut index) = open_index(&directory);
+
+        assert_eq!(index.rebuild(&vault).expect("first rebuild"), 6);
+        let first = dump(&index);
+        assert_eq!(index.rebuild(&vault).expect("second rebuild"), 6);
+        assert_eq!(first, dump(&index));
+
+        drop(index);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        let mut index = Index::open(&path).expect("reopen after deletion");
+        assert_eq!(index.rebuild(&vault).expect("rebuild after deletion"), 6);
+        assert_eq!(first, dump(&index));
+    }
+
+    #[test]
+    fn index_queries_match_parser_facts() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+
+        let daily = index.note("daily-note.md").expect("query").expect("note");
+        assert_eq!(daily.title, "Daily note");
+        assert_eq!(daily.hash.len(), 64);
+        assert_eq!(
+            index.notes_by_title("daily note").expect("title"),
+            ["daily-note.md"]
+        );
+        assert_eq!(
+            index.note("plain.md").expect("query").expect("note").title,
+            "Plain note"
+        );
+
+        let parsed = note::parse(DAILY).expect("parse fixture");
+        for tag in &parsed.facts.tags {
+            assert_eq!(
+                index.notes_with_tag(&tag.tag).expect("body tag"),
+                ["daily-note.md"],
+                "tag {}",
+                tag.tag
+            );
+        }
+        for tag in &parsed.frontmatter.as_ref().expect("frontmatter").tags {
+            assert_eq!(
+                index.notes_with_tag(tag).expect("frontmatter tag"),
+                ["daily-note.md"],
+                "tag {tag}"
+            );
+        }
+        assert_eq!(
+            index.notes_with_tag("work/deep").expect("tag"),
+            ["daily-note.md"]
+        );
+        assert!(index.notes_with_tag("missing").expect("tag").is_empty());
+
+        let outgoing = index.outgoing("daily-note.md").expect("outgoing");
+        let resolved: Vec<_> = outgoing
+            .iter()
+            .filter_map(|link| link.resolved_path.as_deref())
+            .collect();
+        assert!(resolved.contains(&"Home.md"), "{resolved:?}");
+        assert!(resolved.contains(&"Projects/Sic.md"), "{resolved:?}");
+        assert_eq!(
+            index.backlinks("Home.md").expect("backlinks"),
+            ["daily-note.md"]
+        );
+        assert_eq!(
+            index.backlinks("Projects/Sic.md").expect("backlinks"),
+            ["Home.md", "daily-note.md"]
+        );
+        assert_eq!(index.backlinks("plain.md").expect("backlinks"), ["Home.md"]);
+    }
+
+    #[test]
+    fn index_search_finds_words_identifiers_and_substrings() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+
+        let hits = index.search("someVeryLongIdentifier", 10).expect("search");
+        assert_eq!(hits[0].path, "Projects/Sic.md");
+        assert!(hits[0].snippet.contains("someVeryLongIdentifier"));
+
+        let hits = index.search("LongIdent", 10).expect("substring search");
+        assert_eq!(hits[0].path, "Projects/Sic.md");
+
+        let hits = index.search("needle", 10).expect("search");
+        assert_eq!(hits[0].path, "long.md");
+        assert!(hits[0].snippet.contains("needle"));
+        assert!(
+            hits[0].snippet.split_whitespace().count() <= 40,
+            "snippet is not bounded: {}",
+            hits[0].snippet
+        );
+
+        assert!(index.search("no-such-word", 10).expect("search").is_empty());
+        assert!(index.search("   ", 10).expect("empty search").is_empty());
+    }
+
+    #[test]
+    fn index_deleted_notes_disappear() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        assert!(index.note("daily-note.md").expect("query").is_some());
+
+        fs::remove_file(vault.root().join("daily-note.md")).expect("delete note");
+        index.rebuild(&vault).expect("rebuild");
+
+        assert!(index.note("daily-note.md").expect("query").is_none());
+        assert!(index.notes_with_tag("work/deep").expect("tag").is_empty());
+        assert!(index.backlinks("Home.md").expect("backlinks").is_empty());
+        assert!(
+            index
+                .search("Daily", 10)
+                .expect("search")
+                .iter()
+                .all(|hit| hit.path != "daily-note.md")
+        );
+    }
+
+    #[test]
+    fn index_rebuild_rolls_back_on_unreadable_note() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        let before = dump(&index);
+
+        fs::write(vault.root().join("broken.md"), [0xff, 0xfe]).expect("write broken note");
+        assert!(index.rebuild(&vault).is_err());
+        assert_eq!(before, dump(&index));
+    }
+}

@@ -4,6 +4,7 @@
 //! plain strings, byte offsets and file paths.
 
 pub mod frontmatter;
+pub mod index;
 pub mod markdown;
 pub mod note;
 pub mod vault;
