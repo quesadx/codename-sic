@@ -1,12 +1,14 @@
 //! The application shell: sidebar, note list, content pane and status bar.
 //!
 //! The vault is read on this thread, from the filesystem, at startup and on the
-//! palette's reload command; no index is involved. Note bodies arrive with M2-004.
+//! palette's reload command; no index is involved. Note bodies are read in the
+//! background so a large or slow file never blocks the UI thread.
 
 use std::path::{Path, PathBuf};
 
-use app_core::vault::Vault;
+use app_core::vault::{NoteContent, Vault, VaultError};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement, KeyBinding,
@@ -34,14 +36,36 @@ pub struct Shell {
     focus: FocusHandle,
     vault: Option<VaultView>,
     error: Option<String>,
+    note: Option<NoteView>,
+    /// Incremented per read so a stale background result cannot win.
+    load_id: u64,
     palette: Option<Palette>,
 }
 
 struct VaultView {
-    root: PathBuf,
+    vault: Vault,
     name: String,
     notes: Vec<String>,
     selected: Option<usize>,
+}
+
+impl VaultView {
+    fn selected_path(&self) -> Option<&str> {
+        self.notes.get(self.selected?).map(String::as_str)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct NoteView {
+    path: String,
+    body: NoteBody,
+}
+
+#[derive(Clone, Debug)]
+enum NoteBody {
+    Loading,
+    Loaded(NoteContent),
+    Error(String),
 }
 
 struct Palette {
@@ -64,11 +88,11 @@ impl Shell {
 
         let (vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
-            Some(Ok((root, name, notes))) => {
+            Some(Ok((vault, name, notes))) => {
                 let selected = (!notes.is_empty()).then_some(0);
                 (
                     Some(VaultView {
-                        root,
+                        vault,
                         name,
                         notes,
                         selected,
@@ -78,12 +102,56 @@ impl Shell {
             }
             Some(Err(error)) => (None, Some(error)),
         };
+        let note = vault.as_ref().and_then(|view| {
+            let path = view.selected_path()?.to_owned();
+            Some(load_note(&view.vault, path))
+        });
         Self {
             focus,
             vault,
             error,
+            note,
+            load_id: 0,
             palette: None,
         }
+    }
+
+    /// Re-read the selected note without blocking the UI thread.
+    fn load_selected(&mut self, cx: &mut Context<Self>) {
+        self.load_id = self.load_id.wrapping_add(1);
+        let load_id = self.load_id;
+        let Some((vault, path)) = self
+            .vault
+            .as_ref()
+            .and_then(|view| Some((view.vault.clone(), view.selected_path()?.to_owned())))
+        else {
+            self.note = None;
+            cx.notify();
+            return;
+        };
+
+        self.note = Some(NoteView {
+            path: path.clone(),
+            body: NoteBody::Loading,
+        });
+        cx.spawn(async move |this, cx| {
+            let read_path = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move { vault.read_note(&read_path) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                if shell.load_id == load_id {
+                    shell.note = Some(NoteView {
+                        path,
+                        body: note_body(result),
+                    });
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,6 +202,7 @@ impl Shell {
                     && let Some(vault) = &mut self.vault
                 {
                     vault.selected = vault.notes.iter().position(|note| note == &path);
+                    self.load_selected(cx);
                 }
                 self.close_palette(window, cx);
             }
@@ -152,33 +221,37 @@ impl Shell {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.vault.as_ref().map(|vault| vault.root.clone()) else {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|vault| vault.vault.root().to_path_buf())
+        else {
             return;
         };
         match open_vault(&root) {
-            Ok((root, name, notes)) => {
-                let selected_path = self.vault.as_ref().and_then(|vault| {
-                    vault
-                        .selected
-                        .and_then(|selected| vault.notes.get(selected).cloned())
-                });
+            Ok((vault, name, notes)) => {
+                let selected_path = self
+                    .vault
+                    .as_ref()
+                    .and_then(|view| view.selected_path().map(str::to_owned));
                 let selected = selected_path
                     .and_then(|path| notes.iter().position(|note| note == &path))
                     .or((!notes.is_empty()).then_some(0));
                 self.vault = Some(VaultView {
-                    root,
+                    vault,
                     name,
                     notes,
                     selected,
                 });
                 self.error = None;
+                self.load_selected(cx);
             }
             Err(error) => self.error = Some(error),
         }
         cx.notify();
     }
 
-    fn move_selection(&mut self, key: &str) {
+    fn move_selection(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(vault) = &mut self.vault else {
             return;
         };
@@ -194,6 +267,7 @@ impl Shell {
             _ => return,
         };
         vault.selected = Some(next);
+        self.load_selected(cx);
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -266,23 +340,74 @@ impl Shell {
 
     fn content(&self, cx: &App) -> impl IntoElement {
         let theme = cx.theme();
-        let (id, label) = if self.vault.is_some() {
-            ("content-empty", "No note open")
-        } else {
-            ("content", "Open a vault to begin")
+        let body = match (&self.vault, &self.note) {
+            (None, _) => centered_message(
+                "content",
+                "Open a vault to begin".to_owned(),
+                theme.muted_foreground,
+            )
+            .into_any_element(),
+            (Some(_), None) => centered_message(
+                "content-empty",
+                "No note open".to_owned(),
+                theme.muted_foreground,
+            )
+            .into_any_element(),
+            (Some(_), Some(note)) => {
+                let header = div()
+                    .id("note-path")
+                    .test_support()
+                    .aria_label(note.path.clone())
+                    .px_4()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(note.path.clone());
+                let body = match &note.body {
+                    NoteBody::Loading => centered_message(
+                        "note-loading",
+                        "Loading note…".to_owned(),
+                        theme.muted_foreground,
+                    )
+                    .into_any_element(),
+                    NoteBody::Loaded(content) => div()
+                        .id("note-body")
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .p_4()
+                        .child(
+                            TextView::markdown("note-text", content.text.clone()).scrollable(true),
+                        )
+                        .into_any_element(),
+                    NoteBody::Error(error) => {
+                        centered_message("note-error", error.clone(), theme.danger_foreground)
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(header)
+                    .child(body)
+                    .into_any_element()
+            }
         };
+
         div()
-            .id(id)
-            .aria_label(label)
-            .test_support()
+            .id("content-pane")
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .flex()
-            .items_center()
-            .justify_center()
+            .flex_col()
             .bg(theme.background)
-            .text_color(theme.muted_foreground)
-            .child(label)
+            .child(body)
     }
 
     fn palette(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -348,7 +473,21 @@ impl Shell {
 
     fn status_bar(&self) -> impl IntoElement {
         let left = match &self.vault {
-            Some(vault) => format!("{} · {}", vault.name, note_count(vault.notes.len())),
+            Some(vault) => {
+                let mut left = format!("{} · {}", vault.name, note_count(vault.notes.len()));
+                if let Some(NoteView {
+                    body: NoteBody::Loaded(content),
+                    ..
+                }) = &self.note
+                {
+                    left.push_str(&format!(
+                        " · {} · {}",
+                        count_label(content.text.split_whitespace().count(), "word"),
+                        count_label(content.text.chars().count(), "char")
+                    ));
+                }
+                left
+            }
             None => "No vault open".to_owned(),
         };
         let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
@@ -387,7 +526,7 @@ impl Render for Shell {
                 if this.palette.is_some() {
                     return;
                 }
-                this.move_selection(&event.keystroke.key);
+                this.move_selection(&event.keystroke.key, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
@@ -409,7 +548,7 @@ impl Render for Shell {
     }
 }
 
-fn open_vault(path: &Path) -> Result<(PathBuf, String, Vec<String>), String> {
+fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
     let vault = Vault::open(path).map_err(|error| error.to_string())?;
     let name = vault
         .root()
@@ -417,7 +556,18 @@ fn open_vault(path: &Path) -> Result<(PathBuf, String, Vec<String>), String> {
         .and_then(|name| name.to_str())
         .map_or_else(|| vault.root().display().to_string(), str::to_owned);
     let notes = vault.list_notes().map_err(|error| error.to_string())?;
-    Ok((vault.root().to_path_buf(), name, notes))
+    Ok((vault, name, notes))
+}
+
+fn load_note(vault: &Vault, path: String) -> NoteView {
+    NoteView {
+        body: note_body(vault.read_note(&path)),
+        path,
+    }
+}
+
+fn note_body(result: Result<NoteContent, VaultError>) -> NoteBody {
+    result.map_or_else(|error| NoteBody::Error(error.to_string()), NoteBody::Loaded)
 }
 
 /// Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
@@ -443,12 +593,31 @@ fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
     scored.into_iter().map(|(_, path)| path.clone()).collect()
 }
 
-fn note_count(count: usize) -> String {
+fn count_label(count: usize, noun: &str) -> String {
     if count == 1 {
-        "1 note".to_owned()
+        format!("1 {noun}")
     } else {
-        format!("{count} notes")
+        format!("{count} {noun}s")
     }
+}
+
+fn note_count(count: usize) -> String {
+    count_label(count, "note")
+}
+
+fn centered_message(id: &'static str, label: String, color: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .aria_label(label.clone())
+        .test_support()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .text_sm()
+        .text_color(color)
+        .child(label)
 }
 
 fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
@@ -491,6 +660,7 @@ fn note_row(
             if let Some(vault) = &mut this.vault {
                 vault.selected = Some(index);
             }
+            this.load_selected(cx);
             cx.notify();
         }))
         .child(path.to_owned())
@@ -679,6 +849,125 @@ mod tests {
             window.press("down", cx);
         })
         .expect("render missing vault");
+    }
+
+    fn note_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("alpha.md"), "# Alpha\n\n- one\n- two");
+        write(&temp.path().join("folder/beta.md"), "Beta body\n");
+        temp
+    }
+
+    fn loaded_note(shell: &Shell) -> (String, NoteContent) {
+        let note = shell.note.as_ref().expect("note view");
+        match &note.body {
+            NoteBody::Loaded(content) => (note.path.clone(), content.clone()),
+            other => panic!("note is not loaded: {other:?}"),
+        }
+    }
+
+    #[gpui_kit::test]
+    fn selecting_a_note_loads_text_hash_and_counts(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        let (path, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+        assert_eq!(path, "alpha.md");
+        assert_eq!(content.text, "# Alpha\n\n- one\n- two");
+        assert_eq!(
+            content,
+            Vault::open(temp.path())
+                .expect("open fixture")
+                .read_note("alpha.md")
+                .expect("read fixture")
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(window.try_find("note-body").is_some());
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("6 words"), "status was {status:?}");
+            assert!(status.contains("20 chars"), "status was {status:?}");
+        })
+        .expect("render note");
+    }
+
+    #[gpui_kit::test]
+    fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        let first = cx.update(|cx| loaded_note(shell.read(cx)));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+        })
+        .expect("move selection");
+        cx.run_until_parked();
+
+        let (path, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+        assert_eq!(path, "folder/beta.md");
+        assert_eq!(content.text, "Beta body\n");
+        assert_ne!(content.hash, first.1.hash);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+            assert!(window.try_find("note-body").is_some());
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("2 words"), "status was {status:?}");
+            assert!(status.contains("10 chars"), "status was {status:?}");
+        })
+        .expect("render switched note");
+    }
+
+    #[gpui_kit::test]
+    fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        fs::remove_file(temp.path().join("alpha.md")).expect("delete note");
+
+        // Re-reading the still-selected path reports the missing file.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("up", cx);
+        })
+        .expect("reload deleted note");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            let error = window.find("note-error");
+            let error = error.label().expect("error label");
+            assert!(error.contains("read note"), "error was {error:?}");
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(window.try_find("sidebar").is_some());
+
+            // The app still responds; moving on loads the next note.
+            window.press("down", cx);
+        })
+        .expect("render deleted note error");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert!(window.try_find("note-error").is_none());
+            assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+            assert!(window.try_find("note-body").is_some());
+            let (_, content) = loaded_note(shell.read(cx));
+            assert_eq!(content.text, "Beta body\n");
+        })
+        .expect("recover from deleted note");
     }
 
     fn palette_fixture() -> TempDir {
