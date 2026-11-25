@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use app_core::vault::{NoteContent, Vault, VaultError};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
     AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla, IntoElement,
@@ -19,10 +20,12 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes]);
-gpui_kit::actions!(note, [SaveNote]);
+gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save with ctrl-s before switching.";
+const RAW_MODE: &str = "RAW · f5 preview";
+const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 
 /// Fixed command mode until M2-008 makes commands user-configurable.
 const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
@@ -32,6 +35,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-p", OpenNotes, None),
         KeyBinding::new("ctrl-shift-p", OpenCommands, None),
         KeyBinding::new("ctrl-s", SaveNote, None),
+        KeyBinding::new("f5", TogglePreview, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
@@ -46,6 +50,8 @@ pub struct Shell {
     /// Incremented per read so a stale background result cannot win.
     load_id: u64,
     palette: Option<Palette>,
+    /// Render the live buffer as Markdown instead of the raw editor.
+    preview: bool,
 }
 
 struct VaultView {
@@ -173,6 +179,7 @@ impl Shell {
             note,
             load_id: 0,
             palette: None,
+            preview: false,
         }
     }
 
@@ -254,7 +261,7 @@ impl Shell {
 
     /// Hand keyboard focus to the selected note's editor.
     fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.palette.is_some() || self.preview {
             return;
         }
         if let Some(note) = &self.note
@@ -262,6 +269,23 @@ impl Shell {
         {
             editor.update(cx, |state, cx| state.focus(window, cx));
         }
+    }
+
+    /// f5: swap between the raw editor and a preview of its buffer.
+    ///
+    /// Focus leaves the hidden editor for the shell in preview mode, so typing
+    /// cannot silently change a buffer nobody can see.
+    fn toggle_preview(&mut self, _: &TogglePreview, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        self.preview = !self.preview;
+        if self.preview {
+            window.focus(&self.focus, cx);
+        } else {
+            self.focus_editor(window, cx);
+        }
+        cx.notify();
     }
 
     /// ctrl-s: re-read the file, then write only if nobody changed it under us.
@@ -567,6 +591,7 @@ impl Shell {
                 let path = note.path.clone();
                 let message = note.message.clone();
                 let conflict = note.conflict;
+                let mode = if self.preview { PREVIEW_MODE } else { RAW_MODE };
                 let body = match &note.body {
                     NoteBody::Loading => {
                         centered_message("note-loading", "Loading note…".to_owned(), muted)
@@ -575,6 +600,18 @@ impl Shell {
                     NoteBody::Error(error) => {
                         centered_message("note-error", error.clone(), danger).into_any_element()
                     }
+                    NoteBody::Loaded { editor, .. } if self.preview => div()
+                        .id("note-preview")
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .min_w_0()
+                        .p_4()
+                        .child(
+                            TextView::markdown("note-preview-text", editor.read(cx).value())
+                                .scrollable(true),
+                        )
+                        .into_any_element(),
                     NoteBody::Loaded { editor, .. } => div()
                         .id("note-editor")
                         .test_support()
@@ -597,14 +634,29 @@ impl Shell {
                     .border_color(border)
                     .child(
                         div()
-                            .id("note-path")
-                            .test_support()
-                            .aria_label(path)
+                            .flex()
+                            .items_center()
+                            .justify_between()
                             .px_4()
                             .py_2()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(note.path.clone()),
+                            .child(
+                                div()
+                                    .id("note-path")
+                                    .test_support()
+                                    .aria_label(path)
+                                    .text_sm()
+                                    .text_color(muted)
+                                    .child(note.path.clone()),
+                            )
+                            .child(
+                                div()
+                                    .id("note-mode")
+                                    .test_support()
+                                    .aria_label(mode)
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(mode),
+                            ),
                     )
                     .when(dirty, |this| {
                         this.child(
@@ -822,6 +874,7 @@ impl Render for Shell {
                 this.open_palette(PaletteMode::Commands, window, cx)
             }))
             .on_action(cx.listener(Self::save_note))
+            .on_action(cx.listener(Self::toggle_preview))
             .child(
                 div()
                     .flex_1()
@@ -1396,6 +1449,14 @@ mod tests {
         .expect("edit note");
     }
 
+    fn painted_text(window: &Window) -> Vec<String> {
+        gpui_kit::base::test_support::texts(window)
+            .into_iter()
+            .filter(|snapshot| snapshot.visible())
+            .map(|snapshot| snapshot.text().to_owned())
+            .collect()
+    }
+
     #[gpui_kit::test]
     fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
         let temp = note_fixture();
@@ -1589,5 +1650,133 @@ mod tests {
             assert!(window.try_find("note-message").is_none());
         })
         .expect("clean after retry");
+    }
+
+    #[gpui_kit::test]
+    fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-editor").is_some());
+            assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+
+            window.press("f5", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("note-preview").is_some());
+            assert!(window.try_find("note-editor").is_none());
+            assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+
+            window.press("f5", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("note-editor").is_some());
+            assert!(window.try_find("note-preview").is_none());
+            assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+        })
+        .expect("toggle modes");
+    }
+
+    #[gpui_kit::test]
+    fn preview_follows_unsaved_buffer_edits(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("f5", cx);
+            window.render_frame(cx);
+            let texts = painted_text(window);
+            assert!(
+                texts.iter().any(|text| text.contains("two!")),
+                "preview did not show the dirty buffer: {texts:?}"
+            );
+
+            window.press("f5", cx);
+            window.input("?", cx);
+            window.press("f5", cx);
+            window.render_frame(cx);
+            let texts = painted_text(window);
+            assert!(
+                texts.iter().any(|text| text.contains("two!?")),
+                "preview did not follow the next edit: {texts:?}"
+            );
+        })
+        .expect("preview the buffer");
+    }
+
+    #[gpui_kit::test]
+    fn saving_from_preview_writes_the_buffer_and_still_refuses_external_changes(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("f5", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("note-preview").is_some());
+            window.press("ctrl-s", cx);
+        })
+        .expect("save from preview");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("read saved note"),
+            "# Alpha\n\n- one\n- two!"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-preview").is_some());
+            assert!(window.try_find("note-dirty").is_none());
+        })
+        .expect("clean preview after save");
+
+        write(&temp.path().join("alpha.md"), "changed elsewhere\n");
+        cx.update_window(handle, |_, window, cx| {
+            window.press("f5", cx);
+            window.input("?", cx);
+            window.press("f5", cx);
+            window.render_frame(cx);
+            window.press("ctrl-s", cx);
+        })
+        .expect("refused save from preview");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
+            "changed elsewhere\n"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-preview").is_some());
+            assert!(window.try_find("note-conflict").is_some());
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            window.click("note-reload", cx);
+        })
+        .expect("reload from preview");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-conflict").is_none());
+            assert!(window.try_find("note-dirty").is_none());
+            assert_eq!(editor_value(shell.read(cx), cx), "changed elsewhere\n");
+            let texts = painted_text(window);
+            assert!(
+                texts.iter().any(|text| text.contains("changed elsewhere")),
+                "preview did not take the disk version: {texts:?}"
+            );
+        })
+        .expect("reloaded preview");
     }
 }
