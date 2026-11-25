@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M0 complete (2026-11-25); M1 next. Product: [PRODUCT.md](PRODUCT.md).
+Status: M1 underway (M1-001 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
