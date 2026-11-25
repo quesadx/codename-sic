@@ -2,9 +2,9 @@
 id: M2-003
 title: Quick switcher and command palette
 phase: M2
-status: todo
+status: doing
 depends_on: [M2-002]
-branch: ""
+branch: "task/M2-003-palette"
 ---
 
 ## Goal
@@ -61,6 +61,7 @@ Record the typed queries and the observed ranked rows in the log.
 ## Log
 
 - 2026-11-25 agent: task created at the M1/M2 boundary.
+- 2026-11-25 agent: branch `task/M2-003-palette`; started.
 
 ## Result
 
