@@ -49,6 +49,13 @@ and the GPUI native libraries. Do not install a separate rustup toolchain.
 
 Quality gate: `nix develop -c ./scripts/check.sh` must pass before a task is done.
 
+UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are
+blocked. For a screenshot or real key injection, run the app under X11
+(`env -u WAYLAND_DISPLAY`), use `xdotool search --name '^sic$'` and
+`xdotool key --window <client-id> ...`, and capture with
+`nix shell nixpkgs#imagemagick -c import -window <frame-id> /tmp/sic.png`. Wayland runs
+are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
+
 ## Task workflow (every session)
 
 1. Pick a task: the user names one, or take the first `todo` in the current phase whose

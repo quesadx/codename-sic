@@ -76,6 +76,8 @@ Record the output summary and the temporary-dependency guard test in the log.
   D-0004. Zlib is allowed globally and NCSA only for the all-features `libfuzzer-sys`
   artifact. Re-ran the full check green; cargo-audit reports 9 unmaintained warnings
   and no vulnerabilities.
+- 2026-11-25 agent: added `cargo machete` to `check.sh` and the CI install list so the
+  unused-dependency check from stack §12 actually runs.
 
 ## Result
 

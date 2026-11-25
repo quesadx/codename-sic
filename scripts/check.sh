@@ -15,6 +15,9 @@ cargo nextest run --workspace
 echo "==> doctests"
 cargo test --doc --workspace
 
+echo "==> unused dependencies"
+cargo machete
+
 echo "==> licences and advisories"
 cargo deny check
 
