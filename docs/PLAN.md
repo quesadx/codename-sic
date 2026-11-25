@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M1 underway (M1-001 and M1-002 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
+Status: M1 complete (M1-006 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -54,8 +54,8 @@ ADR before changing the stack; M1 does not depend on GPUI and can proceed regard
 
 ## M1 — Headless vault
 
-Gate: a fixture vault is indexed and searchable via `sic`, and the index rebuild is
-deterministic.
+Gate: **met on 2026-11-25.** A fixture vault is indexed and searchable via `sic`, and
+the index rebuild is deterministic.
 
 | Task | Title |
 |---|---|

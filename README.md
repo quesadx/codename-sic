@@ -3,7 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** M0 complete; M1 (headless vault) in progress — runtime foundation done.
+**Status:** M1 complete (headless vault with CLI search); M2 next.
 
 ## Development
 
