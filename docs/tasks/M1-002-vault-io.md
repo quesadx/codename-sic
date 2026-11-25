@@ -2,7 +2,7 @@
 id: M1-002
 title: Vault discovery and safe note I/O
 phase: M1
-status: doing
+status: done
 depends_on: [M1-001]
 branch: task/M1-002-vault-io
 ---
