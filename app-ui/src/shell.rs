@@ -14,6 +14,7 @@ use app_calendar::{
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
+use app_git::RepoSnapshot;
 use app_projects::{self, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -286,6 +287,10 @@ pub struct Shell {
     project_task_selected: usize,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
+    /// Git snapshots for the open project's `repos:` entries.
+    repo_load: RepoLoad,
+    /// Project path the snapshots belong to.
+    repo_project: Option<String>,
 }
 
 struct CalendarView {
@@ -354,6 +359,21 @@ enum ProjectState {
     Loading,
     Loaded(ProjectList),
     Error(String),
+}
+
+#[derive(Debug)]
+enum RepoLoad {
+    Idle,
+    Loading,
+    Loaded(Vec<RepoView>),
+}
+
+#[derive(Clone, Debug)]
+struct RepoView {
+    /// Entry as written in the project note.
+    declared: String,
+    path: String,
+    result: Result<RepoSnapshot, String>,
 }
 
 #[derive(Debug)]
@@ -512,6 +532,8 @@ impl Shell {
             project_open: None,
             project_task_selected: 0,
             project_load_id: 0,
+            repo_load: RepoLoad::Idle,
+            repo_project: None,
         }
     }
 
@@ -628,6 +650,62 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Read git facts for the open project's `repos:` entries off the UI thread.
+    fn load_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.open_project_record() else {
+            self.repo_load = RepoLoad::Idle;
+            self.repo_project = None;
+            return;
+        };
+        let project_path = project.path.clone();
+        let declared = project.project.repos.clone();
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            self.repo_load = RepoLoad::Idle;
+            self.repo_project = None;
+            return;
+        };
+
+        self.repo_project = Some(project_path.clone());
+        self.repo_load = RepoLoad::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let views = cx
+                .background_spawn(async move {
+                    declared
+                        .into_iter()
+                        .filter_map(|declared| {
+                            let path = app_projects::repo_path(&root, &declared)?;
+                            let result =
+                                app_git::snapshot(&path, 5).map_err(|error| error.to_string());
+                            Some(RepoView {
+                                declared,
+                                path: path.to_string_lossy().into_owned(),
+                                result,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.repo_project.as_deref() != Some(project_path.as_str()) {
+                    return;
+                }
+                shell.repo_load = RepoLoad::Loaded(views);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn clear_repos(&mut self) {
+        self.repo_load = RepoLoad::Idle;
+        self.repo_project = None;
     }
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1527,6 +1605,7 @@ impl Shell {
         self.project_selected = index;
         self.project_open = Some(path);
         self.clamp_project_task_selection();
+        self.load_repos(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1544,6 +1623,7 @@ impl Shell {
             return;
         };
         self.project_open = None;
+        self.clear_repos();
         self.pane = SidebarPane::Notes;
         self.select(note_index, window, cx);
         self.focus_editor(window, cx);
@@ -1568,6 +1648,7 @@ impl Shell {
             return;
         };
         self.project_open = None;
+        self.clear_repos();
         self.pane = SidebarPane::Notes;
         self.select(note_index, window, cx);
         cx.notify();
@@ -1578,6 +1659,7 @@ impl Shell {
         if self.project_open.take().is_none() {
             return;
         }
+        self.clear_repos();
         self.show_notes(window, cx);
     }
 
@@ -2887,7 +2969,7 @@ impl Shell {
                         .id("project-hint")
                         .text_xs()
                         .text_color(muted)
-                        .child("e edit note · esc close"),
+                        .child("e edit note · r refresh repos · esc close"),
                 )
                 .into_any_element(),
             div()
@@ -2950,17 +3032,77 @@ impl Shell {
                     .into_any_element(),
             );
         } else {
-            for (index, repo) in project.repos.iter().enumerate() {
-                children.push(
-                    div()
-                        .id(format!("project-repo-{index}"))
-                        .test_support()
-                        .aria_label(repo.clone())
-                        .text_sm()
-                        .text_color(foreground)
-                        .child(repo.clone())
-                        .into_any_element(),
-                );
+            let loaded = match &self.repo_load {
+                RepoLoad::Loaded(views)
+                    if self.repo_project.as_deref() == Some(record.path.as_str()) =>
+                {
+                    Some(views.as_slice())
+                }
+                _ => None,
+            };
+            for (index, declared) in project.repos.iter().enumerate() {
+                let view =
+                    loaded.and_then(|views| views.iter().find(|view| &view.declared == declared));
+                let mut row = div()
+                    .id(format!("project-repo-{index}"))
+                    .test_support()
+                    .aria_label(declared.clone())
+                    .flex()
+                    .flex_col()
+                    .text_sm()
+                    .text_color(foreground)
+                    .child(declared.clone());
+                match view {
+                    Some(view) => {
+                        let (label, color) = match &view.result {
+                            Ok(snapshot) => (repo_summary(snapshot), muted),
+                            Err(error) => (format!("{}: {error}", view.path), danger),
+                        };
+                        row = row.child(
+                            div()
+                                .id(format!("project-repo-{index}-status"))
+                                .test_support()
+                                .aria_label(label.clone())
+                                .text_xs()
+                                .text_color(color)
+                                .child(label),
+                        );
+                        if let Ok(snapshot) = &view.result {
+                            for (commit_index, commit) in snapshot.commits.iter().enumerate() {
+                                let label = format!(
+                                    "{} {} — {}, {}",
+                                    commit.id, commit.summary, commit.author, commit.time
+                                );
+                                row = row.child(
+                                    div()
+                                        .id(format!("project-repo-{index}-commit-{commit_index}"))
+                                        .test_support()
+                                        .aria_label(label.clone())
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(label),
+                                );
+                            }
+                        }
+                    }
+                    None => {
+                        let label = if matches!(self.repo_load, RepoLoad::Loading) {
+                            "Reading git status…"
+                        } else {
+                            "Not loaded; press r"
+                        };
+                        row = row.child(
+                            div()
+                                .id(format!("project-repo-{index}-status"))
+                                .test_support()
+                                .aria_label(label)
+                                .text_xs()
+                                .text_color(muted)
+                                .child(label),
+                        );
+                    }
+                }
+                children.push(row.into_any_element());
             }
         }
         children.push(
@@ -3413,6 +3555,7 @@ impl Render for Shell {
                             "escape" => this.close_project(window, cx),
                             "e" => this.open_project_note(window, cx),
                             "enter" => this.open_project_task(window, cx),
+                            "r" => this.load_repos(window, cx),
                             key => this.move_project_task_selection(key, cx),
                         }
                     } else {
@@ -3856,6 +3999,40 @@ fn task_belongs(task: &TaskRecord, record: &ProjectRecord) -> bool {
             .is_some_and(|stem| name.eq_ignore_ascii_case(stem))
 }
 
+/// Branch, change counts and ahead/behind in one dashboard line.
+fn repo_summary(snapshot: &RepoSnapshot) -> String {
+    let mut parts = Vec::new();
+    match (&snapshot.branch, &snapshot.head) {
+        (Some(branch), _) => parts.push(branch.clone()),
+        (None, Some(head)) => parts.push(format!("detached {head}")),
+        (None, None) => parts.push("no commits".to_owned()),
+    }
+    let counts = [
+        (snapshot.staged, "staged"),
+        (snapshot.unstaged, "unstaged"),
+        (snapshot.untracked, "untracked"),
+        (snapshot.conflicted, "conflicted"),
+    ];
+    let mut changes = Vec::new();
+    for (count, label) in counts {
+        if count > 0 {
+            changes.push(format!("{count} {label}"));
+        }
+    }
+    if changes.is_empty() {
+        parts.push("clean".to_owned());
+    } else {
+        parts.extend(changes);
+    }
+    if snapshot.ahead > 0 {
+        parts.push(format!("↑{}", snapshot.ahead));
+    }
+    if snapshot.behind > 0 {
+        parts.push(format!("↓{}", snapshot.behind));
+    }
+    parts.join(" · ")
+}
+
 fn project_row(
     index: usize,
     record: &ProjectRecord,
@@ -3975,6 +4152,31 @@ mod tests {
     fn write(path: &Path, contents: &str) {
         fs::create_dir_all(path.parent().expect("fixture parent")).expect("fixture dir");
         fs::write(path, contents).expect("fixture file");
+    }
+
+    fn git(directory: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(directory)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    /// A one-commit repository at `path` on branch `main`.
+    fn init_repo(path: &Path) {
+        fs::create_dir_all(path).expect("repo dir");
+        git(path, &["init", "-b", "main"]);
+        git(path, &["config", "user.email", "test@example.com"]);
+        git(path, &["config", "user.name", "Test"]);
+        fs::write(path.join("README.md"), "# Repo\n").expect("readme");
+        git(path, &["add", "README.md"]);
+        git(path, &["commit", "-m", "initial"]);
     }
 
     fn fixture_vault() -> TempDir {
@@ -5009,9 +5211,11 @@ mod tests {
         cx.run_until_parked();
     }
 
-    /// Two valid projects, one bad project file and tasks for `Sic` and `Other`.
+    /// Two valid projects, one bad project file, a linked repo and
+    /// tasks for `Sic` and `Other`.
     fn project_fixture() -> TempDir {
         let temp = tempfile::tempdir().expect("temp vault");
+        init_repo(&temp.path().join("repo"));
         write(
             &temp.path().join("Projects/Sic.md"),
             "\
@@ -5020,7 +5224,7 @@ type: project
 title: Sic
 status: active
 owners: [alice, bob]
-repos: [../sic, https://example.com/sic]
+repos: [repo, missing]
 milestones:
   - name: Model
     due: 2026-12-01
@@ -6190,6 +6394,7 @@ milestones:
             window.press("enter", cx);
         })
         .expect("project dashboard");
+        cx.run_until_parked();
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -6203,11 +6408,21 @@ milestones:
                 Some("[ ] Model · due 2026-12-01")
             );
             assert_eq!(window.find("project-milestone-1").label(), Some("[x] Ship"));
-            assert_eq!(window.find("project-repo-0").label(), Some("../sic"));
-            assert_eq!(
-                window.find("project-repo-1").label(),
-                Some("https://example.com/sic")
+            assert_eq!(window.find("project-repo-0").label(), Some("repo"));
+            let repo_status = window.find("project-repo-0-status");
+            let repo_status = repo_status.label().expect("repo status");
+            assert!(repo_status.starts_with("main · clean"), "{repo_status:?}");
+            let commit = window.find("project-repo-0-commit-0");
+            let commit = commit.label().expect("commit");
+            assert!(commit.contains("initial"), "{commit:?}");
+            assert_eq!(window.find("project-repo-1").label(), Some("missing"));
+            let missing = window.find("project-repo-1-status");
+            let missing = missing.label().expect("missing repo status");
+            assert!(
+                missing.contains("cannot open a git repository"),
+                "{missing:?}"
             );
+            assert!(missing.contains("missing"), "{missing:?}");
             assert_eq!(
                 window.find("task-0").label(),
                 Some("[ ] model task · due 2026-12-01 · project Sic")
@@ -6234,6 +6449,45 @@ milestones:
             assert_eq!(window.find("tab-notes").selected(), Some(true));
         })
         .expect("opened task note");
+    }
+
+    #[gpui_kit::test]
+    fn project_repo_refresh_reads_changes(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("open dashboard");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let status = window.find("project-repo-0-status");
+            assert_eq!(status.label(), Some("main · clean"));
+        })
+        .expect("clean repo");
+
+        fs::write(temp.path().join("repo/README.md"), "# Changed\n").expect("modify repo");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("r", cx);
+        })
+        .expect("refresh repos");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let status = window.find("project-repo-0-status");
+            let status = status.label().expect("repo status");
+            assert!(status.contains("main"), "{status:?}");
+            assert!(status.contains("1 unstaged"), "{status:?}");
+        })
+        .expect("refreshed repo");
     }
 
     #[gpui_kit::test]

@@ -3,7 +3,7 @@
 //! The note stays the source of truth. This crate only reads and validates the
 //! frontmatter into the shape the views need; it never writes the note.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use app_core::frontmatter::{Frontmatter, FrontmatterError};
 use app_core::index::{Index, IndexError};
@@ -246,6 +246,23 @@ pub fn load_paths(vault: &Vault, paths: &[String]) -> ProjectList {
     list
 }
 
+/// Resolve a project's `repos:` entry against the vault root.
+///
+/// Absolute entries are kept; relative entries are joined to the vault. An empty
+/// entry returns `None`.
+pub fn repo_path(vault_root: &Path, declared: &str) -> Option<PathBuf> {
+    let declared = declared.trim();
+    if declared.is_empty() {
+        return None;
+    }
+    let path = Path::new(declared);
+    Some(if path.is_absolute() {
+        path.to_owned()
+    } else {
+        vault_root.join(path)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -417,6 +434,17 @@ Body text.
         assert_eq!(list.errors.len(), 1);
         assert_eq!(list.errors[0].path, "broken.md");
         assert!(list.errors[0].error.to_string().contains("milestone 1"));
+    }
+
+    #[test]
+    fn repo_paths_resolve_against_the_vault_root() {
+        let root = Path::new("/vault");
+        assert_eq!(
+            repo_path(root, "code/sic"),
+            Some(PathBuf::from("/vault/code/sic"))
+        );
+        assert_eq!(repo_path(root, "/opt/sic"), Some(PathBuf::from("/opt/sic")));
+        assert_eq!(repo_path(root, "  "), None);
     }
 
     proptest! {
