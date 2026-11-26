@@ -123,8 +123,9 @@ M4-001 through M4-005 done. Gate: two-way sync against local Radicale, then Next
 | [M4-003](tasks/M4-003-vdir-store.md) | vdir calendar store |
 | [M4-004](tasks/M4-004-calendar-views.md) | Calendar month and week views |
 | [M4-005](tasks/M4-005-event-editor.md) | Calendar event editor |
+| [M4-006](tasks/M4-006-reminders.md) | Event reminders while the app runs |
 
-Later M4 task files (reminders, ICS import/export, CalDAV) are cut as the phase progresses.
+Later M4 task files (ICS import/export, CalDAV) are cut as the phase progresses.
 M4-001 is the `calcard`/`jiff` boundary those tasks build on; M4-002 adds tasks to the same
 model; M4-003 adds the local file store; M4-005 adds targeted event writes.
 
