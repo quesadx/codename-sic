@@ -2,7 +2,7 @@
 id: M6-006
 title: Codebase audit fixes
 phase: M6
-status: doing
+status: done
 depends_on: [M6-004]
 branch: task/M6-006-audit-fixes
 ---
@@ -51,11 +51,11 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Every fixed bug has a regression test or a documented reason why it is untestable.
-- [ ] No path treats an unreadable, hidden or failed item as a deletion.
-- [ ] No UI path discards unsaved work without a message.
-- [ ] `./scripts/check.sh` passes.
-- [ ] Task log and Result record the evidence and follow-ups.
+- [x] Every fixed bug has a regression test or a documented reason why it is untestable.
+- [x] No path treats an unreadable, hidden or failed item as a deletion.
+- [x] No UI path discards unsaved work without a message.
+- [x] `./scripts/check.sh` passes.
+- [x] Task log and Result record the evidence and follow-ups.
 
 ## Verification
 
@@ -102,7 +102,39 @@ run is verified by process liveness and logs.
   `sic note ls | head` no longer panics. `app-git` counts a path as both staged and
   modified (`AM`) instead of dropping one bucket. D-0014, D-0022 and D-0031 record the
   parser, recurrence and sync-path clarifications.
+- 2026-11-26 agent: `./scripts/check.sh` passes: fmt, clippy, 294 nextest tests passed
+  with 4 skipped, doctests, machete, deny, audit, task board and dependency policy.
+  `app-ui` tests cover the new quit, sync-write, multi-event, recurrence and modal
+  paths (83 tests).
+- 2026-11-26 agent: X11 UI evidence (`env -u WAYLAND_DISPLAY`, built binary against a
+  fixture vault): the window opened and rendered the note list, note, status bar and
+  `RAW · f5 preview`; the process stayed alive while tested. Screenshot at
+  `/tmp/opencode/sic-audit-client.png`. Synthetic `xdotool` key injection did not change
+  the view in this session, so interactive checks rest on the GPUI test harness rather
+  than the live window.
 
 ## Result
 
-Pending.
+M6-006 fixes the audit findings without new dependencies or schema changes. The vault
+listing no longer inherits a parent repository's ignore rules, and sync never treats a
+file still on disk as deleted. Task parsing follows GFM markers (nested items parse,
+indented code and lazy continuations do not), handles three-space gaps, a BOM and
+empty/date-only titles, and unmatched wikilinks scan linearly. Atomic note and calendar
+writes sync the parent directory.
+
+Calendar sync leaves a local resource untouched when its remote body could not be
+fetched, cleans pairing maps after deletes, prevents duplicate-UID uploads on a first
+sync, and refuses a start move on a recurring event with EXDATE/RDATE or exceptions.
+The UI refuses quit/window close on an unsaved buffer or event draft, refuses local note
+writes during a vault sync, does not delete a multi-event resource or edit a recurrence
+exception, only reloads a changed note after sync and refreshes visible task panes.
+
+Runtime fixes canonicalize the index path, salvage independent settings fields, rescan
+on ignore-file changes, treat a closed CLI pipe as success, and count a path in both the
+staged and unstaged buckets when git reports `AM`.
+
+Evidence: 294 tests passed (4 skipped), full check green. Follow-ups: recurrence editing
+and per-event deletion from a multi-event file stay out of scope and are refused rather
+than guessed; the local pull still has the documented narrow edit race; a real Nextcloud
+run was not repeated for this docs-and-safety pass; `app-projects` still trims `type`
+in `parse` but `load` expects the exact index value (low impact).
