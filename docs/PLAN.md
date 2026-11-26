@@ -97,9 +97,10 @@ Gate: not met. Tasks must round-trip and appear in the agenda.
 | Task | Title |
 |---|---|
 | [M3-001](tasks/M3-001-task-parser.md) | Markdown task parser and index |
+| [M3-002](tasks/M3-002-task-view.md) | Task list view |
 
-M3-001 covers checkbox parsing and indexing only. Task views, quick capture, VTODO mapping
-and the agenda follow once the model and index exist.
+M3-001 covers checkbox parsing and indexing only. M3-002 exposes those tasks in a readable
+sidebar view. Round-trip editing, quick capture, VTODO mapping and the agenda follow.
 
 ## M3–M7
 
