@@ -1,6 +1,7 @@
 # sic — development plan
 
-Status: M4 in progress (M4-001 done), M3 gate met 2026-11-25; VTODO mapping moved into M4.
+Status: M4 in progress (M4-001 and M4-002 done), M3 gate met 2026-11-25; VTODO mapping
+shipped in M4.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -108,12 +109,12 @@ Evidence: M3-003/M3-004/M3-005 task logs and D-0014–D-0017.
 M3-001 covers checkbox parsing and indexing only. M3-002 exposes those tasks in a readable
 sidebar view. M3-003 round-trips the checkbox through an atomic write. M3-004 appends a
 captured task to `Inbox.md`. M3-005 groups open tasks by due date in the agenda. VTODO
-mapping remains: it needs the `calcard`/`app-calendar` boundary that M4 introduces, so it
-follows the calendar work rather than blocking the M3 gate.
+mapping needed the `calcard`/`app-calendar` boundary that M4 introduces, so it followed the
+calendar work and shipped as M4-002 rather than blocking the M3 gate.
 
 ## M4 — Calendar
 
-M4-001 done. Gate: two-way sync against local Radicale, then Nextcloud.
+M4-001 and M4-002 done. Gate: two-way sync against local Radicale, then Nextcloud.
 
 | Task | Title |
 |---|---|

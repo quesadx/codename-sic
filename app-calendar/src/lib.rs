@@ -1,12 +1,17 @@
 //! iCalendar boundary for sic.
 //!
-//! `CalendarFile` wraps the parsed iCalendar stream: typed `CalendarEvent` views decode
-//! the fields the app needs, while serialization writes the parsed components back
-//! unchanged so recurrence rules, alarms, timezone definitions and unknown properties are
-//! never dropped. This crate owns the `calcard`/`chrono` boundary; its public API uses
-//! `jiff` types only.
+//! `CalendarFile` wraps the parsed iCalendar stream: typed `CalendarEvent` and
+//! `CalendarTodo` views decode the fields the app needs, while serialization writes the
+//! parsed components back unchanged so recurrence rules, alarms, timezone definitions and
+//! unknown properties are never dropped. This crate owns the `calcard`/`chrono` boundary;
+//! its public API uses `jiff` types only.
+
+mod todo;
+
+pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};
 
 use calcard::Entry;
+use calcard::common::PartialDateTime;
 use calcard::icalendar::{
     ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarDuration, ICalendarEntry,
     ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarStatus,
@@ -21,6 +26,10 @@ pub enum Error {
     Parse(String),
     #[error("VEVENT {index}: {reason}")]
     Event { index: usize, reason: String },
+    #[error("VTODO {index}: {reason}")]
+    Todo { index: usize, reason: String },
+    #[error("cannot create VTODO: {0}")]
+    InvalidTodo(String),
     #[error("cannot resolve time: {0}")]
     Time(String),
 }
@@ -52,6 +61,18 @@ impl CalendarFile {
             .enumerate()
             .map(|(index, component)| {
                 CalendarEvent::decode(component).map_err(|reason| Error::Event { index, reason })
+            })
+    }
+
+    /// Typed views of the VTODO components, indexed among the todos.
+    pub fn todos(&self) -> impl Iterator<Item = Result<CalendarTodo, Error>> + '_ {
+        self.inner
+            .components
+            .iter()
+            .filter(|component| component.component_type == ICalendarComponentType::VTodo)
+            .enumerate()
+            .map(|(index, component)| {
+                CalendarTodo::decode(component).map_err(|reason| Error::Todo { index, reason })
             })
     }
 }
@@ -167,6 +188,14 @@ impl EventTime {
             .map(Some)
             .map_err(|err| Error::Time(format!("{local} in {zone:?}: {err}")))
     }
+
+    /// The civil date this time falls on, ignoring any time of day or zone.
+    pub fn date(&self) -> Date {
+        match self {
+            Self::Date(date) => *date,
+            Self::DateTime { local, .. } => local.date(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -281,32 +310,14 @@ fn tzid(entry: &ICalendarEntry) -> Option<&str> {
         })
 }
 
-fn partial_date_time(entry: &ICalendarEntry) -> Option<&calcard::common::PartialDateTime> {
+fn partial_date_time(entry: &ICalendarEntry) -> Option<&PartialDateTime> {
     entry.values.iter().find_map(|value| match value {
         ICalendarValue::PartialDateTime(value) => Some(value.as_ref()),
         _ => None,
     })
 }
 
-fn parse_time(entry: &ICalendarEntry, field: &'static str) -> Result<EventTime, String> {
-    let value = partial_date_time(entry).ok_or_else(|| format!("{field} is not a date-time"))?;
-
-    let is_date = value_type(entry) == Some(ICalendarValueType::Date) || value.hour.is_none();
-    if is_date {
-        let year = value
-            .year
-            .ok_or_else(|| format!("{field} is missing a year"))?;
-        let month = value
-            .month
-            .ok_or_else(|| format!("{field} is missing a month"))?;
-        let day = value
-            .day
-            .ok_or_else(|| format!("{field} is missing a day"))?;
-        let date = Date::new(year as i16, month as i8, day as i8)
-            .map_err(|err| format!("{field} date: {err}"))?;
-        return Ok(EventTime::Date(date));
-    }
-
+fn civil_date(value: &PartialDateTime, field: &'static str) -> Result<Date, String> {
     let year = value
         .year
         .ok_or_else(|| format!("{field} is missing a year"))?;
@@ -316,19 +327,35 @@ fn parse_time(entry: &ICalendarEntry, field: &'static str) -> Result<EventTime, 
     let day = value
         .day
         .ok_or_else(|| format!("{field} is missing a day"))?;
+    Date::new(year as i16, month as i8, day as i8).map_err(|err| format!("{field} date: {err}"))
+}
+
+fn civil_datetime(value: &PartialDateTime, field: &'static str) -> Result<DateTime, String> {
+    let day = civil_date(value, field)?;
     let hour = value
         .hour
         .ok_or_else(|| format!("{field} is missing an hour"))?;
-    let local = DateTime::new(
-        year as i16,
-        month as i8,
-        day as i8,
+    DateTime::new(
+        day.year(),
+        day.month(),
+        day.day(),
         hour as i8,
         value.minute.unwrap_or(0) as i8,
         value.second.unwrap_or(0) as i8,
         0,
     )
-    .map_err(|err| format!("{field} date-time: {err}"))?;
+    .map_err(|err| format!("{field} date-time: {err}"))
+}
+
+fn parse_time(entry: &ICalendarEntry, field: &'static str) -> Result<EventTime, String> {
+    let value = partial_date_time(entry).ok_or_else(|| format!("{field} is not a date-time"))?;
+
+    let is_date = value_type(entry) == Some(ICalendarValueType::Date) || value.hour.is_none();
+    if is_date {
+        return Ok(EventTime::Date(civil_date(value, field)?));
+    }
+
+    let local = civil_datetime(value, field)?;
 
     let zone = if let Some(hour) = value.tz_hour {
         if hour != 0 || value.tz_minute.unwrap_or(0) != 0 {
