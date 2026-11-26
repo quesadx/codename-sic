@@ -1,0 +1,19 @@
+[package]
+name = "app-sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+opendal-core = "=0.59.5"
+opendal-http-transport-reqwest = { version = "=0.59.5", default-features = false, features = ["rustls-no-provider"] }
+opendal-service-webdav = "=0.59.5"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
+percent-encoding = "2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "time"] }

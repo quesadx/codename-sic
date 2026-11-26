@@ -2,7 +2,7 @@
 id: M6-001
 title: RemoteStore and WebDAV backend
 phase: M6
-status: doing
+status: done
 depends_on: []
 branch: task/M6-001-remote-store
 ---
@@ -85,15 +85,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `app-sync` builds with the exact OpenDAL pins and the WebDAV store implements
+- [x] `app-sync` builds with the exact OpenDAL pins and the WebDAV store implements
       `RemoteStore`.
-- [ ] A real WebDAV server round-trips list, read, create-only write, if-match update
+- [x] A real WebDAV server round-trips list, read, create-only write, if-match update
       and if-match delete; a stale ETag changes nothing.
-- [ ] Path and endpoint validation rejects traversal, absolute paths, empty segments and
+- [x] Path and endpoint validation rejects traversal, absolute paths, empty segments and
       non-HTTP endpoints before any request.
-- [ ] Credentials never appear in `Debug`, errors or logs; no secret field exists in a
+- [x] Credentials never appear in `Debug`, errors or logs; no secret field exists in a
       config type.
-- [ ] `cargo tree -p app-sync` has no `openssl-sys` or `aws-lc-sys`; `./scripts/check.sh`
+- [x] `cargo tree -p app-sync` has no `openssl-sys` or `aws-lc-sys`; `./scripts/check.sh`
       passes.
 
 ## Verification
@@ -114,7 +114,47 @@ the dependency tree in the log.
 
 - 2026-11-26 agent: cut from the PLAN M6 order as the remote I/O foundation.
 - 2026-11-26 agent: started on branch `task/M6-001-remote-store`.
+- 2026-11-26 agent: added `app-sync` with the blocking object-safe `RemoteStore`
+  (`list`, `stat`, `read`, conditional `write`, conditional `delete`), path/endpoint
+  validation, a 32 MiB file cap and typed errors. Exact pins `opendal-core`,
+  `opendal-service-webdav` and `opendal-http-transport-reqwest` at 0.59.5; reqwest
+  0.13 with `rustls-no-provider`, rustls 0.23 with ring, one process-wide ring install.
+- 2026-11-26 agent: OpenDAL 0.59.5's WebDAV `webdav_put`/`webdav_delete` do not send
+  `If-Match`/`If-None-Match`, so a conditional write through OpenDAL returned
+  `Unsupported` against Nextcloud. PUT and DELETE now use the same reqwest client and
+  ring transport directly, while list/stat/read stay on OpenDAL. Nextcloud 34.0.6
+  confirmed `If-None-Match: *`, `If-Match` and conditional DELETE (412 on a mismatch).
+  D-0030 records the split and the removal trigger.
+- 2026-11-26 agent: reqwest's rustls transport pulled `webpki-root-certs 1.0.12`
+  (CDLA-Permissive-2.0 data). `deny.toml` allows it only for that exact crate and
+  version; `cargo deny check` passes. This needs a second look at the next reqwest or
+  rustls-platform-verifier update.
+- 2026-11-26 agent: tests. `cargo test -p app-sync` 8/8: trait object safety, path and
+  endpoint validation, per-segment URL encoding, root validation, OpenDAL error mapping,
+  and `Debug` not leaking the endpoint or password. The ignored real test passed against
+  a local Nextcloud 34.0.6.2 Docker container (`127.0.0.1:8080`, root `sic-test`):
+  `app-sync-test-2776805.md` created with ETag
+  `"9e560242ba4b6c79ba4d173a35549138"`, updated with ETag
+  `"f0e4f7161c2f9ee5e65446425e59cd89"`; create-existing, stale update and stale delete
+  were refused without changing bytes, then the file was deleted and the collection was
+  left empty.
+- 2026-11-26 agent: `./scripts/check.sh` passes (fmt, clippy, 246 nextest tests with 3
+  skipped, doctests, machete, deny, audit, task board and dependency policy). `cargo
+  tree -p app-sync` shows `opendal-* 0.59.5`, `reqwest 0.13.5`, `rustls 0.23.46`; no
+  `openssl-sys` or `aws-lc-sys`.
 
 ## Result
 
-TBD.
+`app-sync` is the M6 remote boundary. `RemoteStore` lists, stats, reads, creates only
+when absent, updates only by ETag and deletes only by ETag; there is no unconditional
+write. `WebDavStore` uses OpenDAL 0.59.5 for list/stat/conditional read and the same
+ring-backed reqwest client for conditional PUT/DELETE because OpenDAL's WebDAV service
+does not yet send those headers. Paths are validated per segment and percent-encoded;
+endpoints reject userinfo; passwords live only in the store and never in config, `Debug`
+or errors. Files are capped at 32 MiB. D-0030 records the pins, TLS choice, conditional
+write split and the scoped CDLA exception for Mozilla root-certificate data.
+
+Follow-ups: M6-002 consumes `RemoteStore` for the three-way vault sync; an OpenDAL
+upgrade that adds conditional PUT/DELETE should remove the direct HTTP path; the
+`webpki-root-certs` CDLA exception should be re-checked when reqwest or
+`rustls-platform-verifier` changes. Attachments and streaming remain out of scope.

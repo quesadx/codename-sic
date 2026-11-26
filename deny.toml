@@ -52,6 +52,15 @@ allow = ["MPL-2.0"]
 name = "nucleo-matcher"
 version = "0.3.1"
 
+# M6-001/D-0030: reqwest 0.13's rustls transport pulls
+# rustls-platform-verifier, which bundles Mozilla root certificate data under
+# CDLA-Permissive-2.0. It is permissive data, not code, and is scoped to this one
+# crate; any version change needs a fresh look.
+[[licenses.exceptions]]
+allow = ["CDLA-Permissive-2.0"]
+name = "webpki-root-certs"
+version = "1.0.12"
+
 # wgpu's fuzzing harness, present only because cargo-deny runs with all features.
 [[licenses.exceptions]]
 allow = ["NCSA"]
