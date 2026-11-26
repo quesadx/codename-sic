@@ -2,9 +2,9 @@
 id: M5-004
 title: Project board and timeline views
 phase: M5
-status: todo
+status: doing
 depends_on: [M5-002, M5-003]
-branch: ""
+branch: task/M5-004-project-board
 ---
 
 ## Goal
@@ -29,11 +29,11 @@ In:
   repo section stay visible in all three.
 - Board: the project's tasks in three columns (`todo`, `done`, `cancelled`) in the
   task order already used by the list. Each card shows title, due date and priority.
-  Columns scroll independently; an empty project shows one empty state.
-- Timeline: milestones placed by due date on a month axis covering the earliest and
-  latest milestone (the current month when there are none); undated milestones are
-  listed below. Done milestones are visually distinct. The axis labels use ISO dates;
-  no zoom or drag.
+  The dashboard scrolls as one; columns share that scroll. An empty project shows one
+  empty state.
+- Timeline: a three-month window starting at the earliest milestone, with milestones
+  placed under their month; undated milestones are listed below. Done milestones are
+  visually distinct. The axis labels use `YYYY-MM`; no zoom or drag.
 - Keys: left/right (or `[`/`]`) move the timeline window by one month when it overflows;
   up/down keep the task selection in list/board and move between milestones in timeline.
   Enter still opens a task's source note; escape still closes the dashboard.
@@ -73,6 +73,9 @@ Record the fixture project, milestone dates and task statuses, plus what each vi
 ## Log
 
 - 2026-11-25 agent: cut from the PLAN M5 order after M5-002.
+- 2026-11-26 agent: started on branch `task/M5-004-project-board`; timeline window fixed
+  at three months from the earliest milestone, and board columns share the dashboard
+  scroll.
 
 ## Result
 
