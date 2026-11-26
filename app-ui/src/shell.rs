@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
@@ -25,6 +26,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
+gpui_kit::actions!(calendar, [ToggleCalendar]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
@@ -42,20 +44,22 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 4] = [
+const COMMANDS: [&str; 5] = [
     "Reload notes",
     "Capture task",
     "Switch to note mode",
+    "Toggle calendar",
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 7] = [
+const CONFIGURABLE_ACTIONS: [&str; 8] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
+    "calendar::ToggleCalendar",
     "palette::Quit",
 ];
 
@@ -107,6 +111,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "tasks::QuickCapture",
         "ctrl-n",
         QuickCapture,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "calendar::ToggleCalendar",
+        "ctrl-shift-c",
+        ToggleCalendar,
     ));
     bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
 
@@ -241,6 +252,40 @@ pub struct Shell {
     task_load_id: u64,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
+    /// Calendar replaces the note content while open; the note view stays loaded.
+    calendar: Option<CalendarView>,
+}
+
+struct CalendarView {
+    span: CalendarSpan,
+    anchor: jiff::civil::Date,
+    data: CalendarLoad,
+    /// Like `load_id`, but for the calendar reload.
+    load_id: u64,
+}
+
+impl CalendarView {
+    fn new(anchor: jiff::civil::Date) -> Self {
+        Self {
+            span: CalendarSpan::Month,
+            anchor,
+            data: CalendarLoad::Loading,
+            load_id: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CalendarSpan {
+    Month,
+    Week,
+}
+
+#[derive(Debug)]
+enum CalendarLoad {
+    Loading,
+    Loaded(CalendarData),
+    Error(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,6 +435,7 @@ impl Shell {
             task_message: None,
             task_load_id: 0,
             capture_message: None,
+            calendar: None,
         }
     }
 
@@ -483,6 +529,7 @@ impl Shell {
 
     fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane = SidebarPane::Notes;
+        self.calendar = None;
         self.focus_editor(window, cx);
         cx.notify();
     }
@@ -505,6 +552,128 @@ impl Shell {
         match self.pane {
             SidebarPane::Agenda => self.show_notes(window, cx),
             SidebarPane::Notes | SidebarPane::Tasks => self.show_agenda(window, cx),
+        }
+    }
+
+    /// ctrl-shift-c: swap the content pane to the read-only calendar and back.
+    fn toggle_calendar(&mut self, _: &ToggleCalendar, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        if self.calendar.is_some() {
+            self.close_calendar(window, cx);
+            return;
+        }
+        if self.vault.is_none() {
+            return;
+        }
+        self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+        window.focus(&self.focus, cx);
+        self.load_calendar(window, cx);
+    }
+
+    fn close_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar.take().is_none() {
+            return;
+        }
+        if self.preview {
+            window.focus(&self.focus, cx);
+        } else {
+            self.focus_editor(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Read every visible `.ics` resource off the UI thread.
+    fn load_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            return;
+        };
+        let Some(view) = self.calendar.as_mut() else {
+            return;
+        };
+        view.load_id = view.load_id.wrapping_add(1);
+        let load_id = view.load_id;
+        view.data = CalendarLoad::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { calendar_view::load(&root) })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                let Some(view) = shell.calendar.as_mut() else {
+                    return;
+                };
+                if view.load_id != load_id {
+                    return;
+                }
+                view.data = match result {
+                    Ok(data) => CalendarLoad::Loaded(data),
+                    Err(error) => CalendarLoad::Error(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn select_calendar_day(&mut self, date: jiff::civil::Date, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.anchor = date;
+            cx.notify();
+        }
+    }
+
+    fn move_calendar_day(&mut self, days: i64, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.anchor = view
+                .anchor
+                .checked_add(jiff::Span::new().days(days))
+                .unwrap_or(view.anchor);
+            cx.notify();
+        }
+    }
+
+    fn step_calendar(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            let amount = if forward { 1 } else { -1 };
+            let span = match view.span {
+                CalendarSpan::Month => jiff::Span::new().months(amount),
+                CalendarSpan::Week => jiff::Span::new().weeks(amount),
+            };
+            view.anchor = view.anchor.checked_add(span).unwrap_or(view.anchor);
+            cx.notify();
+        }
+    }
+
+    fn calendar_today(&mut self, cx: &mut Context<Self>) {
+        self.select_calendar_day(jiff::ZonedDateTime::now().date(), cx);
+    }
+
+    fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.span = span;
+            cx.notify();
+        }
+    }
+
+    fn calendar_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            "left" => self.move_calendar_day(-1, cx),
+            "right" => self.move_calendar_day(1, cx),
+            "up" => self.move_calendar_day(-7, cx),
+            "down" => self.move_calendar_day(7, cx),
+            "pageup" => self.step_calendar(false, cx),
+            "pagedown" => self.step_calendar(true, cx),
+            "t" => self.calendar_today(cx),
+            "m" => self.set_calendar_span(CalendarSpan::Month, cx),
+            "w" => self.set_calendar_span(CalendarSpan::Week, cx),
+            "r" => self.load_calendar(window, cx),
+            _ => {}
         }
     }
 
@@ -767,6 +936,7 @@ impl Shell {
             if self.is_dirty(cx) {
                 self.refuse_switch(cx);
             } else {
+                self.calendar = None;
                 self.load_selected(window, cx);
             }
             return;
@@ -775,6 +945,7 @@ impl Shell {
             self.refuse_switch(cx);
             return;
         }
+        self.calendar = None;
         if let Some(vault) = &mut self.vault {
             vault.selected = Some(index);
         }
@@ -994,6 +1165,10 @@ impl Shell {
                 }
                 1 => self.open_palette(PaletteMode::Capture, window, cx),
                 2 => self.open_palette(PaletteMode::Notes, window, cx),
+                3 => {
+                    self.close_palette(window, cx);
+                    self.toggle_calendar(&ToggleCalendar, window, cx);
+                }
                 _ => {
                     self.close_palette(window, cx);
                     cx.quit();
@@ -1035,6 +1210,9 @@ impl Shell {
                 });
                 self.error = None;
                 self.load_selected(window, cx);
+                if self.calendar.is_some() {
+                    self.load_calendar(window, cx);
+                }
             }
             Err(error) => self.error = Some(error),
         }
@@ -1269,6 +1447,398 @@ impl Shell {
         }
     }
 
+    fn calendar_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let foreground = theme.foreground;
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+
+        let Some(view) = &self.calendar else {
+            return div().into_any_element();
+        };
+        let today = jiff::ZonedDateTime::now().date();
+        let title = match view.span {
+            CalendarSpan::Month => calendar_view::month_label(view.anchor),
+            CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
+        };
+        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · r reload";
+        let warning = match &view.data {
+            CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
+                let first = &data.warnings[0];
+                Some(if data.warnings.len() == 1 {
+                    first.clone()
+                } else {
+                    format!("{first} (+{} more)", data.warnings.len() - 1)
+                })
+            }
+            _ => None,
+        };
+
+        let header = div()
+            .flex()
+            .flex_col()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .child(
+                        div()
+                            .id("calendar-prev")
+                            .test_support()
+                            .aria_label("Previous")
+                            .px_2()
+                            .rounded(px(4.))
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.step_calendar(false, cx);
+                            }))
+                            .child("‹"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-title")
+                            .test_support()
+                            .aria_label(title.clone())
+                            .text_sm()
+                            .text_color(foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-next")
+                            .test_support()
+                            .aria_label("Next")
+                            .px_2()
+                            .rounded(px(4.))
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.step_calendar(true, cx);
+                            }))
+                            .child("›"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-today")
+                            .test_support()
+                            .aria_label("Today")
+                            .px_2()
+                            .rounded(px(4.))
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.calendar_today(cx);
+                            }))
+                            .child("Today"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("calendar-month")
+                            .test_support()
+                            .aria_label("Month")
+                            .px_2()
+                            .rounded(px(4.))
+                            .when(view.span == CalendarSpan::Month, move |button| {
+                                button.bg(active).text_color(foreground)
+                            })
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.set_calendar_span(CalendarSpan::Month, cx);
+                            }))
+                            .child("Month"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-week")
+                            .test_support()
+                            .aria_label("Week")
+                            .px_2()
+                            .rounded(px(4.))
+                            .when(view.span == CalendarSpan::Week, move |button| {
+                                button.bg(active).text_color(foreground)
+                            })
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.set_calendar_span(CalendarSpan::Week, cx);
+                            }))
+                            .child("Week"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-close")
+                            .test_support()
+                            .aria_label("Close calendar")
+                            .px_2()
+                            .rounded(px(4.))
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_calendar(window, cx);
+                            }))
+                            .child("Close"),
+                    ),
+            )
+            .child(div().text_xs().text_color(muted).px_4().pb_2().child(hint))
+            .when_some(warning, |header, warning| {
+                header.child(
+                    div()
+                        .id("calendar-warning")
+                        .test_support()
+                        .aria_label(warning.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .px_4()
+                        .pb_2()
+                        .child(warning),
+                )
+            });
+
+        let body = match &view.data {
+            CalendarLoad::Loading => {
+                centered_message("calendar-loading", "Loading calendar…".to_owned(), muted)
+                    .into_any_element()
+            }
+            CalendarLoad::Error(error) => {
+                centered_message("calendar-error", error.clone(), danger).into_any_element()
+            }
+            CalendarLoad::Loaded(data) if data.missing => centered_message(
+                "calendar-empty",
+                format!("No calendar folder — create {CALENDAR_DIR}/ in the vault"),
+                muted,
+            )
+            .into_any_element(),
+            CalendarLoad::Loaded(data) => match view.span {
+                CalendarSpan::Month => self.calendar_month(data, view, today, cx),
+                CalendarSpan::Week => self.calendar_week(data, view, today, cx),
+            },
+        };
+
+        div()
+            .id("calendar")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .child(header)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn calendar_month(
+        &self,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mut weekday_header = Vec::with_capacity(7);
+        for label in calendar_view::WEEKDAYS {
+            weekday_header.push(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .text_center()
+                    .child(label),
+            );
+        }
+        let days = calendar_view::month_days(view.anchor);
+        let mut weeks = Vec::with_capacity(6);
+        for week in days.chunks(7) {
+            let mut cells = Vec::with_capacity(7);
+            for date in week {
+                cells.push(self.calendar_day(*date, data, view, today, cx));
+            }
+            weeks.push(div().flex_1().min_h_0().flex().children(cells));
+        }
+        div()
+            .id("calendar-month-grid")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(div().flex().gap_1().px_2().py_1().children(weekday_header))
+            .children(weeks)
+            .into_any_element()
+    }
+
+    fn calendar_week(
+        &self,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+        let accent = theme.accent;
+        let days = calendar_view::week_days(view.anchor);
+        let mut columns = Vec::with_capacity(7);
+        for (index, day) in days.iter().enumerate() {
+            let date = *day;
+            let selected = date == view.anchor;
+            let is_today = date == today;
+            let mut children: Vec<AnyElement> = Vec::new();
+            for (item_index, item) in data.events_on(date).enumerate() {
+                children.push(calendar_pill(
+                    format!("calendar-event-{date}-{index}-{item_index}"),
+                    item,
+                    cx,
+                ));
+            }
+            columns.push(
+                div()
+                    .id(format!("calendar-day-{date}"))
+                    .test_support()
+                    .aria_label(date.to_string())
+                    .aria_selected(selected)
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .border_r_1()
+                    .border_color(border)
+                    .p_2()
+                    .when(selected, |column| column.bg(active))
+                    .hover(move |column| column.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.select_calendar_day(date, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(calendar_view::WEEKDAYS[index]),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .when(is_today, move |label| label.text_color(accent))
+                                    .child(date.day().to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(format!("calendar-week-events-{date}"))
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .children(children),
+                    ),
+            );
+        }
+        div()
+            .id("calendar-week-grid")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .children(columns)
+            .into_any_element()
+    }
+
+    fn calendar_day(
+        &self,
+        date: jiff::civil::Date,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+        let accent = theme.accent;
+        let foreground = theme.foreground;
+        let selected = date == view.anchor;
+        let is_today = date == today;
+        let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
+        let items = data.events_on(date).collect::<Vec<_>>();
+
+        let mut children: Vec<AnyElement> = Vec::new();
+        children.push(
+            div()
+                .flex()
+                .justify_end()
+                .child(
+                    div()
+                        .text_xs()
+                        .when(!in_month, |number| number.text_color(muted))
+                        .when(is_today, move |number| number.text_color(accent))
+                        .child(date.day().to_string()),
+                )
+                .into_any_element(),
+        );
+        for (index, item) in items.iter().take(2).enumerate() {
+            children.push(calendar_pill(
+                format!("calendar-event-{date}-{index}"),
+                item,
+                cx,
+            ));
+        }
+        if items.len() > 2 {
+            children.push(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!("+{} more", items.len() - 2))
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id(format!("calendar-day-{date}"))
+            .test_support()
+            .aria_label(date.to_string())
+            .aria_selected(selected)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .border_1()
+            .border_color(border)
+            .p_1()
+            .overflow_hidden()
+            .text_color(foreground)
+            .when(selected, |day| day.bg(active))
+            .hover(move |day| day.bg(hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.select_calendar_day(date, cx);
+            }))
+            .children(children)
+            .into_any_element()
+    }
+
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1278,148 +1848,154 @@ impl Shell {
         let accent = theme.accent;
         let dirty = self.is_dirty(cx);
 
-        let body = match (&self.vault, self.note.as_ref()) {
-            (None, _) => centered_message("content", "Open a vault to begin".to_owned(), muted)
-                .into_any_element(),
-            (Some(_), None) => centered_message("content-empty", "No note open".to_owned(), muted)
-                .into_any_element(),
-            (Some(_), Some(note)) => {
-                let path = note.path.clone();
-                let message = note.message.clone();
-                let conflict = note.conflict;
-                let mode = if self.preview { PREVIEW_MODE } else { RAW_MODE };
-                let body = match &note.body {
-                    NoteBody::Loading => {
-                        centered_message("note-loading", "Loading note…".to_owned(), muted)
-                            .into_any_element()
-                    }
-                    NoteBody::Error(error) => {
-                        centered_message("note-error", error.clone(), danger).into_any_element()
-                    }
-                    NoteBody::Loaded { editor, .. } if self.preview => div()
-                        .id("note-preview")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .p_4()
-                        .child(
-                            TextView::markdown("note-preview-text", editor.read(cx).value())
-                                .scrollable(true),
-                        )
-                        .into_any_element(),
-                    NoteBody::Loaded { editor, .. } => div()
-                        .id("note-editor")
-                        .test_support()
-                        .flex_1()
-                        .min_h_0()
-                        .min_w_0()
-                        .p_4()
-                        .child(
-                            Textarea::new(editor)
-                                .appearance(false)
-                                .bordered(false)
-                                .h_full(),
-                        )
-                        .into_any_element(),
-                };
-                let header = div()
-                    .flex()
-                    .flex_col()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .px_4()
-                            .py_2()
+        let body = if self.calendar.is_some() {
+            self.calendar_content(cx)
+        } else {
+            match (&self.vault, self.note.as_ref()) {
+                (None, _) => centered_message("content", "Open a vault to begin".to_owned(), muted)
+                    .into_any_element(),
+                (Some(_), None) => {
+                    centered_message("content-empty", "No note open".to_owned(), muted)
+                        .into_any_element()
+                }
+                (Some(_), Some(note)) => {
+                    let path = note.path.clone();
+                    let message = note.message.clone();
+                    let conflict = note.conflict;
+                    let mode = if self.preview { PREVIEW_MODE } else { RAW_MODE };
+                    let body = match &note.body {
+                        NoteBody::Loading => {
+                            centered_message("note-loading", "Loading note…".to_owned(), muted)
+                                .into_any_element()
+                        }
+                        NoteBody::Error(error) => {
+                            centered_message("note-error", error.clone(), danger).into_any_element()
+                        }
+                        NoteBody::Loaded { editor, .. } if self.preview => div()
+                            .id("note-preview")
+                            .test_support()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .p_4()
                             .child(
-                                div()
-                                    .id("note-path")
-                                    .test_support()
-                                    .aria_label(path)
-                                    .text_sm()
-                                    .text_color(muted)
-                                    .child(note.path.clone()),
+                                TextView::markdown("note-preview-text", editor.read(cx).value())
+                                    .scrollable(true),
                             )
+                            .into_any_element(),
+                        NoteBody::Loaded { editor, .. } => div()
+                            .id("note-editor")
+                            .test_support()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .p_4()
                             .child(
-                                div()
-                                    .id("note-mode")
-                                    .test_support()
-                                    .aria_label(mode)
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(mode),
-                            ),
-                    )
-                    .when(dirty, |this| {
-                        this.child(
+                                Textarea::new(editor)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .h_full(),
+                            )
+                            .into_any_element(),
+                    };
+                    let header = div()
+                        .flex()
+                        .flex_col()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(
                             div()
-                                .id("note-dirty")
-                                .test_support()
-                                .aria_label("unsaved")
-                                .px_4()
-                                .pb_2()
-                                .text_xs()
-                                .text_color(accent)
-                                .child("● unsaved — save"),
-                        )
-                    })
-                    .when_some(message, |this, message| {
-                        this.child(
-                            div()
-                                .id("note-message")
-                                .test_support()
-                                .aria_label(message.clone())
-                                .px_4()
-                                .pb_2()
-                                .text_xs()
-                                .text_color(danger)
-                                .child(message),
-                        )
-                    })
-                    .when(conflict, |this| {
-                        this.child(
-                            div()
-                                .id("note-conflict")
-                                .test_support()
-                                .aria_label("File changed on disk")
                                 .flex()
                                 .items_center()
-                                .gap_3()
+                                .justify_between()
                                 .px_4()
-                                .pb_2()
-                                .text_xs()
-                                .text_color(danger)
-                                .child("File changed on disk")
+                                .py_2()
                                 .child(
                                     div()
-                                        .id("note-reload")
+                                        .id("note-path")
                                         .test_support()
-                                        .aria_label("Reload")
-                                        .on_click(cx.listener(Self::reload_note))
-                                        .child("Reload"),
+                                        .aria_label(path)
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child(note.path.clone()),
                                 )
                                 .child(
                                     div()
-                                        .id("note-overwrite")
+                                        .id("note-mode")
                                         .test_support()
-                                        .aria_label("Overwrite")
-                                        .on_click(cx.listener(Self::overwrite_note))
-                                        .child("Overwrite"),
+                                        .aria_label(mode)
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(mode),
                                 ),
                         )
-                    });
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(header)
-                    .child(body)
-                    .into_any_element()
+                        .when(dirty, |this| {
+                            this.child(
+                                div()
+                                    .id("note-dirty")
+                                    .test_support()
+                                    .aria_label("unsaved")
+                                    .px_4()
+                                    .pb_2()
+                                    .text_xs()
+                                    .text_color(accent)
+                                    .child("● unsaved — save"),
+                            )
+                        })
+                        .when_some(message, |this, message| {
+                            this.child(
+                                div()
+                                    .id("note-message")
+                                    .test_support()
+                                    .aria_label(message.clone())
+                                    .px_4()
+                                    .pb_2()
+                                    .text_xs()
+                                    .text_color(danger)
+                                    .child(message),
+                            )
+                        })
+                        .when(conflict, |this| {
+                            this.child(
+                                div()
+                                    .id("note-conflict")
+                                    .test_support()
+                                    .aria_label("File changed on disk")
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .px_4()
+                                    .pb_2()
+                                    .text_xs()
+                                    .text_color(danger)
+                                    .child("File changed on disk")
+                                    .child(
+                                        div()
+                                            .id("note-reload")
+                                            .test_support()
+                                            .aria_label("Reload")
+                                            .on_click(cx.listener(Self::reload_note))
+                                            .child("Reload"),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("note-overwrite")
+                                            .test_support()
+                                            .aria_label("Overwrite")
+                                            .on_click(cx.listener(Self::overwrite_note))
+                                            .child("Overwrite"),
+                                    ),
+                            )
+                        });
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .child(header)
+                        .child(body)
+                        .into_any_element()
+                }
             }
         };
 
@@ -1598,6 +2174,10 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
+                if this.calendar.is_some() {
+                    this.calendar_key(&event.keystroke.key, window, cx);
+                    return;
+                }
                 if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
                     if event.keystroke.key == "space" {
                         this.toggle_task(this.task_selected, window, cx);
@@ -1627,6 +2207,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
+            .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
@@ -1640,6 +2221,29 @@ impl Render for Shell {
             .child(self.status_bar(cx))
             .child(self.palette(cx))
     }
+}
+
+fn calendar_pill(
+    id: String,
+    item: &crate::calendar_view::CalendarItem,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let color = if item.time.is_some() {
+        theme.accent
+    } else {
+        theme.foreground
+    };
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(calendar_view::item_text(item))
+        .text_xs()
+        .text_color(color)
+        .w_full()
+        .truncate()
+        .child(calendar_view::item_text(item))
+        .into_any_element()
 }
 
 fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
@@ -2519,6 +3123,7 @@ mod tests {
                     "Reload notes",
                     "Capture task",
                     "Switch to note mode",
+                    "Toggle calendar",
                     "Quit"
                 ]
             );
@@ -2573,6 +3178,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
+            window.press("down", cx);
             window.press("down", cx);
             window.press("down", cx);
             window.press("down", cx);
@@ -2989,6 +3595,182 @@ mod tests {
         })
         .expect("open agenda");
         cx.run_until_parked();
+    }
+
+    fn calendar_fixture() -> (TempDir, jiff::civil::Date, jiff::civil::Date) {
+        let today = jiff::ZonedDateTime::now().date();
+        let tomorrow = today.tomorrow().expect("tomorrow");
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("note.md"), "# Note\n");
+        write(
+            &temp.path().join("calendar/one.ics"),
+            &format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+                 BEGIN:VEVENT\r\nUID:all-day\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Release day\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:timed\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:cancelled\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T100000\r\nSTATUS:CANCELLED\r\nSUMMARY:Hidden\r\n\
+                 END:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:recurring\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{tomorrow}T120000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n",
+                today = today.strftime("%Y%m%d"),
+                tomorrow = tomorrow.strftime("%Y%m%d"),
+            ),
+        );
+        (temp, today, tomorrow)
+    }
+
+    fn open_calendar(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-c", cx);
+        })
+        .expect("open calendar");
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
+        let (temp, today, tomorrow) = calendar_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        let month = calendar_view::month_label(today);
+        let week = calendar_view::week_label(&calendar_view::week_days(tomorrow));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert!(window.try_find("calendar").is_some());
+            assert!(window.try_find("calendar-month-grid").is_some());
+            assert_eq!(window.find("calendar-title").label(), Some(month.as_str()));
+            assert_eq!(
+                window.find(format!("calendar-day-{today}")).label(),
+                Some(today.to_string().as_str())
+            );
+            assert_eq!(
+                window.find(format!("calendar-day-{today}")).selected(),
+                Some(true)
+            );
+            assert_eq!(window.find_all_by_label("Release day").len(), 1);
+            assert_eq!(window.find_all_by_label("09:00 Standup").len(), 1);
+            assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
+            assert!(window.try_find_by_label("Hidden").is_none());
+
+            // Selected day follows the arrow keys; pagedown moves a month and t returns.
+            window.press("left", cx);
+            assert_eq!(
+                window
+                    .find(format!(
+                        "calendar-day-{}",
+                        today.yesterday().expect("yesterday")
+                    ))
+                    .selected(),
+                Some(true)
+            );
+            window.press("right", cx);
+            window.press("pagedown", cx);
+            let next_month = today
+                .checked_add(jiff::Span::new().months(1))
+                .expect("next month");
+            assert_eq!(
+                window.find("calendar-title").label(),
+                Some(calendar_view::month_label(next_month).as_str())
+            );
+            window.press("t", cx);
+
+            // A day click selects that cell; the week view lists the same events.
+            window.click(format!("calendar-day-{tomorrow}"), cx);
+            assert_eq!(
+                window.find(format!("calendar-day-{tomorrow}")).selected(),
+                Some(true)
+            );
+            window.press("w", cx);
+            assert!(window.try_find("calendar-week-grid").is_some());
+            assert_eq!(window.find("calendar-title").label(), Some(week.as_str()));
+            assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
+
+            window.press("m", cx);
+            assert!(window.try_find("calendar-month-grid").is_some());
+            window.press("ctrl-shift-c", cx);
+            assert!(window.try_find("calendar").is_none());
+        })
+        .expect("calendar month view");
+
+        // Opening the calendar and closing it keeps an unsaved buffer intact.
+        append_to_editor(handle, " draft", cx);
+        open_calendar(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("calendar").is_some());
+            window.press("ctrl-shift-c", cx);
+        })
+        .expect("close calendar");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("calendar").is_none());
+            assert!(window.try_find("note-dirty").is_some());
+        })
+        .expect("note content restored");
+        cx.update(|cx| {
+            assert!(editor_value(shell.read(cx), cx).ends_with(" draft"));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("note.md"), "# Note\n");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let empty = window
+                .find("calendar-empty")
+                .label()
+                .expect("empty label")
+                .to_owned();
+            assert!(empty.contains("No calendar folder"), "{empty}");
+        })
+        .expect("missing calendar folder");
+
+        write(&temp.path().join("calendar/bad.ics"), "not a calendar");
+        write(
+            &temp.path().join("calendar/good.ics"),
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:good\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nSUMMARY:Good event\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("r", cx);
+        })
+        .expect("reload calendar");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let warning = window
+                .find("calendar-warning")
+                .label()
+                .expect("warning label")
+                .to_owned();
+            assert!(warning.contains("bad.ics"), "{warning}");
+            assert_eq!(window.find_all_by_label("Good event").len(), 1);
+
+            // Selecting a note leaves the calendar for that note.
+            window.click("note-0", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar").is_none());
+        })
+        .expect("warning and good sibling");
     }
 
     #[gpui_kit::test]

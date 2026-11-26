@@ -2,6 +2,7 @@
 //!
 //! This is the only crate allowed to depend on GPUI. See D-0003 and M0-002.
 
+mod calendar_view;
 mod shell;
 mod theme;
 

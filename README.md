@@ -46,6 +46,7 @@ back to defaults; the app never creates or rewrites them.
   "note::SaveNote": "ctrl-s",
   "tasks::ToggleAgenda": "ctrl-g",
   "tasks::QuickCapture": "ctrl-n",
+  "calendar::ToggleCalendar": "ctrl-shift-c",
   "palette::Quit": "ctrl-q",
 }
 ```
@@ -54,6 +55,10 @@ A relative vault path resolves against the config directory. A vault passed as t
 first command-line argument overrides `settings.json`. Keymap entries replace the
 defaults for that action; an empty array disables it. See
 [D-0013](docs/decisions/0013-settings-keymap.md) for the accepted syntax and limits.
+
+The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
+`.ics` file per event) and opens with `ctrl-shift-c`; see
+[D-0021](docs/decisions/0021-calendar-views.md).
 
 ## Docs
 
