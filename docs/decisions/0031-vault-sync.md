@@ -65,6 +65,9 @@ dependency is needed. Conflict copies preserve both versions but are not merged 
 automatically, and a remote deletion cannot be expressed as a tombstone: local
 authority re-uploads the note. The local `Vault::write_note` pull has the same small
 read-then-write race window as the editor; a concurrent local edit during a sync can be
-overwritten. Attachments, periodic sync, retries, resumable transfers and the sync UI are
-later tasks. The index is not refreshed by `sync_vault` itself: the watcher or the M6-003
-action reloads it after a run.
+overwritten. A note still on disk but hidden from `Vault::list_notes` (for example by an
+ignore rule) is never treated as a local deletion: the remote copy is kept with a warning.
+Remote paths whose leading or trailing whitespace OpenDAL would trim are rejected, because
+the raw conditional PUT would otherwise address a different file. Attachments, periodic
+sync, retries, resumable transfers and the sync UI are later tasks. The index is not
+refreshed by `sync_vault` itself: the watcher or the M6-003 action reloads it after a run.

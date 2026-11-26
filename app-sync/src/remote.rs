@@ -93,6 +93,11 @@ pub fn validate_path(path: &str) -> Result<(), RemoteError> {
     if path.is_empty() || path.len() > 1024 {
         return Err(invalid());
     }
+    // OpenDAL trims the whole path before every request; a raw WebDAV write does not,
+    // so a leading/trailing space would address two different files.
+    if path.trim() != path {
+        return Err(invalid());
+    }
     if path.starts_with('/') || path.ends_with('/') || path.contains('\\') {
         return Err(invalid());
     }
@@ -187,6 +192,8 @@ mod tests {
             "a\\b.md",
             "a/\0b.md",
             "a\nb.md",
+            " notes.md",
+            "notes.md ",
         ] {
             assert!(validate_path(path).is_err(), "{path:?}");
         }

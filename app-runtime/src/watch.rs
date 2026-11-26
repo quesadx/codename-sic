@@ -96,7 +96,7 @@ fn run_worker(receiver: Receiver<DebounceEventResult>, vault: Vault, mut index: 
         ),
     }
 
-    let ignore = ignore_matcher(vault.root());
+    let mut ignore = ignore_matcher(vault.root());
     while let Ok(result) = receiver.recv() {
         let mut notes = BTreeSet::new();
         let mut rescan = false;
@@ -108,6 +108,8 @@ fn run_worker(receiver: Receiver<DebounceEventResult>, vault: Vault, mut index: 
             continue;
         }
         let result = if rescan {
+            // A `.gitignore` change alters what the rescan must include.
+            ignore = ignore_matcher(vault.root());
             index.rescan(&vault)
         } else {
             index.sync_paths(&vault, &notes.into_iter().collect::<Vec<_>>())
@@ -190,6 +192,13 @@ enum Touch {
 
 fn classify(root: &Path, ignore: &Gitignore, path: &Path) -> Option<Touch> {
     let relative = path.strip_prefix(root).ok()?;
+    // Ignore files are hidden dotfiles, but changing one changes the whole listing.
+    if matches!(
+        relative.file_name().and_then(OsStr::to_str),
+        Some(".gitignore" | ".ignore")
+    ) {
+        return Some(Touch::Other);
+    }
     let mut note = String::new();
     for component in relative.components() {
         let Component::Normal(part) = component else {
@@ -328,6 +337,10 @@ mod tests {
             debounced(
                 EventKind::Modify(ModifyKind::Data(DataChange::Any)),
                 &[root.join("notes.txt")],
+            ),
+            debounced(
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+                &[root.join(".gitignore"), root.join("folder/.gitignore")],
             ),
         ];
 

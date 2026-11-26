@@ -383,7 +383,8 @@ fn validate_root(root: &str) -> Result<(), RemoteError> {
     if root.is_empty() {
         return Ok(());
     }
-    if root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
+    // Same normalization rule as `validate_path`: OpenDAL trims the root.
+    if root.trim() != root || root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
         return Err(RemoteError::InvalidPath(root.to_owned()));
     }
     for segment in root.split('/') {
@@ -412,6 +413,9 @@ mod tests {
             assert!(validate_root(root).is_ok(), "{root:?}");
         }
         for root in ["/sic", "sic/", "sic//vault", "sic/../vault", "sic\\vault"] {
+            assert!(validate_root(root).is_err(), "{root:?}");
+        }
+        for root in [" sic", "sic ", " sic/vault"] {
             assert!(validate_root(root).is_err(), "{root:?}");
         }
     }

@@ -1059,6 +1059,7 @@ impl Shell {
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         self.pane = SidebarPane::Tasks;
@@ -1069,6 +1070,7 @@ impl Shell {
 
     fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         self.pane = SidebarPane::Agenda;
@@ -1079,6 +1081,7 @@ impl Shell {
 
     fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         self.pane = SidebarPane::Projects;
@@ -1091,6 +1094,7 @@ impl Shell {
 
     fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         self.pane = SidebarPane::Notes;
@@ -2500,6 +2504,7 @@ impl Shell {
     /// Re-selecting the open note re-reads it, unless the buffer has unsaved text.
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         let Some(vault) = &self.vault else {
@@ -2530,6 +2535,13 @@ impl Shell {
     fn refuse_switch(&mut self, cx: &mut Context<Self>) {
         if let Some(note) = self.note.as_mut() {
             note.message = Some(UNSAVED_SWITCH.to_owned());
+        }
+        cx.notify();
+    }
+
+    fn refuse_editor_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.calendar_editor.as_mut() {
+            editor.message = Some("Save or cancel the event first.".to_owned());
         }
         cx.notify();
     }

@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use serde_json::Value;
 use tempfile::TempDir;
@@ -74,6 +74,32 @@ fn unknown_argument_exits_non_zero() {
 
     assert_eq!(output.status.code(), Some(2));
     assert!(stderr(&output).contains("unexpected argument"));
+}
+
+#[test]
+fn note_ls_exits_cleanly_when_the_reader_closes_the_pipe() {
+    let env = Env::new();
+    let name = "x".repeat(60);
+    for index in 0..2_000 {
+        env.note(&format!("notes/{index:04}-{name}.md"), "note");
+    }
+
+    let mut child = env
+        .command()
+        .args(["note", "ls"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
 }
 
 #[test]

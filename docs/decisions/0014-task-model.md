@@ -23,9 +23,12 @@ Add to `app-core`:
 - `jiff` `1` (resolved `1.0.3`) for civil dates (`jiff::civil::Date`), as the stack names
   it for time outside `app-calendar`.
 
-`task::parse` scans the body line by line. It recognizes `-`, `*`, `+` and ordered
-(`1.`, `1)`) list markers followed by `[ ]`, `[x]`/`[X]` or `[-]`. Code fences and code
-spans reported by `markdown::parse` are skipped, so fenced examples are never tasks.
+`task::parse` scans the body line by line. Candidate checkboxes come from pulldown-cmark's
+GFM task-list markers, so nested items count while indented code and lazy paragraph
+continuations do not; `[-]` is accepted separately inside a list. It recognizes `-`, `*`,
+`+` and ordered (`1.`, `1)`) list markers followed by `[ ]`, `[x]`/`[X]` or `[-]`. Code
+fences and code spans reported by `markdown::parse` are skipped, so fenced examples are
+never tasks. A UTF-8 BOM is skipped like the frontmatter splitter does.
 `task::parse_at` shifts offsets for callers that parsed a body slice.
 
 Supported inline metadata, read only at the end of the title in any order:

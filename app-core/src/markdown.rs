@@ -21,7 +21,7 @@ pub struct MarkdownFacts {
     pub code_blocks: Vec<CodeBlock>,
     pub quotes: Vec<Quote>,
     pub lists: Vec<List>,
-    /// GFM task-list markers (`[ ]`, `[x]`, `[X]`), at the `[` byte.
+    /// GFM task-list markers (`[ ]`, `[x]`, `[X]`), covering the spaces before `[`.
     pub task_markers: Vec<Range<usize>>,
     pub wikilinks: Vec<Wikilink>,
     pub tags: Vec<Tag>,

@@ -42,3 +42,5 @@ rewrites rules or alarms. The store's one-writer assumption carries over, and a 
 save surfaces as an error rather than a second file. End times, duration fields, recurrence
 editing, attendees, reminders, multi-calendar choice and CalDAV remain later tasks; the
 fixed collection and the floating new-event times are the smallest shape that works.
+Moving an event's start is refused when the resource carries EXDATE/RDATE or more than one
+VEVENT shares the UID, so a recurrence exception cannot silently become an orphan.

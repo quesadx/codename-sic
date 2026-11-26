@@ -71,6 +71,37 @@ run is verified by process liveness and logs.
 
 - 2026-11-26 agent: cut from the user's audit request; started on
   `task/M6-006-audit-fixes`.
+- 2026-11-26 agent: `app-core` listing and parser fixes. `WalkBuilder` now ignores
+  `parents(false)`, so a repository above the vault cannot hide notes; a regression test
+  covers a parent `.gitignore` with `*.md`. `task::parse` now uses pulldown-cmark GFM
+  task-list markers, so four-space nested items parse, indented code and lazy
+  continuations do not, and `[-]` still works inside lists. Three-space marker gaps,
+  a leading BOM, and empty or metadata-only titles follow D-0014. Unmatched `[[` skips
+  the rest of its line, removing the quadratic rescan; a 100 KB case now parses well
+  under the 2 s guard. Atomic note writes sync the parent directory.
+- 2026-11-26 agent: `app-sync` keeps a remote note when the same path is still on disk
+  but hidden from `list_notes` by an ignore rule, instead of reporting a local deletion.
+- 2026-11-26 agent: `app-calendar` sync records failed hrefs and leaves their local
+  files and state untouched; a successful delete removes the href from all pairing
+  maps, so a renamed local resource uploads under its new name instead of re-pairing
+  with the deleted href; successful creates update the name/UID maps so a duplicate UID
+  is not uploaded twice on a first sync. Moving a recurring event with EXDATE/RDATE or
+  exception RECURRENCE-IDs is refused; calendar writes sync the parent directory.
+- 2026-11-26 agent: `app-ui` quit and window close refuse an unsaved note buffer or
+  calendar draft; a multi-event resource cannot be deleted from the single-event
+  editor; a resource with two components sharing a UID is not edited; local note writes
+  are refused while a vault sync runs; a successful sync only reloads the open note
+  when its bytes changed and refreshes the visible task/project panes; pane switches
+  and the calendar toggle cannot discard an event draft.
+- 2026-11-26 agent: follow-up audit fixes. `app-sync` rejects remote paths and roots
+  whose leading/trailing whitespace OpenDAL would trim, so a raw conditional PUT can
+  never address a different file. `app-runtime` hashes the canonical vault root for the
+  index path; parses each settings section on its own so one bad value keeps the rest;
+  and rescans (with a fresh root ignore matcher) when a `.gitignore`/`.ignore` changes.
+  `app-cli` writes output through a helper that treats a closed pipe as a normal end;
+  `sic note ls | head` no longer panics. `app-git` counts a path as both staged and
+  modified (`AM`) instead of dropping one bucket. D-0014, D-0022 and D-0031 record the
+  parser, recurrence and sync-path clarifications.
 
 ## Result
 

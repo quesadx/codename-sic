@@ -68,6 +68,10 @@ impl AppPaths {
     ///
     /// One index per canonical vault root; deleting the file only loses cache.
     pub fn index_path(&self, vault_root: &Path) -> PathBuf {
+        // Callers may pass a configured path with `.` or `..`; the CLI hashes the
+        // canonical root, so normalize here or the two processes use different indexes.
+        let vault_root =
+            std::fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
         let key = blake3::hash(vault_root.as_os_str().as_encoded_bytes()).to_hex();
         self.data.join(format!("index-{key}.sqlite3"))
     }
@@ -111,6 +115,8 @@ fn create_dir(kind: &'static str, path: &Path) -> Result<(), RuntimeError> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -149,6 +155,19 @@ mod tests {
         );
         assert_eq!(one, paths.index_path(Path::new("/vaults/one")));
         assert_ne!(one, paths.index_path(Path::new("/vaults/two")));
+    }
+
+    #[test]
+    fn index_path_uses_the_canonical_vault_root() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path().join("vault");
+        fs::create_dir_all(&root).expect("vault dir");
+        let paths = AppPaths::from_dirs("/c".into(), "/d".into(), "/s".into());
+
+        assert_eq!(
+            paths.index_path(&root.join(".")),
+            paths.index_path(&fs::canonicalize(&root).expect("canonical root"))
+        );
     }
 
     #[test]

@@ -135,6 +135,15 @@ fn main() -> ExitCode {
     }
 }
 
+/// Write one line; a closed pipe (`| head`) is a normal end of output, not a panic.
+fn print_line(text: impl std::fmt::Display) -> anyhow::Result<()> {
+    match writeln!(io::stdout().lock(), "{text}") {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
     if let Command::Secret { command } = &cli.command {
         return run_secret(command);
@@ -183,15 +192,15 @@ fn secret_set(kind: SecretKind, input: &mut dyn BufRead) -> anyhow::Result<()> {
         bail!("no secret given on stdin; nothing stored");
     }
     secrets::set(kind, value)?;
-    println!("stored {} secret", kind.as_str());
+    print_line(format!("stored {} secret", kind.as_str()))?;
     Ok(())
 }
 
 fn secret_delete(kind: SecretKind) -> anyhow::Result<()> {
     if secrets::delete(kind)? {
-        println!("deleted {} secret", kind.as_str());
+        print_line(format!("deleted {} secret", kind.as_str()))?;
     } else {
-        println!("no {} secret stored", kind.as_str());
+        print_line(format!("no {} secret stored", kind.as_str()))?;
     }
     Ok(())
 }
@@ -203,7 +212,7 @@ fn secret_status() -> anyhow::Result<()> {
         } else {
             "absent"
         };
-        println!("{}: {state}", kind.as_str());
+        print_line(format!("{}: {state}", kind.as_str()))?;
     }
     Ok(())
 }
@@ -217,24 +226,23 @@ fn vault_info(vault: &Vault, index_path: &Path, json: bool) -> anyhow::Result<()
     };
 
     if json {
-        println!(
-            "{}",
-            serde_json::to_string(&json!({
-                "root": vault.root().to_string_lossy(),
-                "notes": note_count,
-                "index": index_path.to_string_lossy(),
-                "indexed": indexed,
-            }))?
-        );
+        print_line(serde_json::to_string(&json!({
+            "root": vault.root().to_string_lossy(),
+            "notes": note_count,
+            "index": index_path.to_string_lossy(),
+            "indexed": indexed,
+        }))?)?;
     } else {
-        println!("root: {}", vault.root().display());
-        println!("notes: {note_count}");
+        print_line(format!("root: {}", vault.root().display()))?;
+        print_line(format!("notes: {note_count}"))?;
         match indexed {
-            Some(indexed) => println!("index: {} ({indexed} notes)", index_path.display()),
-            None => println!(
+            Some(indexed) => {
+                print_line(format!("index: {} ({indexed} notes)", index_path.display()))?
+            }
+            None => print_line(format!(
                 "index: {} (not built; run `sic index rebuild`)",
                 index_path.display()
-            ),
+            ))?,
         }
     }
     Ok(())
@@ -243,10 +251,10 @@ fn vault_info(vault: &Vault, index_path: &Path, json: bool) -> anyhow::Result<()
 fn note_ls(vault: &Vault, json: bool) -> anyhow::Result<()> {
     let notes = vault.list_notes()?;
     if json {
-        println!("{}", serde_json::to_string(&notes)?);
+        print_line(serde_json::to_string(&notes)?)?;
     } else {
         for note in notes {
-            println!("{note}");
+            print_line(note)?;
         }
     }
     Ok(())
@@ -255,13 +263,16 @@ fn note_ls(vault: &Vault, json: bool) -> anyhow::Result<()> {
 fn note_show(vault: &Vault, path: &str, json: bool) -> anyhow::Result<()> {
     let content = vault.read_note(path)?;
     if json {
-        println!(
-            "{}",
-            serde_json::to_string(&json!({ "path": path, "text": content.text }))?
-        );
+        print_line(serde_json::to_string(
+            &json!({ "path": path, "text": content.text }),
+        )?)?;
     } else {
         let mut stdout = io::stdout().lock();
-        stdout.write_all(content.text.as_bytes())?;
+        match stdout.write_all(content.text.as_bytes()) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+            Err(error) => return Err(error.into()),
+        }
         stdout.flush()?;
     }
     Ok(())
@@ -280,10 +291,10 @@ fn search(vault: &Vault, index_path: &Path, query: &str, json: bool) -> anyhow::
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string(&hits)?);
+        print_line(serde_json::to_string(&hits)?)?;
     } else {
         for hit in hits {
-            println!("{}: {}", hit.path, one_line(&hit.snippet));
+            print_line(format!("{}: {}", hit.path, one_line(&hit.snippet)))?;
         }
     }
     Ok(())
@@ -292,16 +303,16 @@ fn search(vault: &Vault, index_path: &Path, query: &str, json: bool) -> anyhow::
 fn rebuild(vault: &Vault, index_path: &Path) -> anyhow::Result<()> {
     let mut index = open_index_for_write(index_path)?;
     let indexed = index.rebuild(vault)?;
-    println!("indexed {indexed} notes");
+    print_line(format!("indexed {indexed} notes"))?;
     Ok(())
 }
 
 fn rescan(vault: &Vault, index_path: &Path) -> anyhow::Result<()> {
     let stats = app_runtime::rescan(vault, index_path)?;
-    println!(
+    print_line(format!(
         "indexed {}, unchanged {}, removed {}",
         stats.indexed, stats.unchanged, stats.removed
-    );
+    ))?;
     Ok(())
 }
 

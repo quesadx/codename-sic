@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json_lenient::Value;
+use serde_json_lenient::{Map, Value};
 
 use crate::AppPaths;
 
@@ -63,55 +63,75 @@ pub struct Config {
 
 impl Config {
     /// Read both files without creating or rewriting them. Bad input only warns.
+    ///
+    /// Each settings section is parsed on its own, so one bad value does not discard the
+    /// vault, calendar or sync settings around it.
     pub fn load(paths: &AppPaths) -> Self {
         let config_dir = paths.config_dir();
-        let raw: SettingsFile =
-            load_json(&config_dir.join("settings.json"), "settings").unwrap_or_default();
-        if !raw.unknown.is_empty() {
-            let fields = raw.unknown.keys().map(String::as_str).collect::<Vec<_>>();
+        let settings_path = config_dir.join("settings.json");
+        let settings = match load_value(&settings_path, "settings") {
+            Some(Value::Object(map)) => map,
+            Some(_) => {
+                tracing::warn!(
+                    path = %settings_path.display(),
+                    "ignoring settings file: the top level must be an object"
+                );
+                Map::new()
+            }
+            None => Map::new(),
+        };
+        let unknown: Vec<_> = settings
+            .keys()
+            .filter(|key| !matches!(key.as_str(), "vault" | "theme" | "caldav" | "sync"))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
             tracing::warn!(
-                path = %config_dir.join("settings.json").display(),
-                fields = %fields.join(", "),
+                path = %settings_path.display(),
+                fields = %unknown.join(", "),
                 "ignoring unknown settings fields"
             );
         }
 
         let home = dirs::home_dir();
-        let vault = raw.vault.as_deref().and_then(|value| {
-            resolve_vault(value, config_dir, home.as_deref())
-                .map_err(|error| {
+        let vault = optional_field::<String>(&settings, "vault", &settings_path)
+            .as_deref()
+            .and_then(|value| {
+                resolve_vault(value, config_dir, home.as_deref())
+                    .map_err(|error| {
+                        tracing::warn!(
+                            path = %settings_path.display(),
+                            "ignoring vault setting: {error}"
+                        );
+                    })
+                    .ok()
+            });
+        let caldav =
+            optional_field::<CalDavFile>(&settings, "caldav", &settings_path).and_then(|value| {
+                if value.server.is_empty()
+                    || (!value.calendar.is_empty() && !value.calendar.starts_with('/'))
+                {
                     tracing::warn!(
-                        path = %config_dir.join("settings.json").display(),
-                        "ignoring vault setting: {error}"
+                        path = %settings_path.display(),
+                        "ignoring caldav setting: server must be non-empty and calendar empty or an absolute path"
                     );
+                    return None;
+                }
+                Some(CalDav {
+                    server: value.server,
+                    calendar: value.calendar,
+                    username: value.username,
                 })
-                .ok()
-        });
-        let caldav = raw.caldav.and_then(|value| {
-            if value.server.is_empty()
-                || (!value.calendar.is_empty() && !value.calendar.starts_with('/'))
-            {
-                tracing::warn!(
-                    path = %config_dir.join("settings.json").display(),
-                    "ignoring caldav setting: server must be non-empty and calendar empty or an absolute path"
-                );
-                return None;
-            }
-            Some(CalDav {
-                server: value.server,
-                calendar: value.calendar,
-                username: value.username,
-            })
-        });
-        let sync = raw
-            .sync
-            .and_then(|value| resolve_sync(value, &config_dir.join("settings.json")));
+            });
+        let sync = optional_field::<SyncFile>(&settings, "sync", &settings_path)
+            .and_then(|value| resolve_sync(value, &settings_path));
         let raw_keymap: KeymapFile =
             load_json(&config_dir.join("keymap.json"), "keymap").unwrap_or_default();
         Self {
             settings: Settings {
                 vault,
-                theme: raw.theme,
+                theme: optional_field::<Theme>(&settings, "theme", &settings_path)
+                    .unwrap_or_default(),
                 caldav,
                 sync,
             },
@@ -124,17 +144,6 @@ impl Config {
             },
         }
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct SettingsFile {
-    vault: Option<String>,
-    theme: Theme,
-    caldav: Option<CalDavFile>,
-    sync: Option<SyncFile>,
-    #[serde(flatten)]
-    unknown: BTreeMap<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -176,7 +185,7 @@ struct KeymapFile {
     bindings: BTreeMap<String, Binding>,
 }
 
-fn load_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Option<T> {
+fn load_value(path: &Path, kind: &str) -> Option<Value> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
@@ -194,6 +203,39 @@ fn load_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Option<T> {
             tracing::warn!(
                 path = %path.display(),
                 "ignoring malformed {kind} file; using built-in defaults: {error}"
+            );
+            None
+        }
+    }
+}
+
+fn load_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Option<T> {
+    let value = load_value(path, kind)?;
+    match serde_json_lenient::from_value(value) {
+        Ok(value) => Some(value),
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                "ignoring malformed {kind} file; using built-in defaults: {error}"
+            );
+            None
+        }
+    }
+}
+
+fn optional_field<T: DeserializeOwned>(
+    settings: &Map<String, Value>,
+    key: &str,
+    path: &Path,
+) -> Option<T> {
+    let value = settings.get(key)?;
+    match serde_json_lenient::from_value::<Option<T>>(value.clone()) {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::warn!(
+                path = %path.display(),
+                field = key,
+                "ignoring settings field; using its default: {error}"
             );
             None
         }
@@ -252,7 +294,7 @@ fn valid_sync_root(root: &str) -> bool {
     if root.is_empty() {
         return true;
     }
-    if root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
+    if root.trim() != root || root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
         return false;
     }
     root.split('/')
@@ -423,6 +465,23 @@ mod tests {
 
         assert_eq!(config.settings.theme, Theme::Light);
         assert_eq!(config.settings.vault, None);
+    }
+
+    #[test]
+    fn one_bad_value_does_not_discard_the_other_settings() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"vault":"./vault","theme":"system","caldav":42,"sync":{"provider":"webdav","endpoint":"https://cloud.example/dav"}}"#,
+        )
+        .expect("settings fixture");
+
+        let config = Config::load(&paths(temp.path()));
+
+        assert_eq!(config.settings.vault, Some(temp.path().join("vault")));
+        assert_eq!(config.settings.theme, Theme::Dark);
+        assert_eq!(config.settings.caldav, None);
+        assert!(config.settings.sync.is_some());
     }
 
     #[test]

@@ -120,7 +120,9 @@ fn status_counts(repo: &Repository) -> Result<Counts, GitError> {
         let status = entry.status();
         if status.is_conflicted() {
             counts.conflicted += 1;
-        } else if status.intersects(
+            continue;
+        }
+        if status.intersects(
             Status::INDEX_NEW
                 | Status::INDEX_MODIFIED
                 | Status::INDEX_DELETED
@@ -128,7 +130,9 @@ fn status_counts(repo: &Repository) -> Result<Counts, GitError> {
                 | Status::INDEX_TYPECHANGE,
         ) {
             counts.staged += 1;
-        } else if status.contains(Status::WT_NEW) {
+        }
+        // A path can be staged and modified at the same time (`AM`).
+        if status.contains(Status::WT_NEW) {
             counts.untracked += 1;
         } else if status.intersects(
             Status::WT_MODIFIED | Status::WT_DELETED | Status::WT_RENAMED | Status::WT_TYPECHANGE,
@@ -273,6 +277,25 @@ mod tests {
         assert_eq!(snapshot.unstaged, 1, "{snapshot:?}");
         assert_eq!(snapshot.untracked, 1, "{snapshot:?}");
         assert_eq!(snapshot.conflicted, 0);
+    }
+
+    #[test]
+    fn a_file_can_be_staged_and_modified_at_once() {
+        let directory = tempdir().expect("temp dir");
+        let repo = init(directory.path());
+        commit(&repo, "tracked.txt", "base\n", "base");
+
+        let workdir = directory.path();
+        fs::write(workdir.join("new.txt"), "first\n").expect("new file");
+        let mut index = repo.index().expect("index");
+        index.add_path(Path::new("new.txt")).expect("add");
+        index.write().expect("write index");
+        fs::write(workdir.join("new.txt"), "second\n").expect("modify after add");
+
+        let snapshot = snapshot(workdir, 5).expect("snapshot");
+        assert_eq!(snapshot.staged, 1, "{snapshot:?}");
+        assert_eq!(snapshot.unstaged, 1, "{snapshot:?}");
+        assert_eq!(snapshot.untracked, 0, "{snapshot:?}");
     }
 
     #[test]
