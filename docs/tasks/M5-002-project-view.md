@@ -2,9 +2,9 @@
 id: M5-002
 title: Projects pane and project detail
 phase: M5
-status: todo
+status: doing
 depends_on: [M5-001]
-branch: ""
+branch: task/M5-002-project-view
 ---
 
 ## Goal
@@ -33,11 +33,12 @@ In:
   status (`active`, `paused`, `done`, then other values) and title. Loading, empty and
   error states stay usable.
 - Rows show title, status and owner count. Up/down/home/end move the selection; Enter
-  opens the project note through the existing note-switch guard.
-- Project dashboard replaces the note content while a project is selected: title,
-  status, owners, milestone list with due dates and done marks, linked repo strings, and
-  that project's tasks (open first, then by due date). Enter on a task opens its source
-  note; `escape` returns to the note view. The dashboard is read-only.
+  opens the project dashboard. `e` in the dashboard opens the project note through the
+  existing note-switch guard; `escape` closes the dashboard and returns to the note.
+- Project dashboard replaces the note content while it is open: title, status, owners,
+  milestone list with due dates and done marks, linked repo strings, and that project's
+  tasks (open first, then by due date). Up/down move the task selection; Enter on a task
+  opens its source note. The dashboard is read-only.
 - The project choice survives switching panes and is refreshed after a save that changes
   a project note.
 - Tests: project rows and ordering, dashboard fields and task filter, keys open the
@@ -54,10 +55,10 @@ Out:
 
 - [ ] The Projects pane lists only `type: project` notes, ordered by status and title,
       and shows their status and owners.
-- [ ] Selecting a project shows its owners, milestones and repo strings, plus exactly the
-      tasks carrying that project name.
-- [ ] Enter opens the project note and a task's source note; a dirty buffer refuses both
-      with the existing message.
+- [ ] Selecting a project and pressing Enter shows its owners, milestones and repo
+      strings, plus exactly the tasks carrying that project name; `e` opens the note.
+- [ ] Enter on a task opens its source note; a dirty buffer refuses both actions with the
+      existing message.
 - [ ] An empty vault and a malformed project note are explained without hiding the rest.
 - [ ] `./scripts/check.sh` passes.
 
@@ -75,6 +76,8 @@ behaviour in the log.
 ## Log
 
 - 2026-11-25 agent: cut from the PLAN M5 order after M5-001.
+- 2026-11-25 agent: started on branch `task/M5-002-project-view`; keys fixed as Enter =
+  dashboard, `e` = project note, `escape` = back to the note.
 
 ## Result
 
