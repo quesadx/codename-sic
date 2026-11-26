@@ -2,9 +2,9 @@
 id: M5-003
 title: Repo linking and local git status
 phase: M5
-status: todo
+status: doing
 depends_on: [M5-001]
-branch: ""
+branch: task/M5-003-local-git
 ---
 
 ## Goal
@@ -33,9 +33,13 @@ In:
 - Read models: current branch or detached HEAD, `ahead`/`behind` against the configured
   upstream when one exists, status counts split into staged, unstaged, untracked and
   conflicted, and the last N commits (short id, summary, author, commit time).
-- `app-projects`: resolve each `repos:` entry against the vault root (absolute paths kept)
-  and load a `RepoSnapshot`; a missing path, non-repo directory or broken repo is a
-  per-entry error that does not hide other repos or the project.
+- `app-projects`: `repo_path(vault_root, declared)` resolves an entry to a path (absolute
+  kept; relative joined to the vault root; empty entries skipped) so the view and later
+  forge code share one rule. Snapshot loading itself stays in `app-ui`, which calls
+  `app-git`; `app-projects` does not depend on git2.
+- `app-ui`: load the open project's repo snapshots off the UI thread; a missing path,
+  non-repo directory or broken repo is a per-entry error that does not hide other repos
+  or the project.
 - Project dashboard lists each repo: label, branch, counts, ahead/behind, and the recent
   commits. A refresh action (key or command) re-reads them.
 - Tests with temporary repos created through git2: init + commit is clean; a modified
@@ -74,6 +78,8 @@ log. UI evidence: run the app against a vault with a linked repo and record what
 ## Log
 
 - 2026-11-25 agent: cut from the PLAN M5 order after M5-001.
+- 2026-11-26 agent: started on branch `task/M5-003-local-git`; snapshot loading kept in
+  `app-ui` so `app-projects` stays free of git2 and only resolves paths.
 
 ## Result
 
