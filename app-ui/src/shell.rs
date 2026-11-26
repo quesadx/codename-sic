@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use app_core::index::{Index, TaskQuery, TaskRecord};
+use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -27,6 +28,9 @@ gpui_kit::actions!(tasks, [ToggleTasks]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
+/// Shown when a task toggle would race an unsaved buffer in its note.
+const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
+const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const RAW_MODE: &str = "RAW · f5 preview";
 const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 
@@ -203,6 +207,8 @@ pub struct Shell {
     pane: SidebarPane,
     tasks: TaskList,
     task_selected: usize,
+    /// Inline task-pane error or refusal, cleared on the next successful toggle.
+    task_message: Option<String>,
     /// Like `load_id`, but for the task query.
     task_load_id: u64,
 }
@@ -349,6 +355,7 @@ impl Shell {
             pane: SidebarPane::Notes,
             tasks: TaskList::Loading,
             task_selected: 0,
+            task_message: None,
             task_load_id: 0,
         }
     }
@@ -431,6 +438,7 @@ impl Shell {
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane = SidebarPane::Tasks;
+        self.task_message = None;
         window.focus(&self.focus, cx);
         self.load_tasks(window, cx);
     }
@@ -497,6 +505,74 @@ impl Shell {
         self.pane = SidebarPane::Notes;
         self.select(note_index, window, cx);
         cx.notify();
+    }
+
+    /// Space: flip the selected task's checkbox in its source note.
+    ///
+    /// Only the state byte is rewritten; the rest of the note stays byte-identical.
+    // shortcut: the read, rewrite and write run on the UI thread; move them to the
+    // background executor when notes grow large or sync makes writes slow.
+    fn toggle_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(record) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks.get(index).cloned(),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let is_open_note = self
+            .note
+            .as_ref()
+            .is_some_and(|note| note.path == record.path);
+        if is_open_note && self.is_dirty(cx) {
+            self.task_message = Some(UNSAVED_TASK_TOGGLE.to_owned());
+            cx.notify();
+            return;
+        }
+
+        // Re-read so the toggle starts from the bytes on disk, not a stale index row.
+        let disk = match vault.read_note(&record.path) {
+            Ok(content) => content,
+            Err(error) => {
+                self.task_message = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let task = app_core::task::parse(&disk.text)
+            .into_iter()
+            .find(|task| task.range.start == record.start && task.title == record.title);
+        let Some(task) = task else {
+            self.task_message = Some(STALE_TASK.to_owned());
+            self.load_tasks(window, cx);
+            return;
+        };
+        let status = if task.status == TaskStatus::Todo {
+            TaskStatus::Done
+        } else {
+            TaskStatus::Todo
+        };
+        let Some(text) = task.set_status(&disk.text, status) else {
+            self.task_message = Some(STALE_TASK.to_owned());
+            self.load_tasks(window, cx);
+            return;
+        };
+        match vault.write_note(&record.path, &text) {
+            Ok(hash) => {
+                self.task_message = None;
+                if let Some(note) = self.note.as_mut().filter(|note| note.path == record.path)
+                    && let NoteBody::Loaded { content, editor } = &mut note.body
+                {
+                    editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                    *content = NoteContent { text, hash };
+                }
+            }
+            Err(error) => self.task_message = Some(error.to_string()),
+        }
+        cx.notify();
+        self.load_tasks(window, cx);
     }
 
     fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -916,7 +992,7 @@ impl Shell {
                 for (index, task) in tasks.iter().enumerate() {
                     rows.push(task_row(index, task, self.task_selected == index, cx));
                 }
-                div()
+                let list = div()
                     .id("task-list")
                     .flex_1()
                     .min_h_0()
@@ -924,7 +1000,24 @@ impl Shell {
                     .flex_col()
                     .gap_1()
                     .overflow_y_scroll()
-                    .children(rows)
+                    .children(rows);
+                let message = self.task_message.as_ref().map(|message| {
+                    div()
+                        .id("task-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .child(message.clone())
+                });
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .when_some(message, |body, message| body.child(message))
+                    .child(list)
                     .into_any_element()
             }
         }
@@ -1220,7 +1313,9 @@ impl Render for Shell {
                     return;
                 }
                 if this.pane == SidebarPane::Tasks {
-                    if event.keystroke.key == "enter" {
+                    if event.keystroke.key == "space" {
+                        this.toggle_task(this.task_selected, window, cx);
+                    } else if event.keystroke.key == "enter" {
                         this.open_task(this.task_selected, window, cx);
                     } else {
                         this.move_task_selection(&event.keystroke.key, cx);
@@ -2512,6 +2607,155 @@ mod tests {
             assert!(window.try_find("task-list").is_none());
         })
         .expect("open task note");
+    }
+
+    #[gpui_kit::test]
+    fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let beta = temp.path().join("folder/beta.md");
+        let original = fs::read_to_string(&beta).expect("beta fixture");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            assert_eq!(window.find("task-2").selected(), Some(true));
+            window.press("space", cx);
+        })
+        .expect("toggle beta");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(&beta).expect("toggled beta"),
+            "- [x] beta task ⏳ 2026-11-21 repo: sic follow-up: #42\n"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            // The open alpha note is untouched and stays clean.
+            assert!(window.try_find("note-dirty").is_none());
+            assert_eq!(
+                window.find("task-3").label(),
+                Some("[x] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            );
+            window.press("end", cx);
+            window.press("space", cx);
+        })
+        .expect("toggle beta back");
+        cx.run_until_parked();
+
+        assert_eq!(fs::read_to_string(&beta).expect("restored beta"), original);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("task-2").label(),
+                Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            );
+        })
+        .expect("beta open again");
+    }
+
+    #[gpui_kit::test]
+    fn toggling_the_open_note_updates_the_editor_without_dirtying_it(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("space", cx);
+        })
+        .expect("toggle alpha");
+        cx.run_until_parked();
+
+        let expected = "# Alpha\n\n- [x] alpha task 📅 2026-11-20 project: app\n\
+                        - [x] done task 📅 2026-11-19\n\
+                        - [ ] later task ⏫\n";
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("toggled alpha"),
+            expected
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(editor_value(shell.read(cx), cx), expected);
+            assert!(window.try_find("note-dirty").is_none());
+        })
+        .expect("clean editor");
+        let (_, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+        assert_eq!(
+            content,
+            Vault::open(temp.path())
+                .expect("open fixture")
+                .read_note("alpha.md")
+                .expect("read toggled note")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn toggling_a_task_in_a_dirty_note_is_refused(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let original = fs::read_to_string(temp.path().join("alpha.md")).expect("alpha fixture");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("space", cx);
+        })
+        .expect("refused toggle");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("unsaved alpha"),
+            original
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("task-message").label(),
+                Some(UNSAVED_TASK_TOGGLE)
+            );
+            assert_eq!(window.find("task-0").selected(), Some(true));
+        })
+        .expect("refusal shown");
+    }
+
+    #[gpui_kit::test]
+    fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+        write(&temp.path().join("alpha.md"), "changed outside\n");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("space", cx);
+        })
+        .expect("stale toggle");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("external alpha"),
+            "changed outside\n"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("task-message");
+            assert_eq!(message.label(), Some(STALE_TASK));
+            // The refresh dropped alpha's tasks; only beta's task remains.
+            assert_eq!(
+                window.find("task-0").label(),
+                Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            );
+            assert!(window.try_find("task-1").is_none());
+        })
+        .expect("stale row refreshed");
     }
 
     #[gpui_kit::test]

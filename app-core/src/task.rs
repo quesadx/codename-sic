@@ -1,4 +1,7 @@
-//! Read-only parsing of Markdown checkbox tasks and Obsidian Tasks metadata.
+//! Parsing of Markdown checkbox tasks and Obsidian Tasks metadata.
+//!
+//! Parsing is read-only. `Task::set_status` rewrites only the checkbox state byte of a
+//! note's text; callers own the write.
 
 use std::ops::Range;
 
@@ -73,6 +76,8 @@ pub struct Task {
     pub metadata: TaskMetadata,
     /// The checkbox line, including its list marker and line ending.
     pub range: Range<usize>,
+    /// The single state byte inside the checkbox (` `, `x`, `X` or `-`).
+    pub state_range: Range<usize>,
     /// The line content after the checkbox, including any trailing metadata.
     pub title_range: Range<usize>,
 }
@@ -119,6 +124,7 @@ pub fn parse(text: &str) -> Vec<Task> {
             title,
             metadata,
             range: start..offset,
+            state_range: box_start + 1..box_start + 2,
             title_range: content_start..content_end,
         });
     }
@@ -144,6 +150,7 @@ impl Task {
             range.end += base;
         }
         shift(&mut self.range, base);
+        shift(&mut self.state_range, base);
         shift(&mut self.title_range, base);
         if let Some(field) = &mut self.metadata.scheduled {
             shift(&mut field.range, base);
@@ -163,6 +170,27 @@ impl Task {
         if let Some(field) = &mut self.metadata.follow_up {
             shift(&mut field.range, base);
         }
+    }
+
+    /// Replace this task's checkbox state in `text`, preserving every other byte.
+    ///
+    /// Returns `None` unless `text` contains this task's state byte, so a stale offset
+    /// can never rewrite unrelated text.
+    pub fn set_status(&self, text: &str, status: TaskStatus) -> Option<String> {
+        let current = text.get(self.state_range.clone())?;
+        if !matches!(current, " " | "x" | "X" | "-") {
+            return None;
+        }
+        let state = match status {
+            TaskStatus::Todo => ' ',
+            TaskStatus::Done => 'x',
+            TaskStatus::Cancelled => '-',
+        };
+        let mut updated = String::with_capacity(text.len());
+        updated.push_str(&text[..self.state_range.start]);
+        updated.push(state);
+        updated.push_str(&text[self.state_range.end..]);
+        Some(updated)
     }
 }
 
@@ -225,6 +253,9 @@ enum ParsedField {
 }
 
 fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
+    // A CRLF line leaves its `\r` in the slice; trailing whitespace would otherwise
+    // hide the metadata at the end of the title.
+    let content = content.trim_end_matches([' ', '\t', '\r']);
     let mut start = content.len();
     let mut metadata = TaskMetadata::default();
     while start > 0 {
@@ -363,6 +394,12 @@ mod tests {
             assert!(text.is_char_boundary(task.range.start));
             assert!(text.is_char_boundary(task.range.end));
             let _ = &text[task.range.clone()];
+            assert_eq!(task.state_range.end - task.state_range.start, 1);
+            assert!(
+                matches!(&text[task.state_range.clone()], " " | "x" | "X" | "-"),
+                "state range was {:?}",
+                &text[task.state_range.clone()]
+            );
             assert!(task.title_range.start <= task.title_range.end);
             assert!(task.title_range.end <= text.len());
             let _ = &text[task.title_range.clone()];
@@ -506,6 +543,45 @@ mod tests {
         let tasks = parse("- [ ] text 📅 2026-11-25\n");
         assert_eq!(tasks[0].title, "text");
         assert!(tasks[0].metadata.due.is_some());
+    }
+
+    #[test]
+    fn set_status_rewrites_only_the_state_byte() {
+        let original = "- [ ] Ship parser 📅 2026-11-25 ⏫ project: M3\r\n* [x] done\n";
+        let task = &parse(original)[0];
+
+        let done = task
+            .set_status(original, TaskStatus::Done)
+            .expect("valid state range");
+        assert_eq!(
+            done,
+            "- [x] Ship parser 📅 2026-11-25 ⏫ project: M3\r\n* [x] done\n"
+        );
+        assert_eq!(parse(&done)[0].title, "Ship parser");
+        assert_eq!(parse(&done)[0].status, TaskStatus::Done);
+
+        let todo = parse(&done)[0]
+            .set_status(&done, TaskStatus::Todo)
+            .expect("valid state range");
+        assert_eq!(todo, original);
+    }
+
+    #[test]
+    fn set_status_normalizes_states_and_rejects_stale_ranges() {
+        let text = "- [X] upper\n- [-] cancelled\n";
+        let tasks = parse(text);
+        assert_eq!(
+            tasks[1].set_status(text, TaskStatus::Todo),
+            Some("- [X] upper\n- [ ] cancelled\n".to_owned())
+        );
+        assert_eq!(
+            tasks[0].set_status(text, TaskStatus::Cancelled),
+            Some("- [-] upper\n- [-] cancelled\n".to_owned())
+        );
+
+        // Offsets from another note must not rewrite this one.
+        assert_eq!(tasks[0].set_status("ab", TaskStatus::Done), None);
+        assert_eq!(parse("- [ ] a\n")[0].set_status("", TaskStatus::Done), None);
     }
 
     fn arbitrary_text() -> impl Strategy<Value = String> {
