@@ -530,11 +530,7 @@ mod tests {
         assert_eq!(tasks.len(), 1, "{tasks:#?}");
         assert_eq!(tasks[0].title, "first");
         assert_eq!(tasks[0].range.start, '\u{feff}'.len_utf8());
-        assert_eq!(
-            &text[tasks[0].state_range.clone()],
-            " ",
-            "{tasks:#?}"
-        );
+        assert_eq!(&text[tasks[0].state_range.clone()], " ", "{tasks:#?}");
         assert_valid(text, &tasks);
     }
 

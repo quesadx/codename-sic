@@ -129,7 +129,8 @@ fn has_recurrence_dates(components: &[ICalendarComponent], uid: &str) -> bool {
     })
 }
 
-fn start(fields: &EventFields, zone: EventZone) -> EventTime {    match fields.time {
+fn start(fields: &EventFields, zone: EventZone) -> EventTime {
+    match fields.time {
         None => EventTime::Date(fields.date),
         Some(time) => EventTime::DateTime {
             local: fields.date.to_datetime(time),
@@ -427,18 +428,12 @@ mod tests {
              EXDATE;VALUE=DATE:20261209\r\nSUMMARY:Old\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let mut file = CalendarFile::parse(input).expect("parse");
 
-        file.update_event(
-            "one@example.com",
-            &fields("New", date(2026, 11, 25), None),
-        )
-        .expect("summary-only edit");
+        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
+            .expect("summary-only edit");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
 
         let error = file
-            .update_event(
-                "one@example.com",
-                &fields("New", date(2026, 11, 26), None),
-            )
+            .update_event("one@example.com", &fields("New", date(2026, 11, 26), None))
             .expect_err("moving recurrence dates");
         assert!(error.to_string().contains("recurrence dates"), "{error}");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));

@@ -1073,7 +1073,8 @@ fn remember_pairing(
     }
 }
 
-fn unique_name(base: &str, used: &mut HashSet<String>) -> String {    if used.insert(base.to_string()) {
+fn unique_name(base: &str, used: &mut HashSet<String>) -> String {
+    if used.insert(base.to_string()) {
         return base.to_string();
     }
     let stem = base.strip_suffix(".ics").unwrap_or(base);
@@ -1377,11 +1378,7 @@ mod tests {
         remote.insert(&format!("{CALENDAR}old.ics"), event("renamed", "Moved"));
         block_on(&store, &mut remote).expect("initial");
 
-        fs::rename(
-            store.root().join("old.ics"),
-            store.root().join("new.ics"),
-        )
-        .expect("rename");
+        fs::rename(store.root().join("old.ics"), store.root().join("new.ics")).expect("rename");
         let report = block_on(&store, &mut remote).expect("rename sync");
         assert_eq!(report.deleted_remote, 1, "{:?}", report.warnings);
         assert_eq!(report.pushed, 1, "{:?}", report.warnings);

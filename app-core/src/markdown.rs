@@ -555,7 +555,8 @@ mod tests {
     }
 
     #[test]
-    fn markdown_one_megabyte_note_is_not_pathological() {        let mut note = String::with_capacity(1_100_000);
+    fn markdown_one_megabyte_note_is_not_pathological() {
+        let mut note = String::with_capacity(1_100_000);
         while note.len() < 1_000_000 {
             note.push_str(
                 "## Heading\n\nSome *text* with [[link]] and #tag and `code`.\n\n\
