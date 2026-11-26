@@ -319,6 +319,7 @@ dependencies = [
  "app-runtime",
  "gpui-kit",
  "jiff",
+ "notify-rust",
  "nucleo-matcher",
  "tempfile",
  "tracing",

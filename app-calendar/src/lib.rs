@@ -15,12 +15,14 @@ pub use event::EventFields;
 pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};
 
+use std::time::Duration;
+
 use calcard::Entry;
 use calcard::common::PartialDateTime;
 use calcard::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarDuration, ICalendarEntry,
-    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarStatus,
-    ICalendarValue, ICalendarValueType,
+    ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarDuration,
+    ICalendarEntry, ICalendarParameterName, ICalendarParameterValue, ICalendarProperty,
+    ICalendarRelated, ICalendarStatus, ICalendarValue, ICalendarValueType,
 };
 use jiff::civil::{Date, DateTime};
 use jiff::{Span, Timestamp, ZonedDateTime};
@@ -69,7 +71,8 @@ impl CalendarFile {
             .filter(|component| component.component_type == ICalendarComponentType::VEvent)
             .enumerate()
             .map(|(index, component)| {
-                CalendarEvent::decode(component).map_err(|reason| Error::Event { index, reason })
+                CalendarEvent::decode(component, &self.inner.components)
+                    .map_err(|reason| Error::Event { index, reason })
             })
     }
 
@@ -117,10 +120,15 @@ pub struct CalendarEvent {
     pub end: Option<EventEnd>,
     pub recurrence_id: Option<EventTime>,
     pub recurring: bool,
+    /// Desktop-display alarms attached to this event. Unsupported alarms are skipped.
+    pub alarms: Vec<Alarm>,
 }
 
 impl CalendarEvent {
-    pub(crate) fn decode(component: &ICalendarComponent) -> Result<Self, String> {
+    pub(crate) fn decode(
+        component: &ICalendarComponent,
+        components: &[ICalendarComponent],
+    ) -> Result<Self, String> {
         let uid = text(component, ICalendarProperty::Uid)
             .filter(|uid| !uid.is_empty())
             .ok_or("missing UID")?
@@ -163,8 +171,93 @@ impl CalendarEvent {
             end,
             recurrence_id,
             recurring: entry(component, ICalendarProperty::Rrule).is_some(),
+            alarms: alarms(component, components),
         })
     }
+}
+
+/// A desktop-display alarm attached to an event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alarm {
+    pub trigger: AlarmTrigger,
+    /// `DESCRIPTION`; the UI falls back to the event start when absent.
+    pub description: Option<String>,
+}
+
+/// When an alarm fires, as the offset or instant written in `TRIGGER`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AlarmTrigger {
+    /// Offset before the event start.
+    Before(Duration),
+    /// Offset after the event start.
+    After(Duration),
+    /// An absolute date-time; floating values resolve in the viewer's zone.
+    Absolute(EventTime),
+}
+
+fn alarms(component: &ICalendarComponent, components: &[ICalendarComponent]) -> Vec<Alarm> {
+    component
+        .component_ids
+        .iter()
+        .filter_map(|id| components.get(*id as usize))
+        .filter(|child| child.component_type == ICalendarComponentType::VAlarm)
+        .filter_map(alarm)
+        .collect()
+}
+
+fn alarm(component: &ICalendarComponent) -> Option<Alarm> {
+    let display = entry(component, ICalendarProperty::Action)?
+        .values
+        .iter()
+        .any(|value| matches!(value, ICalendarValue::Action(ICalendarAction::Display)));
+    if !display {
+        return None;
+    }
+    let trigger_entry = entry(component, ICalendarProperty::Trigger)?;
+    let related_to_end = trigger_entry.params.iter().any(|param| {
+        matches!(
+            (&param.name, &param.value),
+            (
+                ICalendarParameterName::Related,
+                ICalendarParameterValue::Related(ICalendarRelated::End)
+            )
+        )
+    });
+    if related_to_end {
+        // shortcut: only offsets from the start are scheduled, upgrade when end-relative
+        // alarms are needed by real files.
+        return None;
+    }
+    let trigger = match trigger_entry.values.first()? {
+        ICalendarValue::Duration(duration) => {
+            let offset = seconds(duration);
+            if duration.neg {
+                AlarmTrigger::Before(offset)
+            } else {
+                AlarmTrigger::After(offset)
+            }
+        }
+        // calcard types TRIGGER as DURATION by default; absolute values need VALUE=DATE-TIME.
+        ICalendarValue::PartialDateTime(_) => match parse_time(trigger_entry, "TRIGGER").ok()? {
+            time @ EventTime::DateTime { .. } => AlarmTrigger::Absolute(time),
+            EventTime::Date(_) => return None,
+        },
+        _ => return None,
+    };
+    Some(Alarm {
+        trigger,
+        description: text(component, ICalendarProperty::Description).map(str::to_string),
+    })
+}
+
+fn seconds(duration: &ICalendarDuration) -> Duration {
+    Duration::from_secs(
+        u64::from(duration.weeks) * 7 * 86_400
+            + u64::from(duration.days) * 86_400
+            + u64::from(duration.hours) * 3_600
+            + u64::from(duration.minutes) * 60
+            + u64::from(duration.seconds),
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -608,6 +701,60 @@ mod tests {
         );
         let events = parse_events(&zoned);
         assert!(matches!(events[0].start.to_zoned(), Err(Error::Time(_))));
+    }
+
+    #[test]
+    fn exposes_display_alarms_with_relative_and_absolute_triggers() {
+        let body = vevent(
+            "UID:alarm@example.com\r\nDTSTART:20261125T100000Z\r\nSUMMARY:Standup\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Join now\r\n\
+             END:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT5M\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20261125T120000Z\r\nEND:VALARM\r\n",
+        );
+        let events = parse_events(&body);
+
+        assert_eq!(
+            events[0].alarms,
+            [
+                Alarm {
+                    trigger: AlarmTrigger::Before(Duration::from_secs(15 * 60)),
+                    description: Some("Join now".to_string()),
+                },
+                Alarm {
+                    trigger: AlarmTrigger::After(Duration::from_secs(5 * 60)),
+                    description: None,
+                },
+                Alarm {
+                    trigger: AlarmTrigger::Absolute(EventTime::DateTime {
+                        local: DateTime::new(2026, 11, 25, 12, 0, 0, 0).expect("datetime"),
+                        zone: EventZone::Utc,
+                    }),
+                    description: None,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn unsupported_alarms_are_skipped_without_hiding_the_event() {
+        let body = vevent(
+            "UID:alarms@example.com\r\nDTSTART:20261125T100000Z\r\nSUMMARY:Standup\r\n\
+             BEGIN:VALARM\r\nACTION:EMAIL\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT15M\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:not-a-date\r\nEND:VALARM\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n",
+        );
+        let events = parse_events(&body);
+
+        assert_eq!(events[0].summary, "Standup");
+        assert_eq!(
+            events[0].alarms,
+            [Alarm {
+                trigger: AlarmTrigger::Before(Duration::from_secs(10 * 60)),
+                description: None,
+            }]
+        );
     }
 
     #[test]

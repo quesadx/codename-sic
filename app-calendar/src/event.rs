@@ -67,8 +67,8 @@ impl CalendarFile {
                     && text(component, ICalendarProperty::Uid) == Some(uid)
             })
             .ok_or_else(|| Error::EventNotFound(uid.to_string()))?;
-        let old =
-            CalendarEvent::decode(&self.inner.components[index]).map_err(Error::InvalidEvent)?;
+        let old = CalendarEvent::decode(&self.inner.components[index], &self.inner.components)
+            .map_err(Error::InvalidEvent)?;
         let zone = match &old.start {
             EventTime::DateTime { zone, .. } => zone.clone(),
             EventTime::Date(_) => EventZone::Floating,

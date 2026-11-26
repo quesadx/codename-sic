@@ -3,6 +3,7 @@
 //! This is the only crate allowed to depend on GPUI. See D-0003 and M0-002.
 
 mod calendar_view;
+mod reminders;
 mod shell;
 mod theme;
 
@@ -37,6 +38,9 @@ pub fn run() {
         std::env::args_os().nth(1).map(PathBuf::from),
         &config.settings,
     );
+    if let Some(vault) = &vault {
+        reminders::start(vault);
+    }
     gpui_kit::application().run(move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
         gpui_kit::init(cx);

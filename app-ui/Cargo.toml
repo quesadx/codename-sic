@@ -15,6 +15,7 @@ app-runtime = { version = "0.0.0", path = "../app-runtime" }
 gpui-kit = "=0.11.0"
 jiff = "1"
 nucleo-matcher = "0.3.1"
+notify-rust = "4"
 tracing = "0.1"
 
 [dev-dependencies]

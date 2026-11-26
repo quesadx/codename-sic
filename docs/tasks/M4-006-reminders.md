@@ -2,7 +2,7 @@
 id: M4-006
 title: Event reminders while the app runs
 phase: M4
-status: doing
+status: done
 depends_on: [M4-003]
 branch: task/M4-006-reminders
 ---
@@ -62,13 +62,13 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `CalendarEvent.alarms` exposes `ACTION:DISPLAY` relative and absolute triggers, and
+- [x] `CalendarEvent.alarms` exposes `ACTION:DISPLAY` relative and absolute triggers, and
       an unsupported alarm neither hides its event nor changes the written `.ics`.
-- [ ] With a vault open, a reminder due within the last minute produces one desktop
+- [x] With a vault open, a reminder due within the last minute produces one desktop
       notification; later scans do not repeat it.
-- [ ] The background loop survives a missing `calendar/` folder and malformed resources,
+- [x] The background loop survives a missing `calendar/` folder and malformed resources,
       and it does not run in tests or without a vault.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -84,3 +84,42 @@ Record notification delivery and any X11 evidence in the log.
 
 - 2026-11-26 agent: cut as the next M4 task (reminders, then ICS import/export, then
   CalDAV); started on branch `task/M4-006-reminders`.
+- 2026-11-26 agent: `app-calendar` now decodes `VALARM` children through the component
+  ids into `Alarm { trigger, description }`. Relative triggers keep their sign as
+  `Before`/`After`; absolute triggers reuse the date-time parser. Only `ACTION:DISPLAY`
+  is exposed, and `RELATED=END`, non-display actions and invalid triggers are skipped
+  without failing the event. Serialization is unchanged.
+- 2026-11-26 agent: added `app-ui/src/reminders.rs`. A named thread scans
+  `<vault>/calendar` every 30 s through `CalendarStore`, resolves UTC/named starts
+  directly and floating starts in the system zone, and drops relative alarms on all-day
+  events, recurring masters and cancelled events. A reminder fires when it came due in
+  the last 60 s, is keyed by resource/UID/due second, and is sent through `notify-rust`
+  with the summary as title and description or start time as body. Delivered keys are
+  remembered for an hour; a failed send stays eligible. The thread starts only from
+  `app_ui::run` with a configured vault. D-0023 records the policy.
+- 2026-11-26 agent: tests pass: `cargo test -p app-calendar` 33/33 with two alarm parsing
+  tests (relative before/after/absolute, unsupported actions/end-relative/invalid
+  triggers); `cargo test -p app-ui` 58/58 with four reminder tests (60 s window,
+  same-scan and cross-scan dedupe, absolute triggers plus skipped recurring/all-day/
+  cancelled events, missing folder and malformed resource).
+- 2026-11-26 agent: X11 evidence (`env -u WAYLAND_DISPLAY`) against
+  `/tmp/opencode/m4-006-vault` with a timed event and `TRIGGER:-PT1M`.
+  `dbus-monitor` captured one app-originated `org.freedesktop.Notifications.Notify`
+  (`string "sic"`, summary `M4-006 reminder test`, body `Reminder from M4-006`) and the
+  shell's re-emit; later scans produced no second notification. The app stayed alive and
+  `ctrl-shift-c` showed the event in the month grid:
+  `/tmp/opencode/m4-006-calendar2.png`. `cargo test` covered the no-D-Bus path.
+
+## Result
+
+Timed events now remind the user through the desktop while the app runs. `VALARM`
+`ACTION:DISPLAY` entries with relative or absolute triggers are decoded from the same
+parsed files the calendar views use, and a background scan picks up edits made by other
+tools. The 60 s late window keeps startup from replaying old alarms, the dedupe key stops
+repeated notifications, and a missing or malformed calendar never stops the loop. Editing
+an event still preserves its alarms because the parser and writer remain lossless.
+
+Follow-ups: recurring occurrence expansion and all-day reminder times (also needed by the
+views), `RELATED=END` and repeated alarms, VTODO alarms, snooze/actions, and closed-app
+delivery through a tray or background agent (risk 15). The polling loop can be replaced
+by the vault watcher without changing these rules.
