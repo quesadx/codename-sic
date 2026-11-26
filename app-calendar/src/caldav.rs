@@ -23,9 +23,10 @@ use hyper_rustls::HttpsConnectorBuilder;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use libdav::caldav::GetCalendarResources;
-use libdav::dav::{Delete, GetEtag, PutResource, WebDavClient};
+use libdav::caldav::{FindCalendarHomeSet, FindCalendars, GetCalendarResources};
+use libdav::dav::{Delete, FoundCollection, GetEtag, PutResource, WebDavClient};
 use libdav::encoding::{normalise_percent_encoded, strict_percent_encoded};
+use libdav::names;
 use serde::{Deserialize, Serialize};
 use tower_service::Service;
 
@@ -44,9 +45,19 @@ const CONTENT_TYPE: &str = "text/calendar";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalDavConfig {
     pub server: String,
-    /// Absolute path of the collection on the server, e.g. `/user/calendar/`.
+    /// Absolute path of the collection on the server, e.g. `/user/calendar/`. Empty means
+    /// discover the server's calendars and use the only one.
     pub calendar: String,
     pub username: Option<String>,
+}
+
+/// One calendar returned by [`discover`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarCollection {
+    /// Absolute path of the collection, ending with `/`.
+    pub href: String,
+    /// Display name, or the last path segment when the server has no display name.
+    pub name: String,
 }
 
 /// What one sync changed. Warnings do not stop the remaining resources.
@@ -66,6 +77,8 @@ pub enum SyncError {
     InvalidServer(String),
     #[error("invalid CalDAV calendar path: {0:?}")]
     InvalidCalendar(String),
+    #[error("CalDAV discovery failed: {0}")]
+    Discovery(String),
     #[error("cannot start the CalDAV runtime: {0}")]
     Runtime(String),
     #[error("CalDAV request failed while trying to {action} {href}: {message}")]
@@ -98,21 +111,155 @@ pub enum SyncError {
 
 /// Sync one local collection with one remote collection.
 ///
-/// The future is driven on a private tokio runtime because `libdav` is async while the
-/// rest of the app is not. Callers on the UI thread should run this off the main thread.
+/// When `config.calendar` is empty, the server's calendars are discovered first. Zero or
+/// several calendars fail with the available names; one is used. The future is driven on
+/// a private tokio runtime because `libdav` is async while the rest of the app is not.
+/// Callers on the UI thread should run this off the main thread.
 pub fn sync(
     store: &CalendarStore,
     config: &CalDavConfig,
     password: Option<&str>,
 ) -> Result<SyncReport, SyncError> {
-    let mut remote = DavRemote::new(config, password)?;
-    let calendar = remote.calendar.clone();
-    let collection = format!("{} {calendar}", config.server);
-    let runtime = tokio::runtime::Builder::new_current_thread()
+    runtime()?.block_on(async {
+        let config = resolve_calendar(config, password).await?;
+        let mut remote = DavRemote::new(&config, password)?;
+        let calendar = remote.calendar.clone();
+        let collection = format!("{} {calendar}", config.server);
+        sync_with(store, &mut remote, &calendar, &collection).await
+    })
+}
+
+/// Discover the calendars the server offers to this user.
+///
+/// This follows `/.well-known/caldav`, then asks for the current-user principal and its
+/// calendar home set. A `server` that already contains a path skips the well-known step
+/// and is used as the DAV context path.
+pub fn discover(
+    server: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<Vec<CalendarCollection>, SyncError> {
+    runtime()?.block_on(discover_with(server, username, password))
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, SyncError> {
+    tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| SyncError::Runtime(error.to_string()))?;
-    runtime.block_on(sync_with(store, &mut remote, &calendar, &collection))
+        .map_err(|error| SyncError::Runtime(error.to_string()))
+}
+
+async fn resolve_calendar(
+    config: &CalDavConfig,
+    password: Option<&str>,
+) -> Result<CalDavConfig, SyncError> {
+    if !config.calendar.is_empty() {
+        return Ok(config.clone());
+    }
+    let calendars = discover_with(&config.server, config.username.as_deref(), password).await?;
+    Ok(CalDavConfig {
+        calendar: pick_calendar(&calendars)?,
+        ..config.clone()
+    })
+}
+
+fn pick_calendar(calendars: &[CalendarCollection]) -> Result<String, SyncError> {
+    match calendars {
+        [] => Err(SyncError::Discovery(
+            "the server reports no calendars".to_string(),
+        )),
+        [calendar] => Ok(calendar.href.clone()),
+        many => Err(SyncError::Discovery(format!(
+            "the server reports {} calendars ({}); set caldav.calendar to one of them",
+            many.len(),
+            many.iter()
+                .map(|calendar| calendar.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+async fn discover_with(
+    server: &str,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<Vec<CalendarCollection>, SyncError> {
+    let mut base = parse_server(server)?;
+    let service = libdav::caldav::service_for_url(&base)
+        .map_err(|_| SyncError::InvalidServer(server.to_string()))?;
+    let mut client = client_at(base.clone(), username, password)?;
+    if base.path() == "/" || base.path().is_empty() {
+        let host = base.host().unwrap_or_default().to_string();
+        let port = base.port_u16().unwrap_or_else(|| service.default_port());
+        match client.find_context_path(service, &host, port).await {
+            Ok(Some(context)) => {
+                base = context;
+                client = client_at(base.clone(), username, password)?;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return Err(SyncError::Discovery(format!(
+                    "cannot resolve the CalDAV context path on {base}: {error}"
+                )));
+            }
+        }
+    }
+
+    let principal = client
+        .find_current_user_principal()
+        .await
+        .map_err(|error| {
+            SyncError::Discovery(format!(
+                "cannot resolve the user principal on {base}: {error}"
+            ))
+        })?
+        .ok_or_else(|| SyncError::Discovery(format!("{base} reports no current-user-principal")))?;
+    let home = client
+        .request(FindCalendarHomeSet::new(principal.path()))
+        .await
+        .map_err(|error| {
+            SyncError::Discovery(format!(
+                "cannot resolve the calendar home set for {principal}: {error}"
+            ))
+        })?
+        .home_sets
+        .into_iter()
+        .next()
+        .ok_or_else(|| SyncError::Discovery(format!("{principal} reports no calendar home set")))?;
+    let mut calendars = client
+        .request(FindCalendars::new(home.path()))
+        .await
+        .map_err(|error| {
+            SyncError::Discovery(format!("cannot list the calendars in {home}: {error}"))
+        })?
+        .calendars
+        .into_iter()
+        .map(calendar_collection)
+        .collect::<Vec<_>>();
+    calendars.sort_by(|a, b| a.href.cmp(&b.href));
+    calendars.dedup_by(|a, b| a.href == b.href);
+    calendars.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.href.cmp(&b.href)));
+    Ok(calendars)
+}
+
+fn calendar_collection(found: FoundCollection) -> CalendarCollection {
+    let mut href = found.href;
+    if !href.ends_with('/') {
+        href.push('/');
+    }
+    let name = found
+        .properties
+        .into_iter()
+        .find(|(property, _)| property.name() == names::DISPLAY_NAME.name())
+        .and_then(|(_, value)| value)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            let trimmed = href.trim_end_matches('/');
+            trimmed.rsplit('/').next().unwrap_or(trimmed).to_string()
+        });
+    CalendarCollection { href, name }
 }
 
 /// One remote resource fetched in the initial `calendar-query`.
@@ -176,11 +323,7 @@ struct DavRemote {
 
 impl DavRemote {
     fn new(config: &CalDavConfig, password: Option<&str>) -> Result<Self, SyncError> {
-        let server = Uri::try_from(&config.server)
-            .map_err(|_| SyncError::InvalidServer(config.server.clone()))?;
-        if !matches!(server.scheme_str(), Some("http" | "https")) || server.authority().is_none() {
-            return Err(SyncError::InvalidServer(config.server.clone()));
-        }
+        let server = parse_server(&config.server)?;
         if !config.calendar.starts_with('/') || config.calendar.chars().any(char::is_whitespace) {
             return Err(SyncError::InvalidCalendar(config.calendar.clone()));
         }
@@ -188,34 +331,51 @@ impl DavRemote {
         if !calendar.ends_with('/') {
             calendar.push('/');
         }
-
-        let authorization = match config.username.as_deref() {
-            Some(username) => {
-                let credentials = STANDARD.encode(format!("{username}:{}", password.unwrap_or("")));
-                let mut value = HeaderValue::from_str(&format!("Basic {credentials}"))
-                    .map_err(|_| SyncError::InvalidServer(config.server.clone()))?;
-                value.set_sensitive(true);
-                Some(value)
-            }
-            None => None,
-        };
-
-        let connector = HttpsConnectorBuilder::new()
-            .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
-            .map_err(|error| SyncError::Runtime(format!("TLS setup failed: {error}")))?
-            .https_or_http()
-            .enable_http1()
-            .build();
-        let inner = Client::builder(TokioExecutor::new()).build(connector);
-        let client = WebDavClient::new(
-            server,
-            BasicAuth {
-                inner,
-                authorization,
-            },
-        );
-        Ok(Self { client, calendar })
+        Ok(Self {
+            client: client_at(server, config.username.as_deref(), password)?,
+            calendar,
+        })
     }
+}
+
+fn parse_server(server: &str) -> Result<Uri, SyncError> {
+    let uri = Uri::try_from(server).map_err(|_| SyncError::InvalidServer(server.to_string()))?;
+    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
+        return Err(SyncError::InvalidServer(server.to_string()));
+    }
+    Ok(uri)
+}
+
+fn client_at(
+    base: Uri,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> Result<WebDavClient<HttpClient>, SyncError> {
+    let authorization = match username {
+        Some(username) => {
+            let credentials = STANDARD.encode(format!("{username}:{}", password.unwrap_or("")));
+            let mut value = HeaderValue::from_str(&format!("Basic {credentials}"))
+                .map_err(|_| SyncError::InvalidServer(base.to_string()))?;
+            value.set_sensitive(true);
+            Some(value)
+        }
+        None => None,
+    };
+
+    let connector = HttpsConnectorBuilder::new()
+        .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
+        .map_err(|error| SyncError::Runtime(format!("TLS setup failed: {error}")))?
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let inner = Client::builder(TokioExecutor::new()).build(connector);
+    Ok(WebDavClient::new(
+        base,
+        BasicAuth {
+            inner,
+            authorization,
+        },
+    ))
 }
 
 impl Remote for DavRemote {
@@ -1276,5 +1436,58 @@ mod tests {
                 .any(|line| line.contains("precondition"))
         );
         assert!(local_summaries(&store)[0].contains("SUMMARY:Local edit"));
+    }
+
+    #[test]
+    fn discovery_uses_one_calendar_and_names_the_rest() {
+        let Err(SyncError::Discovery(message)) = pick_calendar(&[]) else {
+            panic!("empty discovery");
+        };
+        assert!(message.contains("no calendars"), "{message}");
+
+        let one = CalendarCollection {
+            href: "/calendars/a/".into(),
+            name: "A".into(),
+        };
+        assert_eq!(
+            pick_calendar(std::slice::from_ref(&one)).expect("one"),
+            "/calendars/a/"
+        );
+
+        let many = [
+            one,
+            CalendarCollection {
+                href: "/calendars/b/".into(),
+                name: "B".into(),
+            },
+        ];
+        let Err(SyncError::Discovery(message)) = pick_calendar(&many) else {
+            panic!("several discovery");
+        };
+        assert!(
+            message.contains("2 calendars") && message.contains("A, B"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn discovered_calendar_name_falls_back_to_the_href() {
+        let found = FoundCollection {
+            href: "/calendars/user/work".into(),
+            etag: None,
+            supports_sync: false,
+            properties: vec![(&names::DISPLAY_NAME, Some(" Work ".into()))],
+        };
+        let collection = calendar_collection(found);
+        assert_eq!(collection.href, "/calendars/user/work/");
+        assert_eq!(collection.name, "Work");
+
+        let found = FoundCollection {
+            href: "/calendars/user/work/".into(),
+            etag: None,
+            supports_sync: false,
+            properties: vec![(&names::DISPLAY_NAME, None)],
+        };
+        assert_eq!(calendar_collection(found).name, "work");
     }
 }

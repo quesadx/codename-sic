@@ -1,8 +1,8 @@
 # sic — development plan
 
-Status: M4 in progress (M4-001–M4-008 done), M3 gate met 2026-11-25; VTODO mapping,
-month/week views, the event editor, reminders, ICS import/export and Radicale sync
-shipped in M4.
+Status: M4 done (M4-001–M4-009, gate met 2026-11-25), M3 gate met 2026-11-25; VTODO
+mapping, month/week views, the event editor, reminders, ICS import/export and Radicale
+and Nextcloud sync shipped in M4.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -115,7 +115,8 @@ calendar work and shipped as M4-002 rather than blocking the M3 gate.
 
 ## M4 — Calendar
 
-M4-001 through M4-008 done. Gate: two-way sync against local Radicale, then Nextcloud.
+M4-001 through M4-009 done. Gate: **met on 2026-11-25.** Two-way sync was verified
+against local Radicale and a Docker Nextcloud instance.
 
 | Task | Title |
 |---|---|
@@ -127,9 +128,10 @@ M4-001 through M4-008 done. Gate: two-way sync against local Radicale, then Next
 | [M4-006](tasks/M4-006-reminders.md) | Event reminders while the app runs |
 | [M4-007](tasks/M4-007-ics-import-export.md) | ICS import and export |
 | [M4-008](tasks/M4-008-caldav-sync.md) | CalDAV two-way sync |
+| [M4-009](tasks/M4-009-nextcloud-discovery.md) | Nextcloud verification and collection discovery |
 
-M4-008 syncs the vdir collection against a standard CalDAV server; Radicale is verified.
-A later task verifies Nextcloud and discovers collections.
+M4-008 syncs the vdir collection against a standard CalDAV server; Radicale is the first
+verified server. M4-009 adds well-known/principal/home-set discovery and verifies Nextcloud.
 M4-001 is the `calcard`/`jiff` boundary those tasks build on; M4-002 adds tasks to the same
 model; M4-003 adds the local file store; M4-005 adds targeted event writes.
 

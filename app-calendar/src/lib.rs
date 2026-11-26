@@ -13,7 +13,7 @@ mod store;
 mod todo;
 mod transfer;
 
-pub use caldav::{CalDavConfig, SyncError, SyncReport, sync};
+pub use caldav::{CalDavConfig, CalendarCollection, SyncError, SyncReport, discover, sync};
 pub use event::EventFields;
 pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};

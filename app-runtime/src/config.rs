@@ -72,10 +72,12 @@ impl Config {
                 .ok()
         });
         let caldav = raw.caldav.and_then(|value| {
-            if value.server.is_empty() || !value.calendar.starts_with('/') {
+            if value.server.is_empty()
+                || (!value.calendar.is_empty() && !value.calendar.starts_with('/'))
+            {
                 tracing::warn!(
                     path = %config_dir.join("settings.json").display(),
-                    "ignoring caldav setting: server must be non-empty and calendar an absolute path"
+                    "ignoring caldav setting: server must be non-empty and calendar empty or an absolute path"
                 );
                 return None;
             }
@@ -302,6 +304,20 @@ mod tests {
         )
         .expect("bad calendar");
         assert_eq!(Config::load(&paths(temp.path())).settings.caldav, None);
+
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"caldav":{"server":"http://127.0.0.1:5232","username":"reader"}}"#,
+        )
+        .expect("discovered calendar");
+        assert_eq!(
+            Config::load(&paths(temp.path())).settings.caldav,
+            Some(CalDav {
+                server: "http://127.0.0.1:5232".into(),
+                calendar: String::new(),
+                username: Some("reader".into()),
+            })
+        );
     }
 
     #[test]
