@@ -7,9 +7,11 @@
 //! collection. This crate owns the `calcard`/`chrono` boundary; its public API uses
 //! `jiff` types only.
 
+mod event;
 mod store;
 mod todo;
 
+pub use event::EventFields;
 pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};
 
@@ -21,7 +23,7 @@ use calcard::icalendar::{
     ICalendarValue, ICalendarValueType,
 };
 use jiff::civil::{Date, DateTime};
-use jiff::{Span, ZonedDateTime};
+use jiff::{Span, Timestamp, ZonedDateTime};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -31,6 +33,10 @@ pub enum Error {
     Event { index: usize, reason: String },
     #[error("VTODO {index}: {reason}")]
     Todo { index: usize, reason: String },
+    #[error("event {0:?} not found")]
+    EventNotFound(String),
+    #[error("invalid event: {0}")]
+    InvalidEvent(String),
     #[error("cannot create VTODO: {0}")]
     InvalidTodo(String),
     #[error("cannot resolve time: {0}")]
@@ -114,7 +120,7 @@ pub struct CalendarEvent {
 }
 
 impl CalendarEvent {
-    fn decode(component: &ICalendarComponent) -> Result<Self, String> {
+    pub(crate) fn decode(component: &ICalendarComponent) -> Result<Self, String> {
         let uid = text(component, ICalendarProperty::Uid)
             .filter(|uid| !uid.is_empty())
             .ok_or("missing UID")?
@@ -394,6 +400,31 @@ fn span(duration: &ICalendarDuration) -> Result<Span, String> {
         .hours(duration.hours)
         .minutes(duration.minutes)
         .seconds(duration.seconds))
+}
+
+pub(crate) fn date_partial(date: Date) -> PartialDateTime {
+    PartialDateTime {
+        year: Some(date.year() as u16),
+        month: Some(date.month() as u8),
+        day: Some(date.day() as u8),
+        ..PartialDateTime::default()
+    }
+}
+
+pub(crate) fn utc_partial(timestamp: Timestamp) -> PartialDateTime {
+    let zoned = timestamp.to_zoned_datetime(jiff::tz::TimeZone::UTC);
+    let datetime = zoned.datetime();
+    PartialDateTime {
+        year: Some(datetime.year() as u16),
+        month: Some(datetime.month() as u8),
+        day: Some(datetime.day() as u8),
+        hour: Some(datetime.hour() as u8),
+        minute: Some(datetime.minute() as u8),
+        second: Some(datetime.second() as u8),
+        tz_hour: Some(0),
+        tz_minute: Some(0),
+        tz_minus: false,
+    }
 }
 
 #[cfg(test)]

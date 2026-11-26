@@ -19,6 +19,9 @@ pub(crate) const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CalendarItem {
+    /// Resource that holds this event, needed to edit it.
+    pub name: String,
+    pub uid: String,
     pub date: Date,
     /// `HH:MM` as written in the `.ics`; `None` for all-day events.
     pub time: Option<String>,
@@ -74,7 +77,7 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
             Ok(stored) => {
                 for event in stored.calendar.events() {
                     match event {
-                        Ok(event) => collect(&event, &mut data),
+                        Ok(event) => collect(&name, &event, &mut data),
                         Err(error) => data.warnings.push(format!("{name}: {error}")),
                     }
                 }
@@ -91,7 +94,7 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     Ok(data)
 }
 
-fn collect(event: &CalendarEvent, data: &mut CalendarData) {
+fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
     if event.status == Some(EventStatus::Cancelled) {
         return;
     }
@@ -107,6 +110,8 @@ fn collect(event: &CalendarEvent, data: &mut CalendarData) {
         event.summary.clone()
     };
     data.items.push(CalendarItem {
+        name: name.to_owned(),
+        uid: event.uid.clone(),
         date,
         time,
         summary,
@@ -222,18 +227,24 @@ mod tests {
             data.items,
             [
                 CalendarItem {
+                    name: "one.ics".to_owned(),
+                    uid: "all-day".to_owned(),
                     date: date(2026, 11, 25),
                     time: None,
                     summary: "Release".to_owned(),
                     recurring: false,
                 },
                 CalendarItem {
+                    name: "one.ics".to_owned(),
+                    uid: "timed".to_owned(),
                     date: date(2026, 11, 25),
                     time: Some("09:00".to_owned()),
                     summary: "Standup".to_owned(),
                     recurring: false,
                 },
                 CalendarItem {
+                    name: "one.ics".to_owned(),
+                    uid: "recurring".to_owned(),
                     date: date(2026, 11, 26),
                     time: Some("10:00".to_owned()),
                     summary: "Weekly".to_owned(),
@@ -294,6 +305,8 @@ mod tests {
     #[test]
     fn item_text_puts_time_and_recurrence_marker_before_the_summary() {
         let item = CalendarItem {
+            name: "one.ics".to_owned(),
+            uid: "one".to_owned(),
             date: date(2026, 11, 25),
             time: Some("09:05".to_owned()),
             summary: "Standup".to_owned(),

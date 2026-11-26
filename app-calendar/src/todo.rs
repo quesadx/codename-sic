@@ -5,7 +5,6 @@
 //! `CalendarFile::from_task` creates a fresh one-VTODO calendar; existing files are never
 //! regenerated from a view.
 
-use calcard::common::PartialDateTime;
 use calcard::icalendar::{
     ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
     ICalendarParameterName, ICalendarProperty, ICalendarStatus, ICalendarValue, ICalendarValueType,
@@ -13,7 +12,10 @@ use calcard::icalendar::{
 use jiff::civil::Date;
 use jiff::{Timestamp, ZonedDateTime};
 
-use crate::{CalendarFile, Error, EventTime, civil_datetime, entry, parse_time, text};
+use crate::{
+    CalendarFile, Error, EventTime, civil_datetime, date_partial, entry, parse_time, text,
+    utc_partial,
+};
 
 const PRODID: &str = "-//sic//calendar//EN";
 
@@ -338,31 +340,6 @@ fn categories(component: &ICalendarComponent) -> Vec<String> {
 
 fn date_param() -> ICalendarParameter {
     ICalendarParameter::new(ICalendarParameterName::Value, ICalendarValueType::Date)
-}
-
-fn date_partial(date: Date) -> PartialDateTime {
-    PartialDateTime {
-        year: Some(date.year() as u16),
-        month: Some(date.month() as u8),
-        day: Some(date.day() as u8),
-        ..PartialDateTime::default()
-    }
-}
-
-fn utc_partial(timestamp: Timestamp) -> PartialDateTime {
-    let zoned = timestamp.to_zoned_datetime(jiff::tz::TimeZone::UTC);
-    let datetime = zoned.datetime();
-    PartialDateTime {
-        year: Some(datetime.year() as u16),
-        month: Some(datetime.month() as u8),
-        day: Some(datetime.day() as u8),
-        hour: Some(datetime.hour() as u8),
-        minute: Some(datetime.minute() as u8),
-        second: Some(datetime.second() as u8),
-        tz_hour: Some(0),
-        tz_minute: Some(0),
-        tz_minus: false,
-    }
 }
 
 #[cfg(test)]

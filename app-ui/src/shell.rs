@@ -7,12 +7,15 @@
 use std::path::{Path, PathBuf};
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
+use app_calendar::{
+    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
+};
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
@@ -254,14 +257,30 @@ pub struct Shell {
     capture_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
+    /// Event form over the calendar; None when closed.
+    calendar_editor: Option<CalendarEditor>,
 }
 
 struct CalendarView {
     span: CalendarSpan,
     anchor: jiff::civil::Date,
     data: CalendarLoad,
+    /// Editor-open or reload error, shown under the header until the next load.
+    message: Option<String>,
     /// Like `load_id`, but for the calendar reload.
     load_id: u64,
+}
+
+struct CalendarEditor {
+    /// Existing resource; None while creating a new event.
+    source: Option<StoredCalendar>,
+    uid: String,
+    title: Entity<InputState>,
+    date: Entity<InputState>,
+    time: Entity<InputState>,
+    message: Option<String>,
+    /// Kept so replacing the editor removes the input observers.
+    _events: Vec<Subscription>,
 }
 
 impl CalendarView {
@@ -270,6 +289,7 @@ impl CalendarView {
             span: CalendarSpan::Month,
             anchor,
             data: CalendarLoad::Loading,
+            message: None,
             load_id: 0,
         }
     }
@@ -436,6 +456,7 @@ impl Shell {
             task_load_id: 0,
             capture_message: None,
             calendar: None,
+            calendar_editor: None,
         }
     }
 
@@ -530,6 +551,7 @@ impl Shell {
     fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane = SidebarPane::Notes;
         self.calendar = None;
+        self.calendar_editor = None;
         self.focus_editor(window, cx);
         cx.notify();
     }
@@ -560,6 +582,10 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
+        if self.calendar_editor.is_some() {
+            self.close_calendar_editor(window, cx);
+            return;
+        }
         if self.calendar.is_some() {
             self.close_calendar(window, cx);
             return;
@@ -573,6 +599,7 @@ impl Shell {
     }
 
     fn close_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.calendar_editor = None;
         if self.calendar.take().is_none() {
             return;
         }
@@ -611,7 +638,10 @@ impl Shell {
                     return;
                 }
                 view.data = match result {
-                    Ok(data) => CalendarLoad::Loaded(data),
+                    Ok(data) => {
+                        view.message = None;
+                        CalendarLoad::Loaded(data)
+                    }
                     Err(error) => CalendarLoad::Error(error),
                 };
                 cx.notify();
@@ -673,8 +703,384 @@ impl Shell {
             "m" => self.set_calendar_span(CalendarSpan::Month, cx),
             "w" => self.set_calendar_span(CalendarSpan::Week, cx),
             "r" => self.load_calendar(window, cx),
+            "n" => self.new_calendar_event(window, cx),
+            "enter" => self.edit_selected_calendar_event(window, cx),
             _ => {}
         }
+    }
+
+    fn set_calendar_message(&mut self, message: String, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.message = Some(message);
+            cx.notify();
+        }
+    }
+
+    /// `n`: start a new event on the selected day. The folder is created on save.
+    fn new_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(anchor) = self.calendar.as_ref().map(|view| view.anchor) else {
+            return;
+        };
+        // A timestamp + pid is unique enough for one local writer; the UID is the name.
+        let uid = format!(
+            "{}-{}@sic",
+            jiff::Timestamp::now().as_nanosecond(),
+            std::process::id()
+        );
+        self.calendar_editor = Some(new_calendar_editor(
+            window,
+            cx,
+            None,
+            uid,
+            String::new(),
+            anchor,
+            String::new(),
+        ));
+        cx.notify();
+    }
+
+    /// `enter`: edit the first event on the selected day.
+    fn edit_selected_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = match &self.calendar {
+            Some(view) => match &view.data {
+                CalendarLoad::Loaded(data) => data
+                    .events_on(view.anchor)
+                    .next()
+                    .map(|item| (item.name.clone(), item.uid.clone())),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some((name, uid)) = target {
+            self.edit_calendar_event(name, uid, window, cx);
+        }
+    }
+
+    /// Re-read the resource and edit one VEVENT in place, keeping its other properties.
+    fn edit_calendar_event(
+        &mut self,
+        name: String,
+        uid: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            return;
+        };
+        let store = match CalendarStore::open(root) {
+            Ok(store) => store,
+            Err(error) => {
+                self.set_calendar_message(error.to_string(), cx);
+                return;
+            }
+        };
+        let source = match store.read_calendar(&name) {
+            Ok(source) => source,
+            Err(error) => {
+                self.set_calendar_message(error.to_string(), cx);
+                return;
+            }
+        };
+        let event = source
+            .calendar
+            .events()
+            .filter_map(Result::ok)
+            .find(|event| event.uid == uid);
+        let Some(event) = event else {
+            self.set_calendar_message(format!("{uid} is no longer in {name}"), cx);
+            return;
+        };
+        let (date, time) = match &event.start {
+            EventTime::Date(date) => (*date, String::new()),
+            EventTime::DateTime { local, .. } => {
+                (local.date(), local.strftime("%H:%M").to_string())
+            }
+        };
+        self.calendar_editor = Some(new_calendar_editor(
+            window,
+            cx,
+            Some(source),
+            uid,
+            event.summary.clone(),
+            date,
+            time,
+        ));
+        cx.notify();
+    }
+
+    /// Enter or Save: write the form, or keep it open with the error.
+    fn save_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut editor) = self.calendar_editor.take() else {
+            return;
+        };
+        match self.write_calendar_event(&mut editor, cx) {
+            Ok(()) => {
+                window.focus(&self.focus, cx);
+                self.load_calendar(window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                editor.message = Some(message);
+                self.calendar_editor = Some(editor);
+                cx.notify();
+            }
+        }
+    }
+
+    fn write_calendar_event(&self, editor: &mut CalendarEditor, cx: &App) -> Result<(), String> {
+        let summary = editor.title.read(cx).value().trim().to_string();
+        if summary.is_empty() {
+            return Err("An event needs a title.".to_string());
+        }
+        let date = editor
+            .date
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<jiff::civil::Date>()
+            .map_err(|_| "Date must be YYYY-MM-DD.".to_string())?;
+        let time_text = editor.time.read(cx).value().trim().to_string();
+        let time = if time_text.is_empty() {
+            None
+        } else {
+            Some(
+                time_text
+                    .parse::<jiff::civil::Time>()
+                    .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
+            )
+        };
+        let fields = EventFields {
+            summary,
+            date,
+            time,
+        };
+        let root = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+            .ok_or_else(|| "No vault is open.".to_string())?;
+        match &mut editor.source {
+            Some(source) => {
+                let store = CalendarStore::open(root).map_err(|error| error.to_string())?;
+                source
+                    .calendar
+                    .update_event(&editor.uid, &fields)
+                    .map_err(|error| error.to_string())?;
+                store
+                    .update_calendar(&source.name, &source.calendar, &source.hash)
+                    .map_err(|error| match error {
+                        StoreError::Conflict { .. } => {
+                            "Event changed on disk; reload the calendar and try again.".to_string()
+                        }
+                        other => other.to_string(),
+                    })?;
+            }
+            None => {
+                let calendar = CalendarFile::from_event(&editor.uid, &fields)
+                    .map_err(|error| error.to_string())?;
+                let store = CalendarStore::create(root).map_err(|error| error.to_string())?;
+                store
+                    .create_calendar(&format!("{}.ics", editor.uid), &calendar)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete the edited event's resource after the store's hash check.
+    fn delete_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut editor) = self.calendar_editor.take() else {
+            return;
+        };
+        let Some(source) = &editor.source else {
+            self.calendar_editor = Some(editor);
+            return;
+        };
+        let result = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+            .ok_or_else(|| "No vault is open.".to_string())
+            .and_then(|root| CalendarStore::open(root).map_err(|error| error.to_string()))
+            .and_then(|store| {
+                store
+                    .delete_calendar(&source.name, &source.hash)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(()) => {
+                window.focus(&self.focus, cx);
+                self.load_calendar(window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                editor.message = Some(message);
+                self.calendar_editor = Some(editor);
+                cx.notify();
+            }
+        }
+    }
+
+    fn close_calendar_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.take().is_none() {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn calendar_editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(editor) = &self.calendar_editor else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let foreground = theme.foreground;
+        let accent = theme.accent;
+        let hover = theme.list_hover;
+
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child(text)
+                .into_any_element()
+        };
+
+        let mut buttons = vec![
+            div()
+                .id("calendar-editor-save")
+                .test_support()
+                .aria_label("Save")
+                .px_3()
+                .py_1()
+                .rounded(px(4.))
+                .text_sm()
+                .text_color(accent)
+                .hover(move |button| button.bg(hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.save_calendar_event(window, cx);
+                }))
+                .child("Save")
+                .into_any_element(),
+        ];
+        if editor.source.is_some() {
+            buttons.push(
+                div()
+                    .id("calendar-editor-delete")
+                    .test_support()
+                    .aria_label("Delete")
+                    .px_3()
+                    .py_1()
+                    .rounded(px(4.))
+                    .text_sm()
+                    .text_color(danger)
+                    .hover(move |button| button.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.delete_calendar_event(window, cx);
+                    }))
+                    .child("Delete")
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
+            div()
+                .id("calendar-editor-cancel")
+                .test_support()
+                .aria_label("Cancel")
+                .px_3()
+                .py_1()
+                .rounded(px(4.))
+                .text_sm()
+                .text_color(foreground)
+                .hover(move |button| button.bg(hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.close_calendar_editor(window, cx);
+                }))
+                .child("Cancel")
+                .into_any_element(),
+        );
+
+        div()
+            .id("calendar-editor-overlay")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(px(96.))
+            .bg(gpui_kit::hsla(0., 0., 0., 0.35))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_calendar_editor(window, cx);
+                }
+            }))
+            .child(
+                div()
+                    .id("calendar-editor")
+                    .test_support()
+                    .w(px(460.))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_4()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(border)
+                    .bg(background)
+                    .text_color(foreground)
+                    .child(div().id("calendar-editor-heading").text_sm().child(
+                        if editor.source.is_some() {
+                            "Edit event"
+                        } else {
+                            "New event"
+                        },
+                    ))
+                    .child(label("Title"))
+                    .child(
+                        div()
+                            .id("calendar-editor-title")
+                            .test_support()
+                            .child(Input::new(&editor.title).aria_label("Event title")),
+                    )
+                    .child(label("Date (YYYY-MM-DD)"))
+                    .child(
+                        div()
+                            .id("calendar-editor-date")
+                            .test_support()
+                            .child(Input::new(&editor.date).aria_label("Event date")),
+                    )
+                    .child(label("Time (HH:MM, empty means all day)"))
+                    .child(
+                        div()
+                            .id("calendar-editor-time")
+                            .test_support()
+                            .child(Input::new(&editor.time).aria_label("Event time")),
+                    )
+                    .when_some(editor.message.clone(), |form, message| {
+                        form.child(
+                            div()
+                                .id("calendar-editor-message")
+                                .test_support()
+                                .aria_label(message.clone())
+                                .text_xs()
+                                .text_color(danger)
+                                .child(message),
+                        )
+                    })
+                    .child(div().flex().gap_2().justify_end().children(buttons)),
+            )
+            .into_any_element()
     }
 
     /// ctrl-n: open the one-line capture prompt.
@@ -937,6 +1343,7 @@ impl Shell {
                 self.refuse_switch(cx);
             } else {
                 self.calendar = None;
+                self.calendar_editor = None;
                 self.load_selected(window, cx);
             }
             return;
@@ -946,6 +1353,7 @@ impl Shell {
             return;
         }
         self.calendar = None;
+        self.calendar_editor = None;
         if let Some(vault) = &mut self.vault {
             vault.selected = Some(index);
         }
@@ -1465,7 +1873,7 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · r reload";
+        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · n new ·                     enter edit · r reload";
         let warning = match &view.data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
@@ -1598,6 +2006,19 @@ impl Shell {
                         .pb_2()
                         .child(warning),
                 )
+            })
+            .when_some(view.message.clone(), |header, message| {
+                header.child(
+                    div()
+                        .id("calendar-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .px_4()
+                        .pb_2()
+                        .child(message),
+                )
             });
 
         let body = match &view.data {
@@ -1626,11 +2047,15 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .relative()
             .flex()
             .flex_col()
             .bg(background)
             .child(header)
             .child(body)
+            .when(self.calendar_editor.is_some(), |pane| {
+                pane.child(self.calendar_editor_view(cx))
+            })
             .into_any_element()
     }
 
@@ -2223,6 +2648,44 @@ impl Render for Shell {
     }
 }
 
+fn new_calendar_editor(
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+    source: Option<StoredCalendar>,
+    uid: String,
+    summary: String,
+    date: jiff::civil::Date,
+    time: String,
+) -> CalendarEditor {
+    let title = cx.new(|cx| InputState::new(window, cx).default_value(summary));
+    let date = cx.new(|cx| InputState::new(window, cx).default_value(date.to_string()));
+    let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
+    let mut events = Vec::with_capacity(3);
+    for input in [&title, &date, &time] {
+        events.push(
+            cx.subscribe_in(
+                input,
+                window,
+                |shell, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => shell.save_calendar_event(window, cx),
+                    _ => {}
+                },
+            ),
+        );
+    }
+    title.update(cx, |state, cx| state.focus(window, cx));
+    CalendarEditor {
+        source,
+        uid,
+        title,
+        date,
+        time,
+        message: None,
+        _events: events,
+    }
+}
+
 fn calendar_pill(
     id: String,
     item: &crate::calendar_view::CalendarItem,
@@ -2234,6 +2697,8 @@ fn calendar_pill(
     } else {
         theme.foreground
     };
+    let name = item.name.clone();
+    let uid = item.uid.clone();
     div()
         .id(id)
         .test_support()
@@ -2242,6 +2707,10 @@ fn calendar_pill(
         .text_color(color)
         .w_full()
         .truncate()
+        .hover(move |pill| pill.text_color(theme.accent))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
+        }))
         .child(calendar_view::item_text(item))
         .into_any_element()
 }
@@ -3688,6 +4157,10 @@ mod tests {
                 window.find(format!("calendar-day-{tomorrow}")).selected(),
                 Some(true)
             );
+            // The cell center can land on an event pill, which opens its editor.
+            if window.try_find("calendar-editor").is_some() {
+                window.click("calendar-editor-cancel", cx);
+            }
             window.press("w", cx);
             assert!(window.try_find("calendar-week-grid").is_some());
             assert_eq!(window.find("calendar-title").label(), Some(week.as_str()));
@@ -3771,6 +4244,157 @@ mod tests {
             assert!(window.try_find("calendar").is_none());
         })
         .expect("warning and good sibling");
+    }
+
+    #[gpui_kit::test]
+    fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
+        let (temp, today, _) = calendar_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        // n opens a new event on the selected day; Enter saves it.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("n", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            assert!(window.try_find("calendar-editor-delete").is_none());
+            window.input("New event", cx);
+            window.press("enter", cx);
+        })
+        .expect("create event");
+        cx.run_until_parked();
+
+        let created = fs::read_dir(temp.path().join("calendar"))
+            .expect("calendar dir")
+            .map(|entry| entry.expect("entry").path())
+            .find(|path| {
+                fs::read_to_string(path).is_ok_and(|text| text.contains("SUMMARY:New event"))
+            })
+            .expect("created event file");
+        let created_text = fs::read_to_string(&created).expect("created text");
+        assert!(
+            created_text.contains(&format!("DTSTART;VALUE=DATE:{}", today.strftime("%Y%m%d"))),
+            "{created_text}"
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_label("New event").len(), 1);
+
+            // The new all-day event sorts first on today's cell; clicking edits it.
+            window.click(format!("calendar-event-{today}-0"), cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            assert!(window.try_find("calendar-editor-delete").is_some());
+            window.press("ctrl-a", cx);
+            window.input("Renamed", cx);
+            window.press("enter", cx);
+        })
+        .expect("edit event");
+        cx.run_until_parked();
+
+        let renamed_text = fs::read_to_string(&created).expect("edited text");
+        assert!(renamed_text.contains("SUMMARY:Renamed"), "{renamed_text}");
+        assert!(!renamed_text.contains("SUMMARY:New event"));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_label("Renamed").len(), 1);
+
+            // "Release day" sorts before "Renamed"; the second label edits Renamed.
+            window.click(format!("calendar-event-{today}-1"), cx);
+            window.render_frame(cx);
+            window.click("calendar-editor-delete", cx);
+        })
+        .expect("delete event");
+        cx.run_until_parked();
+        assert!(!created.exists());
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_none());
+            assert_eq!(window.find_all_by_label("Renamed").len(), 0);
+            assert_eq!(window.find_all_by_label("Release day").len(), 1);
+        })
+        .expect("deleted event gone");
+        cx.update(|cx| {
+            assert!(shell.read(cx).calendar_editor.is_none());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("note.md"), "# Note\n");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-empty").is_some());
+            window.press("n", cx);
+            window.render_frame(cx);
+            window.input("First event", cx);
+
+            // Put bad text in the date field; saving keeps the overlay open.
+            let date = shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .expect("editor")
+                .date
+                .clone();
+            shell.update(cx, |_, cx| {
+                date.update(cx, |state, cx| state.focus(window, cx));
+            });
+            window.render_frame(cx);
+            window.press("ctrl-a", cx);
+            window.input("2026-13-40", cx);
+            let typed = shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .expect("editor")
+                .date
+                .read(cx)
+                .value()
+                .to_string();
+            assert_eq!(typed, "2026-13-40");
+            window.click("calendar-editor-save", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            let message = window
+                .find("calendar-editor-message")
+                .label()
+                .expect("validation message")
+                .to_owned();
+            assert!(message.contains("YYYY-MM-DD"), "{message}");
+        })
+        .expect("invalid date");
+        assert!(!temp.path().join("calendar").exists());
+
+        // Escape cancels; a fresh form then creates the folder on save.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_none());
+            window.press("n", cx);
+            window.render_frame(cx);
+            window.input("First event", cx);
+            window.press("enter", cx);
+        })
+        .expect("valid event");
+        cx.run_until_parked();
+
+        assert!(temp.path().join("calendar").is_dir());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_label("First event").len(), 1);
+        })
+        .expect("event rendered");
     }
 
     #[gpui_kit::test]

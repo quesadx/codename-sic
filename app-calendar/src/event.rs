@@ -1,0 +1,418 @@
+//! VEVENT creation and targeted editing.
+//!
+//! `EventFields` is the small shape the editor offers. A new event becomes a fresh
+//! one-VEVENT calendar; an edit mutates the matching parsed component, so properties the
+//! editor does not expose are preserved (D-0018).
+
+use calcard::icalendar::{
+    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
+    ICalendarParameterName, ICalendarProperty, ICalendarValue, ICalendarValueType,
+};
+use jiff::Timestamp;
+use jiff::civil::{Date, Time};
+
+use crate::{
+    CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, date_partial, text,
+    utc_partial,
+};
+
+const PRODID: &str = "-//sic//calendar//EN";
+
+/// The fields the event editor writes. No time means an all-day event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventFields {
+    pub summary: String,
+    pub date: Date,
+    pub time: Option<Time>,
+}
+
+impl CalendarFile {
+    /// Create a calendar holding one VEVENT. This is for new events only: there is no
+    /// existing file whose unknown properties could be lost. The caller owns the UID.
+    pub fn from_event(uid: &str, fields: &EventFields) -> Result<Self, Error> {
+        if uid.trim().is_empty() {
+            return Err(Error::InvalidEvent("missing UID".to_string()));
+        }
+
+        let mut root = ICalendarComponent::new(ICalendarComponentType::VCalendar);
+        root.add_property(ICalendarProperty::Version, "2.0");
+        root.add_property(ICalendarProperty::Prodid, PRODID);
+
+        let mut event = ICalendarComponent::new(ICalendarComponentType::VEvent);
+        event.add_uid(uid);
+        event.add_dtstamp(utc_partial(Timestamp::now()));
+        event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
+        set_start(&mut event, &start(fields, EventZone::Floating));
+
+        root.component_ids.push(1);
+        Ok(Self {
+            inner: ICalendar {
+                components: vec![root, event],
+            },
+        })
+    }
+
+    /// Replace SUMMARY and DTSTART of the VEVENT with `uid`.
+    ///
+    /// DTEND shifts by the start delta; a DURATION follows the start by definition. A
+    /// change between an all-day and a timed start drops DTEND and DURATION, because the
+    /// old end no longer has a valid value type.
+    pub fn update_event(&mut self, uid: &str, fields: &EventFields) -> Result<(), Error> {
+        let index = self
+            .inner
+            .components
+            .iter()
+            .position(|component| {
+                component.component_type == ICalendarComponentType::VEvent
+                    && text(component, ICalendarProperty::Uid) == Some(uid)
+            })
+            .ok_or_else(|| Error::EventNotFound(uid.to_string()))?;
+        let old =
+            CalendarEvent::decode(&self.inner.components[index]).map_err(Error::InvalidEvent)?;
+        let zone = match &old.start {
+            EventTime::DateTime { zone, .. } => zone.clone(),
+            EventTime::Date(_) => EventZone::Floating,
+        };
+        let new_start = start(fields, zone);
+        let new_end = shifted_end(&old, &new_start)?;
+        let event = &mut self.inner.components[index];
+
+        set_text(event, ICalendarProperty::Summary, &fields.summary);
+        set_start(event, &new_start);
+        match new_end {
+            EndUpdate::Keep => {}
+            EndUpdate::Set(end) => set_end(event, &end)?,
+            EndUpdate::Drop => {
+                event.entries.retain(|entry| {
+                    !matches!(
+                        entry.name,
+                        ICalendarProperty::Dtend | ICalendarProperty::Duration
+                    )
+                });
+            }
+        }
+        event
+            .entries
+            .retain(|entry| entry.name != ICalendarProperty::Dtstamp);
+        event.add_dtstamp(utc_partial(Timestamp::now()));
+        if let Some(entry) = event
+            .entries
+            .iter_mut()
+            .find(|entry| entry.name == ICalendarProperty::Sequence)
+            && let Some(ICalendarValue::Integer(sequence)) = entry.values.first_mut()
+        {
+            *sequence += 1;
+        }
+        Ok(())
+    }
+}
+
+fn start(fields: &EventFields, zone: EventZone) -> EventTime {
+    match fields.time {
+        None => EventTime::Date(fields.date),
+        Some(time) => EventTime::DateTime {
+            local: fields.date.to_datetime(time),
+            zone,
+        },
+    }
+}
+
+enum EndUpdate {
+    Keep,
+    Set(EventEnd),
+    Drop,
+}
+
+fn shifted_end(old: &CalendarEvent, start: &EventTime) -> Result<EndUpdate, Error> {
+    let Some(end) = &old.end else {
+        return Ok(EndUpdate::Keep);
+    };
+    let same_kind = matches!(
+        (&old.start, start),
+        (EventTime::Date(_), EventTime::Date(_))
+            | (EventTime::DateTime { .. }, EventTime::DateTime { .. })
+    );
+    if !same_kind {
+        return Ok(EndUpdate::Drop);
+    }
+    if matches!(end, EventEnd::Duration(_)) {
+        return Ok(EndUpdate::Keep);
+    }
+    let delta = match (&old.start, start) {
+        (EventTime::Date(old), EventTime::Date(new)) => new.since(*old),
+        (EventTime::DateTime { local: old, .. }, EventTime::DateTime { local: new, .. }) => {
+            new.since(*old)
+        }
+        _ => return Ok(EndUpdate::Drop),
+    }
+    .map_err(|err| Error::InvalidEvent(format!("cannot shift DTEND: {err}")))?;
+    let shifted = match end {
+        EventEnd::Date(date) => EventEnd::Date(
+            date.checked_add(delta)
+                .map_err(|err| Error::InvalidEvent(format!("cannot shift DTEND: {err}")))?,
+        ),
+        EventEnd::DateTime { local, zone } => EventEnd::DateTime {
+            local: local
+                .checked_add(delta)
+                .map_err(|err| Error::InvalidEvent(format!("cannot shift DTEND: {err}")))?,
+            zone: zone.clone(),
+        },
+        EventEnd::Duration(_) => return Ok(EndUpdate::Keep),
+    };
+    Ok(EndUpdate::Set(shifted))
+}
+
+fn set_text(component: &mut ICalendarComponent, property: ICalendarProperty, value: &str) {
+    component.entries.retain(|entry| entry.name != property);
+    component.add_property(property, value);
+}
+
+fn set_start(component: &mut ICalendarComponent, start: &EventTime) {
+    component
+        .entries
+        .retain(|entry| entry.name != ICalendarProperty::Dtstart);
+    component
+        .entries
+        .push(start_entry(ICalendarProperty::Dtstart, start));
+}
+
+fn set_end(component: &mut ICalendarComponent, end: &EventEnd) -> Result<(), Error> {
+    component
+        .entries
+        .retain(|entry| entry.name != ICalendarProperty::Dtend);
+    let entry = match end {
+        EventEnd::Date(date) => date_entry(ICalendarProperty::Dtend, *date),
+        EventEnd::DateTime { local, zone } => {
+            datetime_entry(ICalendarProperty::Dtend, *local, zone)
+        }
+        EventEnd::Duration(_) => {
+            return Err(Error::InvalidEvent("DTEND cannot be a duration".into()));
+        }
+    };
+    component.entries.push(entry);
+    Ok(())
+}
+
+fn start_entry(property: ICalendarProperty, start: &EventTime) -> ICalendarEntry {
+    match start {
+        EventTime::Date(date) => date_entry(property, *date),
+        EventTime::DateTime { local, zone } => datetime_entry(property, *local, zone),
+    }
+}
+
+fn date_entry(property: ICalendarProperty, date: Date) -> ICalendarEntry {
+    ICalendarEntry::new(property)
+        .with_param(ICalendarParameter::new(
+            ICalendarParameterName::Value,
+            ICalendarValueType::Date,
+        ))
+        .with_value(date_partial(date))
+}
+
+fn datetime_entry(
+    property: ICalendarProperty,
+    local: jiff::civil::DateTime,
+    zone: &EventZone,
+) -> ICalendarEntry {
+    let mut partial = datetime_partial(local);
+    if *zone == EventZone::Utc {
+        partial.tz_hour = Some(0);
+        partial.tz_minute = Some(0);
+    }
+    let mut entry = ICalendarEntry::new(property).with_value(partial);
+    if let EventZone::Named(tzid) = zone {
+        entry.add_param(ICalendarParameter::new(
+            ICalendarParameterName::Tzid,
+            calcard::icalendar::ICalendarParameterValue::Text(tzid.clone()),
+        ));
+    }
+    entry
+}
+
+fn datetime_partial(local: jiff::civil::DateTime) -> calcard::common::PartialDateTime {
+    calcard::common::PartialDateTime {
+        year: Some(local.year() as u16),
+        month: Some(local.month() as u8),
+        day: Some(local.day() as u8),
+        hour: Some(local.hour() as u8),
+        minute: Some(local.minute() as u8),
+        second: Some(local.second() as u8),
+        ..calcard::common::PartialDateTime::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jiff::Span;
+    use jiff::civil::{date, time};
+
+    fn fields(summary: &str, date: Date, time: Option<Time>) -> EventFields {
+        EventFields {
+            summary: summary.to_string(),
+            date,
+            time,
+        }
+    }
+
+    fn parse_event(text: &str) -> CalendarEvent {
+        CalendarFile::parse(text)
+            .expect("parse")
+            .events()
+            .next()
+            .expect("event")
+            .expect("valid")
+    }
+
+    #[test]
+    fn creates_all_day_and_timed_events() {
+        let all_day = CalendarFile::from_event(
+            "all-day@example.com",
+            &fields("Release", date(2026, 11, 25), None),
+        )
+        .expect("create all-day");
+        let written = all_day.to_ical();
+        assert!(written.contains("DTSTART;VALUE=DATE:20261125"), "{written}");
+        assert_eq!(
+            parse_event(&written).start,
+            EventTime::Date(date(2026, 11, 25))
+        );
+
+        let timed = CalendarFile::from_event(
+            "timed@example.com",
+            &fields("Standup", date(2026, 11, 25), Some(time(9, 5, 0, 0))),
+        )
+        .expect("create timed");
+        let written = timed.to_ical();
+        assert!(written.contains("DTSTART:20261125T090500"), "{written}");
+        assert_eq!(
+            parse_event(&written).start,
+            EventTime::DateTime {
+                local: date(2026, 11, 25).to_datetime(time(9, 5, 0, 0)),
+                zone: EventZone::Floating,
+            }
+        );
+    }
+
+    #[test]
+    fn update_preserves_unmodelled_data_and_shifts_the_end() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;TZID=Europe/Berlin:20261125T090000\r\n\
+             DTEND;TZID=Europe/Berlin:20261125T100000\r\n\
+             RRULE:FREQ=WEEKLY\r\nX-SIC-TEST:keep-me\r\nSUMMARY:Old\r\nSEQUENCE:2\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 26), Some(time(11, 30, 0, 0))),
+        )
+        .expect("update");
+        let written = file.to_ical();
+
+        for marker in [
+            "SUMMARY:New",
+            "DTSTART;TZID=Europe/Berlin:20261126T113000",
+            "DTEND;TZID=Europe/Berlin:20261126T123000",
+            "RRULE:FREQ=WEEKLY",
+            "X-SIC-TEST:keep-me",
+            "SEQUENCE:3",
+            "BEGIN:VALARM",
+        ] {
+            assert!(written.contains(marker), "missing {marker:?} in {written}");
+        }
+        assert!(!written.contains("SUMMARY:Old"));
+        let event = parse_event(&written);
+        assert_eq!(event.summary, "New");
+        assert_eq!(
+            event.end,
+            Some(EventEnd::DateTime {
+                local: date(2026, 11, 26).to_datetime(time(12, 30, 0, 0)),
+                zone: EventZone::Named("Europe/Berlin".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn switching_between_all_day_and_timed_drops_the_old_end() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nDTEND;VALUE=DATE:20261127\r\n\
+             SUMMARY:Offsite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+
+        file.update_event(
+            "one@example.com",
+            &fields("Offsite", date(2026, 11, 26), Some(time(9, 0, 0, 0))),
+        )
+        .expect("update");
+        let written = file.to_ical();
+
+        assert!(written.contains("DTSTART:20261126T090000"), "{written}");
+        assert!(!written.contains("DTEND"), "{written}");
+        assert_eq!(parse_event(&written).end, None);
+    }
+
+    #[test]
+    fn keeps_a_duration_event_open_ended_by_the_duration() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261125T090000Z\r\nDURATION:PT1H\r\nSUMMARY:Workshop\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+
+        file.update_event(
+            "one@example.com",
+            &fields("Workshop", date(2026, 11, 26), Some(time(10, 0, 0, 0))),
+        )
+        .expect("update");
+        let written = file.to_ical();
+
+        assert!(written.contains("DTSTART:20261126T100000Z"), "{written}");
+        assert!(written.contains("DURATION:PT1H"), "{written}");
+        assert_eq!(
+            parse_event(&written).end,
+            Some(EventEnd::Duration(Span::new().hours(1)))
+        );
+    }
+
+    #[test]
+    fn switching_to_all_day_drops_a_timed_duration_end() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261125T090000Z\r\nDURATION:PT1H\r\nSUMMARY:Workshop\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+
+        file.update_event(
+            "one@example.com",
+            &fields("Workshop", date(2026, 11, 26), None),
+        )
+        .expect("update");
+        let written = file.to_ical();
+
+        assert!(written.contains("DTSTART;VALUE=DATE:20261126"), "{written}");
+        assert!(!written.contains("DURATION"), "{written}");
+        assert_eq!(parse_event(&written).end, None);
+    }
+
+    #[test]
+    fn unknown_and_empty_uids_are_errors() {
+        let mut file =
+            CalendarFile::from_event("one@example.com", &fields("One", date(2026, 11, 25), None))
+                .expect("create");
+        assert!(matches!(
+            file.update_event(
+                "other@example.com",
+                &fields("Other", date(2026, 11, 25), None)
+            ),
+            Err(Error::EventNotFound(uid)) if uid == "other@example.com"
+        ));
+        assert!(matches!(
+            CalendarFile::from_event(" ", &fields("One", date(2026, 11, 25), None)),
+            Err(Error::InvalidEvent(_))
+        ));
+    }
+}
