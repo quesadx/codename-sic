@@ -118,10 +118,11 @@ M4-001 done. Gate: two-way sync against local Radicale, then Nextcloud.
 | Task | Title |
 |---|---|
 | [M4-001](tasks/M4-001-calendar-model.md) | Calendar event model and iCalendar round-trip |
+| [M4-002](tasks/M4-002-vtodo-mapping.md) | VTODO model and Markdown task mapping |
 
-Later M4 task files (VTODO mapping, vdir store, month/week views, event editor, reminders,
-ICS import/export, CalDAV) are cut as the phase progresses. M4-001 is the `calcard`/`jiff`
-boundary those tasks build on.
+Later M4 task files (vdir store, month/week views, event editor, reminders, ICS
+import/export, CalDAV) are cut as the phase progresses. M4-001 is the `calcard`/`jiff`
+boundary those tasks build on; M4-002 adds tasks to the same model.
 
 ## M5–M7
 
