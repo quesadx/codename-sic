@@ -142,6 +142,26 @@ pub fn parse_at(text: &str, base: usize) -> Vec<Task> {
     tasks
 }
 
+/// Append one canonical open task line to a capture note's text.
+///
+/// Existing bytes are preserved. The line uses the note's CRLF line ending when it
+/// already ends with one, and `\n` otherwise. Empty titles produce no line.
+pub fn append_capture(note: &str, title: &str) -> Option<String> {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if title.is_empty() {
+        return None;
+    }
+    let newline = if note.ends_with("\r\n") { "\r\n" } else { "\n" };
+    let mut captured = note.to_owned();
+    if !captured.is_empty() && !captured.ends_with('\n') {
+        captured.push_str(newline);
+    }
+    captured.push_str("- [ ] ");
+    captured.push_str(&title);
+    captured.push_str(newline);
+    Some(captured)
+}
+
 impl Task {
     /// Move every offset by `base`, for tasks parsed from a body slice.
     pub fn shift(&mut self, base: usize) {
@@ -582,6 +602,48 @@ mod tests {
         // Offsets from another note must not rewrite this one.
         assert_eq!(tasks[0].set_status("ab", TaskStatus::Done), None);
         assert_eq!(parse("- [ ] a\n")[0].set_status("", TaskStatus::Done), None);
+    }
+
+    #[test]
+    fn append_capture_preserves_bytes_and_line_endings() {
+        assert_eq!(
+            append_capture("", "buy milk").as_deref(),
+            Some("- [ ] buy milk\n")
+        );
+        assert_eq!(
+            append_capture("# Inbox\n", "buy milk").as_deref(),
+            Some("# Inbox\n- [ ] buy milk\n")
+        );
+        assert_eq!(
+            append_capture("# Inbox", "buy milk").as_deref(),
+            Some("# Inbox\n- [ ] buy milk\n")
+        );
+        assert_eq!(
+            append_capture("# Inbox\r\n", "buy milk").as_deref(),
+            Some("# Inbox\r\n- [ ] buy milk\r\n")
+        );
+        assert_eq!(
+            append_capture("# Inbox\n", "buy\nmilk").as_deref(),
+            Some("# Inbox\n- [ ] buy milk\n")
+        );
+        assert_eq!(append_capture("# Inbox\n", " \t\n"), None);
+    }
+
+    #[test]
+    fn captured_lines_parse_as_open_tasks_with_metadata() {
+        let first = append_capture("", "buy milk 📅 2026-12-01").expect("captured line");
+        let tasks = parse(&first);
+        assert_eq!(tasks.len(), 1, "{tasks:#?}");
+        assert_eq!(tasks[0].status, TaskStatus::Todo);
+        assert_eq!(tasks[0].title, "buy milk");
+        assert_eq!(
+            tasks[0].metadata.due.as_ref().map(|field| field.value),
+            Some(Date::constant(2026, 12, 1))
+        );
+
+        let second = append_capture(&first, "second").expect("second line");
+        assert_eq!(second, "- [ ] buy milk 📅 2026-12-01\n- [ ] second\n");
+        assert_eq!(parse(&second).len(), 2);
     }
 
     fn arbitrary_text() -> impl Strategy<Value = String> {

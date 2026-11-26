@@ -36,6 +36,7 @@ The configurable actions and defaults are:
 | `palette::OpenCommands` | `ctrl-shift-p` |
 | `note::SaveNote` | `ctrl-s` |
 | `tasks::ToggleTasks` | `ctrl-t` |
+| `tasks::QuickCapture` | `ctrl-n` |
 | `palette::Quit` | `ctrl-q` |
 
 An override replaces that action's defaults; it does not merge with them. An empty

@@ -2,7 +2,7 @@
 id: M3-004
 title: Quick capture a task
 phase: M3
-status: doing
+status: done
 depends_on: [M3-003]
 branch: task/M3-004-quick-capture
 ---
@@ -49,14 +49,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `ctrl-n`, Enter appends `- [ ] <title>` to `Inbox.md`; a second capture appends
+- [x] `ctrl-n`, Enter appends `- [ ] <title>` to `Inbox.md`; a second capture appends
       after the first and existing bytes stay byte-identical.
-- [ ] A missing `Inbox.md` is created with just the captured line; `Inbox.md` appears in
+- [x] A missing `Inbox.md` is created with just the captured line; `Inbox.md` appears in
       the Notes list.
-- [ ] An empty title or Escape writes nothing.
-- [ ] A dirty open `Inbox.md` refuses with a visible message, keeps the typed title, and
+- [x] An empty title or Escape writes nothing.
+- [x] A dirty open `Inbox.md` refuses with a visible message, keeps the typed title, and
       changes no bytes; a clean open `Inbox.md` stays clean after capture.
-- [ ] The Tasks pane shows the captured task on its next refresh; `./scripts/check.sh`
+- [x] The Tasks pane shows the captured task on its next refresh; `./scripts/check.sh`
       passes.
 
 ## Verification
@@ -76,7 +76,47 @@ launch result in the log.
 
 - 2026-11-25 agent: cut from the PLAN order after M3-003 (quick capture, then VTODO and
   the agenda); started on branch `task/M3-004-quick-capture`.
+- 2026-11-25 agent: added `app_core::task::append_capture`. It preserves existing bytes,
+  uses CRLF when the note already does, joins whitespace/newlines into one title and
+  writes `- [ ] <title>`; empty titles return `None`. `tasks::QuickCapture` (`ctrl-n`,
+  configurable, plus a command-palette entry) opens the existing palette as a one-line
+  prompt. Enter reads the prompt's current query, refuses a dirty open `Inbox.md`, guards
+  the append against a concurrent disk change, writes with `Vault::write_note`, inserts
+  `Inbox.md` into the note list without moving the current selection, updates a clean open
+  editor and hash, and refreshes the Tasks pane. Failures keep the prompt open with the
+  title and a message. D-0016 records the target/format choice.
+- 2026-11-25 agent: `cargo test -p app-core task` passes 17/17 and `cargo test -p app-ui`
+  passes 39/39. New tests cover byte/CRLF-preserving appends, captured lines parsing as
+  tasks, create + two ordered captures, Escape/empty no-write, dirty refusal with the
+  prompt kept, clean open-note update, task-pane refresh, selection staying on the open
+  note, and the command-palette entry.
+- 2026-11-25 agent: `nix develop -c ./scripts/check.sh` passes fmt, clippy, nextest
+  (130 passed, 1 skipped), doctests, machete, deny, audit, task board and dependency
+  policy. Audit reports the existing nine allowed unmaintained-crate warnings and no
+  vulnerabilities.
+- 2026-11-25 agent: X11 run (`env -u WAYLAND_DISPLAY`) against
+  `/tmp/opencode/sic-m3-004-vault` (`alpha.md` with one due task, `folder/beta.md`).
+  `ctrl-n` showed `Capture a task in Inbox.md`; typing `capture from desktop` and Enter
+  created `Inbox.md` with exactly `- [ ] capture from desktop\n`, listed it first and kept
+  alpha open. A second capture appended `- [ ] second capture due 2026-12-03`;
+  `ctrl-t` showed four tasks including both captures. Editing the open Inbox buffer then
+  capturing `should not write` left the file at SHA-256 `e5cecc74…` and showed
+  `Unsaved changes: save before capturing.` with the prompt and title kept. After saving,
+  capturing `after save edit` appended to the open editor without dirtying it. A fresh
+  vault (`alpha.md` selected, no Inbox) gained `Inbox.md` while the selection and open
+  note stayed on alpha. Screenshots: `/tmp/opencode/sic-m3-004-prompt.png`, `-typed.png`,
+  `-captured.png`, `-tasks.png`, `-dirty-refusal.png`, `-clean-update.png`,
+  `-selection.png`; log `/tmp/opencode/sic-m3-004-x11.log`. A Wayland run stayed alive
+  for the 10-second timeout with only the known font/Vulkan warnings
+  (`/tmp/opencode/sic-m3-004-wayland.log`).
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+Quick capture now appends a canonical task to `Inbox.md` from the app. `ctrl-n` opens a
+one-line prompt (also in the command palette); Enter creates or appends to the capture
+note through the atomic vault path, preserving existing bytes and line endings. A dirty
+open Inbox refuses without losing the typed title or writing bytes; a clean open Inbox is
+updated in place and stays clean. The Notes list and a visible Tasks pane refresh
+immediately, and the selection stays on the open note. Follow-ups: VTODO mapping and the
+agenda remain per the plan; a configurable capture note or daily notes can replace the
+fixed `Inbox.md` when settings grow (D-0016).

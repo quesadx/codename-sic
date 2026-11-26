@@ -1,6 +1,7 @@
 # sic — development plan
 
-Status: M2 complete (M2-008 done, 2026-11-25). Product: [PRODUCT.md](PRODUCT.md).
+Status: M3 in progress (M3-004 done, 2026-11-25); M2 complete. Product:
+[PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -99,10 +100,11 @@ Gate: not met. Tasks must round-trip and appear in the agenda.
 | [M3-001](tasks/M3-001-task-parser.md) | Markdown task parser and index |
 | [M3-002](tasks/M3-002-task-view.md) | Task list view |
 | [M3-003](tasks/M3-003-toggle-task.md) | Toggle task completion |
+| [M3-004](tasks/M3-004-quick-capture.md) | Quick capture a task |
 
 M3-001 covers checkbox parsing and indexing only. M3-002 exposes those tasks in a readable
-sidebar view. M3-003 round-trips the checkbox through an atomic write. Quick capture,
-VTODO mapping and the agenda follow.
+sidebar view. M3-003 round-trips the checkbox through an atomic write. M3-004 appends a
+captured task to `Inbox.md`. VTODO mapping and the agenda follow.
 
 ## M3–M7
 

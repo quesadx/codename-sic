@@ -3,7 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** M2 walking skeleton complete; M3 next.
+**Status:** M3 tasks in progress: parser, task view, toggle and quick capture.
 
 ## Development
 
@@ -44,6 +44,7 @@ back to defaults; the app never creates or rewrites them.
   "palette::OpenNotes": ["ctrl-p", "ctrl-o"],
   "palette::OpenCommands": "ctrl-shift-p",
   "note::SaveNote": "ctrl-s",
+  "tasks::QuickCapture": "ctrl-n",
   "palette::Quit": "ctrl-q",
 }
 ```

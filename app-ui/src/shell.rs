@@ -24,24 +24,37 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
-gpui_kit::actions!(tasks, [ToggleTasks]);
+gpui_kit::actions!(tasks, [ToggleTasks, QuickCapture]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
 /// Shown when a task toggle would race an unsaved buffer in its note.
 const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
+/// Shown when capture would race an unsaved buffer in the capture note.
+const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
+const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "RAW · f5 preview";
 const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 
-/// Fixed M2 command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
+/// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
+/// configurable capture target or daily notes.
+const CAPTURE_NOTE: &str = "Inbox.md";
 
-const CONFIGURABLE_ACTIONS: [&str; 5] = [
+/// Fixed command set; command registration is outside M2-008's scope.
+const COMMANDS: [&str; 4] = [
+    "Reload notes",
+    "Capture task",
+    "Switch to note mode",
+    "Quit",
+];
+
+const CONFIGURABLE_ACTIONS: [&str; 6] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
     "tasks::ToggleTasks",
+    "tasks::QuickCapture",
     "palette::Quit",
 ];
 
@@ -79,6 +92,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "tasks::ToggleTasks",
         "ctrl-t",
         ToggleTasks,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::QuickCapture",
+        "ctrl-n",
+        QuickCapture,
     ));
     bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
 
@@ -211,6 +231,8 @@ pub struct Shell {
     task_message: Option<String>,
     /// Like `load_id`, but for the task query.
     task_load_id: u64,
+    /// Capture error or refusal, shown under the prompt until the next attempt.
+    capture_message: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +334,7 @@ struct Palette {
 enum PaletteMode {
     Notes,
     Commands,
+    Capture,
 }
 
 impl Shell {
@@ -357,6 +380,7 @@ impl Shell {
             task_selected: 0,
             task_message: None,
             task_load_id: 0,
+            capture_message: None,
         }
     }
 
@@ -457,6 +481,14 @@ impl Shell {
             SidebarPane::Notes => self.show_tasks(window, cx),
             SidebarPane::Tasks => self.show_notes(window, cx),
         }
+    }
+
+    /// ctrl-n: open the one-line capture prompt.
+    fn quick_capture(&mut self, _: &QuickCapture, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.vault.is_none() {
+            return;
+        }
+        self.open_palette(PaletteMode::Capture, window, cx);
     }
 
     fn select_pane(&mut self, pane: SidebarPane, window: &mut Window, cx: &mut Context<Self>) {
@@ -573,6 +605,91 @@ impl Shell {
         }
         cx.notify();
         self.load_tasks(window, cx);
+    }
+
+    /// Enter in the capture prompt: append one task to the vault's Inbox note.
+    ///
+    /// The prompt stays open with its title on failure, so the user can retry.
+    fn capture_task(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if title.trim().is_empty() {
+            self.close_palette(window, cx);
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.close_palette(window, cx);
+            return;
+        };
+        if self
+            .note
+            .as_ref()
+            .is_some_and(|note| note.path == CAPTURE_NOTE)
+            && self.is_dirty(cx)
+        {
+            self.capture_message = Some(UNSAVED_CAPTURE.to_owned());
+            cx.notify();
+            return;
+        }
+        let existing = if vault.root().join(CAPTURE_NOTE).is_file() {
+            match vault.read_note(CAPTURE_NOTE) {
+                Ok(content) => content.text,
+                Err(error) => {
+                    self.capture_message = Some(error.to_string());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            String::new()
+        };
+        let Some(text) = app_core::task::append_capture(&existing, title) else {
+            self.close_palette(window, cx);
+            return;
+        };
+        // Like save: refuse when the file changed between the append and the write.
+        let unchanged = if vault.root().join(CAPTURE_NOTE).is_file() {
+            vault
+                .read_note(CAPTURE_NOTE)
+                .is_ok_and(|latest| latest.text == existing)
+        } else {
+            existing.is_empty()
+        };
+        if !unchanged {
+            self.capture_message = Some(STALE_CAPTURE.to_owned());
+            cx.notify();
+            return;
+        }
+        match vault.write_note(CAPTURE_NOTE, &text) {
+            Ok(hash) => {
+                if let Some(view) = &mut self.vault
+                    && !view.notes.iter().any(|note| note == CAPTURE_NOTE)
+                {
+                    let index = view
+                        .notes
+                        .partition_point(|note| note.as_str() < CAPTURE_NOTE);
+                    if let Some(selected) = view
+                        .selected
+                        .as_mut()
+                        .filter(|selected| index <= **selected)
+                    {
+                        *selected += 1;
+                    }
+                    view.notes.insert(index, CAPTURE_NOTE.to_owned());
+                }
+                if let Some(note) = self.note.as_mut().filter(|note| note.path == CAPTURE_NOTE)
+                    && let NoteBody::Loaded { content, editor } = &mut note.body
+                {
+                    editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                    *content = NoteContent { text, hash };
+                }
+                self.capture_message = None;
+                self.close_palette(window, cx);
+                self.refresh_tasks_if_visible(window, cx);
+            }
+            Err(error) => {
+                self.capture_message = Some(error.to_string());
+                cx.notify();
+            }
+        }
     }
 
     fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -754,6 +871,9 @@ impl Shell {
     }
 
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == PaletteMode::Capture {
+            self.capture_message = None;
+        }
         let ranked = match (mode, &self.vault) {
             (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
             _ => Vec::new(),
@@ -794,6 +914,7 @@ impl Shell {
             return;
         };
         let mode = palette.mode;
+        let state = palette.state.clone();
         let path = palette.ranked.get(index.row).cloned();
         match mode {
             PaletteMode::Notes => {
@@ -813,12 +934,17 @@ impl Shell {
                     self.close_palette(window, cx);
                     self.reload(window, cx);
                 }
-                1 => self.open_palette(PaletteMode::Notes, window, cx),
+                1 => self.open_palette(PaletteMode::Capture, window, cx),
+                2 => self.open_palette(PaletteMode::Notes, window, cx),
                 _ => {
                     self.close_palette(window, cx);
                     cx.quit();
                 }
             },
+            PaletteMode::Capture => {
+                let title = state.read(cx).query(cx).to_string();
+                self.capture_task(&title, window, cx);
+            }
         }
     }
 
@@ -1231,7 +1357,30 @@ impl Shell {
                 .on_cancel(move |window, cx| {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
+            PaletteMode::Capture => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Capture a task in Inbox.md")
+                .items([CommandItem::new().label("Add to Inbox.md")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
         };
+        let message = (palette.mode == PaletteMode::Capture)
+            .then(|| self.capture_message.clone())
+            .flatten()
+            .map(|message| {
+                div()
+                    .id("capture-message")
+                    .test_support()
+                    .aria_label(message.clone())
+                    .text_xs()
+                    .text_color(cx.theme().danger_foreground)
+                    .child(message)
+            });
 
         div()
             .id("palette")
@@ -1245,7 +1394,16 @@ impl Shell {
             .pt(px(96.))
             .bg(gpui_kit::hsla(0., 0., 0., 0.35))
             .on_action(cx.listener(Self::dismiss_palette))
-            .child(div().w(px(560.)).max_w_full().child(command))
+            .child(
+                div()
+                    .w(px(560.))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(command)
+                    .when_some(message, |prompt, message| prompt.child(message)),
+            )
             .into_any_element()
     }
 
@@ -1340,6 +1498,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
+            .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
                 div()
@@ -2130,7 +2289,12 @@ mod tests {
             window.press("ctrl-shift-p", cx);
             assert_eq!(
                 command_rows(window),
-                ["Reload notes", "Switch to note mode", "Quit"]
+                [
+                    "Reload notes",
+                    "Capture task",
+                    "Switch to note mode",
+                    "Quit"
+                ]
             );
         })
         .expect("command palette");
@@ -2162,6 +2326,19 @@ mod tests {
             window.press("down", cx);
             window.press("enter", cx);
         })
+        .expect("open capture");
+        cx.run_until_parked();
+
+        let mode = cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode));
+        assert_eq!(mode, Some(PaletteMode::Capture));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("escape", cx);
+            window.press("ctrl-shift-p", cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
         .expect("switch to note mode");
         cx.run_until_parked();
 
@@ -2170,6 +2347,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
+            window.press("down", cx);
             window.press("down", cx);
             window.press("down", cx);
             window.press("enter", cx);
@@ -2756,6 +2934,172 @@ mod tests {
             assert!(window.try_find("task-1").is_none());
         })
         .expect("stale row refreshed");
+    }
+
+    #[gpui_kit::test]
+    fn quick_capture_creates_inbox_and_appends_in_order(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("empty vault");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        let inbox = temp.path().join("Inbox.md");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-n", cx);
+            window.input("discard me", cx);
+            window.press("escape", cx);
+        })
+        .expect("cancel capture");
+        cx.run_until_parked();
+        assert!(!inbox.exists(), "Escape must write nothing");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-n", cx);
+            window.press("enter", cx);
+        })
+        .expect("empty capture");
+        cx.run_until_parked();
+        assert!(!inbox.exists(), "empty title must write nothing");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-n", cx);
+            window.input("buy milk 📅 2026-12-01", cx);
+            window.press("enter", cx);
+        })
+        .expect("first capture");
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(&inbox).expect("inbox"),
+            "- [ ] buy milk 📅 2026-12-01\n"
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-n", cx);
+            window.input("ship it", cx);
+            window.press("enter", cx);
+        })
+        .expect("second capture");
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(&inbox).expect("inbox"),
+            "- [ ] buy milk 📅 2026-12-01\n- [ ] ship it\n"
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-0").label(), Some("Inbox.md"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("1 note"), "status was {status:?}");
+        })
+        .expect("inbox listed");
+    }
+
+    #[gpui_kit::test]
+    fn quick_capture_refreshes_the_tasks_pane(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-n", cx);
+            window.input("captured task 📅 2026-12-02", cx);
+            window.press("enter", cx);
+        })
+        .expect("capture task");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("Inbox.md")).expect("inbox"),
+            "- [ ] captured task 📅 2026-12-02\n"
+        );
+        let selected = cx.update(|cx| {
+            let shell = shell.read(cx);
+            shell
+                .vault
+                .as_ref()
+                .and_then(|view| view.selected_path().map(str::to_owned))
+        });
+        assert_eq!(selected.as_deref(), Some("alpha.md"));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let labels: Vec<String> = (0..5)
+                .filter_map(|index| {
+                    window
+                        .try_find(format!("task-{index}"))
+                        .and_then(|row| row.label().map(str::to_owned))
+                })
+                .collect();
+            assert!(
+                labels
+                    .iter()
+                    .any(|label| label == "[ ] captured task · due 2026-12-02"),
+                "captured task missing from {labels:?}"
+            );
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("5 tasks"), "status was {status:?}");
+        })
+        .expect("captured task listed");
+    }
+
+    #[gpui_kit::test]
+    fn quick_capture_refuses_a_dirty_inbox_and_updates_a_clean_one(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("vault");
+        let inbox = temp.path().join("Inbox.md");
+        write(&inbox, "# Inbox\n");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-n", cx);
+            window.input("late", cx);
+            window.press("enter", cx);
+        })
+        .expect("refused capture");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(&inbox).expect("dirty inbox"),
+            "# Inbox\n"
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("capture-message").label(),
+                Some(UNSAVED_CAPTURE)
+            );
+            assert!(window.try_find("palette").is_some());
+        })
+        .expect("refusal stays in the prompt");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("escape", cx);
+            window.press("ctrl-s", cx);
+        })
+        .expect("save inbox");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-n", cx);
+            window.input("after save", cx);
+            window.press("enter", cx);
+        })
+        .expect("capture after save");
+        cx.run_until_parked();
+
+        let saved = fs::read_to_string(&inbox).expect("updated inbox");
+        assert_eq!(saved, "# Inbox\n!\n- [ ] after save\n");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(editor_value(shell.read(cx), cx), saved);
+            assert!(window.try_find("note-dirty").is_none());
+        })
+        .expect("clean open inbox");
     }
 
     #[gpui_kit::test]
