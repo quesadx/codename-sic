@@ -74,6 +74,13 @@ impl CalendarFile {
             EventTime::Date(_) => EventZone::Floating,
         };
         let new_start = start(fields, zone);
+        // Moving the start would leave EXDATE/RDATE and exception RECURRENCE-IDs at the
+        // old time; recurrence editing is out of scope (D-0022).
+        if old.start != new_start && has_recurrence_dates(&self.inner.components, uid) {
+            return Err(Error::InvalidEvent(
+                "cannot move an event with recurrence dates; edit the .ics directly".to_owned(),
+            ));
+        }
         let new_end = shifted_end(&old, &new_start)?;
         let event = &mut self.inner.components[index];
 
@@ -107,8 +114,22 @@ impl CalendarFile {
     }
 }
 
-fn start(fields: &EventFields, zone: EventZone) -> EventTime {
-    match fields.time {
+fn has_recurrence_dates(components: &[ICalendarComponent], uid: &str) -> bool {
+    components.iter().any(|component| {
+        component.component_type == ICalendarComponentType::VEvent
+            && text(component, ICalendarProperty::Uid) == Some(uid)
+            && component.entries.iter().any(|entry| {
+                matches!(
+                    entry.name,
+                    ICalendarProperty::Exdate
+                        | ICalendarProperty::Rdate
+                        | ICalendarProperty::RecurrenceId
+                )
+            })
+    })
+}
+
+fn start(fields: &EventFields, zone: EventZone) -> EventTime {    match fields.time {
         None => EventTime::Date(fields.date),
         Some(time) => EventTime::DateTime {
             local: fields.date.to_datetime(time),
@@ -396,6 +417,31 @@ mod tests {
         assert!(written.contains("DTSTART;VALUE=DATE:20261126"), "{written}");
         assert!(!written.contains("DURATION"), "{written}");
         assert_eq!(parse_event(&written).end, None);
+    }
+
+    #[test]
+    fn moving_a_recurring_event_with_exceptions_is_refused() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nRRULE:FREQ=WEEKLY\r\n\
+             EXDATE;VALUE=DATE:20261209\r\nSUMMARY:Old\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 25), None),
+        )
+        .expect("summary-only edit");
+        assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
+
+        let error = file
+            .update_event(
+                "one@example.com",
+                &fields("New", date(2026, 11, 26), None),
+            )
+            .expect_err("moving recurrence dates");
+        assert!(error.to_string().contains("recurrence dates"), "{error}");
+        assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
     }
 
     #[test]

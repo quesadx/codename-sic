@@ -271,6 +271,9 @@ struct RemoteResource {
 
 struct RemoteFetch {
     resources: Vec<RemoteResource>,
+    /// Hrefs whose body or metadata could not be fetched. Absence from `resources` for
+    /// one of these is not a remote deletion.
+    failed: BTreeSet<String>,
     warnings: Vec<String>,
 }
 
@@ -390,6 +393,7 @@ impl Remote for DavRemote {
                 message: error.to_string(),
             })?;
         let mut resources = Vec::new();
+        let mut failed = BTreeSet::new();
         let mut warnings = Vec::new();
         for resource in response.resources {
             match resource.content {
@@ -399,15 +403,20 @@ impl Remote for DavRemote {
                         etag: content.etag,
                         calendar,
                     }),
-                    Err(error) => warnings.push(format!("{}: {error}", resource.href)),
+                    Err(error) => {
+                        warnings.push(format!("{}: {error}", resource.href));
+                        failed.insert(resource.href);
+                    }
                 },
                 Err(status) => {
                     warnings.push(format!("{}: server returned {status}", resource.href));
+                    failed.insert(resource.href);
                 }
             }
         }
         Ok(RemoteFetch {
             resources,
+            failed,
             warnings,
         })
     }
@@ -543,6 +552,7 @@ async fn sync_with<R: Remote>(
 
     let fetched = remote.fetch().await?;
     warnings.extend(fetched.warnings);
+    let failed = fetched.failed;
     let mut remote_by_href = BTreeMap::new();
     for resource in fetched.resources {
         remote_by_href.insert(resource.href.clone(), resource);
@@ -597,6 +607,13 @@ async fn sync_with<R: Remote>(
             ));
             continue;
         }
+        if failed.contains(&href) {
+            warnings.push(format!(
+                "{}: remote resource could not be read; left untouched",
+                entry.local
+            ));
+            continue;
+        }
 
         match (local_file, remote_file) {
             (None, None) => {
@@ -608,6 +625,12 @@ async fn sync_with<R: Remote>(
                         Ok(()) => {
                             state.entries.remove(&href);
                             report.deleted_remote += 1;
+                            // The fetched maps still hold the deleted resource; without
+                            // this, a renamed local file can re-pair with the dead href.
+                            remote_by_href.remove(&href);
+                            remote_by_name.retain(|_, mapped| mapped != &href);
+                            remote_by_uid.retain(|_, mapped| mapped != &href);
+                            seen_hrefs.remove(&href);
                         }
                         Err(error) => warnings.push(format!("{}: {error}", entry.local)),
                     }
@@ -646,6 +669,12 @@ async fn sync_with<R: Remote>(
                     let data = local_file.calendar.to_ical();
                     match remote.create(&href, &data).await {
                         Ok(etag) => {
+                            remember_pairing(
+                                &mut remote_by_name,
+                                &mut remote_by_uid,
+                                &href,
+                                &local_file.calendar,
+                            );
                             state.entries.insert(
                                 href.clone(),
                                 StateEntry {
@@ -828,6 +857,12 @@ async fn sync_with<R: Remote>(
         let data = local_file.calendar.to_ical();
         match remote.create(&href, &data).await {
             Ok(etag) => {
+                remember_pairing(
+                    &mut remote_by_name,
+                    &mut remote_by_uid,
+                    &href,
+                    &local_file.calendar,
+                );
                 state.entries.insert(
                     href.clone(),
                     StateEntry {
@@ -862,6 +897,7 @@ async fn sync_with<R: Remote>(
         let name = unique_name(&base, &mut used_names);
         match store.create_calendar(&name, &remote_file.calendar) {
             Ok(hash) => {
+                used_names.insert(name.clone());
                 state.entries.insert(
                     href.clone(),
                     StateEntry {
@@ -1023,8 +1059,21 @@ fn first_uid(calendar: &CalendarFile) -> Option<String> {
         })
 }
 
-fn unique_name(base: &str, used: &mut HashSet<String>) -> String {
-    if used.insert(base.to_string()) {
+fn remember_pairing(
+    by_name: &mut BTreeMap<String, String>,
+    by_uid: &mut BTreeMap<String, String>,
+    href: &str,
+    calendar: &CalendarFile,
+) {
+    if let Some(name) = href_name(href) {
+        by_name.insert(name, href.to_owned());
+    }
+    if let Some(uid) = first_uid(calendar) {
+        by_uid.insert(uid, href.to_owned());
+    }
+}
+
+fn unique_name(base: &str, used: &mut HashSet<String>) -> String {    if used.insert(base.to_string()) {
         return base.to_string();
     }
     let stem = base.strip_suffix(".ics").unwrap_or(base);
@@ -1063,6 +1112,7 @@ mod tests {
     #[derive(Default)]
     struct FakeRemote {
         resources: BTreeMap<String, (String, String)>,
+        failed: BTreeSet<String>,
         etag: usize,
         reject_update: bool,
         reject_delete: bool,
@@ -1098,6 +1148,7 @@ mod tests {
                         calendar: CalendarFile::parse(data).expect("fixture"),
                     })
                     .collect(),
+                failed: self.failed.clone(),
                 warnings: Vec::new(),
             })
         }
@@ -1291,6 +1342,82 @@ mod tests {
 
         assert_eq!((report.pulled, report.pushed), (0, 0));
         assert_eq!(store.list_calendars().expect("names"), ["local-name.ics"]);
+    }
+
+    #[test]
+    fn a_failed_remote_read_leaves_the_local_resource_untouched() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = store(&dir);
+        let mut remote = FakeRemote::default();
+        let href = format!("{CALENDAR}failed.ics");
+        remote.insert(&href, event("failed", "Remote"));
+        block_on(&store, &mut remote).expect("initial");
+        assert!(store.root().join("failed.ics").is_file());
+
+        remote.failed.insert(href);
+        let report = block_on(&store, &mut remote).expect("failed fetch");
+
+        assert_eq!(report.deleted_local, 0, "{:?}", report.warnings);
+        assert!(store.root().join("failed.ics").is_file());
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|line| line.contains("remote resource could not be read")),
+            "{:?}",
+            report.warnings
+        );
+    }
+
+    #[test]
+    fn renaming_a_local_resource_does_not_delete_it_on_the_next_sync() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = store(&dir);
+        let mut remote = FakeRemote::default();
+        remote.insert(&format!("{CALENDAR}old.ics"), event("renamed", "Moved"));
+        block_on(&store, &mut remote).expect("initial");
+
+        fs::rename(
+            store.root().join("old.ics"),
+            store.root().join("new.ics"),
+        )
+        .expect("rename");
+        let report = block_on(&store, &mut remote).expect("rename sync");
+        assert_eq!(report.deleted_remote, 1, "{:?}", report.warnings);
+        assert_eq!(report.pushed, 1, "{:?}", report.warnings);
+        assert!(!remote.resources.contains_key(&format!("{CALENDAR}old.ics")));
+        assert!(
+            remote
+                .data(&format!("{CALENDAR}new.ics"))
+                .contains("SUMMARY:Moved")
+        );
+
+        let report = block_on(&store, &mut remote).expect("second sync");
+        assert_eq!(report.deleted_local, 0, "{:?}", report.warnings);
+        assert!(store.root().join("new.ics").is_file());
+    }
+
+    #[test]
+    fn a_duplicate_uid_on_the_first_sync_is_uploaded_once() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = store(&dir);
+        let calendar = CalendarFile::parse(&event("copy", "Copy")).expect("fixture");
+        store.create_calendar("a.ics", &calendar).expect("first");
+        store.create_calendar("copy.ics", &calendar).expect("copy");
+        let mut remote = FakeRemote::default();
+
+        let report = block_on(&store, &mut remote).expect("sync");
+
+        assert_eq!(report.pushed, 1, "{:?}", report.warnings);
+        assert_eq!(remote.resources.len(), 1, "{:?}", report.warnings);
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|line| line.contains("already belongs")),
+            "{:?}",
+            report.warnings
+        );
     }
 
     #[test]

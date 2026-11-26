@@ -264,7 +264,8 @@ pub(crate) fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (temp_path, file) = temp_file(path)?;
     let result = (|| {
         write_synced(file, bytes)?;
-        fs::hard_link(&temp_path, path)
+        fs::hard_link(&temp_path, path)?;
+        sync_parent(path)
     })();
     let _ = fs::remove_file(&temp_path);
     result
@@ -278,12 +279,29 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Ok(metadata) = fs::metadata(path) {
             fs::set_permissions(&temp_path, metadata.permissions())?;
         }
-        fs::rename(&temp_path, path)
+        fs::rename(&temp_path, path)?;
+        sync_parent(path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
     }
     result
+}
+
+/// Make the new directory entry durable; the file sync alone does not guarantee it.
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path.parent().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "calendar file has no parent")
+        })?;
+        File::open(parent)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 fn write_synced(mut file: File, bytes: &[u8]) -> io::Result<()> {
