@@ -2,7 +2,7 @@
 id: M6-004
 title: OS keyring for secrets
 phase: M6
-status: todo
+status: doing
 depends_on: [M6-003]
 branch: task/M6-004-keyring
 ---
@@ -93,6 +93,7 @@ Record the keyring store used, the status output, the fallback run and the comma
 ## Log
 
 - 2026-11-26 agent: cut from the PLAN M6 order as the keyring task.
+- 2026-11-26 agent: started on `task/M6-004-keyring`.
 
 ## Result
 
