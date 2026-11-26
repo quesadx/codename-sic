@@ -252,9 +252,11 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "app-calendar"
 version = "0.0.0"
 dependencies = [
+ "blake3",
  "calcard",
  "jiff",
  "proptest",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

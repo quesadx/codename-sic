@@ -3,11 +3,14 @@
 //! `CalendarFile` wraps the parsed iCalendar stream: typed `CalendarEvent` and
 //! `CalendarTodo` views decode the fields the app needs, while serialization writes the
 //! parsed components back unchanged so recurrence rules, alarms, timezone definitions and
-//! unknown properties are never dropped. This crate owns the `calcard`/`chrono` boundary;
-//! its public API uses `jiff` types only.
+//! unknown properties are never dropped. `CalendarStore` keeps those files in a vdir
+//! collection. This crate owns the `calcard`/`chrono` boundary; its public API uses
+//! `jiff` types only.
 
+mod store;
 mod todo;
 
+pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};
 
 use calcard::Entry;
