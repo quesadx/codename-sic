@@ -2,7 +2,7 @@
 id: M6-003
 title: Sync settings, action and Nextcloud gate
 phase: M6
-status: todo
+status: doing
 depends_on: [M6-002]
 branch: task/M6-003-sync-ui
 ---
