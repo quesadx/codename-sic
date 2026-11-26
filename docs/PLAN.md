@@ -135,12 +135,29 @@ verified server. M4-009 adds well-known/principal/home-set discovery and verifie
 M4-001 is the `calcard`/`jiff` boundary those tasks build on; M4-002 adds tasks to the same
 model; M4-003 adds the local file store; M4-005 adds targeted event writes.
 
-## M5–M7
+## M5 — Projects and git
 
-M5: project notes/views, git2 local operations, repo linking, `Forge` trait + GitHub,
-follow-ups. M6: `RemoteStore`, OpenDAL WebDAV and Drive, three-way merge/conflict copies,
-PKCE loopback OAuth, keyring. M7: HTML/ICS/CSV export, Typst PDF spike, DOCX,
-cargo-packager installers, updater, diagnostics, accessibility and performance hardening.
+Gate: a real repo is linked and follow-ups resolve. Task files cut 2026-11-25.
+
+| Task | Title |
+|---|---|
+| [M5-001](tasks/M5-001-project-model.md) | Project model and index |
+| [M5-002](tasks/M5-002-project-view.md) | Projects pane and project detail |
+| [M5-003](tasks/M5-003-local-git.md) | Repo linking and local git status |
+| [M5-004](tasks/M5-004-project-board.md) | Project board and timeline views |
+| [M5-005](tasks/M5-005-forge-follow-ups.md) | Forge follow-up resolution |
+
+M5-001 parses project frontmatter and exposes project notes; M5-002 renders the pane and
+dashboard; M5-003 adds `app-git` and linked-repo snapshots; M5-004 adds the board and
+timeline views; M5-005 adds the `Forge` trait, GitHub resolution and automatic completion
+of closed follow-ups. Local git is read-only in M5; fetch/pull/push stay with the system
+CLI, and forge writes are out of scope.
+
+## M6–M7
+
+M6: `RemoteStore`, OpenDAL WebDAV and Drive, three-way merge/conflict copies, PKCE
+loopback OAuth, keyring. M7: HTML/ICS/CSV export, Typst PDF spike, DOCX, cargo-packager
+installers, updater, diagnostics, accessibility and performance hardening.
 
 ## Spec map
 

@@ -1,0 +1,79 @@
+---
+id: M5-004
+title: Project board and timeline views
+phase: M5
+status: todo
+depends_on: [M5-002, M5-003]
+branch: ""
+---
+
+## Goal
+
+Give the project dashboard the list, board and timeline views the product promises: the
+same project tasks as a list, grouped by status in a kanban board, and its milestones on
+a date axis.
+
+## Context
+
+- PRODUCT.md "Projects": list, kanban and timeline views.
+- M5-002 renders the project dashboard and its task list; M5-003 adds repo snapshots.
+- Tasks come from `Index::tasks` with a `project` filter; milestones from M5-001.
+- D-0017's keyboard-first, one-pane layout; no drag and drop in this task.
+
+## Scope
+
+In:
+
+- Dashboard view switch: `list` (default, M5-002), `board` and `timeline`, toggled by a
+  key (`v` cycles; the status bar names the current view). The project selection and
+  repo section stay visible in all three.
+- Board: the project's tasks in three columns (`todo`, `done`, `cancelled`) in the
+  task order already used by the list. Each card shows title, due date and priority.
+  Columns scroll independently; an empty project shows one empty state.
+- Timeline: milestones placed by due date on a month axis covering the earliest and
+  latest milestone (the current month when there are none); undated milestones are
+  listed below. Done milestones are visually distinct. The axis labels use ISO dates;
+  no zoom or drag.
+- Keys: left/right (or `[`/`]`) move the timeline window by one month when it overflows;
+  up/down keep the task selection in list/board and move between milestones in timeline.
+  Enter still opens a task's source note; escape still closes the dashboard.
+- Tests: list/board/timeline switching, column grouping and order, empty project,
+  milestone placement and undated fallback, keyboard movement, and a view switch that
+  keeps the project and selection.
+- No new decision record unless the view model departs from M5-002.
+
+Out:
+
+- Drag and drop, status writing from the board, configurable columns, filters.
+- Editing or creating milestones from the dashboard.
+- Timeline zoom, dependencies between milestones, gantt bars for tasks.
+- Rendering tasks of all projects in one board.
+
+## Acceptance criteria
+
+- [ ] `v` cycles list → board → timeline and back; the status bar names the view and the
+      project selection is preserved.
+- [ ] The board shows every project task once, in the right status column, in the same
+      order as the list.
+- [ ] The timeline places dated milestones by month with done ones marked; undated
+      milestones are listed separately; an empty project has a clear empty state.
+- [ ] Keyboard navigation works in every view and Enter still opens task notes.
+- [ ] `./scripts/check.sh` passes.
+
+## Verification
+
+```
+nix develop -c cargo test -p app-ui
+SIC_CONFIG_DIR=/tmp/opencode/sic-m5-004-config nix develop -c cargo run -p app-ui -- /tmp/opencode/sic-m5-004-vault
+nix develop -c ./scripts/check.sh
+```
+
+Record the fixture project, milestone dates and task statuses, plus what each view showed.
+
+## Log
+
+- 2026-11-25 agent: cut from the PLAN M5 order after M5-002.
+
+## Result
+
+Filled when done: what shipped, evidence, follow-up task IDs.
