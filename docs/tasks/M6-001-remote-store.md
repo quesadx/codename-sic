@@ -2,7 +2,7 @@
 id: M6-001
 title: RemoteStore and WebDAV backend
 phase: M6
-status: todo
+status: doing
 depends_on: []
 branch: task/M6-001-remote-store
 ---
@@ -113,6 +113,7 @@ the dependency tree in the log.
 ## Log
 
 - 2026-11-26 agent: cut from the PLAN M6 order as the remote I/O foundation.
+- 2026-11-26 agent: started on branch `task/M6-001-remote-store`.
 
 ## Result
 
