@@ -2,9 +2,9 @@
 id: M5-005
 title: Forge follow-up resolution
 phase: M5
-status: todo
+status: done
 depends_on: [M5-001, M5-003]
-branch: ""
+branch: task/M5-005-forge-follow-ups
 ---
 
 ## Goal
@@ -37,7 +37,7 @@ In:
   implementation via `octocrab =0.54.7`; token from `SIC_GITHUB_TOKEN`, unauthenticated
   public reads allowed. Requests run off the UI thread with a timeout; errors name the
   link and never modify files.
-- Command/action `follow-ups::RefreshFollowUps` (default `ctrl-shift-f`): read all tasks
+- Command/action `followups::RefreshFollowUps` (default `ctrl-shift-f`): read all tasks
   with a `follow-up:`, group by repo, resolve each link once, and show the state in the
   project dashboard and Tasks/Agenda rows. A refresh with no token and a rate-limit
   response surfaces the reason.
@@ -65,14 +65,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] GitHub issue and pull URLs parse; merged PRs and closed items are distinguished;
+- [x] GitHub issue and pull URLs parse; merged PRs and closed items are distinguished;
       non-GitHub and non-URL targets are reported as unsupported without failing the run.
-- [ ] A refresh shows each follow-up's state in the project dashboard and task rows.
-- [ ] Closed/merged follow-ups complete their `todo` tasks atomically; cancelled/done
+- [x] A refresh shows each follow-up's state in the project dashboard and task rows.
+- [x] Closed/merged follow-ups complete their `todo` tasks atomically; cancelled/done
       tasks, dirty notes and stale bytes are left untouched.
-- [ ] An API, auth or rate-limit error is shown and writes nothing.
-- [ ] A real GitHub follow-up resolves end to end.
-- [ ] `./scripts/check.sh` passes.
+- [x] An API, auth or rate-limit error is shown and writes nothing.
+- [x] A real GitHub follow-up resolves end to end.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -90,7 +90,50 @@ failure cases, and the real GitHub run (URLs and result, no token).
 ## Log
 
 - 2026-11-25 agent: cut from the PLAN M5 order as the forge follow-up task.
+- 2026-11-26 agent: started on branch `task/M5-005-forge-follow-ups`.
+- 2026-11-26 agent: added `FollowUp` parsing and the `Forge`/`GitHubForge` boundary in
+  `app-git` using `octocrab = 0.54.9` with default features off and only
+  `default-client`, `follow-redirect`, `rustls`, `rustls-ring` and `timeout`, so the
+  default `jwt-aws-lc-rs` is not enabled. The client is built inside the forge's
+  current-thread Tokio runtime because octocrab's default client registers with the
+  reactor at build time. D-0029 records the policy.
+- 2026-11-26 agent: the `followups::RefreshFollowUps` (`ctrl-shift-f`) action builds a
+  throwaway index, deduplicates links, resolves them in the background, keys states by
+  the raw `follow-up:` URL, shows open/closed/merged on task rows and board cards, and
+  writes a sidebar summary. Completion re-reads each note, matches by start offset,
+  title and todo state, rewrites only space bytes to `x`, writes once per note, skips
+  dirty open notes and stale lines, and leaves files untouched on errors.
+- 2026-11-26 agent: tests. `app-git` 9/9 plus the ignored network test: URL parsing
+  (issues, pulls, trailing slash, fragment, query, unsupported targets) and a real
+  anonymous GitHub run against `rust-lang/rust/issues/1` (closed) and
+  `pull/166414` (merged). `app-ui` 72/72 adds a fake `Forge`: open/closed/merged rows,
+  two closed tasks completed with the exact expected bytes, unsupported link counted,
+  API errors leaving the file byte-identical, and a dirty note refusing completion; a
+  helper test rejects non-space and out-of-range positions.
+- 2026-11-26 agent: the full gate caught that the dependency-policy check treated
+  `cargo tree -i aws-lc-sys` exiting 0 with "nothing to print" as presence; octocrab's
+  disabled optional features remain in `Cargo.lock`. `scripts/check.sh` now greps the
+  actual tree output, which still reports both banned crates correctly.
+- 2026-11-26 agent: real X11 run against public GitHub with no token using a temp vault
+  and the actual sic repository. `/tmp/opencode/m5-005-dashboard.png` shows
+  `open PR ... follow-up open`, `unsupported ... #42` (no state), `[x] merged PR ...
+  follow-up merged`, `[x] closed issue ... follow-up closed`, and the sidebar summary
+  `3 follow-ups resolved · 2 tasks completed · 1 link unsupported`. The source file
+  changed only the two checkbox bytes; open and unsupported lines stayed `[ ]`.
+- 2026-11-26 agent: `./scripts/check.sh` passes: fmt, clippy, 238 nextest tests (2
+  skipped), doctests, machete, deny, audit and the corrected dependency policy.
+  `cargo test -p app-git -- --ignored` passes the real GitHub test.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+Tasks with GitHub issue or pull-request URLs now resolve through `Forge`, show an
+open/closed/merged state on every task row and board card, and a sidebar summary reports
+resolved, completed, unsupported and failed counts. Closed or merged links complete their
+`todo` tasks in the source note: only the checkbox byte changes, each note is written at
+most once, and dirty, stale or errored notes are left untouched. GitHub is read-only;
+the token comes from `SIC_GITHUB_TOKEN` and public repositories work anonymously. D-0029
+records the octocrab feature trim, token policy and completion rules.
+
+Follow-ups: M6 moves the token into the OS keyring and adds remote sync; GitLab/Gitea,
+periodic refresh, webhooks and forge writes remain later work. The M5 gate is met: a real
+repository is linked and follow-ups resolve end to end.

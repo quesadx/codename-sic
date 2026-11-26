@@ -4,7 +4,9 @@
 //! palette's reload command; no index is involved. Note bodies are read in the
 //! background so a large or slow file never blocks the UI thread.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_calendar::{
@@ -14,7 +16,9 @@ use app_calendar::{
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_git::RepoSnapshot;
+use app_git::{
+    FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
+};
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -33,6 +37,7 @@ gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
+gpui_kit::actions!(followups, [RefreshFollowUps]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
@@ -62,7 +67,7 @@ const COMMANDS: [&str; 8] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 9] = [
+const CONFIGURABLE_ACTIONS: [&str; 10] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
@@ -70,6 +75,7 @@ const CONFIGURABLE_ACTIONS: [&str; 9] = [
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
     "projects::ToggleProjects",
+    "followups::RefreshFollowUps",
     "calendar::ToggleCalendar",
     "palette::Quit",
 ];
@@ -129,6 +135,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "projects::ToggleProjects",
         "ctrl-shift-b",
         ToggleProjects,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "followups::RefreshFollowUps",
+        "ctrl-shift-f",
+        RefreshFollowUps,
     ));
     bindings.extend(bind_action(
         cx,
@@ -297,6 +310,12 @@ pub struct Shell {
     project_milestone_selected: usize,
     /// First month shown on the timeline.
     timeline_anchor: jiff::civil::Date,
+    /// Resolved states for task `follow-up:` links, keyed by the raw URL.
+    follow_ups: FollowUpLoad,
+    /// Last refresh result or error, shown in the sidebar.
+    follow_ups_message: Option<String>,
+    /// Injectable forge for tests and future providers; GitHub when None.
+    forge: Option<Arc<dyn Forge>>,
 }
 
 struct CalendarView {
@@ -380,6 +399,33 @@ struct RepoView {
     declared: String,
     path: String,
     result: Result<RepoSnapshot, String>,
+}
+
+#[derive(Debug, Default)]
+enum FollowUpLoad {
+    #[default]
+    Idle,
+    Loading,
+    Loaded(BTreeMap<String, FollowUpView>),
+}
+
+#[derive(Clone, Debug)]
+struct FollowUpView {
+    result: Result<FollowUpState, String>,
+}
+
+impl FollowUpLoad {
+    /// Short label appended to a task row, when a state is known for `raw`.
+    fn state(&self, raw: Option<&str>) -> Option<String> {
+        let raw = raw?;
+        let FollowUpLoad::Loaded(states) = self else {
+            return None;
+        };
+        Some(match &states.get(raw)?.result {
+            Ok(state) => format!("follow-up {}", state.state.as_str()),
+            Err(_) => "follow-up error".to_owned(),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -551,6 +597,9 @@ impl Shell {
             project_view: ProjectView::List,
             project_milestone_selected: 0,
             timeline_anchor: jiff::ZonedDateTime::now().date().first_of_month(),
+            follow_ups: FollowUpLoad::Idle,
+            follow_ups_message: None,
+            forge: None,
         }
     }
 
@@ -723,6 +772,240 @@ impl Shell {
     fn clear_repos(&mut self) {
         self.repo_load = RepoLoad::Idle;
         self.repo_project = None;
+    }
+
+    /// ctrl-shift-f: resolve every `follow-up:` link, show states and complete closed
+    /// tasks in their notes.
+    fn refresh_follow_ups(
+        &mut self,
+        _: &RefreshFollowUps,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || matches!(self.follow_ups, FollowUpLoad::Loading) {
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let forge = match self.forge.clone() {
+            Some(forge) => forge,
+            None => match GitHubForge::from_env() {
+                Ok(forge) => Arc::new(forge),
+                Err(error) => {
+                    let message = error.to_string();
+                    self.follow_ups = FollowUpLoad::Idle;
+                    self.follow_ups_message = Some(message);
+                    cx.notify();
+                    return;
+                }
+            },
+        };
+
+        self.follow_ups = FollowUpLoad::Loading;
+        self.follow_ups_message = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory()?;
+                    index.rebuild(&vault)?;
+                    let mut tasks = index.tasks(&TaskQuery::default())?;
+                    sort_tasks(&mut tasks);
+
+                    let mut links: Vec<FollowUp> = Vec::new();
+                    let mut skipped = 0usize;
+                    for task in &tasks {
+                        let Some(raw) = task.follow_up.as_deref() else {
+                            continue;
+                        };
+                        match parse_follow_up(raw) {
+                            Ok(link) => {
+                                if !links.contains(&link) {
+                                    links.push(link);
+                                }
+                            }
+                            Err(_) => skipped += 1,
+                        }
+                    }
+
+                    let mut results: BTreeMap<FollowUp, Result<FollowUpState, String>> =
+                        BTreeMap::new();
+                    for link in &links {
+                        results.insert(
+                            link.clone(),
+                            forge.resolve(link).map_err(|error| error.to_string()),
+                        );
+                    }
+
+                    let mut states = BTreeMap::new();
+                    for task in &tasks {
+                        let Some(raw) = task.follow_up.as_deref() else {
+                            continue;
+                        };
+                        if let Ok(link) = parse_follow_up(raw)
+                            && let Some(result) = results.get(&link)
+                        {
+                            states.insert(
+                                raw.to_owned(),
+                                FollowUpView {
+                                    result: result.clone(),
+                                },
+                            );
+                        }
+                    }
+                    Ok::<_, app_core::index::IndexError>((tasks, states, skipped))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |shell, window, cx| {
+                match outcome {
+                    Ok((tasks, states, skipped)) => {
+                        let resolved = states.values().filter(|view| view.result.is_ok()).count();
+                        let failed = states.values().filter(|view| view.result.is_err()).count();
+                        let first_error = states
+                            .values()
+                            .find_map(|view| view.result.as_ref().err().cloned());
+                        shell.follow_ups = FollowUpLoad::Loaded(states);
+                        shell.tasks = TaskList::Loaded(tasks);
+                        shell.clamp_task_selection();
+                        let (completed, failures) = shell.complete_follow_ups(window, cx);
+                        let mut message = format!(
+                            "{} resolved · {} completed",
+                            count_label(resolved, "follow-up"),
+                            count_label(completed, "task")
+                        );
+                        if skipped > 0 {
+                            message.push_str(&format!(
+                                " · {} unsupported",
+                                count_label(skipped, "link")
+                            ));
+                        }
+                        if failed > 0 {
+                            message.push_str(&format!(" · {} failed", count_label(failed, "link")));
+                        }
+                        if let Some(error) = first_error.or_else(|| failures.first().cloned()) {
+                            message.push_str(&format!(" · {error}"));
+                        }
+                        shell.follow_ups_message = Some(message);
+                        match shell.pane {
+                            SidebarPane::Tasks | SidebarPane::Agenda => {
+                                shell.load_tasks(window, cx)
+                            }
+                            SidebarPane::Projects => {
+                                shell.load_tasks(window, cx);
+                                shell.load_projects(window, cx);
+                            }
+                            SidebarPane::Notes => {}
+                        }
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        shell.follow_ups = FollowUpLoad::Idle;
+                        shell.follow_ups_message = Some(message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Complete `todo` tasks whose follow-up is closed or merged.
+    ///
+    /// Each note is re-read, matching tasks by start offset and title; only the state
+    /// byte changes and each note is written at most once.
+    fn complete_follow_ups(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (usize, Vec<String>) {
+        let FollowUpLoad::Loaded(states) = &self.follow_ups else {
+            return (0, Vec::new());
+        };
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return (0, Vec::new());
+        };
+        let mut plan: BTreeMap<String, Vec<TaskRecord>> = BTreeMap::new();
+        for task in tasks {
+            if task.status != TaskStatus::Todo.as_str() {
+                continue;
+            }
+            let Some(raw) = task.follow_up.as_deref() else {
+                continue;
+            };
+            let Some(view) = states.get(raw) else {
+                continue;
+            };
+            let Ok(state) = &view.result else {
+                continue;
+            };
+            if !matches!(state.state, LinkState::Closed | LinkState::Merged) {
+                continue;
+            }
+            plan.entry(task.path.clone())
+                .or_default()
+                .push(task.clone());
+        }
+        if plan.is_empty() {
+            return (0, Vec::new());
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return (0, Vec::new());
+        };
+        let open_path = self.note.as_ref().map(|note| note.path.clone());
+
+        let mut completed = 0;
+        let mut failures = Vec::new();
+        for (path, targets) in plan {
+            if open_path.as_deref() == Some(path.as_str()) && self.is_dirty(cx) {
+                failures.push(format!("{path}: unsaved changes"));
+                continue;
+            }
+            let disk = match vault.read_note(&path) {
+                Ok(content) => content,
+                Err(error) => {
+                    failures.push(format!("{path}: {error}"));
+                    continue;
+                }
+            };
+            let parsed = app_core::task::parse(&disk.text);
+            let mut positions: Vec<usize> = targets
+                .iter()
+                .filter_map(|target| {
+                    parsed
+                        .iter()
+                        .find(|task| {
+                            task.range.start == target.start
+                                && task.title == target.title
+                                && task.status == TaskStatus::Todo
+                        })
+                        .map(|task| task.state_range.start)
+                })
+                .collect();
+            positions.sort_unstable();
+            positions.dedup();
+            if positions.is_empty() {
+                continue;
+            }
+            let Some(text) = apply_task_completions(&disk.text, &positions) else {
+                failures.push(format!("{path}: task lines changed on disk"));
+                continue;
+            };
+            match vault.write_note(&path, &text) {
+                Ok(hash) => {
+                    completed += positions.len();
+                    if let Some(note) = self.note.as_mut().filter(|note| note.path == path)
+                        && let NoteBody::Loaded { content, editor } = &mut note.body
+                    {
+                        editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+                        *content = NoteContent { text, hash };
+                    }
+                }
+                Err(error) => failures.push(format!("{path}: {error}")),
+            }
+        }
+        (completed, failures)
     }
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2411,6 +2694,17 @@ impl Shell {
                 )
             })
             .child(body)
+            .when_some(self.follow_ups_message.clone(), |sidebar, message| {
+                sidebar.child(
+                    div()
+                        .id("follow-ups-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .child(message),
+                )
+            })
     }
 
     fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -2433,7 +2727,13 @@ impl Shell {
             TaskList::Loaded(tasks) => {
                 let mut rows = Vec::with_capacity(tasks.len());
                 for (index, task) in tasks.iter().enumerate() {
-                    rows.push(task_row(index, task, self.task_selected == index, cx));
+                    rows.push(task_row(
+                        index,
+                        task,
+                        self.task_selected == index,
+                        &self.follow_ups,
+                        cx,
+                    ));
                 }
                 let list = div()
                     .id("task-list")
@@ -2554,8 +2854,14 @@ impl Shell {
                     );
                     for index in group.tasks {
                         children.push(
-                            task_row(index, &tasks[index], self.task_selected == index, cx)
-                                .into_any_element(),
+                            task_row(
+                                index,
+                                &tasks[index],
+                                self.task_selected == index,
+                                &self.follow_ups,
+                                cx,
+                            )
+                            .into_any_element(),
                         );
                     }
                 }
@@ -3280,6 +3586,7 @@ impl Shell {
                             index,
                             &tasks[index],
                             self.project_task_selected == index,
+                            &self.follow_ups,
                             cx,
                         )
                         .into_any_element(),
@@ -3345,6 +3652,7 @@ impl Shell {
                         index,
                         &tasks[index],
                         self.project_task_selected == index,
+                        &self.follow_ups,
                         cx,
                     )
                     .into_any_element(),
@@ -3939,6 +4247,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
             .on_action(cx.listener(Self::toggle_projects))
+            .on_action(cx.listener(Self::refresh_follow_ups))
             .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
@@ -4156,10 +4465,33 @@ fn pane_tab(
         .child(label)
 }
 
+/// Replace the given checkbox state bytes with `x`.
+///
+/// Returns `None` if any position is out of bounds, not a checkbox space, or would
+/// split a character; callers then leave the note untouched.
+fn apply_task_completions(text: &str, positions: &[usize]) -> Option<String> {
+    let mut result = String::with_capacity(text.len());
+    let mut last = 0;
+    for &position in positions {
+        if position < last || position >= text.len() {
+            return None;
+        }
+        if text.get(position..position + 1)? != " " {
+            return None;
+        }
+        result.push_str(text.get(last..position)?);
+        result.push('x');
+        last = position + 1;
+    }
+    result.push_str(text.get(last..)?);
+    Some(result)
+}
+
 fn task_row(
     index: usize,
     task: &TaskRecord,
     selected: bool,
+    follow_ups: &FollowUpLoad,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
@@ -4171,13 +4503,13 @@ fn task_row(
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let details_color = theme.muted_foreground;
-    let details = task_details(task);
+    let details = task_details(task, follow_ups);
     let title = format!("{} {}", task_marker(&task.status), task.title);
     div()
         .id(format!("task-{index}"))
         .role(Role::ListItem)
         .aria_selected(selected)
-        .aria_label(task_label(task))
+        .aria_label(task_label(task, follow_ups))
         .test_support()
         .flex_shrink_0()
         .flex()
@@ -4207,7 +4539,7 @@ fn task_marker(status: &str) -> &'static str {
     }
 }
 
-fn task_details(task: &TaskRecord) -> String {
+fn task_details(task: &TaskRecord, follow_ups: &FollowUpLoad) -> String {
     let mut details = Vec::new();
     if let Some(due) = &task.due {
         details.push(format!("due {due}"));
@@ -4227,11 +4559,14 @@ fn task_details(task: &TaskRecord) -> String {
     if let Some(follow_up) = &task.follow_up {
         details.push(format!("follow-up {follow_up}"));
     }
+    if let Some(state) = follow_ups.state(task.follow_up.as_deref()) {
+        details.push(state);
+    }
     details.join(" · ")
 }
 
-fn task_label(task: &TaskRecord) -> String {
-    let details = task_details(task);
+fn task_label(task: &TaskRecord, follow_ups: &FollowUpLoad) -> String {
+    let details = task_details(task, follow_ups);
     let mut label = format!("{} {}", task_marker(&task.status), task.title);
     if !details.is_empty() {
         label.push_str(" · ");
@@ -4342,6 +4677,7 @@ fn project_card(
     index: usize,
     task: &TaskRecord,
     selected: bool,
+    follow_ups: &FollowUpLoad,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
@@ -4360,12 +4696,15 @@ fn project_card(
     if let Some(priority) = &task.priority {
         details.push(priority.clone());
     }
+    if let Some(state) = follow_ups.state(task.follow_up.as_deref()) {
+        details.push(state);
+    }
     let details = details.join(" · ");
     div()
         .id(format!("project-card-{index}"))
         .role(Role::ListItem)
         .aria_selected(selected)
-        .aria_label(task_label(task))
+        .aria_label(task_label(task, follow_ups))
         .test_support()
         .flex_shrink_0()
         .flex()
@@ -4539,6 +4878,8 @@ fn note_row(
 mod tests {
     use super::*;
     use std::fs;
+
+    use app_git::ForgeError;
 
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -6787,6 +7128,218 @@ milestones:
             assert!(status.contains("0 projects"), "status was {status:?}");
         })
         .expect("empty projects");
+    }
+
+    struct FakeForge {
+        states: BTreeMap<String, Result<FollowUpState, String>>,
+    }
+
+    impl Forge for FakeForge {
+        fn resolve(&self, link: &FollowUp) -> Result<FollowUpState, ForgeError> {
+            match self.states.get(&link.url()) {
+                Some(Ok(state)) => Ok(state.clone()),
+                Some(Err(message)) => Err(ForgeError::Api(message.clone())),
+                None => Err(ForgeError::Api(format!("missing {}", link.url()))),
+            }
+        }
+    }
+
+    fn follow_up_state(title: &str, state: LinkState) -> FollowUpState {
+        FollowUpState {
+            title: title.to_owned(),
+            state,
+            updated: None,
+        }
+    }
+
+    fn follow_up_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            "\
+- [ ] open task follow-up: https://github.com/o/r/issues/1
+- [ ] closed task follow-up: https://github.com/o/r/issues/2
+- [ ] merged task follow-up: https://github.com/o/r/pull/3
+- [ ] unsupported task follow-up: #42
+",
+        );
+        temp
+    }
+
+    fn install_forge(
+        shell: &Entity<Shell>,
+        cx: &mut TestAppContext,
+        states: Vec<(&str, Result<FollowUpState, String>)>,
+    ) {
+        let states = states
+            .into_iter()
+            .map(|(url, state)| (url.to_owned(), state))
+            .collect();
+        cx.update_entity(shell, |shell, _| {
+            shell.forge = Some(Arc::new(FakeForge { states }));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn follow_up_refresh_completes_closed_and_merged_tasks(cx: &mut TestAppContext) {
+        let temp = follow_up_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+        install_forge(
+            &shell,
+            cx,
+            vec![
+                (
+                    "https://github.com/o/r/issues/1",
+                    Ok(follow_up_state("open", LinkState::Open)),
+                ),
+                (
+                    "https://github.com/o/r/issues/2",
+                    Ok(follow_up_state("closed", LinkState::Closed)),
+                ),
+                (
+                    "https://github.com/o/r/pull/3",
+                    Ok(follow_up_state("merged", LinkState::Merged)),
+                ),
+            ],
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("refresh follow-ups");
+        cx.run_until_parked();
+
+        let text = fs::read_to_string(&alpha).expect("alpha");
+        assert_eq!(
+            text,
+            "\
+- [ ] open task follow-up: https://github.com/o/r/issues/1
+- [x] closed task follow-up: https://github.com/o/r/issues/2
+- [x] merged task follow-up: https://github.com/o/r/pull/3
+- [ ] unsupported task follow-up: #42
+"
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let open = window.find("task-0");
+            let open = open.label().expect("open task");
+            assert!(open.starts_with("[ ] open task"), "{open:?}");
+            assert!(open.contains("follow-up open"), "{open:?}");
+            let closed = window.find("task-2");
+            let closed = closed.label().expect("closed task");
+            assert!(closed.starts_with("[x] closed task"), "{closed:?}");
+            assert!(closed.contains("follow-up closed"), "{closed:?}");
+            let merged = window.find("task-3");
+            let merged = merged.label().expect("merged task");
+            assert!(merged.contains("follow-up merged"), "{merged:?}");
+            let message = window.find("follow-ups-message");
+            let message = message.label().expect("follow-up message");
+            assert!(message.contains("3 follow-ups resolved"), "{message:?}");
+            assert!(message.contains("2 tasks completed"), "{message:?}");
+            assert!(message.contains("1 link unsupported"), "{message:?}");
+        })
+        .expect("follow-up rows");
+    }
+
+    #[gpui_kit::test]
+    fn follow_up_errors_leave_tasks_untouched(cx: &mut TestAppContext) {
+        let temp = follow_up_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let before = fs::read_to_string(&alpha).expect("alpha");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+        install_forge(
+            &shell,
+            cx,
+            vec![
+                ("https://github.com/o/r/issues/1", Err("boom".to_owned())),
+                ("https://github.com/o/r/issues/2", Err("boom".to_owned())),
+                ("https://github.com/o/r/pull/3", Err("boom".to_owned())),
+            ],
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("refresh follow-ups");
+        cx.run_until_parked();
+
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("follow-ups-message");
+            let message = message.label().expect("follow-up message");
+            assert!(message.contains("3 links failed"), "{message:?}");
+            assert!(message.contains("GitHub request failed"), "{message:?}");
+            let row = window.find("task-0");
+            let row = row.label().expect("errored task");
+            assert!(row.contains("follow-up error"), "{row:?}");
+        })
+        .expect("follow-up errors");
+    }
+
+    #[gpui_kit::test]
+    fn follow_up_completion_refuses_a_dirty_note(cx: &mut TestAppContext) {
+        let temp = follow_up_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "dirty", cx);
+        open_task_pane(handle, cx);
+        install_forge(
+            &shell,
+            cx,
+            vec![
+                (
+                    "https://github.com/o/r/issues/1",
+                    Ok(follow_up_state("open", LinkState::Open)),
+                ),
+                (
+                    "https://github.com/o/r/issues/2",
+                    Ok(follow_up_state("closed", LinkState::Closed)),
+                ),
+                (
+                    "https://github.com/o/r/pull/3",
+                    Ok(follow_up_state("merged", LinkState::Merged)),
+                ),
+            ],
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("refresh follow-ups");
+        cx.run_until_parked();
+
+        let text = fs::read_to_string(&alpha).expect("alpha");
+        assert!(text.contains("- [ ] closed task"), "{text:?}");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("follow-ups-message");
+            let message = message.label().expect("follow-up message");
+            assert!(message.contains("unsaved changes"), "{message:?}");
+        })
+        .expect("dirty refusal");
+    }
+
+    #[test]
+    fn completion_rewrites_only_checkbox_spaces() {
+        let text = "- [ ] a\n- [x] b\n- [ ] c\n";
+        assert_eq!(
+            apply_task_completions(text, &[3, 19]).as_deref(),
+            Some("- [x] a\n- [x] b\n- [x] c\n")
+        );
+        assert_eq!(apply_task_completions(text, &[3, 11]), None);
+        assert_eq!(apply_task_completions(text, &[text.len()]), None);
+        assert_eq!(apply_task_completions("é", &[1]), None);
     }
 
     #[gpui_kit::test]

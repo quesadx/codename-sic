@@ -29,7 +29,9 @@ echo "==> task board"
 
 echo "==> dependency policy"
 for crate in openssl-sys aws-lc-sys; do
-    if cargo tree -i "$crate" >/dev/null 2>&1; then
+    # A crate can sit in Cargo.lock as a disabled optional dependency; `cargo tree
+    # -i` then exits 0 with "nothing to print", so match the actual tree output.
+    if cargo tree -i "$crate" 2>/dev/null | grep -q "$crate"; then
         echo "error: $crate is in the dependency tree" >&2
         exit 1
     fi

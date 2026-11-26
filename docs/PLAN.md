@@ -1,8 +1,8 @@
 # sic — development plan
 
-Status: M4 done (M4-001–M4-009, gate met 2026-11-25), M3 gate met 2026-11-25; VTODO
-mapping, month/week views, the event editor, reminders, ICS import/export and Radicale
-and Nextcloud sync shipped in M4.
+Status: M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done (M4-001–M4-009,
+gate met 2026-11-25). Projects, linked-repo git status, board/timeline views and GitHub
+follow-up resolution shipped in M5.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -137,7 +137,9 @@ model; M4-003 adds the local file store; M4-005 adds targeted event writes.
 
 ## M5 — Projects and git
 
-Gate: a real repo is linked and follow-ups resolve. Task files cut 2026-11-25.
+Gate: **met on 2026-11-26.** A real repository is linked in a project dashboard and
+GitHub follow-ups resolve, completing closed tasks. Evidence: M5-003/M5-005 task logs,
+D-0028/D-0029.
 
 | Task | Title |
 |---|---|

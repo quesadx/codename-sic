@@ -4,6 +4,13 @@
 //! operations stay with the system `git` CLI so credentials, hooks and SSH config
 //! match the user's environment.
 
+pub mod forge;
+
+pub use forge::{
+    FollowUp, FollowUpError, FollowUpKind, FollowUpState, Forge, ForgeError, GitHubForge,
+    LinkState, parse_follow_up,
+};
+
 use std::path::{Path, PathBuf};
 
 use git2::{BranchType, Repository, Sort, Status, StatusOptions};
