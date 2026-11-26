@@ -256,7 +256,7 @@ fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 /// Create through a temp file plus a hard link, which cannot replace an existing file.
-fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (temp_path, file) = temp_file(path)?;
     let result = (|| {
         write_synced(file, bytes)?;
