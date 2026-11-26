@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M3 gate met (M3-005 done, 2026-11-25), VTODO mapping remains; M2 complete.
+Status: M4 in progress (M4-001), M3 gate met 2026-11-25; VTODO mapping moved into M4.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -111,15 +111,24 @@ captured task to `Inbox.md`. M3-005 groups open tasks by due date in the agenda.
 mapping remains: it needs the `calcard`/`app-calendar` boundary that M4 introduces, so it
 follows the calendar work rather than blocking the M3 gate.
 
-## M3–M7
+## M4 — Calendar
 
-M3: task parser (winnow), index, task views, quick capture, VTODO mapping, agenda.
-M4: calcard event model, vdir store, month/week views, event editor, reminders, ICS
-import/export, CalDAV via libdav. M5: project notes/views, git2 local operations, repo
-linking, `Forge` trait + GitHub, follow-ups. M6: `RemoteStore`, OpenDAL WebDAV and
-Drive, three-way merge/conflict copies, PKCE loopback OAuth, keyring. M7: HTML/ICS/CSV
-export, Typst PDF spike, DOCX, cargo-packager installers, updater, diagnostics,
-accessibility and performance hardening.
+In progress. Gate: two-way sync against local Radicale, then Nextcloud.
+
+| Task | Title |
+|---|---|
+| [M4-001](tasks/M4-001-calendar-model.md) | Calendar event model and iCalendar round-trip |
+
+Later M4 task files (VTODO mapping, vdir store, month/week views, event editor, reminders,
+ICS import/export, CalDAV) are cut as the phase progresses. M4-001 is the `calcard`/`jiff`
+boundary those tasks build on.
+
+## M5–M7
+
+M5: project notes/views, git2 local operations, repo linking, `Forge` trait + GitHub,
+follow-ups. M6: `RemoteStore`, OpenDAL WebDAV and Drive, three-way merge/conflict copies,
+PKCE loopback OAuth, keyring. M7: HTML/ICS/CSV export, Typst PDF spike, DOCX,
+cargo-packager installers, updater, diagnostics, accessibility and performance hardening.
 
 ## Spec map
 
