@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M4 in progress (M4-001), M3 gate met 2026-11-25; VTODO mapping moved into M4.
+Status: M4 in progress (M4-001 done), M3 gate met 2026-11-25; VTODO mapping moved into M4.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -113,7 +113,7 @@ follows the calendar work rather than blocking the M3 gate.
 
 ## M4 — Calendar
 
-In progress. Gate: two-way sync against local Radicale, then Nextcloud.
+M4-001 done. Gate: two-way sync against local Radicale, then Nextcloud.
 
 | Task | Title |
 |---|---|

@@ -1,0 +1,630 @@
+//! iCalendar boundary for sic.
+//!
+//! `CalendarFile` wraps the parsed iCalendar stream: typed `CalendarEvent` views decode
+//! the fields the app needs, while serialization writes the parsed components back
+//! unchanged so recurrence rules, alarms, timezone definitions and unknown properties are
+//! never dropped. This crate owns the `calcard`/`chrono` boundary; its public API uses
+//! `jiff` types only.
+
+use calcard::Entry;
+use calcard::icalendar::{
+    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarDuration, ICalendarEntry,
+    ICalendarParameterName, ICalendarParameterValue, ICalendarProperty, ICalendarStatus,
+    ICalendarValue, ICalendarValueType,
+};
+use jiff::civil::{Date, DateTime};
+use jiff::{Span, ZonedDateTime};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid iCalendar data: {0}")]
+    Parse(String),
+    #[error("VEVENT {index}: {reason}")]
+    Event { index: usize, reason: String },
+    #[error("cannot resolve time: {0}")]
+    Time(String),
+}
+
+/// One VCALENDAR stream, kept in its parsed form for lossless serialization.
+pub struct CalendarFile {
+    inner: ICalendar,
+}
+
+impl CalendarFile {
+    pub fn parse(input: &str) -> Result<Self, Error> {
+        ICalendar::parse(input)
+            .map(|inner| Self { inner })
+            .map_err(|entry| Error::Parse(parse_error(entry)))
+    }
+
+    /// Serialize the parsed calendar, including components this crate does not decode.
+    pub fn to_ical(&self) -> String {
+        self.inner.to_string()
+    }
+
+    /// Typed views of the VEVENT components. Invalid events report their event index and
+    /// do not hide the remaining valid events.
+    pub fn events(&self) -> impl Iterator<Item = Result<CalendarEvent, Error>> + '_ {
+        self.inner
+            .components
+            .iter()
+            .filter(|component| component.component_type == ICalendarComponentType::VEvent)
+            .enumerate()
+            .map(|(index, component)| {
+                CalendarEvent::decode(component).map_err(|reason| Error::Event { index, reason })
+            })
+    }
+}
+
+fn parse_error(entry: Entry) -> String {
+    match entry {
+        Entry::VCard(_) => "input is a vCard, not an iCalendar".to_string(),
+        Entry::InvalidLine(line) => format!("invalid line {line:?}"),
+        Entry::UnexpectedComponentEnd { expected, found } => {
+            format!(
+                "unexpected END:{}, expected END:{}",
+                found.as_str(),
+                expected.as_str()
+            )
+        }
+        Entry::UnterminatedComponent(component) => {
+            format!("unterminated component {component}")
+        }
+        Entry::TooManyComponents => "too many components".to_string(),
+        Entry::ICalendar(_) | Entry::Eof => "no VCALENDAR component".to_string(),
+        _ => "unrecognised iCalendar error".to_string(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarEvent {
+    pub uid: String,
+    pub summary: String,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub status: Option<EventStatus>,
+    pub start: EventTime,
+    pub end: Option<EventEnd>,
+    pub recurrence_id: Option<EventTime>,
+    pub recurring: bool,
+}
+
+impl CalendarEvent {
+    fn decode(component: &ICalendarComponent) -> Result<Self, String> {
+        let uid = text(component, ICalendarProperty::Uid)
+            .filter(|uid| !uid.is_empty())
+            .ok_or("missing UID")?
+            .to_string();
+        let start_entry = entry(component, ICalendarProperty::Dtstart).ok_or("missing DTSTART")?;
+        let start = parse_time(start_entry, "DTSTART")?;
+
+        let end = match entry(component, ICalendarProperty::Dtend) {
+            Some(end_entry) => {
+                let end = parse_time(end_entry, "DTEND")?;
+                if time_kind(&end) != time_kind(&start) {
+                    return Err("DTEND value type does not match DTSTART".to_string());
+                }
+                Some(EventEnd::from(end))
+            }
+            None => match duration_entry(component) {
+                Some(duration) => Some(EventEnd::Duration(span(duration)?)),
+                None => None,
+            },
+        };
+
+        let recurrence_id = entry(component, ICalendarProperty::RecurrenceId)
+            .map(|entry| parse_time(entry, "RECURRENCE-ID"))
+            .transpose()?;
+        if let Some(recurrence_id) = &recurrence_id
+            && time_kind(recurrence_id) != time_kind(&start)
+        {
+            return Err("RECURRENCE-ID value type does not match DTSTART".to_string());
+        }
+
+        Ok(Self {
+            uid,
+            summary: text(component, ICalendarProperty::Summary)
+                .unwrap_or_default()
+                .to_string(),
+            description: text(component, ICalendarProperty::Description).map(str::to_string),
+            location: text(component, ICalendarProperty::Location).map(str::to_string),
+            status: status(component),
+            start,
+            end,
+            recurrence_id,
+            recurring: entry(component, ICalendarProperty::Rrule).is_some(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventStatus {
+    Tentative,
+    Confirmed,
+    Cancelled,
+}
+
+/// The start of an event: a whole date (all-day) or a civil date-time in a zone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventTime {
+    Date(Date),
+    DateTime { local: DateTime, zone: EventZone },
+}
+
+impl EventTime {
+    /// Resolve a date-time to an instant. All-day dates and floating times have no single
+    /// instant and return `None`; unknown zones are errors.
+    pub fn to_zoned(&self) -> Result<Option<ZonedDateTime>, Error> {
+        let Self::DateTime { local, zone } = self else {
+            return Ok(None);
+        };
+        let zoned = match zone {
+            EventZone::Utc => local.to_zoned_datetime(jiff::tz::TimeZone::UTC),
+            EventZone::Named(name) => local.in_tz(name),
+            EventZone::Floating => return Ok(None),
+        };
+        zoned
+            .map(Some)
+            .map_err(|err| Error::Time(format!("{local} in {zone:?}: {err}")))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum EventEnd {
+    Date(Date),
+    DateTime { local: DateTime, zone: EventZone },
+    Duration(Span),
+}
+
+impl From<EventTime> for EventEnd {
+    fn from(time: EventTime) -> Self {
+        match time {
+            EventTime::Date(date) => Self::Date(date),
+            EventTime::DateTime { local, zone } => Self::DateTime { local, zone },
+        }
+    }
+}
+
+impl PartialEq for EventEnd {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Date(a), Self::Date(b)) => a == b,
+            (
+                Self::DateTime {
+                    local: a_local,
+                    zone: a_zone,
+                },
+                Self::DateTime {
+                    local: b_local,
+                    zone: b_zone,
+                },
+            ) => a_local == b_local && a_zone == b_zone,
+            // `Span` has no `PartialEq`; field-wise equality is what tests and callers
+            // mean for the exact iCalendar DURATION fields we built the span from.
+            (Self::Duration(a), Self::Duration(b)) => a.fieldwise() == b.fieldwise(),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for EventEnd {}
+
+/// The zone of a date-time value. `Floating` has no zone and is interpreted in the
+/// viewer's local zone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EventZone {
+    Utc,
+    Floating,
+    Named(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimeKind {
+    Date,
+    DateTime,
+}
+
+fn time_kind(time: &EventTime) -> TimeKind {
+    match time {
+        EventTime::Date(_) => TimeKind::Date,
+        EventTime::DateTime { .. } => TimeKind::DateTime,
+    }
+}
+
+fn entry(component: &ICalendarComponent, name: ICalendarProperty) -> Option<&ICalendarEntry> {
+    component.entries.iter().find(|entry| entry.name == name)
+}
+
+fn text(component: &ICalendarComponent, name: ICalendarProperty) -> Option<&str> {
+    entry(component, name).and_then(first_text)
+}
+
+fn first_text(entry: &ICalendarEntry) -> Option<&str> {
+    entry.values.iter().find_map(|value| match value {
+        ICalendarValue::Text(text) => Some(text.as_str()),
+        _ => None,
+    })
+}
+
+fn status(component: &ICalendarComponent) -> Option<EventStatus> {
+    entry(component, ICalendarProperty::Status).and_then(|entry| {
+        entry.values.iter().find_map(|value| match value {
+            ICalendarValue::Status(ICalendarStatus::Tentative) => Some(EventStatus::Tentative),
+            ICalendarValue::Status(ICalendarStatus::Confirmed) => Some(EventStatus::Confirmed),
+            ICalendarValue::Status(ICalendarStatus::Cancelled) => Some(EventStatus::Cancelled),
+            _ => None,
+        })
+    })
+}
+
+fn value_type(entry: &ICalendarEntry) -> Option<ICalendarValueType> {
+    entry
+        .params
+        .iter()
+        .find_map(|param| match (&param.name, &param.value) {
+            (ICalendarParameterName::Value, ICalendarParameterValue::Value(value_type)) => {
+                Some(*value_type)
+            }
+            _ => None,
+        })
+}
+
+fn tzid(entry: &ICalendarEntry) -> Option<&str> {
+    entry
+        .params
+        .iter()
+        .find_map(|param| match (&param.name, &param.value) {
+            (ICalendarParameterName::Tzid, ICalendarParameterValue::Text(tzid)) => {
+                Some(tzid.as_str())
+            }
+            _ => None,
+        })
+}
+
+fn partial_date_time(entry: &ICalendarEntry) -> Option<&calcard::common::PartialDateTime> {
+    entry.values.iter().find_map(|value| match value {
+        ICalendarValue::PartialDateTime(value) => Some(value.as_ref()),
+        _ => None,
+    })
+}
+
+fn parse_time(entry: &ICalendarEntry, field: &'static str) -> Result<EventTime, String> {
+    let value = partial_date_time(entry).ok_or_else(|| format!("{field} is not a date-time"))?;
+
+    let is_date = value_type(entry) == Some(ICalendarValueType::Date) || value.hour.is_none();
+    if is_date {
+        let year = value
+            .year
+            .ok_or_else(|| format!("{field} is missing a year"))?;
+        let month = value
+            .month
+            .ok_or_else(|| format!("{field} is missing a month"))?;
+        let day = value
+            .day
+            .ok_or_else(|| format!("{field} is missing a day"))?;
+        let date = Date::new(year as i16, month as i8, day as i8)
+            .map_err(|err| format!("{field} date: {err}"))?;
+        return Ok(EventTime::Date(date));
+    }
+
+    let year = value
+        .year
+        .ok_or_else(|| format!("{field} is missing a year"))?;
+    let month = value
+        .month
+        .ok_or_else(|| format!("{field} is missing a month"))?;
+    let day = value
+        .day
+        .ok_or_else(|| format!("{field} is missing a day"))?;
+    let hour = value
+        .hour
+        .ok_or_else(|| format!("{field} is missing an hour"))?;
+    let local = DateTime::new(
+        year as i16,
+        month as i8,
+        day as i8,
+        hour as i8,
+        value.minute.unwrap_or(0) as i8,
+        value.second.unwrap_or(0) as i8,
+        0,
+    )
+    .map_err(|err| format!("{field} date-time: {err}"))?;
+
+    let zone = if let Some(hour) = value.tz_hour {
+        if hour != 0 || value.tz_minute.unwrap_or(0) != 0 {
+            return Err(format!("{field} uses an unsupported numeric UTC offset"));
+        }
+        EventZone::Utc
+    } else if let Some(tzid) = tzid(entry) {
+        EventZone::Named(tzid.to_string())
+    } else {
+        EventZone::Floating
+    };
+
+    Ok(EventTime::DateTime { local, zone })
+}
+
+fn duration_entry(component: &ICalendarComponent) -> Option<&ICalendarDuration> {
+    entry(component, ICalendarProperty::Duration).and_then(|entry| {
+        entry.values.iter().find_map(|value| match value {
+            ICalendarValue::Duration(duration) => Some(duration),
+            _ => None,
+        })
+    })
+}
+
+fn span(duration: &ICalendarDuration) -> Result<Span, String> {
+    // RFC 5545 requires a positive DURATION on VEVENT.
+    if duration.neg {
+        return Err("negative DURATION".to_string());
+    }
+    Ok(Span::new()
+        .weeks(duration.weeks)
+        .days(duration.days)
+        .hours(duration.hours)
+        .minutes(duration.minutes)
+        .seconds(duration.seconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn calendar(body: &str) -> String {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n{body}END:VCALENDAR\r\n"
+        )
+    }
+
+    fn vevent(body: &str) -> String {
+        format!("BEGIN:VEVENT\r\nDTSTAMP:20261120T120000Z\r\n{body}END:VEVENT\r\n")
+    }
+
+    fn parse_events(body: &str) -> Vec<CalendarEvent> {
+        let input = calendar(body);
+        let file = CalendarFile::parse(&input).expect("parse calendar");
+        file.events()
+            .map(|event| event.expect("parse event"))
+            .collect()
+    }
+
+    #[test]
+    fn parses_utc_zoned_floating_and_all_day_events() {
+        let utc = vevent(
+            "UID:utc@example.com\r\nDTSTART:20261125T160000Z\r\nDTEND:20261125T170000Z\r\n\
+             SUMMARY:UTC event\r\n",
+        );
+        let zoned = vevent(
+            "UID:zoned@example.com\r\nDTSTART;TZID=America/Costa_Rica:20261125T090000\r\n\
+             SUMMARY:Zoned event\r\n",
+        );
+        let floating = vevent(
+            "UID:floating@example.com\r\nDTSTART:20261125T090000\r\nSUMMARY:Floating event\r\n",
+        );
+        let all_day = vevent(
+            "UID:all-day@example.com\r\nDTSTART;VALUE=DATE:20261125\r\n\
+             DTEND;VALUE=DATE:20261127\r\nSUMMARY:Offsite\r\n",
+        );
+
+        let events = parse_events(&format!("{utc}{zoned}{floating}{all_day}"));
+        assert_eq!(events.len(), 4);
+
+        assert_eq!(
+            events[0].start,
+            EventTime::DateTime {
+                local: DateTime::new(2026, 11, 25, 16, 0, 0, 0).expect("datetime"),
+                zone: EventZone::Utc,
+            }
+        );
+        assert_eq!(
+            events[0]
+                .start
+                .to_zoned()
+                .expect("resolve UTC")
+                .expect("instant")
+                .timestamp()
+                .as_second(),
+            DateTime::new(2026, 11, 25, 16, 0, 0, 0)
+                .expect("datetime")
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .expect("zoned")
+                .timestamp()
+                .as_second()
+        );
+
+        assert_eq!(
+            events[1].start,
+            EventTime::DateTime {
+                local: DateTime::new(2026, 11, 25, 9, 0, 0, 0).expect("datetime"),
+                zone: EventZone::Named("America/Costa_Rica".to_string()),
+            }
+        );
+        assert_eq!(
+            events[1]
+                .start
+                .to_zoned()
+                .expect("resolve zone")
+                .expect("instant")
+                .timestamp()
+                .as_second(),
+            // 09:00 in Costa Rica (UTC-6) is 15:00 UTC.
+            DateTime::new(2026, 11, 25, 15, 0, 0, 0)
+                .expect("datetime")
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+                .expect("zoned")
+                .timestamp()
+                .as_second()
+        );
+
+        assert_eq!(
+            events[2].start,
+            EventTime::DateTime {
+                local: DateTime::new(2026, 11, 25, 9, 0, 0, 0).expect("datetime"),
+                zone: EventZone::Floating,
+            }
+        );
+        assert!(events[2].start.to_zoned().expect("floating").is_none());
+
+        assert_eq!(
+            events[3].start,
+            EventTime::Date(Date::new(2026, 11, 25).expect("date"))
+        );
+        assert_eq!(
+            events[3].end,
+            Some(EventEnd::Date(Date::new(2026, 11, 27).expect("date")))
+        );
+    }
+
+    #[test]
+    fn distinguishes_duration_and_absent_end() {
+        let duration = vevent(
+            "UID:duration@example.com\r\nDTSTART:20261125T090000Z\r\nDURATION:PT1H30M\r\n\
+             SUMMARY:Workshop\r\n",
+        );
+        let open_ended =
+            vevent("UID:open@example.com\r\nDTSTART;VALUE=DATE:20261125\r\nSUMMARY:Holiday\r\n");
+        let events = parse_events(&format!("{duration}{open_ended}"));
+
+        let Some(EventEnd::Duration(span)) = events[0].end else {
+            panic!("expected duration end: {:?}", events[0].end);
+        };
+        assert_eq!((span.get_hours(), span.get_minutes()), (1, 30));
+        assert_eq!(events[1].end, None);
+    }
+
+    #[test]
+    fn exposes_recurrence_and_exception_metadata() {
+        let master = vevent(
+            "UID:weekly@example.com\r\nDTSTART;TZID=Europe/Berlin:20261125T100000\r\n\
+             DTEND;TZID=Europe/Berlin:20261125T110000\r\nRRULE:FREQ=WEEKLY;BYDAY=WE\r\n\
+             SUMMARY:Weekly sync\r\n",
+        );
+        let exception = vevent(
+            "UID:weekly@example.com\r\n\
+             RECURRENCE-ID;TZID=Europe/Berlin:20261202T100000\r\n\
+             DTSTART;TZID=Europe/Berlin:20261202T120000\r\n\
+             DTEND;TZID=Europe/Berlin:20261202T130000\r\nSUMMARY:Moved sync\r\n",
+        );
+        let events = parse_events(&format!("{master}{exception}"));
+
+        assert!(events[0].recurring);
+        assert!(events[0].recurrence_id.is_none());
+        assert!(!events[1].recurring);
+        assert_eq!(
+            events[1].recurrence_id,
+            Some(EventTime::DateTime {
+                local: DateTime::new(2026, 12, 2, 10, 0, 0, 0).expect("datetime"),
+                zone: EventZone::Named("Europe/Berlin".to_string()),
+            })
+        );
+    }
+
+    #[test]
+    fn one_bad_event_does_not_hide_valid_siblings() {
+        let bad = vevent("DTSTART:20261125T090000Z\r\nSUMMARY:No UID\r\n");
+        let good = vevent("UID:good@example.com\r\nDTSTART:20261126T090000Z\r\nSUMMARY:Fine\r\n");
+        let input = calendar(&format!("{bad}{good}"));
+        let file = CalendarFile::parse(&input).expect("parse calendar");
+        let mut events = file.events();
+
+        let error = events.next().expect("bad event").expect_err("must fail");
+        assert!(
+            matches!(error, Error::Event { index, ref reason } if index == 0 && reason.contains("UID")),
+            "{error:?}"
+        );
+        assert_eq!(
+            events.next().expect("good event").expect("valid").uid,
+            "good@example.com"
+        );
+    }
+
+    #[test]
+    fn unknown_zone_is_an_error_only_when_resolving() {
+        let zoned = vevent(
+            "UID:unknown@example.com\r\nDTSTART;TZID=Not/AZone:20261125T090000\r\n\
+             SUMMARY:Custom tz\r\n",
+        );
+        let events = parse_events(&zoned);
+        assert!(matches!(events[0].start.to_zoned(), Err(Error::Time(_))));
+    }
+
+    #[test]
+    fn serialization_preserves_unmodelled_data_and_is_stable() {
+        let input = calendar(
+            "BEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\n\
+             DTSTART:19701025T030000\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\n\
+             END:STANDARD\r\nEND:VTIMEZONE\r\n\
+             BEGIN:VEVENT\r\nUID:recurring@example.com\r\nDTSTAMP:20261120T120000Z\r\n\
+             DTSTART;TZID=Europe/Berlin:20261125T100000\r\n\
+             DTEND;TZID=Europe/Berlin:20261125T110000\r\n\
+             RRULE:FREQ=WEEKLY;BYDAY=WE\r\nEXDATE;TZID=Europe/Berlin:20261209T100000\r\n\
+             X-SIC-TEST:keep-me\r\nSUMMARY:Weekly sync\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nDESCRIPTION:Reminder\r\n\
+             END:VALARM\r\nEND:VEVENT\r\n",
+        );
+        let file = CalendarFile::parse(&input).expect("parse calendar");
+        let written = file.to_ical();
+
+        for marker in [
+            "BEGIN:VTIMEZONE",
+            "RRULE:FREQ=WEEKLY;BYDAY=WE",
+            "EXDATE;TZID=Europe/Berlin:20261209T100000",
+            "BEGIN:VALARM",
+            "X-SIC-TEST:keep-me",
+        ] {
+            assert!(written.contains(marker), "missing {marker:?} in {written}");
+        }
+        let reparsed = CalendarFile::parse(&written).expect("reparse");
+        assert_eq!(reparsed.to_ical(), written);
+    }
+
+    #[test]
+    fn rejects_non_calendar_input() {
+        assert!(matches!(
+            CalendarFile::parse("BEGIN:VCARD\r\nVERSION:3.0\r\nEND:VCARD\r\n"),
+            Err(Error::Parse(_))
+        ));
+        assert!(matches!(CalendarFile::parse(""), Err(Error::Parse(_))));
+    }
+
+    fn text_char() -> impl Strategy<Value = char> {
+        prop_oneof![
+            any::<char>().prop_filter("printable", |c| !c.is_control()),
+            Just('\n'),
+            Just('\r'),
+            Just('\\'),
+            Just(';'),
+            Just(','),
+        ]
+    }
+
+    fn escape_text(text: &str) -> String {
+        text.replace('\\', "\\\\")
+            .replace('\n', "\\n")
+            .replace('\r', "\\r")
+            .replace(';', "\\;")
+            .replace(',', "\\,")
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn summary_text_survives_escape_and_parse(chars in prop::collection::vec(text_char(), 0..40)) {
+            let summary: String = chars.into_iter().collect();
+            let input = calendar(&vevent(&format!(
+                "UID:text@example.com\r\nDTSTART;VALUE=DATE:20261125\r\nSUMMARY:{}\r\n",
+                escape_text(&summary)
+            )));
+            let file = CalendarFile::parse(&input).expect("parse calendar");
+            let event = file.events().next().expect("event").expect("valid event");
+            prop_assert_eq!(&event.summary, &summary);
+
+            let rewritten = file.to_ical();
+            let reparsed = CalendarFile::parse(&rewritten).expect("reparse");
+            let event = reparsed.events().next().expect("event").expect("valid event");
+            prop_assert_eq!(&event.summary, &summary);
+        }
+    }
+}

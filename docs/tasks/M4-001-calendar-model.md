@@ -2,7 +2,7 @@
 id: M4-001
 title: Calendar event model and iCalendar round-trip
 phase: M4
-status: doing
+status: done
 depends_on: [M3-005]
 branch: task/M4-001-calendar-model
 ---
@@ -54,14 +54,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `app-calendar` parses a VCALENDAR containing UTC, TZID, floating and all-day VEVENTs
+- [x] `app-calendar` parses a VCALENDAR containing UTC, TZID, floating and all-day VEVENTs
       into typed events with the expected jiff dates, wall times and zones.
-- [ ] DTEND, DURATION and an absent end are distinguished; RRULE presence and
+- [x] DTEND, DURATION and an absent end are distinguished; RRULE presence and
       RECURRENCE-ID are exposed.
-- [ ] Parsing then serializing keeps components and properties the model does not decode
+- [x] Parsing then serializing keeps components and properties the model does not decode
       (VALARM, RRULE, EXDATE, VTIMEZONE, X- properties) and the second parse is stable.
-- [ ] One malformed VEVENT yields an event error while its valid siblings still parse.
-- [ ] `./scripts/check.sh` passes.
+- [x] One malformed VEVENT yields an event error while its valid siblings still parse.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -77,7 +77,34 @@ result in the log.
 
 - 2026-11-25 agent: cut from the PLAN M4 order as the first calendar task; started on
   branch `task/M4-001-calendar-model`.
+- 2026-11-25 agent: added the `app-calendar` crate. `CalendarFile` keeps the parsed
+  `calcard` structure and only decodes read-only `CalendarEvent` views, so RRULE, EXDATE,
+  VALARM, VTIMEZONE and X- properties are serialized untouched. Events expose UID,
+  summary, description, location, status, DTSTART as a `jiff` date or civil date-time with
+  UTC/TZID/floating zone, DTEND or DURATION or no end, RECURRENCE-ID and RRULE presence.
+  `EventTime::to_zoned` resolves UTC and named zones and returns `None` for all-day and
+  floating times. D-0018 records the boundary and the exact `calcard =0.3.14` pin.
+- 2026-11-25 agent: `cargo test -p app-calendar` passes 8/8: UTC/Costa Rica/floating/all-day
+  parsing and zone resolution, DTEND vs DURATION vs absent end, recurrence and exception
+  fields, malformed-event isolation, unknown-zone error on resolution, VTIMEZONE/VALARM/
+  RRULE/EXDATE/X- round-trip with a stable second write, and a 64-case proptest for TEXT
+  escaping. `cargo clippy -p app-calendar --all-targets --all-features -- -D warnings`
+  passes; `cargo fmt --all` applied.
+- 2026-11-25 agent: `nix develop -c cargo nextest run --workspace` passes 143 tests
+  (1 skipped). `nix develop -c ./scripts/check.sh` passes fmt, clippy, nextest, doctests,
+  machete, deny, audit, task board and dependency policy. Audit now reports ten allowed
+  unmaintained-crate warnings instead of nine: `chrono-tz` 0.10.4 is the new one, named as
+  risk 19 in stack §6 and allowed by D-0002. No new vulnerabilities.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+`app-calendar` is the read-only iCalendar boundary for M4. It parses a VCALENDAR into
+typed `jiff`-based events and writes the original parsed components back, so unmodelled
+data cannot be lost on a save. Event errors are isolated per VEVENT and only affect that
+event; stream errors carry the calcard reason. Chrono types stay inside the crate and out
+of the public API.
+
+Follow-ups: VTODO mapping (the M3 leftover) and the vdir store are the next M4 task files;
+their files are not cut yet. Occurrence expansion, editor mutation methods, reminders, ICS
+import/export and CalDAV remain out of scope (D-0018). Exact-pin `calcard` until an upgrade
+task revalidates its structs.
