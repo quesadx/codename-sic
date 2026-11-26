@@ -2,7 +2,7 @@
 id: M5-004
 title: Project board and timeline views
 phase: M5
-status: doing
+status: done
 depends_on: [M5-002, M5-003]
 branch: task/M5-004-project-board
 ---
@@ -51,14 +51,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `v` cycles list → board → timeline and back; the status bar names the view and the
+- [x] `v` cycles list → board → timeline and back; the status bar names the view and the
       project selection is preserved.
-- [ ] The board shows every project task once, in the right status column, in the same
+- [x] The board shows every project task once, in the right status column, in the same
       order as the list.
-- [ ] The timeline places dated milestones by month with done ones marked; undated
+- [x] The timeline places dated milestones by month with done ones marked; undated
       milestones are listed separately; an empty project has a clear empty state.
-- [ ] Keyboard navigation works in every view and Enter still opens task notes.
-- [ ] `./scripts/check.sh` passes.
+- [x] Keyboard navigation works in every view and Enter still opens task notes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -76,7 +76,36 @@ Record the fixture project, milestone dates and task statuses, plus what each vi
 - 2026-11-26 agent: started on branch `task/M5-004-project-board`; timeline window fixed
   at three months from the earliest milestone, and board columns share the dashboard
   scroll.
+- 2026-11-26 agent: added `ProjectView` and `v` cycling. The board groups the project's
+  tasks into Todo/Done/Cancelled columns with title, due date and priority cards; the
+  timeline shows three month columns from the earliest milestone, marks done milestones,
+  lists undated ones under `No date`, and moves with left/right or `[`/`]`. Up/down move
+  between dated milestones in timeline mode and keep the task selection in list/board;
+  Enter still opens the selected task. The status bar appends `list`, `board` or
+  `timeline`; the hint names `v view`.
+- 2026-11-26 agent: `cargo test -p app-ui` 68/68. New tests cover board grouping and
+  selection, the three-month year boundary, milestone sorting/selection, timeline
+  movement, undated milestones, the empty project, Enter on a board card, and the view
+  label in the status bar.
+- 2026-11-26 agent: X11 run with a project holding three milestones and a task per
+  status. `/tmp/opencode/m5-004-board.png` shows `Todo · 1 task`, `Done · 1 task`,
+  `Cancelled · 1 task`, the due/priority card and `1 project · board`;
+  `/tmp/opencode/m5-004-timeline.png` shows `2026-12`/`2027-01`/`2027-02`, Model selected,
+  done Ship, `No date` Later and `1 project · timeline`.
+- 2026-11-26 agent: `./scripts/check.sh` passes: fmt, clippy, 231 nextest tests (1
+  skipped), doctests, machete, deny, audit and the dependency policy.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The project dashboard now has three views. `v` cycles list → board → timeline; the
+status bar names the current view and the project/task selection survives the switch.
+The board puts every project task in exactly one status column in the existing task
+order, with due date and priority on each card. The timeline shows a three-month window
+from the earliest milestone, places dated milestones by month, marks done ones, lists
+undated milestones under `No date`, and shifts a month at a time with left/right or
+`[`/`]`. Up/down moves between dated milestones in timeline mode and between tasks
+elsewhere; Enter opens task notes in all views, and an empty project explains itself.
+
+Follow-ups: M5-005 adds forge follow-ups to the same dashboard. Drag/drop, column
+configuration, milestone editing, task creation from the board and timeline zoom remain
+out of scope.

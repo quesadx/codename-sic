@@ -15,7 +15,7 @@ use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::RepoSnapshot;
-use app_projects::{self, ProjectList, ProjectRecord};
+use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -291,6 +291,12 @@ pub struct Shell {
     repo_load: RepoLoad,
     /// Project path the snapshots belong to.
     repo_project: Option<String>,
+    /// List, board or timeline for the open project.
+    project_view: ProjectView,
+    /// Index into the project's milestones for the timeline selection.
+    project_milestone_selected: usize,
+    /// First month shown on the timeline.
+    timeline_anchor: jiff::civil::Date,
 }
 
 struct CalendarView {
@@ -374,6 +380,14 @@ struct RepoView {
     declared: String,
     path: String,
     result: Result<RepoSnapshot, String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ProjectView {
+    #[default]
+    List,
+    Board,
+    Timeline,
 }
 
 #[derive(Debug)]
@@ -534,6 +548,9 @@ impl Shell {
             project_load_id: 0,
             repo_load: RepoLoad::Idle,
             repo_project: None,
+            project_view: ProjectView::List,
+            project_milestone_selected: 0,
+            timeline_anchor: jiff::ZonedDateTime::now().date().first_of_month(),
         }
     }
 
@@ -1599,14 +1616,69 @@ impl Shell {
 
     /// Enter in the Projects pane: open the selected project's dashboard.
     fn open_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.project_at(index).map(|record| record.path.clone()) else {
+        let Some(record) = self.project_at(index) else {
             return;
         };
+        let path = record.path.clone();
+        let anchor = milestone_anchor(&record.project);
+        let selected = dated_milestone_indices(&record.project)
+            .first()
+            .copied()
+            .unwrap_or(0);
         self.project_selected = index;
         self.project_open = Some(path);
+        self.project_milestone_selected = selected;
+        self.timeline_anchor = anchor;
         self.clamp_project_task_selection();
         self.load_repos(window, cx);
         window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn cycle_project_view(&mut self, cx: &mut Context<Self>) {
+        self.project_view = match self.project_view {
+            ProjectView::List => ProjectView::Board,
+            ProjectView::Board => ProjectView::Timeline,
+            ProjectView::Timeline => ProjectView::List,
+        };
+        cx.notify();
+    }
+
+    fn move_milestone_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.open_project_record().map(|record| &record.project) else {
+            return;
+        };
+        let visible = dated_milestone_indices(project);
+        let Some(&last) = visible.last() else {
+            return;
+        };
+        let current = visible
+            .iter()
+            .position(|&index| index == self.project_milestone_selected);
+        let next = match key {
+            "up" => current.map_or(last, |position| visible[position.saturating_sub(1)]),
+            "down" => current.map_or(visible[0], |position| {
+                visible[(position + 1).min(visible.len() - 1)]
+            }),
+            "home" => visible[0],
+            "end" => last,
+            _ => return,
+        };
+        if next != self.project_milestone_selected {
+            self.project_milestone_selected = next;
+            cx.notify();
+        }
+    }
+
+    fn shift_timeline(&mut self, months: i64, cx: &mut Context<Self>) {
+        if self.project_view != ProjectView::Timeline {
+            return;
+        }
+        self.timeline_anchor = self
+            .timeline_anchor
+            .checked_add(jiff::Span::new().months(months))
+            .unwrap_or(self.timeline_anchor)
+            .first_of_month();
         cx.notify();
     }
 
@@ -2969,7 +3041,7 @@ impl Shell {
                         .id("project-hint")
                         .text_xs()
                         .text_color(muted)
-                        .child("e edit note · r refresh repos · esc close"),
+                        .child("e edit note · r refresh repos · v view · esc close"),
                 )
                 .into_any_element(),
             div()
@@ -2980,180 +3052,23 @@ impl Shell {
                 .text_color(foreground)
                 .child(format!("Owners: {owners}"))
                 .into_any_element(),
-            div()
-                .text_xs()
-                .text_color(muted)
-                .child("Milestones")
-                .into_any_element(),
         ];
-        if project.milestones.is_empty() {
-            children.push(
-                div()
-                    .id("project-no-milestones")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("No milestones")
-                    .into_any_element(),
-            );
-        } else {
-            for (index, milestone) in project.milestones.iter().enumerate() {
-                let marker = if milestone.done { "[x]" } else { "[ ]" };
-                let due = milestone
-                    .due
-                    .map(|due| format!(" · due {due}"))
-                    .unwrap_or_default();
-                let label = format!("{marker} {}{due}", milestone.name);
-                children.push(
-                    div()
-                        .id(format!("project-milestone-{index}"))
-                        .test_support()
-                        .aria_label(label.clone())
-                        .text_sm()
-                        .text_color(if milestone.done { muted } else { foreground })
-                        .child(label)
-                        .into_any_element(),
-                );
+
+        match self.project_view {
+            ProjectView::List => {
+                children.extend(self.milestone_section(project, muted, foreground));
+                children.extend(self.repo_section(record, project, muted, danger, foreground));
+                children.extend(self.task_section(cx));
             }
-        }
-        children.push(
-            div()
-                .text_xs()
-                .text_color(muted)
-                .child("Repositories")
-                .into_any_element(),
-        );
-        if project.repos.is_empty() {
-            children.push(
-                div()
-                    .id("project-no-repos")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("No repositories")
-                    .into_any_element(),
-            );
-        } else {
-            let loaded = match &self.repo_load {
-                RepoLoad::Loaded(views)
-                    if self.repo_project.as_deref() == Some(record.path.as_str()) =>
-                {
-                    Some(views.as_slice())
-                }
-                _ => None,
-            };
-            for (index, declared) in project.repos.iter().enumerate() {
-                let view =
-                    loaded.and_then(|views| views.iter().find(|view| &view.declared == declared));
-                let mut row = div()
-                    .id(format!("project-repo-{index}"))
-                    .test_support()
-                    .aria_label(declared.clone())
-                    .flex()
-                    .flex_col()
-                    .text_sm()
-                    .text_color(foreground)
-                    .child(declared.clone());
-                match view {
-                    Some(view) => {
-                        let (label, color) = match &view.result {
-                            Ok(snapshot) => (repo_summary(snapshot), muted),
-                            Err(error) => (format!("{}: {error}", view.path), danger),
-                        };
-                        row = row.child(
-                            div()
-                                .id(format!("project-repo-{index}-status"))
-                                .test_support()
-                                .aria_label(label.clone())
-                                .text_xs()
-                                .text_color(color)
-                                .child(label),
-                        );
-                        if let Ok(snapshot) = &view.result {
-                            for (commit_index, commit) in snapshot.commits.iter().enumerate() {
-                                let label = format!(
-                                    "{} {} — {}, {}",
-                                    commit.id, commit.summary, commit.author, commit.time
-                                );
-                                row = row.child(
-                                    div()
-                                        .id(format!("project-repo-{index}-commit-{commit_index}"))
-                                        .test_support()
-                                        .aria_label(label.clone())
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .child(label),
-                                );
-                            }
-                        }
-                    }
-                    None => {
-                        let label = if matches!(self.repo_load, RepoLoad::Loading) {
-                            "Reading git status…"
-                        } else {
-                            "Not loaded; press r"
-                        };
-                        row = row.child(
-                            div()
-                                .id(format!("project-repo-{index}-status"))
-                                .test_support()
-                                .aria_label(label)
-                                .text_xs()
-                                .text_color(muted)
-                                .child(label),
-                        );
-                    }
-                }
-                children.push(row.into_any_element());
+            ProjectView::Board => {
+                children.extend(self.milestone_section(project, muted, foreground));
+                children.extend(self.repo_section(record, project, muted, danger, foreground));
+                children.push(self.board_section(cx));
             }
-        }
-        children.push(
-            div()
-                .text_xs()
-                .text_color(muted)
-                .child("Tasks")
-                .into_any_element(),
-        );
-        match &self.tasks {
-            TaskList::Loading => children.push(
-                div()
-                    .id("project-tasks-loading")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading tasks…")
-                    .into_any_element(),
-            ),
-            TaskList::Error(error) => children.push(
-                div()
-                    .id("project-task-error")
-                    .test_support()
-                    .aria_label(error.clone())
-                    .text_xs()
-                    .text_color(danger)
-                    .child(error.clone())
-                    .into_any_element(),
-            ),
-            TaskList::Loaded(tasks) => {
-                let visible = self.project_task_indices();
-                if visible.is_empty() {
-                    children.push(
-                        div()
-                            .id("project-no-tasks")
-                            .text_xs()
-                            .text_color(muted)
-                            .child("No tasks for this project")
-                            .into_any_element(),
-                    );
-                }
-                for index in visible {
-                    children.push(
-                        task_row(
-                            index,
-                            &tasks[index],
-                            self.project_task_selected == index,
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
+            ProjectView::Timeline => {
+                children.extend(self.repo_section(record, project, muted, danger, foreground));
+                children.push(self.timeline_section(project, muted, foreground, theme.list_active));
+                children.extend(self.task_section(cx));
             }
         }
 
@@ -3168,6 +3083,415 @@ impl Shell {
             .p_4()
             .overflow_y_scroll()
             .children(children)
+            .into_any_element()
+    }
+
+    fn milestone_section(
+        &self,
+        project: &Project,
+        muted: Hsla,
+        foreground: Hsla,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Milestones")
+                .into_any_element(),
+        ];
+        if project.milestones.is_empty() {
+            rows.push(
+                div()
+                    .id("project-no-milestones")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("No milestones")
+                    .into_any_element(),
+            );
+            return rows;
+        }
+        for (index, milestone) in project.milestones.iter().enumerate() {
+            let marker = if milestone.done { "[x]" } else { "[ ]" };
+            let due = milestone
+                .due
+                .map(|due| format!(" · due {due}"))
+                .unwrap_or_default();
+            let label = format!("{marker} {}{due}", milestone.name);
+            rows.push(
+                div()
+                    .id(format!("project-milestone-{index}"))
+                    .test_support()
+                    .aria_label(label.clone())
+                    .text_sm()
+                    .text_color(if milestone.done { muted } else { foreground })
+                    .child(label)
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn repo_section(
+        &self,
+        record: &ProjectRecord,
+        project: &Project,
+        muted: Hsla,
+        danger: Hsla,
+        foreground: Hsla,
+    ) -> Vec<AnyElement> {
+        let mut rows = vec![
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Repositories")
+                .into_any_element(),
+        ];
+        if project.repos.is_empty() {
+            rows.push(
+                div()
+                    .id("project-no-repos")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("No repositories")
+                    .into_any_element(),
+            );
+            return rows;
+        }
+        let loaded = match &self.repo_load {
+            RepoLoad::Loaded(views)
+                if self.repo_project.as_deref() == Some(record.path.as_str()) =>
+            {
+                Some(views.as_slice())
+            }
+            _ => None,
+        };
+        for (index, declared) in project.repos.iter().enumerate() {
+            let view =
+                loaded.and_then(|views| views.iter().find(|view| &view.declared == declared));
+            let mut row = div()
+                .id(format!("project-repo-{index}"))
+                .test_support()
+                .aria_label(declared.clone())
+                .flex()
+                .flex_col()
+                .text_sm()
+                .text_color(foreground)
+                .child(declared.clone());
+            match view {
+                Some(view) => {
+                    let (label, color) = match &view.result {
+                        Ok(snapshot) => (repo_summary(snapshot), muted),
+                        Err(error) => (format!("{}: {error}", view.path), danger),
+                    };
+                    row = row.child(
+                        div()
+                            .id(format!("project-repo-{index}-status"))
+                            .test_support()
+                            .aria_label(label.clone())
+                            .text_xs()
+                            .text_color(color)
+                            .child(label),
+                    );
+                    if let Ok(snapshot) = &view.result {
+                        for (commit_index, commit) in snapshot.commits.iter().enumerate() {
+                            let label = format!(
+                                "{} {} — {}, {}",
+                                commit.id, commit.summary, commit.author, commit.time
+                            );
+                            row = row.child(
+                                div()
+                                    .id(format!("project-repo-{index}-commit-{commit_index}"))
+                                    .test_support()
+                                    .aria_label(label.clone())
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(label),
+                            );
+                        }
+                    }
+                }
+                None => {
+                    let label = if matches!(self.repo_load, RepoLoad::Loading) {
+                        "Reading git status…"
+                    } else {
+                        "Not loaded; press r"
+                    };
+                    row = row.child(
+                        div()
+                            .id(format!("project-repo-{index}-status"))
+                            .test_support()
+                            .aria_label(label)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(label),
+                    );
+                }
+            }
+            rows.push(row.into_any_element());
+        }
+        rows
+    }
+
+    fn task_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let mut rows = vec![
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Tasks")
+                .into_any_element(),
+        ];
+        match &self.tasks {
+            TaskList::Loading => rows.push(
+                div()
+                    .id("project-tasks-loading")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading tasks…")
+                    .into_any_element(),
+            ),
+            TaskList::Error(error) => rows.push(
+                div()
+                    .id("project-task-error")
+                    .test_support()
+                    .aria_label(error.clone())
+                    .text_xs()
+                    .text_color(danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            ),
+            TaskList::Loaded(tasks) => {
+                let visible = self.project_task_indices();
+                if visible.is_empty() {
+                    rows.push(
+                        div()
+                            .id("project-no-tasks")
+                            .text_xs()
+                            .text_color(muted)
+                            .child("No tasks for this project")
+                            .into_any_element(),
+                    );
+                }
+                for index in visible {
+                    rows.push(
+                        task_row(
+                            index,
+                            &tasks[index],
+                            self.project_task_selected == index,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+        rows
+    }
+
+    fn board_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return match &self.tasks {
+                TaskList::Loading => div()
+                    .id("project-board-loading")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading tasks…")
+                    .into_any_element(),
+                TaskList::Error(error) => div()
+                    .id("project-board-error")
+                    .test_support()
+                    .aria_label(error.clone())
+                    .text_xs()
+                    .text_color(danger)
+                    .child(error.clone())
+                    .into_any_element(),
+                TaskList::Loaded(_) => unreachable!(),
+            };
+        };
+
+        let visible = self.project_task_indices();
+        let columns = [
+            ("todo", "Todo"),
+            ("done", "Done"),
+            ("cancelled", "Cancelled"),
+        ];
+        let mut column_rows = Vec::with_capacity(columns.len());
+        for (status, label) in columns {
+            let indices: Vec<usize> = visible
+                .iter()
+                .copied()
+                .filter(|&index| tasks[index].status == status)
+                .collect();
+            let count = count_label(indices.len(), "task");
+            let mut cards = Vec::with_capacity(indices.len() + 1);
+            if indices.is_empty() {
+                cards.push(
+                    div()
+                        .id(format!("project-board-{status}-empty"))
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No tasks")
+                        .into_any_element(),
+                );
+            }
+            for index in indices {
+                cards.push(
+                    project_card(
+                        index,
+                        &tasks[index],
+                        self.project_task_selected == index,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            column_rows.push(
+                div()
+                    .id(format!("project-board-{status}"))
+                    .test_support()
+                    .aria_label(format!("{label} · {count}"))
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("{label} · {count}")),
+                    )
+                    .children(cards)
+                    .into_any_element(),
+            );
+        }
+        div()
+            .id("project-board")
+            .test_support()
+            .flex()
+            .items_start()
+            .gap_3()
+            .children(column_rows)
+            .into_any_element()
+    }
+
+    fn timeline_section(
+        &self,
+        project: &Project,
+        muted: Hsla,
+        foreground: Hsla,
+        selected_background: Hsla,
+    ) -> AnyElement {
+        let dated = dated_milestone_indices(project);
+        if project.milestones.is_empty() {
+            return div()
+                .id("project-timeline")
+                .test_support()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .id("timeline-empty")
+                        .test_support()
+                        .aria_label("No milestones")
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No milestones"),
+                )
+                .into_any_element();
+        }
+
+        let months = timeline_months(self.timeline_anchor);
+        let mut columns = Vec::with_capacity(months.len());
+        for month in months {
+            let label = format!("{}-{:02}", month.year(), month.month());
+            let mut milestones = Vec::new();
+            for &index in &dated {
+                let milestone = &project.milestones[index];
+                let Some(due) = milestone.due else {
+                    continue;
+                };
+                if due.first_of_month() != month {
+                    continue;
+                }
+                let marker = if milestone.done { "[x]" } else { "[ ]" };
+                let text = format!("{marker} {}", milestone.name);
+                let selected = self.project_milestone_selected == index;
+                milestones.push(
+                    div()
+                        .id(format!("timeline-milestone-{index}"))
+                        .test_support()
+                        .aria_selected(selected)
+                        .aria_label(format!("{text} · due {due}"))
+                        .rounded(px(4.))
+                        .px_2()
+                        .py_1()
+                        .text_sm()
+                        .text_color(if milestone.done { muted } else { foreground })
+                        .when(selected, |item| item.bg(selected_background))
+                        .child(text)
+                        .into_any_element(),
+                );
+            }
+            columns.push(
+                div()
+                    .id(format!("timeline-month-{label}"))
+                    .test_support()
+                    .aria_label(label.clone())
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_xs().text_color(muted).child(label))
+                    .children(milestones)
+                    .into_any_element(),
+            );
+        }
+
+        let undated: Vec<AnyElement> = project
+            .milestones
+            .iter()
+            .enumerate()
+            .filter(|(_, milestone)| milestone.due.is_none())
+            .map(|(index, milestone)| {
+                let marker = if milestone.done { "[x]" } else { "[ ]" };
+                let label = format!("{marker} {}", milestone.name);
+                div()
+                    .id(format!("timeline-undated-{index}"))
+                    .test_support()
+                    .aria_label(label.clone())
+                    .aria_selected(self.project_milestone_selected == index)
+                    .text_sm()
+                    .text_color(if milestone.done { muted } else { foreground })
+                    .child(label)
+                    .into_any_element()
+            })
+            .collect();
+
+        div()
+            .id("project-timeline")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().items_start().gap_3().children(columns))
+            .when(!undated.is_empty(), |timeline| {
+                timeline.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_xs().text_color(muted).child("No date"))
+                        .children(undated),
+                )
+            })
             .into_any_element()
     }
 
@@ -3490,6 +3814,13 @@ impl Shell {
                             count_label(list.projects.len(), "project")
                         ));
                     }
+                    if self.project_open.is_some() {
+                        left.push_str(match self.project_view {
+                            ProjectView::List => " · list",
+                            ProjectView::Board => " · board",
+                            ProjectView::Timeline => " · timeline",
+                        });
+                    }
                 } else if let Some(NoteView {
                     body: NoteBody::Loaded { editor, .. },
                     ..
@@ -3556,6 +3887,14 @@ impl Render for Shell {
                             "e" => this.open_project_note(window, cx),
                             "enter" => this.open_project_task(window, cx),
                             "r" => this.load_repos(window, cx),
+                            "v" => this.cycle_project_view(cx),
+                            "left" | "[" => this.shift_timeline(-1, cx),
+                            "right" | "]" => this.shift_timeline(1, cx),
+                            key @ ("up" | "down" | "home" | "end")
+                                if this.project_view == ProjectView::Timeline =>
+                            {
+                                this.move_milestone_selection(key, cx)
+                            }
                             key => this.move_project_task_selection(key, cx),
                         }
                     } else {
@@ -3997,6 +4336,94 @@ fn task_belongs(task: &TaskRecord, record: &ProjectRecord) -> bool {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .is_some_and(|stem| name.eq_ignore_ascii_case(stem))
+}
+
+fn project_card(
+    index: usize,
+    task: &TaskRecord,
+    selected: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let foreground = if task.status == "todo" {
+        theme.sidebar_foreground
+    } else {
+        theme.muted_foreground
+    };
+    let muted = theme.muted_foreground;
+    let selected_background = theme.list_active;
+    let hover_background = theme.list_hover;
+    let mut details = Vec::new();
+    if let Some(due) = &task.due {
+        details.push(format!("due {due}"));
+    }
+    if let Some(priority) = &task.priority {
+        details.push(priority.clone());
+    }
+    let details = details.join(" · ");
+    div()
+        .id(format!("project-card-{index}"))
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .aria_label(task_label(task))
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .rounded(px(4.))
+        .text_color(foreground)
+        .when(selected, |card| card.bg(selected_background))
+        .hover(|card| card.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.open_task(index, window, cx);
+        }))
+        .child(
+            div()
+                .text_sm()
+                .child(format!("{} {}", task_marker(&task.status), task.title)),
+        )
+        .when(!details.is_empty(), |card| {
+            card.child(div().text_xs().text_color(muted).child(details))
+        })
+}
+
+/// The three months a timeline window shows, starting at the anchor month.
+fn timeline_months(anchor: jiff::civil::Date) -> Vec<jiff::civil::Date> {
+    let mut months = Vec::with_capacity(3);
+    let mut month = anchor.first_of_month();
+    for _ in 0..3 {
+        months.push(month);
+        month = month
+            .checked_add(jiff::Span::new().months(1))
+            .unwrap_or(month);
+    }
+    months
+}
+
+/// Milestones with a due date, by date then source order.
+fn dated_milestone_indices(project: &Project) -> Vec<usize> {
+    let mut indices: Vec<usize> = project
+        .milestones
+        .iter()
+        .enumerate()
+        .filter(|(_, milestone)| milestone.due.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    indices.sort_by_key(|&index| (project.milestones[index].due, index));
+    indices
+}
+
+/// First month to show: the earliest milestone's month, else the current month.
+fn milestone_anchor(project: &Project) -> jiff::civil::Date {
+    project
+        .milestones
+        .iter()
+        .filter_map(|milestone| milestone.due)
+        .min()
+        .map(jiff::civil::Date::first_of_month)
+        .unwrap_or_else(|| jiff::ZonedDateTime::now().date().first_of_month())
 }
 
 /// Branch, change counts and ahead/behind in one dashboard line.
@@ -5229,7 +5656,9 @@ milestones:
   - name: Model
     due: 2026-12-01
   - name: Ship
+    due: 2027-01-15
     done: true
+  - name: Later
 ---
 # Sic
 ",
@@ -6407,7 +6836,14 @@ milestones:
                 window.find("project-milestone-0").label(),
                 Some("[ ] Model · due 2026-12-01")
             );
-            assert_eq!(window.find("project-milestone-1").label(), Some("[x] Ship"));
+            assert_eq!(
+                window.find("project-milestone-1").label(),
+                Some("[x] Ship · due 2027-01-15")
+            );
+            assert_eq!(
+                window.find("project-milestone-2").label(),
+                Some("[ ] Later")
+            );
             assert_eq!(window.find("project-repo-0").label(), Some("repo"));
             let repo_status = window.find("project-repo-0-status");
             let repo_status = repo_status.label().expect("repo status");
@@ -6488,6 +6924,197 @@ milestones:
             assert!(status.contains("1 unstaged"), "{status:?}");
         })
         .expect("refreshed repo");
+    }
+
+    #[gpui_kit::test]
+    fn project_board_and_timeline_views(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("open dashboard");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("v", cx);
+
+            assert_eq!(
+                window.find("project-board-todo").label(),
+                Some("Todo · 1 task")
+            );
+            assert_eq!(
+                window.find("project-board-done").label(),
+                Some("Done · 1 task")
+            );
+            assert_eq!(
+                window.find("project-board-cancelled").label(),
+                Some("Cancelled · 0 tasks")
+            );
+            assert!(window.try_find("project-card-0").is_some());
+            assert!(
+                window.try_find("project-card-1").is_none(),
+                "another project's task is not on the board"
+            );
+            assert!(window.try_find("project-card-2").is_some());
+            assert_eq!(window.find("project-card-0").selected(), Some(true));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("board"), "{status:?}");
+
+            window.press("v", cx);
+        })
+        .expect("board view");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(
+                window.find("timeline-month-2026-12").label(),
+                Some("2026-12")
+            );
+            assert_eq!(
+                window.find("timeline-month-2027-01").label(),
+                Some("2027-01")
+            );
+            assert_eq!(
+                window.find("timeline-milestone-0").label(),
+                Some("[ ] Model · due 2026-12-01")
+            );
+            assert_eq!(
+                window.find("timeline-milestone-1").label(),
+                Some("[x] Ship · due 2027-01-15")
+            );
+            assert_eq!(window.find("timeline-undated-2").label(), Some("[ ] Later"));
+            assert_eq!(window.find("timeline-milestone-0").selected(), Some(true));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("timeline"), "{status:?}");
+
+            window.press("down", cx);
+            assert_eq!(window.find("timeline-milestone-1").selected(), Some(true));
+            assert_eq!(window.find("timeline-milestone-0").selected(), Some(false));
+
+            window.press("right", cx);
+            assert!(window.try_find("timeline-month-2026-12").is_none());
+            assert_eq!(
+                window.find("timeline-month-2027-03").label(),
+                Some("2027-03")
+            );
+            window.press("left", cx);
+            assert_eq!(
+                window.find("timeline-month-2026-12").label(),
+                Some("2026-12")
+            );
+
+            window.press("v", cx);
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("list"), "{status:?}");
+            assert_eq!(window.find("task-0").selected(), Some(true));
+        })
+        .expect("timeline view");
+    }
+
+    #[gpui_kit::test]
+    fn project_board_enter_opens_the_selected_task(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("v", cx);
+            assert_eq!(window.find("project-card-0").selected(), Some(true));
+            window.press("enter", cx);
+        })
+        .expect("board enter");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("task note");
+    }
+
+    #[gpui_kit::test]
+    fn empty_project_board_and_timeline_are_explained(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("open old project");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("project-title").label(), Some("Old"));
+            window.press("v", cx);
+            assert_eq!(
+                window.find("project-board-todo").label(),
+                Some("Todo · 0 tasks")
+            );
+            window.press("v", cx);
+            assert_eq!(window.find("timeline-empty").label(), Some("No milestones"));
+        })
+        .expect("empty views");
+    }
+
+    #[test]
+    fn timeline_months_cross_the_year_and_milestones_sort_by_due() {
+        let months = timeline_months(jiff::civil::Date::constant(2026, 12, 15));
+        assert_eq!(
+            months,
+            [
+                jiff::civil::Date::constant(2026, 12, 1),
+                jiff::civil::Date::constant(2027, 1, 1),
+                jiff::civil::Date::constant(2027, 2, 1),
+            ]
+        );
+
+        let project = Project {
+            title: "P".to_owned(),
+            status: "active".to_owned(),
+            owners: Vec::new(),
+            repos: Vec::new(),
+            milestones: vec![
+                app_projects::Milestone {
+                    name: "none".to_owned(),
+                    due: None,
+                    done: false,
+                },
+                app_projects::Milestone {
+                    name: "later".to_owned(),
+                    due: Some(jiff::civil::Date::constant(2027, 2, 1)),
+                    done: false,
+                },
+                app_projects::Milestone {
+                    name: "earlier".to_owned(),
+                    due: Some(jiff::civil::Date::constant(2026, 12, 1)),
+                    done: false,
+                },
+            ],
+        };
+        assert_eq!(dated_milestone_indices(&project), [2, 1]);
+        assert_eq!(
+            milestone_anchor(&project),
+            jiff::civil::Date::constant(2026, 12, 1)
+        );
     }
 
     #[gpui_kit::test]
