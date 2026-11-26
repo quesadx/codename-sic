@@ -137,6 +137,32 @@ impl Vault {
         Ok(blake3::hash(text.as_bytes()))
     }
 
+    /// Atomically create a note that must not exist yet.
+    ///
+    /// The parent directory must already exist, as with [`Vault::write_note`]. The
+    /// write fails with [`VaultError::AlreadyExists`] instead of replacing a file.
+    pub fn create_note(&self, relative: &str, text: &str) -> Result<blake3::Hash, VaultError> {
+        self.create_note_bytes(relative, text.as_bytes())
+    }
+
+    /// Create a note from bytes that must not exist yet, for conflict copies.
+    pub fn create_note_bytes(
+        &self,
+        relative: &str,
+        bytes: &[u8],
+    ) -> Result<blake3::Hash, VaultError> {
+        let path = self.resolve(relative)?;
+        atomic_create(&path, bytes).map_err(|source| match source.kind() {
+            io::ErrorKind::AlreadyExists => VaultError::AlreadyExists(relative.to_owned()),
+            _ => VaultError::Io {
+                action: "create note",
+                path,
+                source,
+            },
+        })?;
+        Ok(blake3::hash(bytes))
+    }
+
     /// Resolve an untrusted relative path, rejecting traversal and symlink escapes.
     fn resolve(&self, relative: &str) -> Result<PathBuf, VaultError> {
         let requested = Path::new(relative);
@@ -209,6 +235,31 @@ fn relative_string(relative: &Path) -> Option<String> {
 
 /// Write via a same-directory temp file, sync it, then rename over the target.
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (temp_path, file) = temp_file(path)?;
+    match write_and_rename(path, &temp_path, file, bytes) {
+        Ok(()) => Ok(()),
+        Err(source) => {
+            let _ = fs::remove_file(&temp_path);
+            Err(source)
+        }
+    }
+}
+
+/// Write via a same-directory temp file, then hard-link it into place so an existing
+/// target makes the operation fail instead of being replaced.
+fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (temp_path, mut file) = temp_file(path)?;
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::hard_link(&temp_path, path)
+    })();
+    drop(file);
+    let _ = fs::remove_file(&temp_path);
+    result
+}
+
+fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no parent"))?;
@@ -217,7 +268,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no file name"))?;
 
     let mut attempt = 0u32;
-    let (temp_path, file) = loop {
+    loop {
         let mut temp_name = OsString::from(".");
         temp_name.push(name);
         temp_name.push(format!(".{}.{attempt}.tmp", std::process::id()));
@@ -227,19 +278,11 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .create_new(true)
             .open(&candidate)
         {
-            Ok(file) => break (candidate, file),
+            Ok(file) => return Ok((candidate, file)),
             Err(source) if source.kind() == io::ErrorKind::AlreadyExists && attempt < 100 => {
                 attempt += 1;
             }
             Err(source) => return Err(source),
-        }
-    };
-
-    match write_and_rename(path, &temp_path, file, bytes) {
-        Ok(()) => Ok(()),
-        Err(source) => {
-            let _ = fs::remove_file(&temp_path);
-            Err(source)
         }
     }
 }
@@ -265,6 +308,8 @@ pub enum VaultError {
     InvalidPath(String),
     #[error("note path resolves outside the vault: {0:?}")]
     OutsideVault(String),
+    #[error("note already exists: {0:?}")]
+    AlreadyExists(String),
     #[error("note is not valid UTF-8: {0}")]
     InvalidUtf8(PathBuf),
     #[error("failed to {action} {path}: {source}")]

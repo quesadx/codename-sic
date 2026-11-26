@@ -4,9 +4,11 @@
 //! the rest of the app; secrets are passed in, never stored in config types.
 
 pub mod remote;
+pub mod sync;
 pub mod webdav;
 
 pub use remote::{
     RemoteEntry, RemoteError, RemoteFile, RemoteMeta, RemoteStore, WriteCondition, validate_path,
 };
+pub use sync::{SyncError, SyncOptions, SyncReport, sync_vault};
 pub use webdav::WebDavStore;

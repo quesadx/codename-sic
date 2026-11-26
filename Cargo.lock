@@ -349,12 +349,17 @@ dependencies = [
 name = "app-sync"
 version = "0.0.0"
 dependencies = [
+ "app-core",
+ "blake3",
+ "diffy",
+ "jiff 1.0.3",
  "opendal-core",
  "opendal-http-transport-reqwest",
  "opendal-service-webdav",
  "percent-encoding",
  "reqwest",
  "rustls",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -1695,6 +1700,15 @@ dependencies = [
  "quote",
  "rustc_version",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "diffy"
+version = "0.5.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e3dc2f773b6aaa63b1a7684b8589f670a8a0146a510b74d23a401c882364b49"
+dependencies = [
+ "hashbrown 0.17.2",
 ]
 
 [[package]]

@@ -101,6 +101,16 @@ CREATE INDEX tasks_due ON tasks(due);
 CREATE INDEX tasks_project ON tasks(project);
 ";
 
+const SYNC_STATE_SCHEMA: &str = "
+CREATE TABLE sync_state (
+    path TEXT PRIMARY KEY,
+    local_hash TEXT NOT NULL,
+    remote_etag TEXT NOT NULL,
+    base BLOB NOT NULL,
+    synced_at TEXT NOT NULL
+);
+";
+
 const SEARCH_UNICODE: &str = "
 SELECT n.path, n.title, snippet(notes_fts, -1, '[', ']', '…', 32), bm25(notes_fts)
 FROM notes_fts JOIN notes n ON n.id = notes_fts.rowid
@@ -117,7 +127,11 @@ ORDER BY 4, n.path
 LIMIT ?2";
 
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(SCHEMA), M::up(TASKS_SCHEMA)])
+    Migrations::new(vec![
+        M::up(SCHEMA),
+        M::up(TASKS_SCHEMA),
+        M::up(SYNC_STATE_SCHEMA),
+    ])
 }
 
 /// One note row in the index.
@@ -187,6 +201,21 @@ pub struct SyncStats {
     pub indexed: usize,
     pub unchanged: usize,
     pub removed: usize,
+}
+
+/// The last known agreement between one local note and its remote file.
+///
+/// `base` holds the bytes both sides had at `synced_at`; it is the common ancestor for a
+/// three-way merge. Deleting the index loses this history, never a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncStateRecord {
+    pub path: String,
+    /// Hex blake3 of the local bytes at the last successful sync.
+    pub local_hash: String,
+    pub remote_etag: String,
+    pub base: Vec<u8>,
+    /// RFC 3339 timestamp of the last successful sync.
+    pub synced_at: String,
 }
 
 /// An open index. Migrations run on open; `rebuild` replaces all content.
@@ -280,6 +309,52 @@ impl Index {
             .prepare("SELECT path FROM notes ORDER BY path")?;
         let rows = statement.query_map([], |row| row.get(0))?;
         rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
+    /// The last sync state for one path.
+    pub fn sync_state(&self, path: &str) -> Result<Option<SyncStateRecord>, IndexError> {
+        self.connection
+            .query_row(
+                "SELECT path, local_hash, remote_etag, base, synced_at
+                 FROM sync_state WHERE path = ?1",
+                [path],
+                sync_state_from_row,
+            )
+            .optional()
+            .map_err(IndexError::from)
+    }
+
+    /// Every sync state row, ordered by path.
+    pub fn sync_states(&self) -> Result<Vec<SyncStateRecord>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT path, local_hash, remote_etag, base, synced_at
+             FROM sync_state ORDER BY path",
+        )?;
+        let rows = statement.query_map([], sync_state_from_row)?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
+    /// Insert or replace the sync state for one path.
+    pub fn put_sync_state(&mut self, state: &SyncStateRecord) -> Result<(), IndexError> {
+        self.connection.execute(
+            "INSERT OR REPLACE INTO sync_state (path, local_hash, remote_etag, base, synced_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                state.path,
+                state.local_hash,
+                state.remote_etag,
+                state.base,
+                state.synced_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Forget one path's sync state.
+    pub fn remove_sync_state(&mut self, path: &str) -> Result<(), IndexError> {
+        self.connection
+            .execute("DELETE FROM sync_state WHERE path = ?1", [path])?;
+        Ok(())
     }
 
     fn apply(
@@ -480,6 +555,16 @@ impl Index {
         hits.truncate(limit);
         Ok(hits)
     }
+}
+
+fn sync_state_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncStateRecord> {
+    Ok(SyncStateRecord {
+        path: row.get(0)?,
+        local_hash: row.get(1)?,
+        remote_etag: row.get(2)?,
+        base: row.get(3)?,
+        synced_at: row.get(4)?,
+    })
 }
 
 fn read_note(vault: &Vault, path: &str) -> Result<(NoteContent, fs::Metadata), IndexError> {
@@ -989,12 +1074,43 @@ mod tests {
 
         {
             let index = Index::open(&path).expect("create index");
-            assert_eq!(version(&index), 2);
+            assert_eq!(version(&index), 3);
         }
         {
             let index = Index::open(&path).expect("reopen index");
-            assert_eq!(version(&index), 2);
+            assert_eq!(version(&index), 3);
         }
+    }
+
+    #[test]
+    fn index_sync_state_survives_rebuild_and_rescan() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        let record = SyncStateRecord {
+            path: "plain.md".to_owned(),
+            local_hash: "abc".to_owned(),
+            remote_etag: "\"etag\"".to_owned(),
+            base: b"# plain\n".to_vec(),
+            synced_at: "2026-11-26T03:00:00Z".to_owned(),
+        };
+        index.put_sync_state(&record).expect("put state");
+        assert_eq!(
+            index.sync_state("plain.md").expect("get state"),
+            Some(record.clone())
+        );
+
+        index.rescan(&vault).expect("rescan");
+        assert_eq!(
+            index.sync_state("plain.md").expect("state after rescan"),
+            Some(record.clone())
+        );
+        index.rebuild(&vault).expect("rebuild again");
+        assert_eq!(index.sync_states().expect("all state"), [record]);
+
+        index.remove_sync_state("plain.md").expect("remove state");
+        assert_eq!(index.sync_state("plain.md").expect("gone"), None);
+        assert!(index.sync_states().expect("empty").is_empty());
     }
 
     #[test]

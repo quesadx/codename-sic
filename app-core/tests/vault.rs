@@ -117,6 +117,28 @@ fn write_leaves_no_temp_file() {
     assert_eq!(names, [OsStr::new("beta.md")]);
 }
 
+#[test]
+fn create_note_refuses_to_replace_an_existing_file() {
+    let (_temp, vault) = fixture();
+    let hash = vault.create_note("folder/new.md", "new").unwrap();
+    assert_eq!(hash, blake3::hash(b"new"));
+    assert_eq!(vault.read_note("folder/new.md").unwrap().text, "new");
+
+    assert!(matches!(
+        vault.create_note("folder/new.md", "other"),
+        Err(VaultError::AlreadyExists(path)) if path == "folder/new.md"
+    ));
+    assert_eq!(vault.read_note("folder/new.md").unwrap().text, "new");
+
+    vault
+        .create_note_bytes("folder/raw.md", &[0xff, 0xfe])
+        .unwrap();
+    assert_eq!(
+        fs::read(vault.root().join("folder/raw.md")).unwrap(),
+        [0xff, 0xfe]
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn write_preserves_existing_mode() {

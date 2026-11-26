@@ -2,7 +2,7 @@
 id: M6-002
 title: Three-way vault sync and conflicts
 phase: M6
-status: doing
+status: done
 depends_on: [M6-001]
 branch: task/M6-002-vault-sync
 ---
@@ -78,18 +78,18 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] A first sync uploads local notes and downloads remote notes; a second run is a
+- [x] A first sync uploads local notes and downloads remote notes; a second run is a
       no-op.
-- [ ] One-sided local and remote edits converge; a clean three-way merge keeps both
+- [x] One-sided local and remote edits converge; a clean three-way merge keeps both
       sets of edits.
-- [ ] An overlapping edit writes one conflict copy containing the remote bytes, keeps
+- [x] An overlapping edit writes one conflict copy containing the remote bytes, keeps
       the local note, and loses neither version.
-- [ ] A stale ETag aborts the write and leaves both sides unchanged.
-- [ ] Remote deletion never removes a local note; local deletion removes the remote
+- [x] A stale ETag aborts the write and leaves both sides unchanged.
+- [x] Remote deletion never removes a local note; local deletion removes the remote
       file only when its ETag is unchanged.
-- [ ] Rebuild/rescan of the index leaves sync state intact; a missing state row only
+- [x] Rebuild/rescan of the index leaves sync state intact; a missing state row only
       causes a conservative reconcile.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -105,7 +105,62 @@ bytes and the state rows in the log.
 ## Log
 
 - 2026-11-26 agent: cut from the PLAN M6 order as the stateful sync engine.
+- 2026-11-26 agent: started on branch `task/M6-002-vault-sync`.
+- 2026-11-26 agent: `app-core` migration 3 adds `sync_state(path, local_hash,
+  remote_etag, base, synced_at)` with `sync_state`, `sync_states`, `put_sync_state` and
+  `remove_sync_state`. `rebuild` and `rescan` leave it alone. `Vault::create_note` and
+  `create_note_bytes` add an atomic create-only write (temp file + hard link), so a pull
+  or conflict copy can never replace an existing local file.
+- 2026-11-26 agent: `app-sync::sync` adds `sync_vault`, `SyncOptions` (1 MiB merge
+  limit) and `SyncReport` (pulled, pushed, merged, conflicts, deleted remote, kept
+  local, skipped, warnings). `diffy` 0.5.2 is added with default features off. Every
+  remote write/delete is conditional; conflict copies use
+  `{stem} (conflict copy YYYYMMDD-HHMMSS).md` in the note's directory. D-0031 records
+  the schema, limits, conflict naming and deletion asymmetry.
+- 2026-11-26 agent: sync tests with an in-memory `RemoteStore` and temp vault. First
+  sync: `local.md` `# Local\n` was created remotely, `remote.md` `# Remote\n` was
+  written locally, and two state rows were recorded; the second run was all zeros. A
+  local-only edit pushed `local edit\n`; a remote-only edit pulled `remote edit\n`.
+  Clean merge: base `one\ntwo\nthree\n`, local `ONE\ntwo\nthree\n`, remote
+  `one\ntwo\nTHREE\n` produced `ONE\ntwo\nTHREE\n` locally and remotely with the same
+  bytes in the state row.
+- 2026-11-26 agent: conflict evidence. Base `base\n`, local `local\n`, remote
+  `remote\n`: the local note stayed `local\n`, the remote was pushed to `local\n`, and
+  `note (conflict copy 20261126-031523).md` contained exactly `remote\n`. A forced
+  stale ETag left the local note `local edit\n`, the remote `base\n`, the old state row
+  and reported one conflict. A non-UTF-8 pair (`ff fe` local, `fe ff` remote) kept the
+  local bytes, wrote `fe ff` to a conflict copy and pushed `ff fe` to the remote.
+- 2026-11-26 agent: deletion evidence. Removing the local note deleted the remote file
+  once and dropped the state; removing the remote file kept the local note, counted it
+  as kept local and dropped the state (the next run re-uploaded it, so remote deletion
+  never deletes local data). Both missing dropped the state. A symlinked local directory
+  was refused before a nested remote note could be pulled through it.
+  `Index::rescan` and `Index::rebuild` preserved the state row and the next sync was a
+  no-op; deleting the state row made the next run treat both copies as added and
+  preserve the local one plus a conflict copy.
+- 2026-11-26 agent: `./scripts/check.sh` passes: fmt, clippy, 263 nextest tests with 3
+  skipped, doctests, machete, deny, audit, task board and dependency policy. `cargo
+  deny` first rejected the new `app-core` path dependency as a wildcard; adding
+  `version = "0.0.0"` fixed it. `cargo tree -p app-sync` shows `diffy 0.5.2` and no
+  `openssl-sys` or `aws-lc-sys`.
 
 ## Result
 
-TBD.
+M6-002 adds the stateful three-way vault sync. `app-core` migration 3 keeps per-path
+blake3, ETag and common-ancestor bytes in SQLite without touching them on rebuild or
+rescan. `app-sync::sync_vault` scans local Markdown notes, lists the remote store, and
+applies the conditional create/update/delete rules. Clean merges go through `diffy` and
+are written atomically; overlapping, oversized or non-UTF-8 pairs keep the local note
+primary and write the remote bytes to a same-directory conflict copy. Remote deletion
+never deletes a local note; local deletion removes the remote file only when its ETag is
+unchanged. D-0031 records the schema, 1 MiB/UTF-8 merge limit, conflict naming and
+deletion policy.
+
+Evidence: 15 tests in `app-sync/tests/vault_sync.rs`, the new app-core state and
+create-only tests, and `./scripts/check.sh` green. The fake store exercises the full
+matrix; the real Nextcloud two-way gate remains M6-003.
+
+Follow-ups: M6-003 wires settings, the sync action and the real Nextcloud gate;
+conflict copies become ordinary notes on a later sync, so a merge-back view may follow;
+the local pull has the same small read/write race window as the editor; periodic sync,
+retries and attachments remain out of scope.
