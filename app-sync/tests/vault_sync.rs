@@ -323,6 +323,30 @@ fn local_delete_removes_the_remote_file_only_when_unchanged() {
 }
 
 #[test]
+fn a_hidden_local_note_keeps_its_remote_copy() {
+    let (_directory, vault, mut index) = fixture();
+    write_local(&vault, "a.md", "base\n");
+    let remote = FakeRemote::default();
+    run(&vault, &remote, &mut index);
+
+    // The vault's own ignore file hides the note from the listing, but the file is
+    // still there and must not be treated as a local deletion.
+    fs::write(vault.root().join(".gitignore"), "a.md\n").unwrap();
+    let report = run(&vault, &remote, &mut index);
+
+    assert_eq!(report.deleted_remote, 0, "{report:?}");
+    assert_eq!(report.kept_local, 1, "{report:?}");
+    assert!(remote.stat("a.md").unwrap().is_some());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|line| line.contains("hidden from the vault listing"))
+    );
+    assert_eq!(local_text(&vault, "a.md"), "base\n");
+}
+
+#[test]
 fn remote_delete_keeps_the_local_note() {
     let (_directory, vault, mut index) = fixture();
     write_local(&vault, "a.md", "base\n");

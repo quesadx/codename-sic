@@ -84,13 +84,27 @@ pub struct Task {
 
 /// Parse every checkbox list item, preserving full-source byte offsets.
 pub fn parse(text: &str) -> Vec<Task> {
-    // Fenced blocks only: an inline code span cannot contain the list marker that
-    // starts a line, so it can never produce a task.
-    let excluded: Vec<_> = crate::markdown::parse(text)
-        .code_blocks
-        .into_iter()
-        .map(|block| block.range)
-        .collect();
+    // Match frontmatter's BOM rule: the BOM is not part of the first line's Markdown.
+    let skip = if text.starts_with('\u{feff}') {
+        '\u{feff}'.len_utf8()
+    } else {
+        0
+    };
+    let mut tasks = parse_body(&text[skip..]);
+    if skip != 0 {
+        for task in &mut tasks {
+            task.shift(skip);
+        }
+    }
+    tasks
+}
+
+fn parse_body(text: &str) -> Vec<Task> {
+    // GFM decides what is a task list item: nested items count, a lazy paragraph
+    // continuation or an indented code block does not. `[-]` is not a GFM marker, so it
+    // is accepted separately when the line sits inside a list.
+    let facts = crate::markdown::parse(text);
+    let mut markers = facts.task_markers.into_iter().peekable();
 
     let mut tasks = Vec::new();
     let mut offset = 0;
@@ -99,26 +113,42 @@ pub fn parse(text: &str) -> Vec<Task> {
         let current_end = line_end(text, offset);
         let line = text[offset..current_end].trim_end_matches(['\r', '\n']);
         offset = current_end + usize::from(current_end < text.len());
-        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-        if indent >= 4 {
-            continue;
-        }
         let Some(content) = marker(line) else {
             continue;
         };
+        let box_start = start + content;
+        while markers
+            .peek()
+            .is_some_and(|range| range.start < box_start && range.end <= box_start)
+        {
+            markers.next();
+        }
         let Some((status, after_box)) = checkbox(&line[content..]) else {
             continue;
         };
-        let box_start = start + content;
-        if excluded
+        let gfm_marker = markers
+            .peek()
+            .is_some_and(|range| range.start <= box_start && box_start < range.end);
+        let in_list = facts
+            .lists
             .iter()
-            .any(|range| range.start < box_start + after_box && range.end > box_start)
+            .any(|list| list.range.start <= box_start && box_start < list.range.end);
+        if !gfm_marker && !(status == TaskStatus::Cancelled && in_list) {
+            continue;
+        }
+        if facts
+            .code_blocks
+            .iter()
+            .any(|block| block.range.start < box_start + after_box && block.range.end > box_start)
         {
             continue;
         }
-        let content_start = start + content + after_box;
+        let content_start = box_start + after_box;
         let content_end = line_end(text, content_start);
         let (title, metadata) = parse_content(&text[content_start..content_end], content_start);
+        if title.is_empty() {
+            continue;
+        }
         tasks.push(Task {
             status,
             title,
@@ -253,7 +283,9 @@ fn marker(line: &str) -> Option<usize> {
     } else {
         false
     };
-    valid.then_some(indent + marker_text.len() + 1)
+    // A list marker is followed by one to four spaces (CommonMark), never zero.
+    let gap = box_start - marker_text.len();
+    (valid && (1..=4).contains(&gap)).then_some(indent + box_start)
 }
 
 fn line_end(text: &str, start: usize) -> usize {
@@ -299,17 +331,21 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
 }
 
 fn trailing_field(content: &str) -> Option<(ParsedField, usize)> {
-    let candidates: Vec<_> = content
+    let mut candidates: Vec<_> = content
         .char_indices()
         .filter(|(index, character)| *index > 0 && character.is_whitespace())
         .map(|(index, _)| index)
         .collect();
+    // Metadata may start the title; a bare metadata line then has an empty title and is
+    // not a task (D-0014).
+    candidates.push(0);
     for index in candidates.into_iter().rev() {
         let mut remaining = content[index..].trim_start_matches([' ', '\t']);
         if let Ok(field) = metadata_field.parse_next(&mut remaining)
             && remaining.is_empty()
         {
-            return Some((field, index + 1));
+            let field_start = if index == 0 { 0 } else { index + 1 };
+            return Some((field, field_start));
         }
     }
     None
@@ -457,14 +493,48 @@ mod tests {
     fn parses_checkbox_states_and_nested_items() {
         let text = "- [ ] parent\n* [ ] star\n+ [ ] plus\n3) [ ] ordered\n. [ ] dot\n";
         let tasks = parse(text);
-        assert_eq!(tasks.len(), 5, "{tasks:#?}");
+        assert_eq!(tasks.len(), 4, "{tasks:#?}");
         assert_eq!(tasks[0].title, "parent");
         assert_eq!(tasks[0].status, TaskStatus::Todo);
         assert_eq!(&text[tasks[0].range.clone()], "- [ ] parent\n");
         assert_eq!(tasks[1].title, "star");
         assert_eq!(tasks[2].title, "plus");
         assert_eq!(tasks[3].title, "ordered");
-        assert_eq!(tasks[4].title, "dot");
+        assert!(parse(". [ ] dot\n").is_empty());
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn parses_nested_and_spaced_list_markers() {
+        let text = "- [ ] parent\n    - [ ] child\n-   [ ] spaced\n";
+        let tasks = parse(text);
+        let titles: Vec<_> = tasks.iter().map(|task| task.title.as_str()).collect();
+        assert_eq!(titles, ["parent", "child", "spaced"], "{tasks:#?}");
+        assert_eq!(&text[tasks[1].range.clone()], "    - [ ] child\n");
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn metadata_only_and_empty_titles_are_not_tasks() {
+        assert!(parse("- [ ] 📅 2026-11-25\n").is_empty());
+        assert!(parse("- [ ] ⏳ 2026-11-24\n").is_empty());
+        assert!(parse("- [ ] 🔺\n").is_empty());
+        assert!(parse("- [ ]   \n").is_empty());
+        assert_eq!(parse("- [ ] Ship it 📅 2026-11-25\n").len(), 1);
+    }
+
+    #[test]
+    fn a_leading_bom_does_not_hide_the_first_task() {
+        let text = "\u{feff}- [ ] first\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 1, "{tasks:#?}");
+        assert_eq!(tasks[0].title, "first");
+        assert_eq!(tasks[0].range.start, '\u{feff}'.len_utf8());
+        assert_eq!(
+            &text[tasks[0].state_range.clone()],
+            " ",
+            "{tasks:#?}"
+        );
         assert_valid(text, &tasks);
     }
 

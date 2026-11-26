@@ -203,6 +203,16 @@ impl Syncer<'_> {
         remote: &RemoteNote,
         state: &SyncStateRecord,
     ) -> Result<(), SyncError> {
+        // `list_notes` intentionally skips ignored and non-UTF-8 paths. A file that is
+        // still on disk is not a local deletion, so never delete its remote copy.
+        if fs::symlink_metadata(self.vault.root().join(path)).is_ok() {
+            self.report.kept_local += 1;
+            self.warn(
+                path,
+                "local note exists but is hidden from the vault listing; remote file kept",
+            );
+            return Ok(());
+        }
         if remote.etag == state.remote_etag {
             match self.store.delete(path, &remote.etag) {
                 Ok(()) => {

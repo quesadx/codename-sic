@@ -78,6 +78,18 @@ fn lists_markdown_notes_and_respects_ignore_rules() {
 }
 
 #[test]
+fn a_parent_ignore_file_does_not_hide_vault_notes() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("notes");
+    write_file(&root.join("kept.md"), "kept");
+    fs::write(temp.path().join(".gitignore"), "*.md\n").unwrap();
+
+    let vault = Vault::open(&root).unwrap();
+
+    assert_eq!(vault.list_notes().unwrap(), ["kept.md"]);
+}
+
+#[test]
 fn round_trip_is_byte_exact() {
     let (_temp, vault) = fixture();
     let text = "first\r\nsecond\nno trailing newline 🦀";

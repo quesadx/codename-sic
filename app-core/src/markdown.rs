@@ -10,7 +10,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag as CmarkTag};
 
 /// The explicit pulldown-cmark option allow-list. No YAML metadata option: the
 /// frontmatter is split before this runs.
-const OPTIONS: Options = Options::ENABLE_GFM;
+const OPTIONS: Options = Options::ENABLE_GFM.union(Options::ENABLE_TASKLISTS);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MarkdownFacts {
@@ -21,6 +21,8 @@ pub struct MarkdownFacts {
     pub code_blocks: Vec<CodeBlock>,
     pub quotes: Vec<Quote>,
     pub lists: Vec<List>,
+    /// GFM task-list markers (`[ ]`, `[x]`, `[X]`), at the `[` byte.
+    pub task_markers: Vec<Range<usize>>,
     pub wikilinks: Vec<Wikilink>,
     pub tags: Vec<Tag>,
 }
@@ -109,6 +111,7 @@ impl MarkdownFacts {
             .chain(self.code_blocks.iter_mut().map(|fact| &mut fact.range))
             .chain(self.quotes.iter_mut().map(|fact| &mut fact.range))
             .chain(self.lists.iter_mut().map(|fact| &mut fact.range))
+            .chain(self.task_markers.iter_mut())
             .chain(self.wikilinks.iter_mut().map(|fact| &mut fact.range))
             .chain(self.tags.iter_mut().map(|fact| &mut fact.range))
     }
@@ -194,6 +197,10 @@ pub fn parse(text: &str) -> MarkdownFacts {
                     text.push_str(&value);
                 }
             }
+            Event::TaskListMarker(_) => {
+                // The range covers the marker's leading spaces and the checkbox.
+                facts.task_markers.push(range);
+            }
             Event::Code(value) => {
                 if let Some((_, _, text)) = &mut heading {
                     text.push_str(&value);
@@ -269,21 +276,29 @@ fn scan_inline(text: &str, base: usize, excluded: &[Range<usize>], facts: &mut M
                     });
                 }
             }
-        } else if character == '['
-            && text[index..].starts_with("[[")
-            && let Some(link) = wikilink_at(text, index)
-        {
-            let range = (base + link.start)..(base + link.end);
-            if !overlaps(excluded, &(link.start..link.end)) {
-                facts.wikilinks.push(Wikilink {
-                    target: link.target,
-                    alias: link.alias,
-                    embed: link.embed,
-                    range,
-                });
+        } else if character == '[' && text[index..].starts_with("[[") {
+            let line_end = text[index + 2..]
+                .find('\n')
+                .map_or(text.len(), |newline| index + 2 + newline);
+            if !text[index + 2..line_end].contains("]]") {
+                // No closer on this line: skip it once instead of rescanning for every
+                // opening bracket.
+                index = line_end;
+                continue;
             }
-            index = link.end;
-            continue;
+            if let Some(link) = wikilink_at(text, index) {
+                let range = (base + link.start)..(base + link.end);
+                if !overlaps(excluded, &(link.start..link.end)) {
+                    facts.wikilinks.push(Wikilink {
+                        target: link.target,
+                        alias: link.alias,
+                        embed: link.embed,
+                        range,
+                    });
+                }
+                index = link.end;
+                continue;
+            }
         }
         index += character.len_utf8();
     }
@@ -501,6 +516,7 @@ mod tests {
             .chain(facts.code_blocks.iter().map(|fact| &fact.range))
             .chain(facts.quotes.iter().map(|fact| &fact.range))
             .chain(facts.lists.iter().map(|fact| &fact.range))
+            .chain(facts.task_markers.iter())
             .chain(facts.wikilinks.iter().map(|fact| &fact.range))
             .chain(facts.tags.iter().map(|fact| &fact.range));
         for range in ranges {
@@ -526,8 +542,20 @@ mod tests {
     }
 
     #[test]
-    fn markdown_one_megabyte_note_is_not_pathological() {
-        let mut note = String::with_capacity(1_100_000);
+    fn unmatched_wikilink_brackets_stay_linear() {
+        let note = "[[".repeat(50_000);
+        let started = Instant::now();
+        let facts = parse(&note);
+        let elapsed = started.elapsed();
+        assert!(facts.wikilinks.is_empty());
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "unclosed brackets took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn markdown_one_megabyte_note_is_not_pathological() {        let mut note = String::with_capacity(1_100_000);
         while note.len() < 1_000_000 {
             note.push_str(
                 "## Heading\n\nSome *text* with [[link]] and #tag and `code`.\n\n\

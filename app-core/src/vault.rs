@@ -81,6 +81,9 @@ impl Vault {
             .require_git(false)
             .git_global(false)
             .git_exclude(false)
+            // Only ignore files inside the vault: a parent repository's rules must not
+            // hide notes, because sync treats unlisted notes as local deletions.
+            .parents(false)
             .filter_entry(|entry| {
                 entry.depth() == 0
                     || !matches!(
@@ -252,7 +255,8 @@ fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
-        fs::hard_link(&temp_path, path)
+        fs::hard_link(&temp_path, path)?;
+        sync_parent(path)
     })();
     drop(file);
     let _ = fs::remove_file(&temp_path);
@@ -294,7 +298,24 @@ fn write_and_rename(path: &Path, temp_path: &Path, mut file: File, bytes: &[u8])
     }
     file.sync_all()?;
     drop(file);
-    fs::rename(temp_path, path)
+    fs::rename(temp_path, path)?;
+    sync_parent(path)
+}
+
+/// Make the new directory entry durable; POSIX does not guarantee it with the file sync.
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "note has no parent"))?;
+        File::open(parent)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(())
+    }
 }
 
 /// Errors from vault I/O and path validation.
