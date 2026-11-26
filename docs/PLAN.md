@@ -166,6 +166,7 @@ Gate: Nextcloud two-way sync; conflicts handled without data loss.
 | [M6-003](tasks/M6-003-sync-ui.md) | Sync settings, action and Nextcloud gate |
 | [M6-004](tasks/M6-004-keyring.md) | OS keyring for secrets |
 | [M6-005](tasks/M6-005-oauth-drive.md) | PKCE loopback OAuth and Google Drive |
+| [M6-006](tasks/M6-006-audit-fixes.md) | Codebase audit fixes |
 
 M6-001 adds `app-sync`, the blocking `RemoteStore` boundary and OpenDAL's exact-pinned
 WebDAV service over reqwest with rustls and ring. M6-002 adds the stateful three-way
