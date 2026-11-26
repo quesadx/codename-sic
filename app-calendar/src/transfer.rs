@@ -299,9 +299,7 @@ fn resource_name(uid: &str, used: &mut HashSet<String>) -> String {
             }
         })
         .collect::<String>();
-    let mut stem = mapped
-        .trim_matches(|c| c == '.' || c == '-')
-        .to_string();
+    let mut stem = mapped.trim_matches(|c| c == '.' || c == '-').to_string();
     stem.truncate(80);
     let stem = stem.trim_matches(|c| c == '.' || c == '-').to_string();
     let stem = if stem.is_empty() {
@@ -392,7 +390,7 @@ mod tests {
             vtodo("todo@example.com", "Task"),
         ));
         let path = dir.path().join("import.ics");
-        fs::write(&path, source).expect("write source");
+        fs::write(&path, format!("\u{feff}{source}")).expect("write source");
 
         let report = import_file(&store, &path).expect("import");
 
@@ -489,6 +487,27 @@ mod tests {
         let report = import_file(&store, &path).expect("import");
         assert_eq!(report.resources, 1);
         assert_eq!(report.skipped, ["VEVENT without UID"]);
+        fs::write(store.root().join("bad.ics"), "not a calendar").expect("write bad resource");
+        let report = import_file(&store, &path).expect("import beside bad resource");
+        assert_eq!(report.resources, 0);
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|skipped| skipped.starts_with("good@example.com"))
+        );
+        assert!(
+            report
+                .skipped
+                .iter()
+                .any(|skipped| skipped.contains("VEVENT without UID"))
+        );
+        assert_eq!(report.warnings.len(), 1);
+        assert!(
+            report.warnings[0].contains("bad.ics"),
+            "{:?}",
+            report.warnings
+        );
 
         let before = store.list_calendars().expect("list");
         fs::write(&path, "not a calendar").expect("write bad source");

@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_calendar::{
-    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
+    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
+    import_file,
 };
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
@@ -47,11 +48,13 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 5] = [
+const COMMANDS: [&str; 7] = [
     "Reload notes",
     "Capture task",
     "Switch to note mode",
     "Toggle calendar",
+    "Import ICS",
+    "Export ICS",
     "Quit",
 ];
 
@@ -255,6 +258,8 @@ pub struct Shell {
     task_load_id: u64,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
+    /// Import/export prompt error, shown under the prompt until the next attempt.
+    ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
     /// Event form over the calendar; None when closed.
@@ -267,6 +272,8 @@ struct CalendarView {
     data: CalendarLoad,
     /// Editor-open or reload error, shown under the header until the next load.
     message: Option<String>,
+    /// Last import/export result, kept across the reload that follows it.
+    notice: Option<String>,
     /// Like `load_id`, but for the calendar reload.
     load_id: u64,
 }
@@ -290,6 +297,7 @@ impl CalendarView {
             anchor,
             data: CalendarLoad::Loading,
             message: None,
+            notice: None,
             load_id: 0,
         }
     }
@@ -409,6 +417,8 @@ enum PaletteMode {
     Notes,
     Commands,
     Capture,
+    ImportIcs,
+    ExportIcs,
 }
 
 impl Shell {
@@ -455,6 +465,7 @@ impl Shell {
             task_message: None,
             task_load_id: 0,
             capture_message: None,
+            ics_message: None,
             calendar: None,
             calendar_editor: None,
         }
@@ -705,6 +716,8 @@ impl Shell {
             "r" => self.load_calendar(window, cx),
             "n" => self.new_calendar_event(window, cx),
             "enter" => self.edit_selected_calendar_event(window, cx),
+            "i" => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+            "e" => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
             _ => {}
         }
     }
@@ -713,6 +726,126 @@ impl Shell {
         if let Some(view) = &mut self.calendar {
             view.message = Some(message);
             cx.notify();
+        }
+    }
+
+    fn set_calendar_notice(&mut self, notice: String, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.notice = Some(notice);
+            cx.notify();
+        }
+    }
+
+    /// `i`/`e` and the palette commands: type a path in the one-line prompt.
+    fn open_ics_prompt(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.is_none() || self.calendar_editor.is_some() {
+            return;
+        }
+        if self.calendar.is_none() {
+            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+            self.load_calendar(window, cx);
+        }
+        if let Some(view) = &mut self.calendar {
+            view.notice = None;
+        }
+        self.open_palette(mode, window, cx);
+    }
+
+    fn import_ics(&mut self, input: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = input.trim();
+        if input.is_empty() {
+            self.ics_message = Some("Enter a path to an .ics file.".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            self.ics_message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
+        };
+        let path = PathBuf::from(input);
+        let result = CalendarStore::create(root)
+            .map_err(|error| error.to_string())
+            .and_then(|store| import_file(&store, &path).map_err(|error| error.to_string()));
+        match result {
+            Ok(report) => {
+                self.close_palette(window, cx);
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                let mut notice = format!(
+                    "Imported {} from {name}",
+                    count_label(report.components, "item")
+                );
+                if !report.skipped.is_empty() {
+                    notice.push_str(&format!(" · {} skipped", report.skipped.len()));
+                }
+                if !report.warnings.is_empty() {
+                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                }
+                self.set_calendar_notice(notice, cx);
+                self.load_calendar(window, cx);
+            }
+            Err(message) => {
+                self.ics_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    fn export_ics(&mut self, input: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = input.trim();
+        if input.is_empty() {
+            self.ics_message = Some("Enter a path for the .ics file.".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            self.ics_message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
+        };
+        let path = PathBuf::from(input);
+        let store = match CalendarStore::open(root) {
+            Ok(store) => store,
+            Err(StoreError::FolderNotFound(_)) => {
+                self.ics_message = Some("No calendar folder to export.".to_owned());
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.ics_message = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        match export_file(&store, &path) {
+            Ok(report) => {
+                self.close_palette(window, cx);
+                let mut notice = format!(
+                    "Exported {} to {}",
+                    count_label(report.components, "item"),
+                    path.display()
+                );
+                if !report.warnings.is_empty() {
+                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                }
+                self.set_calendar_notice(notice, cx);
+            }
+            Err(error) => {
+                self.ics_message = Some(error.to_string());
+                cx.notify();
+            }
         }
     }
 
@@ -1508,8 +1641,10 @@ impl Shell {
     }
 
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
-        if mode == PaletteMode::Capture {
-            self.capture_message = None;
+        match mode {
+            PaletteMode::Capture => self.capture_message = None,
+            PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
+            _ => {}
         }
         let ranked = match (mode, &self.vault) {
             (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
@@ -1577,6 +1712,8 @@ impl Shell {
                     self.close_palette(window, cx);
                     self.toggle_calendar(&ToggleCalendar, window, cx);
                 }
+                4 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+                5 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
                 _ => {
                     self.close_palette(window, cx);
                     cx.quit();
@@ -1585,6 +1722,14 @@ impl Shell {
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
                 self.capture_task(&title, window, cx);
+            }
+            PaletteMode::ImportIcs => {
+                let path = state.read(cx).query(cx).to_string();
+                self.import_ics(&path, window, cx);
+            }
+            PaletteMode::ExportIcs => {
+                let path = state.read(cx).query(cx).to_string();
+                self.export_ics(&path, window, cx);
             }
         }
     }
@@ -1862,6 +2007,7 @@ impl Shell {
         let border = theme.border;
         let background = theme.background;
         let foreground = theme.foreground;
+        let accent = theme.accent;
         let active = theme.list_active;
         let hover = theme.list_hover;
 
@@ -1873,7 +2019,7 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · n new ·                     enter edit · r reload";
+        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · n new · enter edit · i import · e export · r reload";
         let warning = match &view.data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
@@ -2018,6 +2164,19 @@ impl Shell {
                         .px_4()
                         .pb_2()
                         .child(message),
+                )
+            })
+            .when_some(view.notice.clone(), |header, notice| {
+                header.child(
+                    div()
+                        .id("calendar-notice")
+                        .test_support()
+                        .aria_label(notice.clone())
+                        .text_xs()
+                        .text_color(accent)
+                        .px_4()
+                        .pb_2()
+                        .child(notice),
                 )
             });
 
@@ -2489,19 +2648,49 @@ impl Shell {
                 .on_cancel(move |window, cx| {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
+            PaletteMode::ImportIcs => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Path to an .ics file to import")
+                .items([CommandItem::new().label("Import file")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::ExportIcs => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Path for the exported .ics file")
+                .items([CommandItem::new().label("Export calendar")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
         };
-        let message = (palette.mode == PaletteMode::Capture)
-            .then(|| self.capture_message.clone())
-            .flatten()
-            .map(|message| {
-                div()
-                    .id("capture-message")
-                    .test_support()
-                    .aria_label(message.clone())
-                    .text_xs()
-                    .text_color(cx.theme().danger_foreground)
-                    .child(message)
-            });
+        let message = match palette.mode {
+            PaletteMode::Capture => self
+                .capture_message
+                .clone()
+                .map(|message| ("capture-message", message)),
+            PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
+                .ics_message
+                .clone()
+                .map(|message| ("ics-message", message)),
+            _ => None,
+        }
+        .map(|(id, message)| {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(message.clone())
+                .text_xs()
+                .text_color(cx.theme().danger_foreground)
+                .child(message)
+        });
 
         div()
             .id("palette")
@@ -3593,6 +3782,8 @@ mod tests {
                     "Capture task",
                     "Switch to note mode",
                     "Toggle calendar",
+                    "Import ICS",
+                    "Export ICS",
                     "Quit"
                 ]
             );
@@ -3647,10 +3838,9 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("down", cx);
+            for _ in 0..6 {
+                window.press("down", cx);
+            }
             window.press("enter", cx);
         })
         .expect("run quit");
@@ -4395,6 +4585,118 @@ mod tests {
             assert_eq!(window.find_all_by_label("First event").len(), 1);
         })
         .expect("event rendered");
+    }
+
+    #[gpui_kit::test]
+    fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestAppContext) {
+        let (temp, today, _) = calendar_fixture();
+        let source_dir = tempfile::tempdir().expect("source dir");
+        let source = source_dir.path().join("incoming.ics");
+        write(
+            &source,
+            &format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+                 BEGIN:VEVENT\r\nUID:imported\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{}\r\nSUMMARY:Imported event\r\nEND:VEVENT\r\n\
+                 END:VCALENDAR\r\n",
+                today.strftime("%Y%m%d")
+            ),
+        );
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        // "Import ICS" is the fifth command; the next prompt takes the path.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            for _ in 0..4 {
+                window.press("down", cx);
+            }
+            window.press("enter", cx);
+        })
+        .expect("open import prompt");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(source.to_str().expect("source path"), cx);
+            window.press("enter", cx);
+        })
+        .expect("import from palette");
+        cx.run_until_parked();
+
+        assert!(temp.path().join("calendar/imported.ics").is_file());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find_all_by_label("Imported event").len(), 1);
+            let notice = window
+                .find("calendar-notice")
+                .label()
+                .expect("notice")
+                .to_owned();
+            assert!(notice.contains("Imported 1 item"), "notice was {notice:?}");
+        })
+        .expect("imported event shown");
+
+        // `e` opens the export prompt; the destination is written once.
+        let export = temp.path().join("export.ics");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("e", cx);
+        })
+        .expect("open export prompt");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(export.to_str().expect("export path"), cx);
+            window.press("enter", cx);
+        })
+        .expect("export from calendar key");
+        cx.run_until_parked();
+
+        let written = fs::read_to_string(&export).expect("exported file");
+        assert!(written.contains("SUMMARY:Imported event"), "{written}");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let notice = window
+                .find("calendar-notice")
+                .label()
+                .expect("notice")
+                .to_owned();
+            assert!(notice.contains("Exported 5 items"), "notice was {notice:?}");
+        })
+        .expect("export notice");
+
+        // A second export to the same path is refused and the file stays as it was.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("e", cx);
+        })
+        .expect("open refused export prompt");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.input(export.to_str().expect("export path"), cx);
+            window.press("enter", cx);
+        })
+        .expect("submit refused export");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window
+                .find("ics-message")
+                .label()
+                .expect("export error")
+                .to_owned();
+            assert!(
+                message.contains("already exists"),
+                "message was {message:?}"
+            );
+            assert!(window.try_find("palette").is_some());
+        })
+        .expect("refused overwrite");
+        assert_eq!(fs::read_to_string(&export).expect("exported file"), written);
     }
 
     #[gpui_kit::test]
