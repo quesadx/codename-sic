@@ -2,7 +2,7 @@
 id: M6-002
 title: Three-way vault sync and conflicts
 phase: M6
-status: todo
+status: doing
 depends_on: [M6-001]
 branch: task/M6-002-vault-sync
 ---
