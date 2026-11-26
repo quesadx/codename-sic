@@ -2,7 +2,7 @@
 id: M5-001
 title: Project model and index
 phase: M5
-status: doing
+status: done
 depends_on: []
 branch: task/M5-001-project-model
 ---
@@ -62,15 +62,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] A note with `type: project` and all fields parses into the typed model; a note
+- [x] A note with `type: project` and all fields parses into the typed model; a note
       without it (or with another type) is not a project.
-- [ ] Missing optional fields take the documented defaults; scalar and list forms of
+- [x] Missing optional fields take the documented defaults; scalar and list forms of
       `owners` and `repos` agree.
-- [ ] Milestone strings and mappings parse; a bad date or missing name is an error that
+- [x] Milestone strings and mappings parse; a bad date or missing name is an error that
       names the offending entry.
-- [ ] An indexed fixture vault lists its project notes; one invalid project note does not
+- [x] An indexed fixture vault lists its project notes; one invalid project note does not
       hide the valid ones.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -86,7 +86,32 @@ Record the fixture frontmatter, the parsed values and the invalid-entry errors i
 
 - 2026-11-25 agent: cut from the PLAN M5 order as the first project task; branch
   `task/M5-001-project-model`.
+- 2026-11-25 agent: added `app-projects`. `parse` reads a note through
+  `app-core::note`, detects trimmed case-insensitive `type: project`, and builds
+  title/status/owners/repos/milestones with per-entry milestone errors. `load` uses the
+  new generic `Index::notes_with_frontmatter("type", "project")` query and reports vault
+  or parse failures per file. D-0027 records the schema and the no-project-table choice.
+- 2026-11-25 agent: `cargo test -p app-projects` 7/7 plus 2 proptests (full fixture,
+  defaults and title fallbacks, scalar/list agreement, malformed milestones naming the
+  entry, field types, loader isolation, arbitrary text, detection); `cargo test -p
+  app-core` 51/51 with the new frontmatter query test (case-insensitive scalar match,
+  lists excluded, absent value). Clippy `-D warnings` clean.
+- 2026-11-25 agent: `./scripts/check.sh` passes: fmt, clippy, 217 nextest tests (1
+  skipped), doctests, machete, deny, audit and the dependency policy. The first run
+  caught a wildcard path dependency in `app-projects`; it now carries `version =
+  "0.0.0"` like the other workspace crates.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+`app-projects` is the M5 project boundary. A note with `type: project` (trimmed, ASCII
+case-insensitive) parses into title, status, owners, repos and milestones from its own
+frontmatter; title falls back through heading and file stem, status defaults to
+`active`, owners/repos accept scalar or list forms, and milestones accept names or
+name/due/done mappings. Bad entries error with their 1-based position while the loader
+reports the file and keeps the other projects. Listing uses the generic
+`Index::notes_with_frontmatter` query and re-reads only project notes, so the index
+remains disposable and files stay the source of truth. D-0027 records the schema.
+
+Follow-ups: M5-002 consumes `ProjectList` for the Projects pane; M5-003 resolves the
+verbatim `repos` entries. No project table was added; revisit if project counts make the
+per-file reads visible.

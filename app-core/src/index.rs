@@ -379,6 +379,24 @@ impl Index {
         )
     }
 
+    /// Notes whose frontmatter `key` has the given scalar string `value`.
+    ///
+    /// The comparison is ASCII case-insensitive; a list or non-string value does not
+    /// match.
+    pub fn notes_with_frontmatter(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<Vec<String>, IndexError> {
+        let value = Value::String(value.to_owned()).to_string();
+        let mut statement = self.connection.prepare(
+            "SELECT n.path FROM frontmatter f JOIN notes n ON n.id = f.note_id
+             WHERE f.key = ?1 AND lower(f.value) = lower(?2) ORDER BY n.path",
+        )?;
+        let rows = statement.query_map(params![key, value], |row| row.get(0))?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
     /// Links and embeds leaving a note, in source order.
     pub fn outgoing(&self, path: &str) -> Result<Vec<LinkRecord>, IndexError> {
         let mut statement = self.connection.prepare(
@@ -1054,6 +1072,42 @@ mod tests {
             ["Home.md", "daily-note.md"]
         );
         assert_eq!(index.backlinks("plain.md").expect("backlinks"), ["Home.md"]);
+    }
+
+    #[test]
+    fn frontmatter_query_matches_scalar_strings_case_insensitively() {
+        let directory = tempdir().expect("temp dir");
+        let root = directory.path().join("vault");
+        fs::create_dir_all(&root).expect("vault dir");
+        fs::write(
+            root.join("project.md"),
+            "---\ntype: Project\nstatus: active\n---\n",
+        )
+        .expect("project");
+        fs::write(root.join("note.md"), "---\ntype: note\n---\n").expect("note");
+        fs::write(root.join("plain.md"), "# Plain\n").expect("plain");
+        fs::write(root.join("list.md"), "---\ntype: [project]\n---\n").expect("list");
+
+        let vault = Vault::open(&root).expect("vault");
+        let mut index = Index::open_in_memory().expect("index");
+        index.rebuild(&vault).expect("rebuild");
+
+        assert_eq!(
+            index
+                .notes_with_frontmatter("type", "project")
+                .expect("query"),
+            ["project.md"]
+        );
+        assert_eq!(
+            index.notes_with_frontmatter("type", "note").expect("query"),
+            ["note.md"]
+        );
+        assert!(
+            index
+                .notes_with_frontmatter("status", "missing")
+                .expect("query")
+                .is_empty()
+        );
     }
 
     #[test]
