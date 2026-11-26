@@ -121,6 +121,7 @@ M4-001 through M4-003 done. Gate: two-way sync against local Radicale, then Next
 | [M4-001](tasks/M4-001-calendar-model.md) | Calendar event model and iCalendar round-trip |
 | [M4-002](tasks/M4-002-vtodo-mapping.md) | VTODO model and Markdown task mapping |
 | [M4-003](tasks/M4-003-vdir-store.md) | vdir calendar store |
+| [M4-004](tasks/M4-004-calendar-views.md) | Calendar month and week views |
 
 Later M4 task files (month/week views, event editor, reminders, ICS import/export, CalDAV)
 are cut as the phase progresses. M4-001 is the `calcard`/`jiff` boundary those tasks build
