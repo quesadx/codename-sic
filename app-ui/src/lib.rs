@@ -39,6 +39,8 @@ pub fn run() {
         &config.settings,
     );
     let caldav = config.settings.caldav.clone();
+    let sync = config.settings.sync.clone();
+    let sync_index = vault.as_ref().map(|path| runtime.paths.index_path(path));
     if let Some(vault) = &vault {
         reminders::start(vault);
     }
@@ -60,7 +62,9 @@ pub fn run() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| shell::Shell::new(vault, caldav, window, cx)),
+            |window, cx| {
+                cx.new(|cx| shell::Shell::new(vault, caldav, sync, sync_index, window, cx))
+            },
         );
         if let Err(error) = opened {
             eprintln!("sic: failed to open the window: {error}");
@@ -81,6 +85,7 @@ mod tests {
             vault: Some("/configured".into()),
             theme: app_runtime::Theme::Light,
             caldav: None,
+            sync: None,
         };
 
         assert_eq!(

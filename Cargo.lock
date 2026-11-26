@@ -373,6 +373,7 @@ dependencies = [
  "app-git",
  "app-projects",
  "app-runtime",
+ "app-sync",
  "gpui-kit",
  "jiff 1.0.3",
  "notify-rust",

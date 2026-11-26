@@ -14,6 +14,7 @@ app-core = { version = "0.0.0", path = "../app-core" }
 app-git = { version = "0.0.0", path = "../app-git" }
 app-projects = { version = "0.0.0", path = "../app-projects" }
 app-runtime = { version = "0.0.0", path = "../app-runtime" }
+app-sync = { version = "0.0.0", path = "../app-sync" }
 gpui-kit = "=0.11.0"
 jiff = "1"
 nucleo-matcher = "0.3.1"

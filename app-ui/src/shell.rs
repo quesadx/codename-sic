@@ -21,6 +21,7 @@ use app_git::{
 };
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
+use app_sync::{RemoteStore, SyncOptions, SyncReport as VaultSyncReport, WebDavStore};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
@@ -39,6 +40,7 @@ gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(followups, [RefreshFollowUps]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
+gpui_kit::actions!(sync, [SyncVault]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
@@ -56,7 +58,7 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 8] = [
+const COMMANDS: [&str; 9] = [
     "Reload notes",
     "Capture task",
     "Switch to note mode",
@@ -64,10 +66,11 @@ const COMMANDS: [&str; 8] = [
     "Import ICS",
     "Export ICS",
     "Sync calendar",
+    "Sync vault",
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 10] = [
+const CONFIGURABLE_ACTIONS: [&str; 11] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
@@ -77,6 +80,7 @@ const CONFIGURABLE_ACTIONS: [&str; 10] = [
     "projects::ToggleProjects",
     "followups::RefreshFollowUps",
     "calendar::ToggleCalendar",
+    "sync::SyncVault",
     "palette::Quit",
 ];
 
@@ -149,6 +153,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "calendar::ToggleCalendar",
         "ctrl-shift-c",
         ToggleCalendar,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "sync::SyncVault",
+        "ctrl-shift-y",
+        SyncVault,
     ));
     bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
 
@@ -291,6 +302,16 @@ pub struct Shell {
     calendar_editor: Option<CalendarEditor>,
     /// One configured CalDAV collection; the password comes from the environment.
     caldav: Option<app_runtime::CalDav>,
+    /// One configured WebDAV vault sync; the password comes from the environment.
+    sync: Option<app_runtime::Sync>,
+    /// Persistent index that holds the sync state.
+    sync_index: Option<PathBuf>,
+    /// Injected remote store for tests; production opens WebDAV from settings.
+    sync_store: Option<Arc<dyn RemoteStore + Send + Sync>>,
+    /// A vault sync is in flight; another request is ignored.
+    syncing: bool,
+    /// Last sync result or refusal, shown in the sidebar.
+    sync_message: Option<String>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -538,6 +559,8 @@ impl Shell {
     pub fn new(
         vault: Option<PathBuf>,
         caldav: Option<app_runtime::CalDav>,
+        sync: Option<app_runtime::Sync>,
+        sync_index: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -569,6 +592,7 @@ impl Shell {
                 cx,
             ))
         });
+        let sync_message = sync.as_ref().map(|_| "Not synced yet".to_owned());
         Self {
             focus,
             vault,
@@ -587,6 +611,11 @@ impl Shell {
             calendar: None,
             calendar_editor: None,
             caldav,
+            sync,
+            sync_index,
+            sync_store: None,
+            syncing: false,
+            sync_message,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -1396,7 +1425,7 @@ impl Shell {
                 view.syncing = false;
                 match result {
                     Ok(report) => {
-                        view.notice = Some(sync_notice(&report));
+                        view.notice = Some(calendar_sync_notice(&report));
                         shell.load_calendar(window, cx);
                     }
                     Err(message) => {
@@ -1409,6 +1438,111 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// ctrl-shift-y and the palette command: sync the vault with the configured store.
+    fn sync_vault(&mut self, _: &SyncVault, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        if self.syncing {
+            self.set_sync_message("A sync is already running.".to_owned(), cx);
+            return;
+        }
+        let Some(config) = self.sync.clone() else {
+            self.set_sync_message("Sync is not configured in settings.json.".to_owned(), cx);
+            return;
+        };
+        if self.is_dirty(cx) {
+            self.set_sync_message("Unsaved changes: save before syncing.".to_owned(), cx);
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.set_sync_message("No vault is open.".to_owned(), cx);
+            return;
+        };
+        let Some(index_path) = self.sync_index.clone() else {
+            self.set_sync_message("Sync state is unavailable.".to_owned(), cx);
+            return;
+        };
+
+        let password = std::env::var("SIC_WEBDAV_PASSWORD").ok();
+        let injected = self.sync_store.clone();
+        self.syncing = true;
+        self.sync_message = Some("Syncing…".to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let store: Arc<dyn RemoteStore + Send + Sync> = match injected {
+                        Some(store) => store,
+                        None => Arc::new(
+                            WebDavStore::open(
+                                &config.endpoint,
+                                &config.root,
+                                config.username.as_deref(),
+                                password.as_deref(),
+                            )
+                            .map_err(|error| error.to_string())?,
+                        ),
+                    };
+                    let mut index = Index::open(&index_path)
+                        .map_err(|error| format!("cannot open the sync state: {error}"))?;
+                    app_sync::sync_vault(
+                        &vault,
+                        store.as_ref(),
+                        &mut index,
+                        &SyncOptions::default(),
+                    )
+                    .map_err(|error| error.to_string())
+                })
+                .await;
+
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.syncing = false;
+                shell.sync_message = Some(vault_sync_result(&sync_stamp(), &result));
+                if result.is_ok() {
+                    shell.refresh_after_sync(window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn set_sync_message(&mut self, message: String, cx: &mut Context<Self>) {
+        self.sync_message = Some(message);
+        cx.notify();
+    }
+
+    /// Re-list notes after a pull and reload the open note only from a clean buffer.
+    fn refresh_after_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            return;
+        };
+        let selected_path = self
+            .vault
+            .as_ref()
+            .and_then(|view| view.selected_path().map(str::to_owned));
+        if let Ok((vault, name, notes)) = open_vault(&root) {
+            let selected = selected_path
+                .and_then(|path| notes.iter().position(|note| note == &path))
+                .or((!notes.is_empty()).then_some(0));
+            self.vault = Some(VaultView {
+                vault,
+                name,
+                notes,
+                selected,
+            });
+            self.error = None;
+        }
+        if !self.is_dirty(cx) {
+            self.load_selected(window, cx);
+        }
     }
 
     /// `n`: start a new event on the selected day. The folder is created on save.
@@ -2509,6 +2643,10 @@ impl Shell {
                     self.close_palette(window, cx);
                     self.sync_calendar(window, cx);
                 }
+                7 => {
+                    self.close_palette(window, cx);
+                    self.sync_vault(&SyncVault, window, cx);
+                }
                 _ => {
                     self.close_palette(window, cx);
                     cx.quit();
@@ -2702,6 +2840,17 @@ impl Shell {
                         .aria_label(message.clone())
                         .text_xs()
                         .text_color(danger)
+                        .child(message),
+                )
+            })
+            .when_some(self.sync_message.clone(), |sidebar, message| {
+                sidebar.child(
+                    div()
+                        .id("sync-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(muted)
                         .child(message),
                 )
             })
@@ -4249,6 +4398,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_projects))
             .on_action(cx.listener(Self::refresh_follow_ups))
             .on_action(cx.listener(Self::toggle_calendar))
+            .on_action(cx.listener(Self::sync_vault))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
@@ -4373,7 +4523,7 @@ fn count_label(count: usize, noun: &str) -> String {
     }
 }
 
-fn sync_notice(report: &SyncReport) -> String {
+fn calendar_sync_notice(report: &SyncReport) -> String {
     let mut notice = format!(
         "Synced: {} pulled · {} pushed",
         report.pulled, report.pushed
@@ -4399,6 +4549,29 @@ fn sync_notice(report: &SyncReport) -> String {
         notice.push_str(&format!(" · {} warnings", report.warnings.len()));
     }
     notice
+}
+
+fn sync_stamp() -> String {
+    jiff::ZonedDateTime::now().strftime("%H:%M").to_string()
+}
+
+fn vault_sync_notice(report: &VaultSyncReport) -> String {
+    format!(
+        "{} pulled · {} pushed · {} merged · {} conflicts · {} deleted · {} warnings",
+        report.pulled,
+        report.pushed,
+        report.merged,
+        report.conflicts,
+        report.deleted_remote,
+        report.warnings.len(),
+    )
+}
+
+fn vault_sync_result(stamp: &str, result: &Result<VaultSyncReport, String>) -> String {
+    match result {
+        Ok(report) => format!("Synced {stamp} · {}", vault_sync_notice(report)),
+        Err(error) => format!("Sync failed {stamp} · {error}"),
+    }
 }
 
 fn note_count(count: usize) -> String {
@@ -4878,8 +5051,11 @@ fn note_row(
 mod tests {
     use super::*;
     use std::fs;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     use app_git::ForgeError;
+    use app_sync::{RemoteEntry, RemoteError, RemoteFile, RemoteMeta, WriteCondition};
 
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
@@ -4911,9 +5087,179 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, None, window, cx))
+                cx.new(|cx| Shell::new(vault, None, None, None, window, cx))
             })
             .expect("open test window")
+        })
+    }
+
+    #[derive(Default)]
+    struct FakeRemote {
+        files: Mutex<BTreeMap<String, (Vec<u8>, String)>>,
+        next: AtomicU64,
+    }
+
+    impl FakeRemote {
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn put(&self, path: &str, bytes: &[u8]) {
+            let (bytes, etag) = self.store(path, bytes);
+            self.files
+                .lock()
+                .expect("fake files")
+                .insert(path.to_owned(), (bytes, etag));
+        }
+
+        fn has(&self, path: &str) -> bool {
+            self.files.lock().expect("fake files").contains_key(path)
+        }
+
+        fn bytes(&self, path: &str) -> Option<Vec<u8>> {
+            self.files
+                .lock()
+                .expect("fake files")
+                .get(path)
+                .map(|(bytes, _)| bytes.clone())
+        }
+
+        fn store(&self, _path: &str, bytes: &[u8]) -> (Vec<u8>, String) {
+            (
+                bytes.to_vec(),
+                format!("\"fake-{}\"", self.next.fetch_add(1, Ordering::SeqCst) + 1),
+            )
+        }
+    }
+
+    impl RemoteStore for FakeRemote {
+        fn list(&self) -> Result<Vec<RemoteEntry>, RemoteError> {
+            Ok(self
+                .files
+                .lock()
+                .expect("fake files")
+                .iter()
+                .map(|(path, (bytes, etag))| RemoteEntry {
+                    path: path.clone(),
+                    size: bytes.len() as u64,
+                    etag: Some(etag.clone()),
+                })
+                .collect())
+        }
+
+        fn stat(&self, path: &str) -> Result<Option<RemoteMeta>, RemoteError> {
+            Ok(self
+                .files
+                .lock()
+                .expect("fake files")
+                .get(path)
+                .map(|(bytes, etag)| RemoteMeta {
+                    path: path.to_owned(),
+                    size: bytes.len() as u64,
+                    etag: etag.clone(),
+                }))
+        }
+
+        fn read(&self, path: &str) -> Result<RemoteFile, RemoteError> {
+            let files = self.files.lock().expect("fake files");
+            let (bytes, etag) = files
+                .get(path)
+                .ok_or_else(|| RemoteError::NotFound(path.to_owned()))?;
+            Ok(RemoteFile {
+                bytes: bytes.clone(),
+                etag: etag.clone(),
+            })
+        }
+
+        fn write(
+            &self,
+            path: &str,
+            bytes: &[u8],
+            condition: WriteCondition<'_>,
+        ) -> Result<RemoteMeta, RemoteError> {
+            let mut files = self.files.lock().expect("fake files");
+            match condition {
+                WriteCondition::CreateOnly if files.contains_key(path) => {
+                    return Err(RemoteError::ConditionFailed(path.to_owned()));
+                }
+                WriteCondition::IfMatch(etag) => match files.get(path) {
+                    Some((_, current)) if current == etag => {}
+                    Some(_) => return Err(RemoteError::ConditionFailed(path.to_owned())),
+                    None => return Err(RemoteError::NotFound(path.to_owned())),
+                },
+                WriteCondition::CreateOnly => {}
+            }
+            let (stored, etag) = self.store(path, bytes);
+            let size = stored.len() as u64;
+            files.insert(path.to_owned(), (stored, etag.clone()));
+            Ok(RemoteMeta {
+                path: path.to_owned(),
+                size,
+                etag,
+            })
+        }
+
+        fn delete(&self, path: &str, if_match: &str) -> Result<(), RemoteError> {
+            let mut files = self.files.lock().expect("fake files");
+            match files.get(path) {
+                Some((_, etag)) if etag == if_match => {
+                    files.remove(path);
+                    Ok(())
+                }
+                Some(_) => Err(RemoteError::ConditionFailed(path.to_owned())),
+                None => Err(RemoteError::NotFound(path.to_owned())),
+            }
+        }
+    }
+
+    fn test_sync() -> app_runtime::Sync {
+        app_runtime::Sync {
+            provider: app_runtime::SyncProvider::Webdav,
+            endpoint: "http://127.0.0.1:1/dav".into(),
+            root: "vault".into(),
+            username: None,
+        }
+    }
+
+    fn open_shell_with_sync(
+        vault: Option<PathBuf>,
+        index: PathBuf,
+        store: Arc<FakeRemote>,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<Shell>) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| crate::shell::init(cx, &Keymap::default()));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds {
+                origin: Point::default(),
+                size: size(px(800.), px(600.)),
+            })),
+            ..Default::default()
+        };
+        cx.update(|cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                cx.new(|cx| {
+                    let mut shell =
+                        Shell::new(vault, None, Some(test_sync()), Some(index), window, cx);
+                    shell.sync_store = Some(store);
+                    shell
+                })
+            })
+            .expect("open sync window")
+        })
+    }
+
+    fn editor_text(shell: &Entity<Shell>, cx: &mut TestAppContext) -> String {
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let Some(NoteView {
+                body: NoteBody::Loaded { editor, .. },
+                ..
+            }) = &shell.note
+            else {
+                panic!("no loaded note");
+            };
+            editor.read(cx).value().to_string()
         })
     }
 
@@ -5498,6 +5844,7 @@ mod tests {
                     "Import ICS",
                     "Export ICS",
                     "Sync calendar",
+                    "Sync vault",
                     "Quit"
                 ]
             );
@@ -7786,5 +8133,218 @@ milestones:
             assert!(window.try_find("note-editor").is_some());
         })
         .expect("agenda error");
+    }
+
+    #[test]
+    fn vault_sync_notice_reports_counts_and_warnings() {
+        let report = VaultSyncReport {
+            pulled: 1,
+            pushed: 2,
+            merged: 3,
+            conflicts: 4,
+            deleted_remote: 5,
+            kept_local: 6,
+            skipped: 7,
+            warnings: vec!["a.md: one".into(), "b.md: two".into()],
+        };
+
+        assert_eq!(
+            vault_sync_result("12:00", &Ok(report)),
+            "Synced 12:00 · 1 pulled · 2 pushed · 3 merged · 4 conflicts · 5 deleted · 2 warnings"
+        );
+        assert_eq!(
+            vault_sync_result("12:01", &Err("server refused".into())),
+            "Sync failed 12:01 · server refused"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn vault_sync_without_settings_shows_a_notice(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("sync key");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("not configured"), "{message:?}");
+        })
+        .expect("sync notice");
+    }
+
+    #[gpui_kit::test]
+    fn vault_sync_action_pulls_and_pushes_with_a_fake_store(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let index = temp.path().join("index.sqlite3");
+        let remote = Arc::new(FakeRemote::new());
+        remote.put("remote.md", b"# Remote\n");
+        let (handle, shell) = open_shell_with_sync(
+            Some(temp.path().to_path_buf()),
+            index.clone(),
+            remote.clone(),
+            cx,
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("sync");
+        cx.run_until_parked();
+
+        assert_eq!(
+            remote.bytes("alpha.md").as_deref(),
+            Some(b"alpha".as_slice())
+        );
+        assert_eq!(
+            remote.bytes("folder/beta.md").as_deref(),
+            Some(b"beta".as_slice())
+        );
+        assert_eq!(remote.bytes("zeta.md").as_deref(), Some(b"zeta".as_slice()));
+        assert!(remote.has("zeta.md"), "local note reached the remote");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("remote.md")).expect("pulled note"),
+            "# Remote\n"
+        );
+        assert!(index.exists(), "sync state index was created");
+        assert!(!cx.update(|cx| shell.read(cx).syncing));
+        assert!(cx.update(|cx| {
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .expect("vault")
+                .notes
+                .iter()
+                .any(|note| note == "remote.md")
+        }));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("1 pulled"), "{message:?}");
+            assert!(message.contains("3 pushed"), "{message:?}");
+            assert!(message.contains("0 conflicts"), "{message:?}");
+        })
+        .expect("sync result");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("second sync");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("0 pulled · 0 pushed"), "{message:?}");
+        })
+        .expect("no-op result");
+    }
+
+    #[gpui_kit::test]
+    fn vault_sync_refuses_a_dirty_buffer_and_a_running_sync(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let remote = Arc::new(FakeRemote::new());
+        let (handle, shell) = open_shell_with_sync(
+            Some(temp.path().to_path_buf()),
+            temp.path().join("index.sqlite3"),
+            remote.clone(),
+            cx,
+        );
+
+        append_to_editor(handle, " dirty", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("dirty sync");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("save before syncing"), "{message:?}");
+        })
+        .expect("dirty refusal");
+        assert!(remote.list().expect("remote list").is_empty());
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-s", cx);
+            window.render_frame(cx);
+        })
+        .expect("save");
+        cx.run_until_parked();
+        cx.update_entity(&shell, |shell, _| shell.syncing = true);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("running sync");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("already running"), "{message:?}");
+        })
+        .expect("running refusal");
+        assert!(remote.list().expect("remote list").is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_pull_reloads_the_open_note_only_from_a_clean_buffer(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let remote = Arc::new(FakeRemote::new());
+        let (handle, shell) = open_shell_with_sync(
+            Some(temp.path().to_path_buf()),
+            temp.path().join("index.sqlite3"),
+            remote.clone(),
+            cx,
+        );
+        cx.run_until_parked();
+
+        // The first sync records state for the open note.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("first sync");
+        cx.run_until_parked();
+
+        // A remote-only edit is pulled into the clean open note.
+        remote.put("alpha.md", b"pulled remote\n");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("pull sync");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("pulled note"),
+            "pulled remote\n"
+        );
+        assert_eq!(editor_text(&shell, cx), "pulled remote\n");
+
+        // A dirty buffer is never replaced by a later pull.
+        write(&temp.path().join("alpha.md"), "disk changed\n");
+        append_to_editor(handle, " local edit", cx);
+        let dirty = editor_text(&shell, cx);
+        assert!(dirty.contains("local edit"), "{dirty:?}");
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.refresh_after_sync(window, cx));
+        })
+        .expect("refresh after sync");
+        cx.run_until_parked();
+        assert_eq!(editor_text(&shell, cx), dirty);
     }
 }

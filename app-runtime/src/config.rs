@@ -14,6 +14,7 @@ pub struct Settings {
     pub vault: Option<PathBuf>,
     pub theme: Theme,
     pub caldav: Option<CalDav>,
+    pub sync: Option<Sync>,
 }
 
 /// One CalDAV collection. The password is not part of settings; it comes from
@@ -23,6 +24,21 @@ pub struct CalDav {
     pub server: String,
     pub calendar: String,
     pub username: Option<String>,
+}
+
+/// One remote vault collection. The password is not part of settings; it comes from
+/// `SIC_WEBDAV_PASSWORD` at sync time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sync {
+    pub provider: SyncProvider,
+    pub endpoint: String,
+    pub root: String,
+    pub username: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncProvider {
+    Webdav,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -87,6 +103,9 @@ impl Config {
                 username: value.username,
             })
         });
+        let sync = raw
+            .sync
+            .and_then(|value| resolve_sync(value, &config_dir.join("settings.json")));
         let raw_keymap: KeymapFile =
             load_json(&config_dir.join("keymap.json"), "keymap").unwrap_or_default();
         Self {
@@ -94,6 +113,7 @@ impl Config {
                 vault,
                 theme: raw.theme,
                 caldav,
+                sync,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -112,6 +132,7 @@ struct SettingsFile {
     vault: Option<String>,
     theme: Theme,
     caldav: Option<CalDavFile>,
+    sync: Option<SyncFile>,
     #[serde(flatten)]
     unknown: BTreeMap<String, Value>,
 }
@@ -121,6 +142,15 @@ struct CalDavFile {
     server: String,
     #[serde(default)]
     calendar: String,
+    username: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SyncFile {
+    provider: String,
+    endpoint: String,
+    root: String,
     username: Option<String>,
 }
 
@@ -168,6 +198,65 @@ fn load_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Option<T> {
             None
         }
     }
+}
+
+fn resolve_sync(value: SyncFile, path: &Path) -> Option<Sync> {
+    let provider = match value.provider.as_str() {
+        "webdav" => SyncProvider::Webdav,
+        _ => {
+            tracing::warn!(
+                path = %path.display(),
+                provider = %value.provider,
+                "ignoring sync setting: provider must be webdav"
+            );
+            return None;
+        }
+    };
+    if !valid_sync_endpoint(&value.endpoint) {
+        tracing::warn!(
+            path = %path.display(),
+            "ignoring sync setting: endpoint must be an absolute http(s) URL with a host and no credentials"
+        );
+        return None;
+    }
+    if !valid_sync_root(&value.root) {
+        tracing::warn!(
+            path = %path.display(),
+            "ignoring sync setting: root must be relative, without dot segments, backslashes or a trailing slash"
+        );
+        return None;
+    }
+    Some(Sync {
+        provider,
+        endpoint: value.endpoint,
+        root: value.root,
+        username: value.username.filter(|username| !username.is_empty()),
+    })
+}
+
+fn valid_sync_endpoint(endpoint: &str) -> bool {
+    let Some(rest) = endpoint
+        .strip_prefix("http://")
+        .or_else(|| endpoint.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or_default();
+    !authority.is_empty()
+        && !authority.contains('@')
+        && !authority.contains(char::is_whitespace)
+        && !endpoint.chars().any(char::is_control)
+}
+
+fn valid_sync_root(root: &str) -> bool {
+    if root.is_empty() {
+        return true;
+    }
+    if root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
+        return false;
+    }
+    root.split('/')
+        .all(|segment| !segment.is_empty() && !matches!(segment, "." | ".."))
 }
 
 fn resolve_vault(
@@ -241,6 +330,7 @@ mod tests {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
                 caldav: None,
+                sync: None,
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -355,5 +445,59 @@ mod tests {
         );
         assert!(resolve_vault("~", config_dir, None).is_err());
         assert!(resolve_vault("~other/notes", config_dir, Some(home)).is_err());
+    }
+
+    #[test]
+    fn webdav_sync_settings_need_a_provider_endpoint_and_relative_root() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"sync":{"provider":"webdav","endpoint":"https://cloud.example/remote.php/dav","root":"sic/vault","username":"reader","password":"ignored"}}"#,
+        )
+        .expect("settings fixture");
+
+        assert_eq!(
+            Config::load(&paths(temp.path())).settings.sync,
+            Some(Sync {
+                provider: SyncProvider::Webdav,
+                endpoint: "https://cloud.example/remote.php/dav".into(),
+                root: "sic/vault".into(),
+                username: Some("reader".into()),
+            })
+        );
+
+        for sync in [
+            r#"{"provider":"drive","endpoint":"https://cloud.example/dav"}"#,
+            r#"{"provider":"webdav","endpoint":"cloud.example"}"#,
+            r#"{"provider":"webdav","endpoint":"ftp://cloud.example/dav"}"#,
+            r#"{"provider":"webdav","endpoint":"http://user:pass@cloud.example/dav"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"/sic"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"sic/../vault"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"sic/"}"#,
+        ] {
+            fs::write(
+                temp.path().join("settings.json"),
+                format!(r#"{{"theme":"light","sync":{sync}}}"#),
+            )
+            .expect("invalid sync fixture");
+            let config = Config::load(&paths(temp.path()));
+            assert_eq!(config.settings.sync, None, "{sync}");
+            assert_eq!(config.settings.theme, Theme::Light, "{sync}");
+        }
+
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"sync":{"provider":"webdav","endpoint":"http://127.0.0.1:8080/dav","root":"","username":""}}"#,
+        )
+        .expect("minimal sync fixture");
+        assert_eq!(
+            Config::load(&paths(temp.path())).settings.sync,
+            Some(Sync {
+                provider: SyncProvider::Webdav,
+                endpoint: "http://127.0.0.1:8080/dav".into(),
+                root: String::new(),
+                username: None,
+            })
+        );
     }
 }
