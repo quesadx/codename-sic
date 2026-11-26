@@ -77,6 +77,16 @@ fn unknown_argument_exits_non_zero() {
 }
 
 #[test]
+fn secret_set_rejects_unknown_names() {
+    let env = Env::new();
+    let output = env.output(&["secret", "set", "not-a-secret"]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let error = stderr(&output);
+    assert!(error.contains("unknown secret name"), "{error}");
+}
+
+#[test]
 fn startup_creates_a_log_file_under_the_state_directory() {
     let env = Env::new();
     let output = env.base_command().arg("--version").output().unwrap();

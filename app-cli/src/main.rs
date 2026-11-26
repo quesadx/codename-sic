@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -6,6 +6,8 @@ use anyhow::{Context, bail};
 use app_core::index::Index;
 use app_core::vault::Vault;
 use app_runtime::AppPaths;
+use app_sync::SecretKind;
+use app_sync::secrets;
 use clap::{Parser, Subcommand};
 use serde_json::json;
 
@@ -49,6 +51,11 @@ enum Command {
         #[command(subcommand)]
         command: IndexCommand,
     },
+    /// Store, delete or inspect OS keyring secrets.
+    Secret {
+        #[command(subcommand)]
+        command: SecretCommand,
+    },
 }
 
 #[derive(Subcommand)]
@@ -87,6 +94,28 @@ enum IndexCommand {
     Rescan,
 }
 
+#[derive(Subcommand)]
+enum SecretCommand {
+    /// Store one secret read from one line of stdin.
+    Set {
+        #[arg(value_parser = parse_secret_kind)]
+        kind: SecretKind,
+    },
+    /// Delete a stored secret.
+    Delete {
+        #[arg(value_parser = parse_secret_kind)]
+        kind: SecretKind,
+    },
+    /// Show whether each secret is present in the OS keyring.
+    Status,
+}
+
+fn parse_secret_kind(value: &str) -> Result<SecretKind, String> {
+    value
+        .parse()
+        .map_err(|error: app_sync::SecretError| error.to_string())
+}
+
 fn main() -> ExitCode {
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
@@ -107,6 +136,9 @@ fn main() -> ExitCode {
 }
 
 fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
+    if let Command::Secret { command } = &cli.command {
+        return run_secret(command);
+    }
     let vault = match &cli.vault {
         Some(path) => Vault::open(path)?,
         None => {
@@ -116,6 +148,8 @@ fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
     let index_path = paths.index_path(vault.root());
 
     match &cli.command {
+        // Secret commands return before this point; they need no vault.
+        Command::Secret { .. } => Ok(()),
         Command::Vault { command } => match command {
             VaultCommand::Info { json } => vault_info(&vault, &index_path, *json),
         },
@@ -129,6 +163,49 @@ fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
             IndexCommand::Rescan => rescan(&vault, &index_path),
         },
     }
+}
+
+fn run_secret(command: &SecretCommand) -> anyhow::Result<()> {
+    match command {
+        SecretCommand::Set { kind } => secret_set(*kind, &mut io::stdin().lock()),
+        SecretCommand::Delete { kind } => secret_delete(*kind),
+        SecretCommand::Status => secret_status(),
+    }
+}
+
+fn secret_set(kind: SecretKind, input: &mut dyn BufRead) -> anyhow::Result<()> {
+    let mut line = String::new();
+    input
+        .read_line(&mut line)
+        .context("could not read the secret from stdin")?;
+    let value = line.trim_end_matches(['\r', '\n']);
+    if value.is_empty() {
+        bail!("no secret given on stdin; nothing stored");
+    }
+    secrets::set(kind, value)?;
+    println!("stored {} secret", kind.as_str());
+    Ok(())
+}
+
+fn secret_delete(kind: SecretKind) -> anyhow::Result<()> {
+    if secrets::delete(kind)? {
+        println!("deleted {} secret", kind.as_str());
+    } else {
+        println!("no {} secret stored", kind.as_str());
+    }
+    Ok(())
+}
+
+fn secret_status() -> anyhow::Result<()> {
+    for kind in SecretKind::ALL {
+        let state = if secrets::status(kind)? {
+            "present"
+        } else {
+            "absent"
+        };
+        println!("{}: {state}", kind.as_str());
+    }
+    Ok(())
 }
 
 fn vault_info(vault: &Vault, index_path: &Path, json: bool) -> anyhow::Result<()> {
@@ -250,4 +327,27 @@ fn open_index_for_write(index_path: &Path) -> anyhow::Result<Index> {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_commands_round_trip_against_the_mock_store() {
+        keyring_core::set_default_store(
+            keyring_core::mock::Store::new().expect("mock keyring store"),
+        );
+
+        let mut input: &[u8] = b"test-secret\n";
+        secret_set(SecretKind::CalDav, &mut input).expect("set");
+        assert!(secrets::status(SecretKind::CalDav).expect("status"));
+
+        secret_delete(SecretKind::CalDav).expect("delete");
+        assert!(!secrets::status(SecretKind::CalDav).expect("status"));
+
+        let mut empty: &[u8] = b"\n";
+        assert!(secret_set(SecretKind::GitHub, &mut empty).is_err());
+        assert!("bad-name".parse::<SecretKind>().is_err());
+    }
 }
