@@ -1,8 +1,8 @@
 # sic — development plan
 
-Status: M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done (M4-001–M4-009,
-gate met 2026-11-25). Projects, linked-repo git status, board/timeline views and GitHub
-follow-up resolution shipped in M5.
+Status: M6 in progress (M6-001…, starting 2026-11-26); M5 done (M5-001–M5-005, gate
+met 2026-11-26), M4 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo
+git status, board/timeline views and GitHub follow-up resolution shipped in M5.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -155,11 +155,30 @@ timeline views; M5-005 adds the `Forge` trait, GitHub resolution and automatic c
 of closed follow-ups. Local git is read-only in M5; fetch/pull/push stay with the system
 CLI, and forge writes are out of scope.
 
-## M6–M7
+## M6 — Sync and OAuth
 
-M6: `RemoteStore`, OpenDAL WebDAV and Drive, three-way merge/conflict copies, PKCE
-loopback OAuth, keyring. M7: HTML/ICS/CSV export, Typst PDF spike, DOCX, cargo-packager
-installers, updater, diagnostics, accessibility and performance hardening.
+Gate: Nextcloud two-way sync; conflicts handled without data loss.
+
+| Task | Title |
+|---|---|
+| [M6-001](tasks/M6-001-remote-store.md) | RemoteStore and WebDAV backend |
+| [M6-002](tasks/M6-002-vault-sync.md) | Three-way vault sync and conflicts |
+| [M6-003](tasks/M6-003-sync-ui.md) | Sync settings, action and Nextcloud gate |
+| [M6-004](tasks/M6-004-keyring.md) | OS keyring for secrets |
+| [M6-005](tasks/M6-005-oauth-drive.md) | PKCE loopback OAuth and Google Drive |
+
+M6-001 adds `app-sync`, the blocking `RemoteStore` boundary and OpenDAL's exact-pinned
+WebDAV service over reqwest with rustls and ring. M6-002 adds the stateful three-way
+vault sync, SQLite sync state and conflict copies. M6-003 wires settings and the sync
+action, then verifies the gate against a real Nextcloud. M6-004 moves the CalDAV,
+WebDAV and GitHub secrets into the OS keyring with an environment fallback. M6-005 adds
+a minimal PKCE loopback flow behind `OAuthProvider` and the Google Drive backend; real
+Google verification depends on app credentials, so Nextcloud remains the gate.
+
+## M7 — Export and packaging
+
+M7: HTML/ICS/CSV export, Typst PDF spike, DOCX, cargo-packager installers, updater,
+diagnostics, accessibility and performance hardening.
 
 ## Spec map
 

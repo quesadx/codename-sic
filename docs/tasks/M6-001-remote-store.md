@@ -1,0 +1,119 @@
+---
+id: M6-001
+title: RemoteStore and WebDAV backend
+phase: M6
+status: todo
+depends_on: []
+branch: task/M6-001-remote-store
+---
+
+## Goal
+
+A `RemoteStore` boundary in a new `app-sync` crate and a working OpenDAL WebDAV
+implementation: list, stat, read, conditionally write and conditionally delete vault
+files on a real WebDAV server. No sync engine, settings or UI yet; this is the remote
+I/O M6-002 builds on.
+
+## Context
+
+- Stack §9: Tier 1 sync engine over Apache OpenDAL (`opendal-core` +
+  `opendal-service-webdav`) `0.59.5`, exact-pinned, behind our own `RemoteStore` trait,
+  with the rustls/ring HTTP transport.
+- Stack §1: exact pins for OpenDAL, one crypto provider (ring), no `openssl-sys` or
+  `aws-lc-sys`.
+- Stack §13: `app-sync` owns `RemoteStore`, the OpenDAL engine, conflict handling,
+  OAuth and keyring.
+- AGENTS.md: files are the source of truth; never overwrite silently; no secrets in
+  config; domain crates exchange plain strings and byte ranges.
+- M4-008's CalDAV writer already uses conditional ETags; file sync needs the same
+  guarantee through OpenDAL, not a second hand-rolled WebDAV client.
+- D-0030 records the OpenDAL pins, transport/TLS choice and trait design.
+
+## Scope
+
+In:
+
+- New workspace crate `app-sync`, no GPUI dependency, with exact pins
+  `opendal-core = "=0.59.5"`, `opendal-service-webdav = "=0.59.5"` and
+  `opendal-http-transport-reqwest = "=0.59.5"` (default features off).
+  `reqwest` with `default-features = false, features = ["rustls-no-provider", "stream"]`
+  and `rustls` with `ring`, `std`, `tls12`; a process-wide `Once` installs the ring
+  provider before the client is built.
+- `RemoteStore` trait (object-safe, blocking; the WebDAV implementation drives one
+  private current-thread Tokio runtime, matching `app-calendar`'s sync boundary):
+  - `list() -> Result<Vec<RemoteEntry>, RemoteError>`: every file under the configured
+    root, recursively, `/`-separated paths relative to the root.
+  - `stat(path) -> Result<Option<RemoteMeta>, RemoteError>`.
+  - `read(path) -> Result<RemoteFile, RemoteError>` with bytes and the ETag read.
+  - `write(path, bytes, WriteCondition) -> Result<RemoteMeta, RemoteError>` where the
+    condition is `CreateOnly` (fails if anything exists) or `IfMatch(&str)` (fails on a
+    missing file or a different ETag).
+  - `delete(path, if_match: &str) -> Result<(), RemoteError>`; a mismatch is a conflict,
+    a missing file is an error the caller can distinguish from a condition failure.
+- Types: `RemoteEntry { path, size, etag: Option<String> }`,
+  `RemoteMeta { path, size, etag }`, `RemoteFile { bytes, etag }`. ETags are kept
+  verbatim (quotes and weak prefixes included). A file operation with no usable ETag is
+  an `Unsupported` error, never an unconditional write.
+- Path validation shared by callers: non-empty, relative, `/`-separated, no leading or
+  trailing `/`, no empty, `.` or `..` segments, no `\`, no control characters. This is
+  what stops a crafted remote listing from escaping the vault later.
+- `WebDavStore::open(endpoint, root, username, password)`: endpoint must be `http://`
+  or `https://` with a non-empty host; root is passed to OpenDAL as-is. Password is a
+  separate argument with no field in settings or `Debug` output; empty/absent means
+  anonymous. `check()` performs a root list to prove connectivity and auth.
+- OpenDAL errors map to `RemoteError`: `NotFound`, `ConditionFailed`, `Unsupported`,
+  `InvalidPath`, `InvalidConfig`, and `Request { action, path, message }`; messages name
+  the action and path but never credentials.
+- Tests: path validation; endpoint validation; a small fake implementing the trait to
+  prove object safety; error mapping (OpenDAL kinds to `RemoteError`); a real WebDAV
+  round trip behind `#[ignore]` using `SIC_WEBDAV_URL`, `SIC_WEBDAV_ROOT`,
+  `SIC_WEBDAV_USERNAME` and `SIC_WEBDAV_PASSWORD` (list, read, create-only write,
+  if-match update, stale-etag refusal, if-match delete).
+- Real evidence against a local Nextcloud WebDAV folder: record the container/setup,
+  the files created and read, the stale-ETag refusal and the delete.
+- D-0030 records the dependency pins, ring install, blocking trait, conditional-write
+  rule and the no-secrets-in-config policy.
+
+Out:
+
+- Vault scanning, sync state, merging, conflict copies and deletion policy (M6-002).
+- Settings, the sync action, notices and Nextcloud end-to-end gate (M6-003).
+- Keyring (M6-004); OAuth and Google Drive (M6-005).
+- Directory entries, empty directories, streaming or files over 32 MiB (the store
+  returns `Unsupported` above that cap), retries, cache layers and presigned URLs.
+- Bearer-token WebDAV auth; basic auth and anonymous only.
+
+## Acceptance criteria
+
+- [ ] `app-sync` builds with the exact OpenDAL pins and the WebDAV store implements
+      `RemoteStore`.
+- [ ] A real WebDAV server round-trips list, read, create-only write, if-match update
+      and if-match delete; a stale ETag changes nothing.
+- [ ] Path and endpoint validation rejects traversal, absolute paths, empty segments and
+      non-HTTP endpoints before any request.
+- [ ] Credentials never appear in `Debug`, errors or logs; no secret field exists in a
+      config type.
+- [ ] `cargo tree -p app-sync` has no `openssl-sys` or `aws-lc-sys`; `./scripts/check.sh`
+      passes.
+
+## Verification
+
+```
+nix develop -c cargo test -p app-sync
+SIC_WEBDAV_URL=http://127.0.0.1:8080/remote.php/dav/files/admin \
+SIC_WEBDAV_ROOT=sic-test SIC_WEBDAV_USERNAME=admin SIC_WEBDAV_PASSWORD=secret \
+  nix develop -c cargo test -p app-sync -- --ignored
+nix develop -c cargo tree -p app-sync | grep -E 'opendal|reqwest|rustls'
+nix develop -c ./scripts/check.sh
+```
+
+Record the fake-trait test, the real WebDAV files and ETags, the stale-ETag result and
+the dependency tree in the log.
+
+## Log
+
+- 2026-11-26 agent: cut from the PLAN M6 order as the remote I/O foundation.
+
+## Result
+
+TBD.
