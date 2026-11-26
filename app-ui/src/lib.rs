@@ -38,6 +38,7 @@ pub fn run() {
         std::env::args_os().nth(1).map(PathBuf::from),
         &config.settings,
     );
+    let caldav = config.settings.caldav.clone();
     if let Some(vault) = &vault {
         reminders::start(vault);
     }
@@ -59,7 +60,7 @@ pub fn run() {
                 ..Default::default()
             },
             cx,
-            |window, cx| cx.new(|cx| shell::Shell::new(vault, window, cx)),
+            |window, cx| cx.new(|cx| shell::Shell::new(vault, caldav, window, cx)),
         );
         if let Err(error) = opened {
             eprintln!("sic: failed to open the window: {error}");
@@ -79,6 +80,7 @@ mod tests {
         let settings = app_runtime::Settings {
             vault: Some("/configured".into()),
             theme: app_runtime::Theme::Light,
+            caldav: None,
         };
 
         assert_eq!(

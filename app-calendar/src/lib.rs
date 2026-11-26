@@ -7,11 +7,13 @@
 //! collection. This crate owns the `calcard`/`chrono` boundary; its public API uses
 //! `jiff` types only.
 
+mod caldav;
 mod event;
 mod store;
 mod todo;
 mod transfer;
 
+pub use caldav::{CalDavConfig, SyncError, SyncReport, sync};
 pub use event::EventFields;
 pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};

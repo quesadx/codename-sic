@@ -288,7 +288,7 @@ fn add_uids(file: &CalendarFile, out: &mut HashSet<String>) {
 
 /// A visible resource name derived from the UID. The caller passes the names already in
 /// use so a different UID never lands on an existing file.
-fn resource_name(uid: &str, used: &mut HashSet<String>) -> String {
+pub(crate) fn resource_name(uid: &str, used: &mut HashSet<String>) -> String {
     let mapped = uid
         .chars()
         .map(|c| {

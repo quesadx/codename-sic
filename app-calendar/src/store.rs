@@ -214,17 +214,21 @@ impl CalendarStore {
 
     /// A resource name is a single visible `.ics` file name, never a path.
     fn checked_path(&self, name: &str) -> Result<PathBuf, StoreError> {
-        let valid = name.ends_with(".ics")
-            && !name.starts_with('.')
-            && !name.contains('/')
-            && !name.contains('\\')
-            && !name.contains('\0')
-            && Path::new(name).file_name() == Some(OsStr::new(name));
-        if !valid {
+        if !valid_name(name) {
             return Err(StoreError::InvalidName(name.to_string()));
         }
         Ok(self.root.join(name))
     }
+}
+
+/// A resource name is a single visible `.ics` file name, never a path.
+pub(crate) fn valid_name(name: &str) -> bool {
+    name.ends_with(".ics")
+        && !name.starts_with('.')
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains('\0')
+        && Path::new(name).file_name() == Some(OsStr::new(name))
 }
 
 fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {

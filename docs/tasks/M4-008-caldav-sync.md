@@ -2,7 +2,7 @@
 id: M4-008
 title: CalDAV two-way sync
 phase: M4
-status: doing
+status: done
 depends_on: [M4-003]
 branch: task/M4-008-caldav-sync
 ---
@@ -69,16 +69,16 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] A local create/edit/delete reaches Radicale; a remote create/edit/delete reaches
+- [x] A local create/edit/delete reaches Radicale; a remote create/edit/delete reaches
       the vdir, and a no-op sync uploads and writes nothing.
-- [ ] Both-sides edits leave a conflict copy with the local bytes and pull the remote
+- [x] Both-sides edits leave a conflict copy with the local bytes and pull the remote
       version; no path overwrites without a copy; conditional writes use ETags.
-- [ ] State survives restarts, an invalid state never deletes files, and one malformed
+- [x] State survives restarts, an invalid state never deletes files, and one malformed
       resource is reported without stopping the rest.
-- [ ] The palette command and `s` sync the configured calendar, show counts, reload the
+- [x] The palette command and `s` sync the configured calendar, show counts, reload the
       view, and report a missing configuration or server error without writing.
-- [ ] Real two-way sync demonstrated against a local Radicale instance.
-- [ ] `./scripts/check.sh` passes and `cargo deny` accepts the new dependencies.
+- [x] Real two-way sync demonstrated against a local Radicale instance.
+- [x] `./scripts/check.sh` passes and `cargo deny` accepts the new dependencies.
 
 ## Verification
 
@@ -95,5 +95,58 @@ Record the Radicale setup, the two-way commands and the UI evidence in the log.
 
 - 2026-11-25 agent: cut from the PLAN M4 order as the CalDAV task; branch
   `task/M4-008-caldav-sync`.
+- 2026-11-25 agent: added `app-calendar/src/caldav.rs` with `CalDavConfig`, `sync` and
+  `SyncReport`. `libdav` runs over a `hyper-util` client with `hyper-rustls` and the
+  `ring` provider; basic auth is one optional header. One `calendar-query` fetches all
+  resources and ETags. `.caldav.json` stores the server/collection key plus
+  `href -> {local, etag, hash}` atomically, and a missing/invalid/other-collection state
+  reconciles from scratch without deleting. Pairing is by href name, then by UID for an
+  untracked local; duplicate local UIDs are reported instead of stealing the tracked
+  entry. Remote writes use `If-Match`/`If-None-Match`, local overwrites and deletes use
+  the store hash. A both-sides edit writes the local bytes to
+  `<calendar>/conflicts/<stamp>-<n>-<name>` before pulling the remote version. D-0025
+  records the policy.
+- 2026-11-25 agent: `settings.json` gains an optional `caldav { server, calendar,
+  username }`; the password comes from `SIC_CALDAV_PASSWORD`. `app-ui` adds "Sync
+  calendar" and calendar key `s`, runs the sync in the background executor, shows
+  "Syncing…", then reloads the calendar and reports pulled/pushed/deleted/conflict
+  counts or the error under the header.
+- 2026-11-25 agent: tests pass: `cargo test -p app-calendar` 53/53 with eleven CalDAV
+  planner tests (pull, push and no-op, one-sided edits, both-side deletes, conflict copy,
+  UID pairing, duplicate UID, invalid/other-collection state, malformed local resource,
+  unsafe href name, stale conditional write); `cargo test -p app-runtime` 15/15 plus one
+  manual ignored test; `cargo test -p app-ui` 60/60 with the new unconfigured-sync test.
+  `cargo fmt`, clippy `-D warnings` and `./scripts/check.sh` are green; `cargo deny`
+  reports only the pre-existing duplicate/unmaintained warnings.
+- 2026-11-25 agent: real Radicale 3.8.3 evidence on `127.0.0.1:5232`, collection
+  `/test/calendar/`, basic auth `test`/`secret`, password supplied through
+  `SIC_CALDAV_PASSWORD`. Setup was a temp Radicale config with
+  `htpasswd_encryption = plain`, an `MKCALENDAR` with curl, and
+  `SIC_CONFIG_DIR=/tmp/opencode/m4-008-config` pointing at a settings file. Under X11 on
+  the XWayland display with `WAYLAND_DISPLAY` unset, `xdotool` opened the palette,
+  selected "Toggle calendar" and sent `s`. Evidence:
+  `/tmp/opencode/m4-008-synced.png` (local event pushed, `0 pulled · 1 pushed`),
+  `/tmp/opencode/m4-008-pulled.png` (remote edit pulled, `1 pulled · 0 pushed`),
+  `/tmp/opencode/m4-008-conflict.png` (both sides edited: remote shown, local copy under
+  `calendar/conflicts/`, `1 conflict copy · 1 warning`),
+  `/tmp/opencode/m4-008-remote-delete.png` and `/tmp/opencode/m4-008-local-delete.png`
+  (deletes both ways; curl GET went 200 -> 404), `/tmp/opencode/m4-008-noop.png`
+  (`0 pulled · 0 pushed`), `/tmp/opencode/m4-008-auth-error.png` (missing password:
+  `401 Unauthorized` under the header, no files written), and
+  `/tmp/opencode/m4-008-final.png` (fresh run: `1 pulled · 1 pushed`, both events in the
+  month grid; state contains the collection key and both ETags).
 
 ## Result
+
+The calendar now syncs both ways with a standard CalDAV server. Local creates, edits and
+deletes become conditional PUT/DELETE requests; remote changes are pulled only through
+the store's hash check; and a both-sides edit keeps the local bytes in `calendar/conflicts/`
+before the remote version replaces the working file. The `.caldav.json` state is a
+rebuildable cache keyed to one collection, so a restart or a changed/invalid state
+reconciles safely instead of deleting. The palette command and `s` make the operation
+reachable with a typed configuration, and Radicale served as the real two-way test.
+
+Follow-ups: Nextcloud verification (the next M4 task), `.well-known` discovery and
+multiple collections, a keyring-backed password (M6) and removal of the environment
+variable, request timeouts/retries, periodic background sync, sync-token incremental
+listing for large collections, and merge/conflict UI if conflict copies become common.

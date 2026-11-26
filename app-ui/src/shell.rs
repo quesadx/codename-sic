@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_calendar::{
-    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
-    import_file,
+    CalDavConfig, CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
+    SyncReport, export_file, import_file, sync as sync_calendar,
 };
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
@@ -48,13 +48,14 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 7] = [
+const COMMANDS: [&str; 8] = [
     "Reload notes",
     "Capture task",
     "Switch to note mode",
     "Toggle calendar",
     "Import ICS",
     "Export ICS",
+    "Sync calendar",
     "Quit",
 ];
 
@@ -264,6 +265,8 @@ pub struct Shell {
     calendar: Option<CalendarView>,
     /// Event form over the calendar; None when closed.
     calendar_editor: Option<CalendarEditor>,
+    /// One configured CalDAV collection; the password comes from the environment.
+    caldav: Option<app_runtime::CalDav>,
 }
 
 struct CalendarView {
@@ -274,6 +277,8 @@ struct CalendarView {
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
     notice: Option<String>,
+    /// A sync is in flight; another request is ignored.
+    syncing: bool,
     /// Like `load_id`, but for the calendar reload.
     load_id: u64,
 }
@@ -298,6 +303,7 @@ impl CalendarView {
             data: CalendarLoad::Loading,
             message: None,
             notice: None,
+            syncing: false,
             load_id: 0,
         }
     }
@@ -422,7 +428,12 @@ enum PaletteMode {
 }
 
 impl Shell {
-    pub fn new(vault: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        vault: Option<PathBuf>,
+        caldav: Option<app_runtime::CalDav>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
 
@@ -468,6 +479,7 @@ impl Shell {
             ics_message: None,
             calendar: None,
             calendar_editor: None,
+            caldav,
         }
     }
 
@@ -718,6 +730,7 @@ impl Shell {
             "enter" => self.edit_selected_calendar_event(window, cx),
             "i" => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
             "e" => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+            "s" => self.sync_calendar(window, cx),
             _ => {}
         }
     }
@@ -847,6 +860,78 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+
+    /// `s` and the palette command: sync the configured collection in both directions.
+    fn sync_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.calendar_editor.is_some() {
+            return;
+        }
+        if self.calendar.is_none() {
+            if self.vault.is_none() {
+                return;
+            }
+            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+            self.load_calendar(window, cx);
+        }
+        let Some(view) = self.calendar.as_mut() else {
+            return;
+        };
+        if view.syncing {
+            return;
+        }
+        let Some(config) = self.caldav.clone() else {
+            view.message = Some("No CalDAV calendar configured.".to_owned());
+            cx.notify();
+            return;
+        };
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            view.message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
+        };
+
+        view.syncing = true;
+        view.message = None;
+        view.notice = Some("Syncing…".to_owned());
+        let password = std::env::var("SIC_CALDAV_PASSWORD").ok();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let store = CalendarStore::create(root).map_err(|error| error.to_string())?;
+                    let config = CalDavConfig {
+                        server: config.server,
+                        calendar: config.calendar,
+                        username: config.username,
+                    };
+                    sync_calendar(&store, &config, password.as_deref())
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                let Some(view) = shell.calendar.as_mut() else {
+                    return;
+                };
+                view.syncing = false;
+                match result {
+                    Ok(report) => {
+                        view.notice = Some(sync_notice(&report));
+                        shell.load_calendar(window, cx);
+                    }
+                    Err(message) => {
+                        view.notice = None;
+                        view.message = Some(message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// `n`: start a new event on the selected day. The folder is created on save.
@@ -1714,6 +1799,10 @@ impl Shell {
                 }
                 4 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
                 5 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+                6 => {
+                    self.close_palette(window, cx);
+                    self.sync_calendar(window, cx);
+                }
                 _ => {
                     self.close_palette(window, cx);
                     cx.quit();
@@ -2946,6 +3035,34 @@ fn count_label(count: usize, noun: &str) -> String {
     }
 }
 
+fn sync_notice(report: &SyncReport) -> String {
+    let mut notice = format!(
+        "Synced: {} pulled · {} pushed",
+        report.pulled, report.pushed
+    );
+    if report.deleted_local > 0 || report.deleted_remote > 0 {
+        notice.push_str(&format!(
+            " · {} deleted locally · {} deleted remotely",
+            report.deleted_local, report.deleted_remote
+        ));
+    }
+    if report.conflicts > 0 {
+        notice.push_str(&format!(
+            " · {} conflict{}",
+            report.conflicts,
+            if report.conflicts == 1 {
+                " copy"
+            } else {
+                " copies"
+            }
+        ));
+    }
+    if !report.warnings.is_empty() {
+        notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+    }
+    notice
+}
+
 fn note_count(count: usize) -> String {
     count_label(count, "note")
 }
@@ -3223,7 +3340,7 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, window, cx))
+                cx.new(|cx| Shell::new(vault, None, window, cx))
             })
             .expect("open test window")
         })
@@ -3784,6 +3901,7 @@ mod tests {
                     "Toggle calendar",
                     "Import ICS",
                     "Export ICS",
+                    "Sync calendar",
                     "Quit"
                 ]
             );
@@ -3838,7 +3956,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
-            for _ in 0..6 {
+            for _ in 0..7 {
                 window.press("down", cx);
             }
             window.press("enter", cx);
@@ -4585,6 +4703,35 @@ mod tests {
             assert_eq!(window.find_all_by_label("First event").len(), 1);
         })
         .expect("event rendered");
+    }
+
+    #[gpui_kit::test]
+    fn calendar_sync_without_settings_reports_missing_configuration(cx: &mut TestAppContext) {
+        let (temp, _, _) = calendar_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("s", cx);
+        })
+        .expect("sync key");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window
+                .find("calendar-message")
+                .label()
+                .expect("sync message")
+                .to_owned();
+            assert!(
+                message.contains("No CalDAV calendar configured"),
+                "message was {message:?}"
+            );
+        })
+        .expect("missing configuration shown");
     }
 
     #[gpui_kit::test]

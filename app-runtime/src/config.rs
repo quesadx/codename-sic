@@ -13,6 +13,16 @@ use crate::AppPaths;
 pub struct Settings {
     pub vault: Option<PathBuf>,
     pub theme: Theme,
+    pub caldav: Option<CalDav>,
+}
+
+/// One CalDAV collection. The password is not part of settings; it comes from
+/// `SIC_CALDAV_PASSWORD` at sync time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalDav {
+    pub server: String,
+    pub calendar: String,
+    pub username: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -61,12 +71,27 @@ impl Config {
                 })
                 .ok()
         });
+        let caldav = raw.caldav.and_then(|value| {
+            if value.server.is_empty() || !value.calendar.starts_with('/') {
+                tracing::warn!(
+                    path = %config_dir.join("settings.json").display(),
+                    "ignoring caldav setting: server must be non-empty and calendar an absolute path"
+                );
+                return None;
+            }
+            Some(CalDav {
+                server: value.server,
+                calendar: value.calendar,
+                username: value.username,
+            })
+        });
         let raw_keymap: KeymapFile =
             load_json(&config_dir.join("keymap.json"), "keymap").unwrap_or_default();
         Self {
             settings: Settings {
                 vault,
                 theme: raw.theme,
+                caldav,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -84,8 +109,17 @@ impl Config {
 struct SettingsFile {
     vault: Option<String>,
     theme: Theme,
+    caldav: Option<CalDavFile>,
     #[serde(flatten)]
     unknown: BTreeMap<String, Value>,
+}
+
+#[derive(Deserialize)]
+struct CalDavFile {
+    server: String,
+    #[serde(default)]
+    calendar: String,
+    username: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +238,7 @@ mod tests {
             Settings {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
+                caldav: None,
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -240,6 +275,33 @@ mod tests {
 
         assert_eq!(config, Config::default());
         assert_eq!(fs::read_dir(temp.path()).expect("config dir").count(), 0);
+    }
+
+    #[test]
+    fn caldav_settings_need_a_server_and_absolute_calendar() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"caldav":{"server":"http://127.0.0.1:5232","calendar":"/test/calendar/","username":"reader"}}"#,
+        )
+        .expect("settings fixture");
+
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(
+            config.settings.caldav,
+            Some(CalDav {
+                server: "http://127.0.0.1:5232".into(),
+                calendar: "/test/calendar/".into(),
+                username: Some("reader".into()),
+            })
+        );
+
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"caldav":{"server":"http://127.0.0.1:5232","calendar":"relative"}}"#,
+        )
+        .expect("bad calendar");
+        assert_eq!(Config::load(&paths(temp.path())).settings.caldav, None);
     }
 
     #[test]
