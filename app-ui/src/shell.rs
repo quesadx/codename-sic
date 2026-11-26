@@ -14,6 +14,7 @@ use app_calendar::{
 use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
+use app_projects::{self, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -30,6 +31,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
+gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
@@ -59,13 +61,14 @@ const COMMANDS: [&str; 8] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 8] = [
+const CONFIGURABLE_ACTIONS: [&str; 9] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
+    "projects::ToggleProjects",
     "calendar::ToggleCalendar",
     "palette::Quit",
 ];
@@ -118,6 +121,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "tasks::QuickCapture",
         "ctrl-n",
         QuickCapture,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "projects::ToggleProjects",
+        "ctrl-shift-b",
+        ToggleProjects,
     ));
     bindings.extend(bind_action(
         cx,
@@ -267,6 +277,15 @@ pub struct Shell {
     calendar_editor: Option<CalendarEditor>,
     /// One configured CalDAV collection; the password comes from the environment.
     caldav: Option<app_runtime::CalDav>,
+    /// Project notes and load state for the Projects pane.
+    projects: ProjectState,
+    project_selected: usize,
+    /// Path of the project whose dashboard is open; None shows the project list.
+    project_open: Option<String>,
+    /// Index into `tasks` for the dashboard's task selection.
+    project_task_selected: usize,
+    /// Like `load_id`, but for the project query.
+    project_load_id: u64,
 }
 
 struct CalendarView {
@@ -327,6 +346,14 @@ enum SidebarPane {
     Notes,
     Tasks,
     Agenda,
+    Projects,
+}
+
+#[derive(Debug)]
+enum ProjectState {
+    Loading,
+    Loaded(ProjectList),
+    Error(String),
 }
 
 #[derive(Debug)]
@@ -480,6 +507,11 @@ impl Shell {
             calendar: None,
             calendar_editor: None,
             caldav,
+            projects: ProjectState::Loading,
+            project_selected: 0,
+            project_open: None,
+            project_task_selected: 0,
+            project_load_id: 0,
         }
     }
 
@@ -550,6 +582,47 @@ impl Shell {
                     Err(error) => TaskList::Error(error.to_string()),
                 };
                 shell.clamp_task_selection();
+                shell.clamp_project_task_selection();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Build the index off the UI thread and load project notes.
+    ///
+    /// The dashboard reuses the task list from `load_tasks`, so both are requested
+    /// together when the pane opens.
+    fn load_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project_load_id = self.project_load_id.wrapping_add(1);
+        let load_id = self.project_load_id;
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.projects = ProjectState::Loaded(ProjectList::default());
+            cx.notify();
+            return;
+        };
+        self.projects = ProjectState::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory().map_err(|error| error.to_string())?;
+                    index.rebuild(&vault).map_err(|error| error.to_string())?;
+                    app_projects::load(&vault, &index).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.project_load_id != load_id {
+                    return;
+                }
+                shell.projects = match result {
+                    Ok(mut list) => {
+                        sort_projects(&mut list.projects);
+                        ProjectState::Loaded(list)
+                    }
+                    Err(error) => ProjectState::Error(error),
+                };
+                shell.clamp_project_state();
                 cx.notify();
             });
         })
@@ -571,6 +644,15 @@ impl Shell {
         self.load_tasks(window, cx);
     }
 
+    fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane = SidebarPane::Projects;
+        self.calendar = None;
+        self.calendar_editor = None;
+        window.focus(&self.focus, cx);
+        self.load_projects(window, cx);
+        self.load_tasks(window, cx);
+    }
+
     fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane = SidebarPane::Notes;
         self.calendar = None;
@@ -584,7 +666,9 @@ impl Shell {
             return;
         }
         match self.pane {
-            SidebarPane::Notes | SidebarPane::Agenda => self.show_tasks(window, cx),
+            SidebarPane::Notes | SidebarPane::Agenda | SidebarPane::Projects => {
+                self.show_tasks(window, cx)
+            }
             SidebarPane::Tasks => self.show_notes(window, cx),
         }
     }
@@ -596,7 +680,22 @@ impl Shell {
         }
         match self.pane {
             SidebarPane::Agenda => self.show_notes(window, cx),
-            SidebarPane::Notes | SidebarPane::Tasks => self.show_agenda(window, cx),
+            SidebarPane::Notes | SidebarPane::Tasks | SidebarPane::Projects => {
+                self.show_agenda(window, cx)
+            }
+        }
+    }
+
+    /// ctrl-shift-b: toggle the Projects pane and its dashboard.
+    fn toggle_projects(&mut self, _: &ToggleProjects, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        if self.pane == SidebarPane::Projects {
+            self.project_open = None;
+            self.show_notes(window, cx);
+        } else {
+            self.show_projects(window, cx);
         }
     }
 
@@ -1314,7 +1413,172 @@ impl Shell {
             SidebarPane::Notes => self.show_notes(window, cx),
             SidebarPane::Tasks => self.show_tasks(window, cx),
             SidebarPane::Agenda => self.show_agenda(window, cx),
+            SidebarPane::Projects => self.show_projects(window, cx),
         }
+    }
+
+    fn project_count(&self) -> usize {
+        match &self.projects {
+            ProjectState::Loaded(list) => list.projects.len(),
+            _ => 0,
+        }
+    }
+
+    fn project_at(&self, index: usize) -> Option<&ProjectRecord> {
+        match &self.projects {
+            ProjectState::Loaded(list) => list.projects.get(index),
+            _ => None,
+        }
+    }
+
+    fn open_project_record(&self) -> Option<&ProjectRecord> {
+        let path = self.project_open.as_deref()?;
+        match &self.projects {
+            ProjectState::Loaded(list) => list.projects.iter().find(|record| record.path == path),
+            _ => None,
+        }
+    }
+
+    fn clamp_project_state(&mut self) {
+        let count = self.project_count();
+        if count == 0 {
+            self.project_selected = 0;
+            self.project_open = None;
+        } else {
+            self.project_selected = self.project_selected.min(count - 1);
+            if self.open_project_record().is_none() {
+                self.project_open = None;
+            }
+        }
+        self.clamp_project_task_selection();
+    }
+
+    fn move_project_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(last) = self.project_count().checked_sub(1) else {
+            return;
+        };
+        let current = self.project_selected;
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        if next != current {
+            self.project_selected = next;
+            cx.notify();
+        }
+    }
+
+    /// Task indices belonging to the open project, in `sort_tasks` order.
+    fn project_task_indices(&self) -> Vec<usize> {
+        let Some(record) = self.open_project_record() else {
+            return Vec::new();
+        };
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return Vec::new();
+        };
+        tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| task_belongs(task, record))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    fn move_project_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let visible = self.project_task_indices();
+        let Some(&last) = visible.last() else {
+            return;
+        };
+        let current = visible
+            .iter()
+            .position(|&index| index == self.project_task_selected);
+        let next = match key {
+            "up" => current.map_or(last, |position| visible[position.saturating_sub(1)]),
+            "down" => current.map_or(visible[0], |position| {
+                visible[(position + 1).min(visible.len() - 1)]
+            }),
+            "home" => visible[0],
+            "end" => last,
+            _ => return,
+        };
+        if next != self.project_task_selected {
+            self.project_task_selected = next;
+            cx.notify();
+        }
+    }
+
+    fn clamp_project_task_selection(&mut self) {
+        let visible = self.project_task_indices();
+        if visible.is_empty() {
+            self.project_task_selected = 0;
+        } else if !visible.contains(&self.project_task_selected) {
+            self.project_task_selected = visible[0];
+        }
+    }
+
+    /// Enter in the Projects pane: open the selected project's dashboard.
+    fn open_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.project_at(index).map(|record| record.path.clone()) else {
+            return;
+        };
+        self.project_selected = index;
+        self.project_open = Some(path);
+        self.clamp_project_task_selection();
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// `e` in the dashboard: open the project note itself.
+    fn open_project_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.open_project_record().map(|record| record.path.clone()) else {
+            return;
+        };
+        let Some(note_index) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
+        else {
+            return;
+        };
+        self.project_open = None;
+        self.pane = SidebarPane::Notes;
+        self.select(note_index, window, cx);
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// Enter on a dashboard task: open its source note.
+    fn open_project_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks
+                .get(self.project_task_selected)
+                .map(|task| task.path.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Some(note_index) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
+        else {
+            return;
+        };
+        self.project_open = None;
+        self.pane = SidebarPane::Notes;
+        self.select(note_index, window, cx);
+        cx.notify();
+    }
+
+    /// escape in the dashboard: return to the note view.
+    fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_open.take().is_none() {
+            return;
+        }
+        self.show_notes(window, cx);
     }
 
     fn move_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1544,8 +1808,13 @@ impl Shell {
     }
 
     fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
-            self.load_tasks(window, cx);
+        match self.pane {
+            SidebarPane::Tasks | SidebarPane::Agenda => self.load_tasks(window, cx),
+            SidebarPane::Projects => {
+                self.load_projects(window, cx);
+                self.load_tasks(window, cx);
+            }
+            SidebarPane::Notes => {}
         }
     }
 
@@ -1932,6 +2201,7 @@ impl Shell {
                 }
                 SidebarPane::Tasks => self.task_body(cx),
                 SidebarPane::Agenda => self.agenda_body(cx),
+                SidebarPane::Projects => self.project_body(cx),
             }
         } else {
             empty_state("No vault open", muted).into_any_element()
@@ -1975,6 +2245,13 @@ impl Shell {
                             "Agenda",
                             self.pane == SidebarPane::Agenda,
                             SidebarPane::Agenda,
+                            cx,
+                        ))
+                        .child(pane_tab(
+                            "tab-projects",
+                            "Projects",
+                            self.pane == SidebarPane::Projects,
+                            SidebarPane::Projects,
                             cx,
                         )),
                 )
@@ -2030,6 +2307,59 @@ impl Shell {
                     .gap_2()
                     .when_some(message, |body, message| body.child(message))
                     .child(list)
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn project_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        match &self.projects {
+            ProjectState::Loading => empty_state("Loading projects…", muted).into_any_element(),
+            ProjectState::Error(error) => div()
+                .id("project-error")
+                .test_support()
+                .aria_label(error.clone())
+                .text_sm()
+                .text_color(danger)
+                .child(error.clone())
+                .into_any_element(),
+            ProjectState::Loaded(list) if list.projects.is_empty() && list.errors.is_empty() => {
+                empty_state("No projects", muted).into_any_element()
+            }
+            ProjectState::Loaded(list) => {
+                let mut rows = Vec::with_capacity(list.projects.len() + list.errors.len());
+                for (index, record) in list.projects.iter().enumerate() {
+                    rows.push(
+                        project_row(index, record, self.project_selected == index, cx)
+                            .into_any_element(),
+                    );
+                }
+                for (index, error) in list.errors.iter().enumerate() {
+                    let label = format!("{}: {}", error.path, error.error);
+                    rows.push(
+                        div()
+                            .id(format!("project-error-{index}"))
+                            .test_support()
+                            .aria_label(label.clone())
+                            .text_xs()
+                            .text_color(danger)
+                            .child(label)
+                            .into_any_element(),
+                    );
+                }
+                div()
+                    .id("project-list")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(rows)
                     .into_any_element()
             }
         }
@@ -2512,6 +2842,193 @@ impl Shell {
             .into_any_element()
     }
 
+    fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let foreground = theme.foreground;
+
+        let Some(record) = self.open_project_record() else {
+            return centered_message("project-missing", "No project open".to_owned(), muted)
+                .into_any_element();
+        };
+        let project = &record.project;
+        let owners = if project.owners.is_empty() {
+            "none".to_owned()
+        } else {
+            project.owners.join(", ")
+        };
+
+        let mut children: Vec<AnyElement> = vec![
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .id("project-title")
+                        .test_support()
+                        .aria_label(project.title.clone())
+                        .text_lg()
+                        .text_color(foreground)
+                        .child(project.title.clone()),
+                )
+                .child(
+                    div()
+                        .id("project-status")
+                        .test_support()
+                        .aria_label(project.status.clone())
+                        .text_sm()
+                        .text_color(muted)
+                        .child(format!("{} · {}", project.status, record.path)),
+                )
+                .child(
+                    div()
+                        .id("project-hint")
+                        .text_xs()
+                        .text_color(muted)
+                        .child("e edit note · esc close"),
+                )
+                .into_any_element(),
+            div()
+                .id("project-owners")
+                .test_support()
+                .aria_label(owners.clone())
+                .text_sm()
+                .text_color(foreground)
+                .child(format!("Owners: {owners}"))
+                .into_any_element(),
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Milestones")
+                .into_any_element(),
+        ];
+        if project.milestones.is_empty() {
+            children.push(
+                div()
+                    .id("project-no-milestones")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("No milestones")
+                    .into_any_element(),
+            );
+        } else {
+            for (index, milestone) in project.milestones.iter().enumerate() {
+                let marker = if milestone.done { "[x]" } else { "[ ]" };
+                let due = milestone
+                    .due
+                    .map(|due| format!(" · due {due}"))
+                    .unwrap_or_default();
+                let label = format!("{marker} {}{due}", milestone.name);
+                children.push(
+                    div()
+                        .id(format!("project-milestone-{index}"))
+                        .test_support()
+                        .aria_label(label.clone())
+                        .text_sm()
+                        .text_color(if milestone.done { muted } else { foreground })
+                        .child(label)
+                        .into_any_element(),
+                );
+            }
+        }
+        children.push(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Repositories")
+                .into_any_element(),
+        );
+        if project.repos.is_empty() {
+            children.push(
+                div()
+                    .id("project-no-repos")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("No repositories")
+                    .into_any_element(),
+            );
+        } else {
+            for (index, repo) in project.repos.iter().enumerate() {
+                children.push(
+                    div()
+                        .id(format!("project-repo-{index}"))
+                        .test_support()
+                        .aria_label(repo.clone())
+                        .text_sm()
+                        .text_color(foreground)
+                        .child(repo.clone())
+                        .into_any_element(),
+                );
+            }
+        }
+        children.push(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child("Tasks")
+                .into_any_element(),
+        );
+        match &self.tasks {
+            TaskList::Loading => children.push(
+                div()
+                    .id("project-tasks-loading")
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading tasks…")
+                    .into_any_element(),
+            ),
+            TaskList::Error(error) => children.push(
+                div()
+                    .id("project-task-error")
+                    .test_support()
+                    .aria_label(error.clone())
+                    .text_xs()
+                    .text_color(danger)
+                    .child(error.clone())
+                    .into_any_element(),
+            ),
+            TaskList::Loaded(tasks) => {
+                let visible = self.project_task_indices();
+                if visible.is_empty() {
+                    children.push(
+                        div()
+                            .id("project-no-tasks")
+                            .text_xs()
+                            .text_color(muted)
+                            .child("No tasks for this project")
+                            .into_any_element(),
+                    );
+                }
+                for index in visible {
+                    children.push(
+                        task_row(
+                            index,
+                            &tasks[index],
+                            self.project_task_selected == index,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+        }
+
+        div()
+            .id("project-dashboard")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_4()
+            .overflow_y_scroll()
+            .children(children)
+            .into_any_element()
+    }
+
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -2523,6 +3040,8 @@ impl Shell {
 
         let body = if self.calendar.is_some() {
             self.calendar_content(cx)
+        } else if self.pane == SidebarPane::Projects && self.project_open.is_some() {
+            self.project_content(cx)
         } else {
             match (&self.vault, self.note.as_ref()) {
                 (None, _) => centered_message("content", "Open a vault to begin".to_owned(), muted)
@@ -2822,6 +3341,13 @@ impl Shell {
                             .count();
                         left.push_str(&format!(" · {}", count_label(open, "open task")));
                     }
+                } else if self.pane == SidebarPane::Projects {
+                    if let ProjectState::Loaded(list) = &self.projects {
+                        left.push_str(&format!(
+                            " · {}",
+                            count_label(list.projects.len(), "project")
+                        ));
+                    }
                 } else if let Some(NoteView {
                     body: NoteBody::Loaded { editor, .. },
                     ..
@@ -2881,6 +3407,26 @@ impl Render for Shell {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     return;
                 }
+                if this.pane == SidebarPane::Projects {
+                    if this.project_open.is_some() {
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.close_project(window, cx),
+                            "e" => this.open_project_note(window, cx),
+                            "enter" => this.open_project_task(window, cx),
+                            key => this.move_project_task_selection(key, cx),
+                        }
+                    } else {
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.show_notes(window, cx),
+                            "enter" => {
+                                let index = this.project_selected;
+                                this.open_project(index, window, cx);
+                            }
+                            key => this.move_project_selection(key, cx),
+                        }
+                    }
+                    return;
+                }
                 if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
                     if event.keystroke.key == "space" {
                         this.toggle_task(this.task_selected, window, cx);
@@ -2910,6 +3456,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
+            .on_action(cx.listener(Self::toggle_projects))
             .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
@@ -3270,6 +3817,85 @@ fn agenda_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<AgendaGr
         }
     }
     groups
+}
+
+/// Projects sort active first, then paused, done and unknown, each by title.
+fn sort_projects(projects: &mut [ProjectRecord]) {
+    projects.sort_by(|a, b| {
+        project_status_rank(&a.project.status)
+            .cmp(&project_status_rank(&b.project.status))
+            .then_with(|| {
+                a.project
+                    .title
+                    .to_lowercase()
+                    .cmp(&b.project.title.to_lowercase())
+            })
+            .then_with(|| a.path.cmp(&b.path))
+    });
+}
+
+fn project_status_rank(status: &str) -> u8 {
+    match status {
+        "active" => 0,
+        "paused" => 1,
+        "done" => 2,
+        _ => 3,
+    }
+}
+
+/// A task belongs to a project when its `project:` metadata matches the title or
+/// the project note's file stem.
+fn task_belongs(task: &TaskRecord, record: &ProjectRecord) -> bool {
+    let Some(name) = task.project.as_deref().map(str::trim) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case(record.project.title.trim())
+        || Path::new(&record.path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| name.eq_ignore_ascii_case(stem))
+}
+
+fn project_row(
+    index: usize,
+    record: &ProjectRecord,
+    selected: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let foreground = theme.sidebar_foreground;
+    let muted = theme.muted_foreground;
+    let selected_background = theme.list_active;
+    let hover_background = theme.list_hover;
+    let project = &record.project;
+    let detail = format!(
+        "{} · {}",
+        project.status,
+        count_label(project.owners.len(), "owner")
+    );
+    let label = format!("{} · {detail}", project.title);
+    div()
+        .id(format!("project-{index}"))
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .aria_label(label)
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .py_1()
+        .px_2()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .text_color(foreground)
+        .when(selected, |row| row.bg(selected_background))
+        .hover(|row| row.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.open_project(index, window, cx);
+        }))
+        .child(div().text_sm().child(project.title.clone()))
+        .child(div().text_xs().text_color(muted).child(detail))
 }
 
 fn note_row(
@@ -4374,6 +5000,56 @@ mod tests {
         cx.run_until_parked();
     }
 
+    fn open_project_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-b", cx);
+        })
+        .expect("open projects");
+        cx.run_until_parked();
+    }
+
+    /// Two valid projects, one bad project file and tasks for `Sic` and `Other`.
+    fn project_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("Projects/Sic.md"),
+            "\
+---
+type: project
+title: Sic
+status: active
+owners: [alice, bob]
+repos: [../sic, https://example.com/sic]
+milestones:
+  - name: Model
+    due: 2026-12-01
+  - name: Ship
+    done: true
+---
+# Sic
+",
+        );
+        write(
+            &temp.path().join("Projects/Old.md"),
+            "---\ntype: project\ntitle: Old\nstatus: done\n---\n",
+        );
+        write(
+            &temp.path().join("Projects/Broken.md"),
+            "---\ntype: project\ntitle: Broken\nmilestones:\n  - name: Bad\n    due: nope\n---\n",
+        );
+        write(
+            &temp.path().join("alpha.md"),
+            "\
+- [ ] model task 📅 2026-12-01 project: Sic
+- [ ] other task project: Other
+- [x] old task project: Sic
+",
+        );
+        write(&temp.path().join("plain.md"), "# Plain\n");
+        temp
+    }
+
     fn calendar_fixture() -> (TempDir, jiff::civil::Date, jiff::civil::Date) {
         let today = jiff::ZonedDateTime::now().date();
         let tomorrow = today.tomorrow().expect("tomorrow");
@@ -5467,6 +6143,183 @@ mod tests {
             assert!(status.contains("0 open tasks"), "status was {status:?}");
         })
         .expect("empty agenda");
+
+        open_project_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("tab-projects").selected(), Some(true));
+            assert_eq!(window.find("sidebar-empty").label(), Some("No projects"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("0 projects"), "status was {status:?}");
+        })
+        .expect("empty projects");
+    }
+
+    #[gpui_kit::test]
+    fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(window.find("tab-projects").selected(), Some(true));
+            assert_eq!(
+                window.find("project-0").label(),
+                Some("Sic · active · 2 owners")
+            );
+            assert_eq!(
+                window.find("project-1").label(),
+                Some("Old · done · 0 owners")
+            );
+            let error_row = window.find("project-error-0");
+            let error = error_row.label().expect("project error label");
+            assert!(error.contains("Projects/Broken.md"), "{error:?}");
+            assert!(error.contains("milestone 1"), "{error:?}");
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("2 projects"), "status was {status:?}");
+
+            window.press("down", cx);
+            assert_eq!(window.find("project-1").selected(), Some(true));
+            window.press("up", cx);
+            assert_eq!(window.find("project-0").selected(), Some(true));
+            window.press("enter", cx);
+        })
+        .expect("project dashboard");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert!(window.try_find("project-dashboard").is_some());
+            assert_eq!(window.find("project-title").label(), Some("Sic"));
+            assert_eq!(window.find("project-status").label(), Some("active"));
+            assert_eq!(window.find("project-owners").label(), Some("alice, bob"));
+            assert_eq!(
+                window.find("project-milestone-0").label(),
+                Some("[ ] Model · due 2026-12-01")
+            );
+            assert_eq!(window.find("project-milestone-1").label(), Some("[x] Ship"));
+            assert_eq!(window.find("project-repo-0").label(), Some("../sic"));
+            assert_eq!(
+                window.find("project-repo-1").label(),
+                Some("https://example.com/sic")
+            );
+            assert_eq!(
+                window.find("task-0").label(),
+                Some("[ ] model task · due 2026-12-01 · project Sic")
+            );
+            assert!(
+                window.try_find("task-1").is_none(),
+                "another project's task is hidden"
+            );
+            assert_eq!(
+                window.find("task-2").label(),
+                Some("[x] old task · project Sic")
+            );
+            assert_eq!(window.find("task-0").selected(), Some(true));
+
+            window.press("down", cx);
+            assert_eq!(window.find("task-2").selected(), Some(true));
+            window.press("enter", cx);
+        })
+        .expect("project task");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("opened task note");
+    }
+
+    #[gpui_kit::test]
+    fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            assert!(window.try_find("project-dashboard").is_some());
+            window.press("e", cx);
+        })
+        .expect("open project note");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("Projects/Sic.md"));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("project note open");
+
+        open_project_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("tab-projects").selected(), Some(true));
+            assert!(window.try_find("project-list").is_some());
+            window.press("enter", cx);
+            assert!(window.try_find("project-dashboard").is_some());
+            window.press("escape", cx);
+        })
+        .expect("escape dashboard");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("project-dashboard").is_none());
+            assert_eq!(window.find("note-path").label(), Some("Projects/Sic.md"));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("returned to note");
+    }
+
+    #[gpui_kit::test]
+    fn project_actions_refuse_a_dirty_buffer(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "dirty", cx);
+        open_project_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("enter", cx);
+        })
+        .expect("dirty task open");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message_row = window.find("note-message");
+            let message = message_row.label().expect("refusal message");
+            assert!(message.contains("Unsaved changes"), "{message:?}");
+        })
+        .expect("task refusal");
+
+        open_project_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.press("e", cx);
+        })
+        .expect("dirty note open");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message_row = window.find("note-message");
+            let message = message_row.label().expect("refusal message");
+            assert!(message.contains("Unsaved changes"), "{message:?}");
+        })
+        .expect("note refusal");
     }
 
     #[gpui_kit::test]

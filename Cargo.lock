@@ -339,6 +339,7 @@ version = "0.0.0"
 dependencies = [
  "app-calendar",
  "app-core",
+ "app-projects",
  "app-runtime",
  "gpui-kit",
  "jiff 1.0.3",
