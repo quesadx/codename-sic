@@ -24,7 +24,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
-gpui_kit::actions!(tasks, [ToggleTasks, QuickCapture]);
+gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
@@ -49,11 +49,12 @@ const COMMANDS: [&str; 4] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 6] = [
+const CONFIGURABLE_ACTIONS: [&str; 7] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
     "tasks::ToggleTasks",
+    "tasks::ToggleAgenda",
     "tasks::QuickCapture",
     "palette::Quit",
 ];
@@ -92,6 +93,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "tasks::ToggleTasks",
         "ctrl-t",
         ToggleTasks,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::ToggleAgenda",
+        "ctrl-g",
+        ToggleAgenda,
     ));
     bindings.extend(bind_action(
         cx,
@@ -239,6 +247,7 @@ pub struct Shell {
 enum SidebarPane {
     Notes,
     Tasks,
+    Agenda,
 }
 
 #[derive(Debug)]
@@ -450,9 +459,7 @@ impl Shell {
                     }
                     Err(error) => TaskList::Error(error.to_string()),
                 };
-                if let TaskList::Loaded(tasks) = &shell.tasks {
-                    shell.task_selected = shell.task_selected.min(tasks.len().saturating_sub(1));
-                }
+                shell.clamp_task_selection();
                 cx.notify();
             });
         })
@@ -462,6 +469,13 @@ impl Shell {
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pane = SidebarPane::Tasks;
+        self.task_message = None;
+        window.focus(&self.focus, cx);
+        self.load_tasks(window, cx);
+    }
+
+    fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane = SidebarPane::Agenda;
         self.task_message = None;
         window.focus(&self.focus, cx);
         self.load_tasks(window, cx);
@@ -478,8 +492,19 @@ impl Shell {
             return;
         }
         match self.pane {
-            SidebarPane::Notes => self.show_tasks(window, cx),
+            SidebarPane::Notes | SidebarPane::Agenda => self.show_tasks(window, cx),
             SidebarPane::Tasks => self.show_notes(window, cx),
+        }
+    }
+
+    /// ctrl-g: toggle the agenda, which groups open tasks by due date.
+    fn toggle_agenda(&mut self, _: &ToggleAgenda, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        match self.pane {
+            SidebarPane::Agenda => self.show_notes(window, cx),
+            SidebarPane::Notes | SidebarPane::Tasks => self.show_agenda(window, cx),
         }
     }
 
@@ -495,27 +520,60 @@ impl Shell {
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
             SidebarPane::Tasks => self.show_tasks(window, cx),
+            SidebarPane::Agenda => self.show_agenda(window, cx),
         }
     }
 
     fn move_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let TaskList::Loaded(tasks) = &self.tasks else {
+        let visible = self.visible_task_indices();
+        let Some(&last) = visible.last() else {
             return;
         };
-        let Some(last) = tasks.len().checked_sub(1) else {
-            return;
-        };
-        let current = self.task_selected.min(last);
+        let current = visible
+            .iter()
+            .position(|&index| index == self.task_selected);
         let next = match key {
-            "up" => current.saturating_sub(1),
-            "down" => (current + 1).min(last),
-            "home" => 0,
+            "up" => current.map_or(last, |position| visible[position.saturating_sub(1)]),
+            "down" => current.map_or(visible[0], |position| {
+                visible[(position + 1).min(visible.len() - 1)]
+            }),
+            "home" => visible[0],
             "end" => last,
             _ => return,
         };
         if next != self.task_selected {
             self.task_selected = next;
             cx.notify();
+        }
+    }
+
+    /// Task indices visible in the current pane. The agenda hides closed tasks.
+    fn visible_task_indices(&self) -> Vec<usize> {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return Vec::new();
+        };
+        tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, task)| {
+                self.pane != SidebarPane::Agenda || task.status == TaskStatus::Todo.as_str()
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Keep the selection on a row the current pane renders.
+    fn clamp_task_selection(&mut self) {
+        let visible = self.visible_task_indices();
+        if visible.is_empty() {
+            self.task_selected = 0;
+        } else if !visible.contains(&self.task_selected) {
+            self.task_selected = visible
+                .iter()
+                .copied()
+                .find(|&index| index > self.task_selected)
+                .or_else(|| visible.last().copied())
+                .unwrap_or(0);
         }
     }
 
@@ -693,7 +751,7 @@ impl Shell {
     }
 
     fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane == SidebarPane::Tasks {
+        if matches!(self.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
             self.load_tasks(window, cx);
         }
     }
@@ -1053,6 +1111,7 @@ impl Shell {
                         .into_any_element()
                 }
                 SidebarPane::Tasks => self.task_body(cx),
+                SidebarPane::Agenda => self.agenda_body(cx),
             }
         } else {
             empty_state("No vault open", muted).into_any_element()
@@ -1089,6 +1148,13 @@ impl Shell {
                             "Tasks",
                             self.pane == SidebarPane::Tasks,
                             SidebarPane::Tasks,
+                            cx,
+                        ))
+                        .child(pane_tab(
+                            "tab-agenda",
+                            "Agenda",
+                            self.pane == SidebarPane::Agenda,
+                            SidebarPane::Agenda,
                             cx,
                         )),
                 )
@@ -1144,6 +1210,60 @@ impl Shell {
                     .gap_2()
                     .when_some(message, |body, message| body.child(message))
                     .child(list)
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn agenda_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        match &self.tasks {
+            TaskList::Loading => empty_state("Loading agenda…", muted).into_any_element(),
+            TaskList::Error(error) => div()
+                .id("agenda-error")
+                .test_support()
+                .aria_label(error.clone())
+                .text_sm()
+                .text_color(danger)
+                .child(error.clone())
+                .into_any_element(),
+            TaskList::Loaded(tasks) => {
+                let groups = agenda_groups(tasks, jiff::ZonedDateTime::now().date());
+                if groups.is_empty() {
+                    return empty_state("No tasks", muted).into_any_element();
+                }
+                let mut children: Vec<AnyElement> = Vec::new();
+                for group in groups {
+                    children.push(
+                        div()
+                            .id(format!("agenda-group-{}", group.id))
+                            .test_support()
+                            .aria_label(group.label.clone())
+                            .text_xs()
+                            .text_color(muted)
+                            .px_2()
+                            .pt_1()
+                            .child(group.label)
+                            .into_any_element(),
+                    );
+                    for index in group.tasks {
+                        children.push(
+                            task_row(index, &tasks[index], self.task_selected == index, cx)
+                                .into_any_element(),
+                        );
+                    }
+                }
+                div()
+                    .id("agenda-list")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(children)
                     .into_any_element()
             }
         }
@@ -1415,6 +1535,14 @@ impl Shell {
                     if let TaskList::Loaded(tasks) = &self.tasks {
                         left.push_str(&format!(" · {}", count_label(tasks.len(), "task")));
                     }
+                } else if self.pane == SidebarPane::Agenda {
+                    if let TaskList::Loaded(tasks) = &self.tasks {
+                        let open = tasks
+                            .iter()
+                            .filter(|task| task.status == TaskStatus::Todo.as_str())
+                            .count();
+                        left.push_str(&format!(" · {}", count_label(open, "open task")));
+                    }
                 } else if let Some(NoteView {
                     body: NoteBody::Loaded { editor, .. },
                     ..
@@ -1470,7 +1598,7 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
-                if this.pane == SidebarPane::Tasks {
+                if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
                     if event.keystroke.key == "space" {
                         this.toggle_task(this.task_selected, window, cx);
                     } else if event.keystroke.key == "enter" {
@@ -1498,6 +1626,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
+            .on_action(cx.listener(Self::toggle_agenda))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
@@ -1727,6 +1856,43 @@ fn status_rank(status: &str) -> u8 {
     }
 }
 
+/// Open tasks grouped for the agenda. The input must be in `sort_tasks` order.
+///
+/// Due dates come from the index as ISO strings, so lexicographic comparison is
+/// chronological (D-0014). Closed tasks are never part of the agenda.
+struct AgendaGroup {
+    id: String,
+    label: String,
+    tasks: Vec<usize>,
+}
+
+fn agenda_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<AgendaGroup> {
+    let tomorrow = today.tomorrow().unwrap_or(today).to_string();
+    let today = today.to_string();
+    let mut groups: Vec<AgendaGroup> = Vec::new();
+    for (index, task) in tasks.iter().enumerate() {
+        if task.status != TaskStatus::Todo.as_str() {
+            continue;
+        }
+        let (id, label) = match task.due.as_deref() {
+            None => ("no-due".to_owned(), "No due date".to_owned()),
+            Some(due) if due < today.as_str() => ("overdue".to_owned(), "Overdue".to_owned()),
+            Some(due) if due == today => ("today".to_owned(), "Today".to_owned()),
+            Some(due) if due == tomorrow => ("tomorrow".to_owned(), "Tomorrow".to_owned()),
+            Some(due) => (due.to_owned(), due.to_owned()),
+        };
+        match groups.last_mut() {
+            Some(group) if group.id == id => group.tasks.push(index),
+            _ => groups.push(AgendaGroup {
+                id,
+                label,
+                tasks: vec![index],
+            }),
+        }
+    }
+    groups
+}
+
 fn note_row(
     index: usize,
     path: &str,
@@ -1812,6 +1978,66 @@ mod tests {
         write(&temp.path().join("alpha.md"), "alpha");
         write(&temp.path().join("folder/beta.md"), "beta");
         temp
+    }
+
+    fn task_record(
+        path: &str,
+        status: &str,
+        title: &str,
+        due: Option<&str>,
+        start: usize,
+    ) -> TaskRecord {
+        TaskRecord {
+            path: path.to_owned(),
+            status: status.to_owned(),
+            title: title.to_owned(),
+            scheduled: None,
+            due: due.map(str::to_owned),
+            priority: None,
+            project: None,
+            repo: None,
+            follow_up: None,
+            start,
+            end: start + 10,
+            title_start: start + 6,
+            title_end: start + 10,
+        }
+    }
+
+    #[test]
+    fn agenda_groups_open_tasks_by_due_date() {
+        let today = jiff::civil::date(2026, 11, 25);
+        let tasks = vec![
+            task_record("alpha.md", "todo", "overdue task", Some("2026-11-20"), 0),
+            task_record("alpha.md", "done", "done task", Some("2026-11-20"), 10),
+            task_record("alpha.md", "todo", "today task", Some("2026-11-25"), 20),
+            task_record("beta.md", "todo", "tomorrow task", Some("2026-11-26"), 0),
+            task_record("beta.md", "todo", "later task", Some("2026-11-30"), 10),
+            task_record(
+                "beta.md",
+                "cancelled",
+                "cancelled task",
+                Some("2026-11-27"),
+                20,
+            ),
+            task_record("gamma.md", "todo", "no due task", None, 0),
+        ];
+
+        let groups = agenda_groups(&tasks, today);
+        let summary: Vec<_> = groups
+            .iter()
+            .map(|group| (group.id.as_str(), group.label.as_str(), group.tasks.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("overdue", "Overdue", vec![0]),
+                ("today", "Today", vec![2]),
+                ("tomorrow", "Tomorrow", vec![3]),
+                ("2026-11-30", "2026-11-30", vec![4]),
+                ("no-due", "No due date", vec![6]),
+            ]
+        );
     }
 
     #[gpui_kit::test]
@@ -2724,6 +2950,235 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// A vault with one open task per agenda group, plus a done and a cancelled task.
+    fn agenda_fixture() -> (TempDir, String, String, String) {
+        let today = jiff::ZonedDateTime::now().date();
+        let yesterday = today.yesterday().expect("yesterday");
+        let tomorrow = today.tomorrow().expect("tomorrow");
+        let later = tomorrow.tomorrow().expect("day after tomorrow");
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            &format!(
+                "- [ ] overdue task 📅 {yesterday}\n\
+                 - [x] done task 📅 {yesterday}\n\
+                 - [ ] today task 📅 {today} project: app\n"
+            ),
+        );
+        write(
+            &temp.path().join("folder/beta.md"),
+            &format!(
+                "- [ ] tomorrow task 📅 {tomorrow}\n\
+                 - [ ] later task 📅 {later}\n\
+                 - [ ] no due task\n\
+                 - [-] cancelled task 📅 {today}\n"
+            ),
+        );
+        (
+            temp,
+            today.to_string(),
+            tomorrow.to_string(),
+            later.to_string(),
+        )
+    }
+
+    fn open_agenda_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-g", cx);
+        })
+        .expect("open agenda");
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
+        let (temp, today, tomorrow, later) = agenda_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_agenda_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(window.find("tab-agenda").selected(), Some(true));
+            assert_eq!(window.find("tab-tasks").selected(), Some(false));
+            assert_eq!(window.find("agenda-group-overdue").label(), Some("Overdue"));
+            assert_eq!(window.find("agenda-group-today").label(), Some("Today"));
+            assert_eq!(
+                window.find("agenda-group-tomorrow").label(),
+                Some("Tomorrow")
+            );
+            assert_eq!(
+                window.find(format!("agenda-group-{later}")).label(),
+                Some(later.as_str())
+            );
+            assert_eq!(
+                window.find("agenda-group-no-due").label(),
+                Some("No due date")
+            );
+            let overdue_row = window.find("task-0");
+            let overdue = overdue_row.label().expect("overdue label");
+            assert!(
+                overdue.starts_with("[ ] overdue task · due "),
+                "label was {overdue:?}"
+            );
+            let today_task = format!("[ ] today task · due {today} · project app");
+            assert_eq!(window.find("task-1").label(), Some(today_task.as_str()));
+            let tomorrow_task = format!("[ ] tomorrow task · due {tomorrow}");
+            assert_eq!(window.find("task-2").label(), Some(tomorrow_task.as_str()));
+            let later_task = format!("[ ] later task · due {later}");
+            assert_eq!(window.find("task-3").label(), Some(later_task.as_str()));
+            assert_eq!(window.find("task-4").label(), Some("[ ] no due task"));
+            assert!(window.try_find("task-5").is_none(), "done task is hidden");
+            assert!(
+                window.try_find("task-6").is_none(),
+                "cancelled task is hidden"
+            );
+            assert_eq!(window.find("task-0").selected(), Some(true));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("5 open tasks"), "status was {status:?}");
+
+            window.press("down", cx);
+            assert_eq!(window.find("task-1").selected(), Some(true));
+            window.press("down", cx);
+            assert_eq!(window.find("task-2").selected(), Some(true));
+            window.press("end", cx);
+            assert_eq!(window.find("task-4").selected(), Some(true));
+            window.press("up", cx);
+            assert_eq!(window.find("task-3").selected(), Some(true));
+            window.press("home", cx);
+            assert_eq!(window.find("task-0").selected(), Some(true));
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("agenda navigation");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("opened agenda note");
+    }
+
+    #[gpui_kit::test]
+    fn agenda_toggle_removes_the_done_task_and_keeps_selection_visible(cx: &mut TestAppContext) {
+        let (temp, _, _, _) = agenda_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_agenda_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            assert_eq!(window.find("task-1").selected(), Some(true));
+            window.press("space", cx);
+        })
+        .expect("toggle today task");
+        cx.run_until_parked();
+
+        let text = fs::read_to_string(&alpha).expect("toggled alpha");
+        assert!(text.contains("- [x] today task"));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("agenda-group-today").is_none(),
+                "today group should be empty"
+            );
+            assert_eq!(window.find("task-1").selected(), Some(true));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("4 open tasks"), "status was {status:?}");
+        })
+        .expect("agenda refreshed");
+    }
+
+    #[gpui_kit::test]
+    fn agenda_refreshes_after_capture(cx: &mut TestAppContext) {
+        let (temp, _, _, _) = agenda_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_agenda_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-n", cx);
+            window.input("captured task", cx);
+            window.press("enter", cx);
+        })
+        .expect("capture from agenda");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let labels: Vec<String> = (0..7)
+                .filter_map(|index| {
+                    window
+                        .try_find(format!("task-{index}"))
+                        .and_then(|row| row.label().map(str::to_owned))
+                })
+                .collect();
+            assert!(
+                labels.iter().any(|label| label == "[ ] captured task"),
+                "captured task missing from {labels:?}"
+            );
+            assert_eq!(
+                window.find("agenda-group-no-due").label(),
+                Some("No due date")
+            );
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("6 open tasks"), "status was {status:?}");
+        })
+        .expect("captured task in agenda");
+    }
+
+    #[gpui_kit::test]
+    fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
+        let (temp, today, _, _) = agenda_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, &format!("- [ ] saved task 📅 {today}"), cx);
+        open_agenda_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("5 open tasks"), "status was {status:?}");
+
+            window.press("ctrl-s", cx);
+        })
+        .expect("save from agenda");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let today_task = format!("[ ] saved task · due {today}");
+            let labels: Vec<String> = (0..8)
+                .filter_map(|index| {
+                    window
+                        .try_find(format!("task-{index}"))
+                        .and_then(|row| row.label().map(str::to_owned))
+                })
+                .collect();
+            assert!(
+                labels.iter().any(|label| label == &today_task),
+                "saved task missing from {labels:?}"
+            );
+            assert_eq!(window.find("agenda-group-today").label(), Some("Today"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("6 open tasks"), "status was {status:?}");
+        })
+        .expect("saved task in agenda");
+    }
+
     #[gpui_kit::test]
     fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         let temp = task_fixture();
@@ -3146,6 +3601,17 @@ mod tests {
             assert!(status.contains("0 tasks"), "status was {status:?}");
         })
         .expect("empty tasks");
+
+        open_agenda_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("tab-agenda").selected(), Some(true));
+            assert_eq!(window.find("sidebar-empty").label(), Some("No tasks"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("0 open tasks"), "status was {status:?}");
+        })
+        .expect("empty agenda");
     }
 
     #[gpui_kit::test]
@@ -3162,12 +3628,21 @@ mod tests {
             let error = window.find("task-error");
             let error = error.label().expect("task error");
             assert!(error.contains("UTF-8"), "error was {error:?}");
+        })
+        .expect("task error");
 
-            window.press("ctrl-t", cx);
+        open_agenda_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let error = window.find("agenda-error");
+            let error = error.label().expect("agenda error");
+            assert!(error.contains("UTF-8"), "error was {error:?}");
+
+            window.press("ctrl-g", cx);
             window.render_frame(cx);
             assert_eq!(window.find("note-path").label(), Some("alpha.md"));
             assert!(window.try_find("note-editor").is_some());
         })
-        .expect("task error");
+        .expect("agenda error");
     }
 }

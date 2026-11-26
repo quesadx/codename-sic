@@ -44,6 +44,7 @@ back to defaults; the app never creates or rewrites them.
   "palette::OpenNotes": ["ctrl-p", "ctrl-o"],
   "palette::OpenCommands": "ctrl-shift-p",
   "note::SaveNote": "ctrl-s",
+  "tasks::ToggleAgenda": "ctrl-g",
   "tasks::QuickCapture": "ctrl-n",
   "palette::Quit": "ctrl-q",
 }

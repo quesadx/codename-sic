@@ -36,6 +36,7 @@ The configurable actions and defaults are:
 | `palette::OpenCommands` | `ctrl-shift-p` |
 | `note::SaveNote` | `ctrl-s` |
 | `tasks::ToggleTasks` | `ctrl-t` |
+| `tasks::ToggleAgenda` | `ctrl-g` |
 | `tasks::QuickCapture` | `ctrl-n` |
 | `palette::Quit` | `ctrl-q` |
 

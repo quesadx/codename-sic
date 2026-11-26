@@ -1,7 +1,7 @@
 # sic — development plan
 
-Status: M3 in progress (M3-004 done, 2026-11-25); M2 complete. Product:
-[PRODUCT.md](PRODUCT.md).
+Status: M3 gate met (M3-005 done, 2026-11-25), VTODO mapping remains; M2 complete.
+Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -93,7 +93,9 @@ named by M2-008.
 
 ## M3 — Tasks
 
-Gate: not met. Tasks must round-trip and appear in the agenda.
+Gate: **met on 2026-11-25.** Tasks round-trip through atomic writes, quick capture
+appends to `Inbox.md`, and open tasks appear in the agenda grouped by due date.
+Evidence: M3-003/M3-004/M3-005 task logs and D-0014–D-0017.
 
 | Task | Title |
 |---|---|
@@ -101,10 +103,13 @@ Gate: not met. Tasks must round-trip and appear in the agenda.
 | [M3-002](tasks/M3-002-task-view.md) | Task list view |
 | [M3-003](tasks/M3-003-toggle-task.md) | Toggle task completion |
 | [M3-004](tasks/M3-004-quick-capture.md) | Quick capture a task |
+| [M3-005](tasks/M3-005-agenda.md) | Task agenda |
 
 M3-001 covers checkbox parsing and indexing only. M3-002 exposes those tasks in a readable
 sidebar view. M3-003 round-trips the checkbox through an atomic write. M3-004 appends a
-captured task to `Inbox.md`. VTODO mapping and the agenda follow.
+captured task to `Inbox.md`. M3-005 groups open tasks by due date in the agenda. VTODO
+mapping remains: it needs the `calcard`/`app-calendar` boundary that M4 introduces, so it
+follows the calendar work rather than blocking the M3 gate.
 
 ## M3–M7
 

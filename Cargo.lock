@@ -305,6 +305,7 @@ dependencies = [
  "app-core",
  "app-runtime",
  "gpui-kit",
+ "jiff",
  "nucleo-matcher",
  "tempfile",
  "tracing",

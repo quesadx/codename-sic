@@ -2,7 +2,7 @@
 id: M3-005
 title: Task agenda
 phase: M3
-status: doing
+status: done
 depends_on: [M3-004]
 branch: task/M3-005-agenda
 ---
@@ -54,14 +54,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `ctrl-g` (configurable) opens an Agenda tab; open tasks appear under Overdue,
+- [x] `ctrl-g` (configurable) opens an Agenda tab; open tasks appear under Overdue,
       Today, Tomorrow, later dates and No due date, in that order.
-- [ ] Done and cancelled tasks are absent; an undated open task appears last.
-- [ ] Up/down/home/end move through agenda rows only; Enter or a click opens the source
+- [x] Done and cancelled tasks are absent; an undated open task appears last.
+- [x] Up/down/home/end move through agenda rows only; Enter or a click opens the source
       note and a dirty buffer still refuses the switch.
-- [ ] A task due today is under Today, an overdue task under Overdue, and tomorrow's
+- [x] A task due today is under Today, an overdue task under Overdue, and tomorrow's
       task under Tomorrow.
-- [ ] The Agenda refreshes after capture, save or toggle; `./scripts/check.sh` passes.
+- [x] The Agenda refreshes after capture, save or toggle; `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -79,7 +79,52 @@ launch result in the log.
 
 - 2026-11-25 agent: cut from the PLAN order after M3-004 as the remaining M3 gate item;
   started on branch `task/M3-005-agenda`.
+- 2026-11-25 agent: added `SidebarPane::Agenda`, a third tab and a configurable
+  `tasks::ToggleAgenda` (`ctrl-g`). `agenda_groups` filters to open tasks, groups them by
+  ISO due date into Overdue/Today/Tomorrow/later/No due date and keeps the Tasks order.
+  Rendering reuses `task_row`; `visible_task_indices` + `clamp_task_selection` keep
+  arrow keys and the selection on rows the agenda actually shows. Enter and Space reuse
+  the existing open/toggle paths. Showing or saving/capturing while the agenda is visible
+  reloads it; the status bar counts open tasks. D-0017 records the choices.
+- 2026-11-25 agent: `cargo test -p app-ui` passes 44/44. New tests cover grouping order
+  and closed-task exclusion, the pure fixed-date fixture, tab navigation and opening a
+  note, the hidden-row navigation, toggle refresh with selection clamping, capture and
+  save refresh, and the empty/error agenda states.
+- 2026-11-25 agent: `nix develop -c cargo clippy -p app-ui --all-targets -- -D warnings`
+  passes; `cargo fmt --all` applied.
+- 2026-11-25 agent: X11 evidence under a nested Xephyr display (`:2`), because the host
+  GNOME/Wayland session left the app frame on desktop 1 and xdotool could not warp the
+  pointer or deliver keys to the XWayland client. Fixture
+  `/tmp/opencode/sic-m3-005-vault`: `alpha.md` with overdue `2026-11-23`, today
+  `2026-11-25` (project app) and done `2026-11-24`; `folder/beta.md` with tomorrow
+  `2026-11-26`, later `2026-11-28` (repo sic), no due date and cancelled `2026-11-25`.
+  `ctrl-g` showed Overdue, Today, Tomorrow, 2026-11-28 and No due date with 5 open tasks;
+  done and cancelled were absent. Down selected the today task; End selected the no-due
+  task; Enter opened `folder/beta.md`. Reopening the agenda kept the no-due selection;
+  Space wrote `[x]` to `folder/beta.md` (SHA-256 `8bcb719f…` → `d85119ef…`), removed the
+  No due date group, kept 4 open tasks and moved the selection to the later task.
+  `ctrl-n` captured `captured from desktop` into `Inbox.md` (exact bytes
+  `- [ ] captured from desktop\n`, SHA-256 `116c793c…`); it appeared under No due date and
+  the status read 5 open tasks. Typing ` EDITED` in the open beta note then Home + Enter in
+  the agenda showed `Unsaved changes: save before switching.`, kept `folder/beta.md` open
+  and left both disk hashes unchanged (`c217f486…`, `d85119ef…`). Screenshots:
+  `/tmp/opencode/sic-m3-005-notes.png`, `-agenda.png`, `-agenda-selected.png`,
+  `-agenda-end.png`, `-opened.png`, `-toggled.png`, `-captured.png`, `-dirty.png`; log
+  `/tmp/opencode/sic-m3-005-x11.log`. A Wayland run stayed alive for the 10-second timeout
+  with only the known font/Vulkan warnings (`/tmp/opencode/sic-m3-005-wayland.log`,
+  exit 124).
+- 2026-11-25 agent: `nix develop -c ./scripts/check.sh` passes fmt, clippy, nextest
+  (135 passed, 1 skipped), doctests, machete, deny, audit, task board and dependency
+  policy. Audit reports the existing nine allowed unmaintained-crate warnings and no
+  vulnerabilities.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The agenda is live as a third sidebar tab (`ctrl-g`, configurable). `agenda_groups` turns
+the same throwaway task index into Overdue, Today, Tomorrow, later-date and No due date
+groups, includes open tasks only and keeps the Tasks order. Arrow keys move through the
+visible rows, Enter/click opens the source note behind the existing dirty guard, and Space
+reuses the byte-exact toggle; the list refreshes after toggles, saves and captures, with
+the selection clamped to a visible row. Status counts open tasks. This meets the M3 gate.
+Follow-ups: VTODO mapping needs the `calcard`/`app-calendar` boundary from M4; scheduled
+dates, filters, calendar events and month/week agenda views remain out of scope (D-0017).
