@@ -167,11 +167,6 @@ impl GitHubForge {
         };
         Ok(Self { client, runtime })
     }
-
-    /// Use `SIC_GITHUB_TOKEN` when present; M6 moves the token to the keyring.
-    pub fn from_env() -> Result<Self, ForgeError> {
-        Self::new(std::env::var("SIC_GITHUB_TOKEN").ok().as_deref())
-    }
 }
 
 impl Forge for GitHubForge {

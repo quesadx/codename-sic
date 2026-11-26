@@ -21,6 +21,7 @@ use app_git::{
 };
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
+use app_sync::secrets::{self, SecretKind};
 use app_sync::{RemoteStore, SyncOptions, SyncReport as VaultSyncReport, WebDavStore};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -300,9 +301,9 @@ pub struct Shell {
     calendar: Option<CalendarView>,
     /// Event form over the calendar; None when closed.
     calendar_editor: Option<CalendarEditor>,
-    /// One configured CalDAV collection; the password comes from the environment.
+    /// One configured CalDAV collection; the password comes from the keyring.
     caldav: Option<app_runtime::CalDav>,
-    /// One configured WebDAV vault sync; the password comes from the environment.
+    /// One configured WebDAV vault sync; the password comes from the keyring.
     sync: Option<app_runtime::Sync>,
     /// Persistent index that holds the sync state.
     sync_index: Option<PathBuf>,
@@ -819,16 +820,28 @@ impl Shell {
         };
         let forge = match self.forge.clone() {
             Some(forge) => forge,
-            None => match GitHubForge::from_env() {
-                Ok(forge) => Arc::new(forge),
-                Err(error) => {
-                    let message = error.to_string();
-                    self.follow_ups = FollowUpLoad::Idle;
-                    self.follow_ups_message = Some(message);
-                    cx.notify();
-                    return;
+            None => {
+                let token = match secrets::resolve(SecretKind::GitHub) {
+                    Ok(token) => token,
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.follow_ups = FollowUpLoad::Idle;
+                        self.follow_ups_message = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                };
+                match GitHubForge::new(token.as_ref().map(|secret| secret.expose())) {
+                    Ok(forge) => Arc::new(forge),
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.follow_ups = FollowUpLoad::Idle;
+                        self.follow_ups_message = Some(message);
+                        cx.notify();
+                        return;
+                    }
                 }
-            },
+            }
         };
 
         self.follow_ups = FollowUpLoad::Loading;
@@ -1401,10 +1414,19 @@ impl Shell {
             return;
         };
 
+        let password = match secrets::resolve(SecretKind::CalDav) {
+            Ok(password) => password,
+            Err(error) => {
+                view.message = Some(error.to_string());
+                view.notice = None;
+                cx.notify();
+                return;
+            }
+        };
+
         view.syncing = true;
         view.message = None;
         view.notice = Some("Syncing…".to_owned());
-        let password = std::env::var("SIC_CALDAV_PASSWORD").ok();
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -1414,8 +1436,12 @@ impl Shell {
                         calendar: config.calendar,
                         username: config.username,
                     };
-                    sync_calendar(&store, &config, password.as_deref())
-                        .map_err(|error| error.to_string())
+                    sync_calendar(
+                        &store,
+                        &config,
+                        password.as_ref().map(|secret| secret.expose()),
+                    )
+                    .map_err(|error| error.to_string())
                 })
                 .await;
             let _ = this.update_in(cx, |shell, window, cx| {
@@ -1466,8 +1492,18 @@ impl Shell {
             return;
         };
 
-        let password = std::env::var("SIC_WEBDAV_PASSWORD").ok();
         let injected = self.sync_store.clone();
+        let password = if injected.is_some() {
+            None
+        } else {
+            match secrets::resolve(SecretKind::WebDav) {
+                Ok(password) => password,
+                Err(error) => {
+                    self.set_sync_message(error.to_string(), cx);
+                    return;
+                }
+            }
+        };
         self.syncing = true;
         self.sync_message = Some("Syncing…".to_owned());
         cx.spawn_in(window, async move |this, cx| {
@@ -1480,7 +1516,7 @@ impl Shell {
                                 &config.endpoint,
                                 &config.root,
                                 config.username.as_deref(),
-                                password.as_deref(),
+                                password.as_ref().map(|secret| secret.expose()),
                             )
                             .map_err(|error| error.to_string())?,
                         ),

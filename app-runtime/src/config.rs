@@ -17,8 +17,8 @@ pub struct Settings {
     pub sync: Option<Sync>,
 }
 
-/// One CalDAV collection. The password is not part of settings; it comes from
-/// `SIC_CALDAV_PASSWORD` at sync time.
+/// One CalDAV collection. The password is not part of settings; it comes from the OS
+/// keyring, with `SIC_CALDAV_PASSWORD` as a run-only override.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalDav {
     pub server: String,
@@ -26,8 +26,8 @@ pub struct CalDav {
     pub username: Option<String>,
 }
 
-/// One remote vault collection. The password is not part of settings; it comes from
-/// `SIC_WEBDAV_PASSWORD` at sync time.
+/// One remote vault collection. The password is not part of settings; it comes from the
+/// OS keyring, with `SIC_WEBDAV_PASSWORD` as a run-only override.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sync {
     pub provider: SyncProvider,
