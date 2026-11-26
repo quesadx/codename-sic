@@ -63,7 +63,13 @@ pub fn run() {
             },
             cx,
             |window, cx| {
-                cx.new(|cx| shell::Shell::new(vault, caldav, sync, sync_index, window, cx))
+                let shell = cx.new(|cx| shell::Shell::new(vault, caldav, sync, sync_index, window, cx));
+                let weak = shell.downgrade();
+                window.on_window_should_close(cx, move |_window, cx| {
+                    weak.update(cx, |shell, cx| shell.can_quit(cx))
+                        .unwrap_or(true)
+                });
+                shell
             },
         );
         if let Err(error) = opened {

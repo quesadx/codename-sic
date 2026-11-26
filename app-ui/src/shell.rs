@@ -49,6 +49,10 @@ const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
 const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
 /// Shown when capture would race an unsaved buffer in the capture note.
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
+/// Shown when quitting would lose an unsaved buffer or event draft.
+const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
+/// Shown when a local write would race a vault sync.
+const SYNC_BUSY: &str = "A sync is running; try again when it finishes.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "RAW · f5 preview";
@@ -962,6 +966,9 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (usize, Vec<String>) {
+        if self.syncing {
+            return (0, vec![SYNC_BUSY.to_owned()]);
+        }
         let FollowUpLoad::Loaded(states) = &self.follow_ups else {
             return (0, Vec::new());
         };
@@ -1051,6 +1058,9 @@ impl Shell {
     }
 
     fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            return;
+        }
         self.pane = SidebarPane::Tasks;
         self.task_message = None;
         window.focus(&self.focus, cx);
@@ -1058,6 +1068,9 @@ impl Shell {
     }
 
     fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            return;
+        }
         self.pane = SidebarPane::Agenda;
         self.task_message = None;
         window.focus(&self.focus, cx);
@@ -1065,6 +1078,9 @@ impl Shell {
     }
 
     fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            return;
+        }
         self.pane = SidebarPane::Projects;
         self.calendar = None;
         self.calendar_editor = None;
@@ -1074,6 +1090,9 @@ impl Shell {
     }
 
     fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            return;
+        }
         self.pane = SidebarPane::Notes;
         self.calendar = None;
         self.calendar_editor = None;
@@ -1125,7 +1144,10 @@ impl Shell {
             return;
         }
         if self.calendar_editor.is_some() {
-            self.close_calendar_editor(window, cx);
+            self.set_calendar_message(
+                "Save or cancel the event before leaving the calendar.".to_owned(),
+                cx,
+            );
             return;
         }
         if self.calendar.is_some() {
@@ -1551,7 +1573,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Re-list notes after a pull and reload the open note only from a clean buffer.
+    /// Re-list notes after a pull and reload the open note only when its bytes changed.
     fn refresh_after_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self
             .vault
@@ -1576,9 +1598,26 @@ impl Shell {
             });
             self.error = None;
         }
-        if !self.is_dirty(cx) {
+        let reload = !self.is_dirty(cx)
+            && self.note.as_ref().is_some_and(|note| {
+                let selected = self.vault.as_ref().and_then(|view| view.selected_path());
+                if selected != Some(note.path.as_str()) {
+                    return true;
+                }
+                let NoteBody::Loaded { content, .. } = &note.body else {
+                    return true;
+                };
+                self.vault.as_ref().is_some_and(|view| {
+                    view.vault
+                        .read_note(&note.path)
+                        .map_or(true, |disk| disk.hash != content.hash)
+                })
+            });
+        if reload {
             self.load_selected(window, cx);
+            self.focus_editor(window, cx);
         }
+        self.refresh_tasks_if_visible(window, cx);
     }
 
     /// `n`: start a new event on the selected day. The folder is created on save.
@@ -1650,14 +1689,25 @@ impl Shell {
                 return;
             }
         };
-        let event = source
-            .calendar
-            .events()
-            .filter_map(Result::ok)
-            .find(|event| event.uid == uid);
-        let Some(event) = event else {
-            self.set_calendar_message(format!("{uid} is no longer in {name}"), cx);
-            return;
+        let event = {
+            let mut matching = source
+                .calendar
+                .events()
+                .filter_map(Result::ok)
+                .filter(|event| event.uid == uid);
+            let Some(event) = matching.next() else {
+                self.set_calendar_message(format!("{uid} is no longer in {name}"), cx);
+                return;
+            };
+            if matching.next().is_some() {
+                self.set_calendar_message(
+                    "This event has recurrence exceptions; editing them is not supported yet."
+                        .to_owned(),
+                    cx,
+                );
+                return;
+            }
+            event
         };
         let (date, time) = match &event.start {
             EventTime::Date(date) => (*date, String::new()),
@@ -1765,6 +1815,16 @@ impl Shell {
             self.calendar_editor = Some(editor);
             return;
         };
+        if source.calendar.component_count() != 1 {
+            editor.message = Some(
+                "This .ics file holds several events; deleting it would remove them all. \
+                 Edit the file directly."
+                    .to_owned(),
+            );
+            self.calendar_editor = Some(editor);
+            cx.notify();
+            return;
+        }
         let result = self
             .vault
             .as_ref()
@@ -2267,6 +2327,11 @@ impl Shell {
     // shortcut: the read, rewrite and write run on the UI thread; move them to the
     // background executor when notes grow large or sync makes writes slow.
     fn toggle_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.syncing {
+            self.task_message = Some(SYNC_BUSY.to_owned());
+            cx.notify();
+            return;
+        }
         let Some(record) = (match &self.tasks {
             TaskList::Loaded(tasks) => tasks.get(index).cloned(),
             _ => None,
@@ -2335,6 +2400,11 @@ impl Shell {
     fn capture_task(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         if title.trim().is_empty() {
             self.close_palette(window, cx);
+            return;
+        }
+        if self.syncing {
+            self.capture_message = Some(SYNC_BUSY.to_owned());
+            cx.notify();
             return;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -2429,6 +2499,9 @@ impl Shell {
     ///
     /// Re-selecting the open note re-reads it, unless the buffer has unsaved text.
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            return;
+        }
         let Some(vault) = &self.vault else {
             return;
         };
@@ -2459,6 +2532,34 @@ impl Shell {
             note.message = Some(UNSAVED_SWITCH.to_owned());
         }
         cx.notify();
+    }
+
+    /// Whether the app may exit without losing an unsaved buffer or event draft.
+    ///
+    /// Returns false after showing the reason, so both the Quit action and the window
+    /// close button use the same rule.
+    pub(crate) fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut allowed = true;
+        if self.is_dirty(cx) {
+            if let Some(note) = self.note.as_mut() {
+                note.message = Some(UNSAVED_QUIT.to_owned());
+            }
+            allowed = false;
+        }
+        if let Some(editor) = self.calendar_editor.as_mut() {
+            editor.message = Some("Unsaved event: save or cancel before quitting.".to_owned());
+            allowed = false;
+        }
+        if !allowed {
+            cx.notify();
+        }
+        allowed
+    }
+
+    fn quit(&mut self, cx: &mut Context<Self>) {
+        if self.can_quit(cx) {
+            cx.quit();
+        }
     }
 
     /// The live buffer differs from the bytes we loaded or last wrote.
@@ -2508,6 +2609,13 @@ impl Shell {
     // background executor when notes grow large or sync makes writes slow.
     fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
+            return;
+        }
+        if self.syncing {
+            if let Some(note) = self.note.as_mut() {
+                note.message = Some(SYNC_BUSY.to_owned());
+            }
+            cx.notify();
             return;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -2574,6 +2682,13 @@ impl Shell {
 
     /// Explicitly write the buffer over a newer on-disk version.
     fn overwrite_note(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.syncing {
+            if let Some(note) = self.note.as_mut() {
+                note.message = Some(SYNC_BUSY.to_owned());
+            }
+            cx.notify();
+            return;
+        }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -2685,7 +2800,7 @@ impl Shell {
                 }
                 _ => {
                     self.close_palette(window, cx);
-                    cx.quit();
+                    self.quit(cx);
                 }
             },
             PaletteMode::Capture => {
@@ -4369,6 +4484,14 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
+                // The event form is modal: only Escape closes it; everything else is
+                // for its inputs (or ignored when the shell holds focus).
+                if this.calendar_editor.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.close_calendar_editor(window, cx);
+                    }
+                    return;
+                }
                 if this.calendar.is_some() {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     return;
@@ -4436,7 +4559,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::sync_vault))
             .on_action(cx.listener(Self::quick_capture))
-            .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
+            .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit(cx)))
             .child(
                 div()
                     .flex_1()
@@ -5096,7 +5219,8 @@ mod tests {
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        AnyWindowHandle, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, size,
+        AnyWindowHandle, Bounds, Entity, EntityId, Point, TestAppContext, WindowBounds,
+        WindowOptions, size,
     };
     use tempfile::TempDir;
 
@@ -5571,6 +5695,14 @@ mod tests {
         let note = shell.note.as_ref().expect("note view");
         match &note.body {
             NoteBody::Loaded { editor, .. } => editor.read(cx).value().to_string(),
+            other => panic!("note is not loaded: {other:?}"),
+        }
+    }
+
+    fn editor_entity_id(shell: &Shell) -> EntityId {
+        let note = shell.note.as_ref().expect("note view");
+        match &note.body {
+            NoteBody::Loaded { editor, .. } => editor.entity_id(),
             other => panic!("note is not loaded: {other:?}"),
         }
     }
@@ -8382,5 +8514,192 @@ milestones:
         .expect("refresh after sync");
         cx.run_until_parked();
         assert_eq!(editor_text(&shell, cx), dirty);
+    }
+
+    #[gpui_kit::test]
+    fn a_noop_sync_keeps_the_same_editor(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let remote = Arc::new(FakeRemote::new());
+        let (handle, shell) = open_shell_with_sync(
+            Some(temp.path().to_path_buf()),
+            temp.path().join("index.sqlite3"),
+            remote,
+            cx,
+        );
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("first sync");
+        cx.run_until_parked();
+        let before = cx.update(|cx| editor_entity_id(shell.read(cx)));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("noop sync");
+        cx.run_until_parked();
+
+        let after = cx.update(|cx| editor_entity_id(shell.read(cx)));
+        assert_eq!(before, after, "an unchanged note must not be reloaded");
+    }
+
+    #[gpui_kit::test]
+    fn quitting_refuses_an_unsaved_buffer(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, " quit", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-q", cx);
+        })
+        .expect("refused quit");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window
+                .find("note-message")
+                .label()
+                .expect("quit message")
+                .to_owned();
+            assert!(message.contains("save before quitting"), "{message:?}");
+        })
+        .expect("quit refusal shown");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
+            "# Alpha\n\n- one\n- two"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn saving_is_refused_while_a_vault_sync_runs(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let remote = Arc::new(FakeRemote::new());
+        let (handle, shell) = open_shell_with_sync(
+            Some(temp.path().to_path_buf()),
+            temp.path().join("index.sqlite3"),
+            remote,
+            cx,
+        );
+        cx.run_until_parked();
+        append_to_editor(handle, " local", cx);
+        cx.update_entity(&shell, |shell, _| shell.syncing = true);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-s", cx);
+            window.render_frame(cx);
+            let message = window
+                .find("note-message")
+                .label()
+                .expect("save refusal")
+                .to_owned();
+            assert!(message.contains("sync is running"), "{message:?}");
+        })
+        .expect("refused save");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
+            "alpha"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn deleting_a_multi_event_resource_is_refused(cx: &mut TestAppContext) {
+        let (temp, _, _) = calendar_fixture();
+        let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            window.click("calendar-editor-delete", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            let message = window
+                .find("calendar-editor-message")
+                .label()
+                .expect("delete refusal")
+                .to_owned();
+            assert!(message.contains("several events"), "{message:?}");
+        })
+        .expect("refused delete");
+        cx.run_until_parked();
+
+        let text = fs::read_to_string(temp.path().join("calendar/one.ics")).expect("resource");
+        for summary in ["Release day", "Standup", "Hidden", "Weekly"] {
+            assert!(text.contains(summary), "{summary:?} missing from {text}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("note.md"), "# Note\n");
+        write(
+            &temp.path().join("calendar/recurring.ics"),
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID:20261202T100000\r\n\
+             DTSTAMP:20260101T000000Z\r\nDTSTART:20261202T120000\r\n\
+             SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.edit_calendar_event(
+                    "recurring.ics".to_owned(),
+                    "series".to_owned(),
+                    window,
+                    cx,
+                );
+            });
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_none());
+        })
+        .expect("refused edit");
+        let message = cx.update(|cx| {
+            shell
+                .read(cx)
+                .calendar
+                .as_ref()
+                .and_then(|view| view.message.clone())
+                .expect("edit refusal")
+        });
+        assert!(message.contains("recurrence exceptions"), "{message:?}");
+    }
+
+    #[gpui_kit::test]
+    fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
+        let (temp, _, _) = calendar_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("n", cx);
+            window.input("Draft", cx);
+            window.press("ctrl-shift-b", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            assert!(shell.read(cx).calendar_editor.is_some());
+            assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
+        })
+        .expect("draft kept");
     }
 }

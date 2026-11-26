@@ -91,6 +91,21 @@ impl CalendarFile {
                 CalendarTodo::decode(component).map_err(|reason| Error::Todo { index, reason })
             })
     }
+
+    /// Number of VEVENT and VTODO components, valid or not. The UI uses this before
+    /// deleting a whole resource.
+    pub fn component_count(&self) -> usize {
+        self.inner
+            .components
+            .iter()
+            .filter(|component| {
+                matches!(
+                    component.component_type,
+                    ICalendarComponentType::VEvent | ICalendarComponentType::VTodo
+                )
+            })
+            .count()
+    }
 }
 
 fn parse_error(entry: Entry) -> String {
