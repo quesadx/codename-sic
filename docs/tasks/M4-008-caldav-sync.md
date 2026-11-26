@@ -111,7 +111,7 @@ Record the Radicale setup, the two-way commands and the UI evidence in the log.
   calendar" and calendar key `s`, runs the sync in the background executor, shows
   "Syncing…", then reloads the calendar and reports pulled/pushed/deleted/conflict
   counts or the error under the header.
-- 2026-11-25 agent: tests pass: `cargo test -p app-calendar` 53/53 with eleven CalDAV
+- 2026-11-25 agent: tests pass: `cargo test -p app-calendar` 53/53 with twelve CalDAV
   planner tests (pull, push and no-op, one-sided edits, both-side deletes, conflict copy,
   UID pairing, duplicate UID, invalid/other-collection state, malformed local resource,
   unsafe href name, stale conditional write); `cargo test -p app-runtime` 15/15 plus one
