@@ -1,7 +1,7 @@
 # sic — development plan
 
-Status: M4 in progress (M4-001–M4-006 done), M3 gate met 2026-11-25; VTODO mapping,
-month/week views, the event editor and reminders shipped in M4.
+Status: M4 in progress (M4-001–M4-007 done), M3 gate met 2026-11-25; VTODO mapping,
+month/week views, the event editor, reminders and ICS import/export shipped in M4.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -114,7 +114,7 @@ calendar work and shipped as M4-002 rather than blocking the M3 gate.
 
 ## M4 — Calendar
 
-M4-001 through M4-006 done. Gate: two-way sync against local Radicale, then Nextcloud.
+M4-001 through M4-007 done. Gate: two-way sync against local Radicale, then Nextcloud.
 
 | Task | Title |
 |---|---|
