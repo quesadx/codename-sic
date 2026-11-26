@@ -1,0 +1,547 @@
+//! Read-only parsing of Markdown checkbox tasks and Obsidian Tasks metadata.
+
+use std::ops::Range;
+
+use jiff::civil::Date;
+use winnow::Parser;
+use winnow::ascii::space1;
+use winnow::combinator::{alt, cut_err, terminated};
+use winnow::error::{ContextError, ErrMode};
+use winnow::token::{literal, take_while};
+
+/// Metadata spans are relative to `text`, just like the task's source range.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskMetadata {
+    pub scheduled: Option<TaskField<Date>>,
+    pub due: Option<TaskField<Date>>,
+    pub priority: Option<TaskField<Priority>>,
+    pub project: Option<TaskField<String>>,
+    pub repo: Option<TaskField<String>>,
+    pub follow_up: Option<TaskField<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskField<T> {
+    pub value: T,
+    pub range: Range<usize>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    Lowest,
+    Low,
+    Normal,
+    Medium,
+    High,
+    Highest,
+}
+
+impl Priority {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lowest => "lowest",
+            Self::Low => "low",
+            Self::Normal => "normal",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Highest => "highest",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaskStatus {
+    Todo,
+    Done,
+    Cancelled,
+}
+
+impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Todo => "todo",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    pub status: TaskStatus,
+    pub title: String,
+    pub metadata: TaskMetadata,
+    /// The checkbox line, including its list marker and line ending.
+    pub range: Range<usize>,
+    /// The line content after the checkbox, including any trailing metadata.
+    pub title_range: Range<usize>,
+}
+
+/// Parse every checkbox list item, preserving full-source byte offsets.
+pub fn parse(text: &str) -> Vec<Task> {
+    // Fenced blocks only: an inline code span cannot contain the list marker that
+    // starts a line, so it can never produce a task.
+    let excluded: Vec<_> = crate::markdown::parse(text)
+        .code_blocks
+        .into_iter()
+        .map(|block| block.range)
+        .collect();
+
+    let mut tasks = Vec::new();
+    let mut offset = 0;
+    while offset < text.len() {
+        let start = offset;
+        let current_end = line_end(text, offset);
+        let line = text[offset..current_end].trim_end_matches(['\r', '\n']);
+        offset = current_end + usize::from(current_end < text.len());
+        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+        if indent >= 4 {
+            continue;
+        }
+        let Some(content) = marker(line) else {
+            continue;
+        };
+        let Some((status, after_box)) = checkbox(&line[content..]) else {
+            continue;
+        };
+        let box_start = start + content;
+        if excluded
+            .iter()
+            .any(|range| range.start < box_start + after_box && range.end > box_start)
+        {
+            continue;
+        }
+        let content_start = start + content + after_box;
+        let content_end = line_end(text, content_start);
+        let (title, metadata) = parse_content(&text[content_start..content_end], content_start);
+        tasks.push(Task {
+            status,
+            title,
+            metadata,
+            range: start..offset,
+            title_range: content_start..content_end,
+        });
+    }
+    tasks
+}
+
+/// Parse tasks in `text`, shifting every offset by `base`.
+pub fn parse_at(text: &str, base: usize) -> Vec<Task> {
+    let mut tasks = parse(text);
+    if base != 0 {
+        for task in &mut tasks {
+            task.shift(base);
+        }
+    }
+    tasks
+}
+
+impl Task {
+    /// Move every offset by `base`, for tasks parsed from a body slice.
+    pub fn shift(&mut self, base: usize) {
+        fn shift(range: &mut Range<usize>, base: usize) {
+            range.start += base;
+            range.end += base;
+        }
+        shift(&mut self.range, base);
+        shift(&mut self.title_range, base);
+        if let Some(field) = &mut self.metadata.scheduled {
+            shift(&mut field.range, base);
+        }
+        if let Some(field) = &mut self.metadata.due {
+            shift(&mut field.range, base);
+        }
+        if let Some(field) = &mut self.metadata.priority {
+            shift(&mut field.range, base);
+        }
+        if let Some(field) = &mut self.metadata.project {
+            shift(&mut field.range, base);
+        }
+        if let Some(field) = &mut self.metadata.repo {
+            shift(&mut field.range, base);
+        }
+        if let Some(field) = &mut self.metadata.follow_up {
+            shift(&mut field.range, base);
+        }
+    }
+}
+
+fn checkbox(input: &str) -> Option<(TaskStatus, usize)> {
+    let bytes = input.as_bytes();
+    if bytes.first() != Some(&b'[') {
+        return None;
+    }
+    let (status, close) = match bytes.get(1) {
+        Some(b' ') => (TaskStatus::Todo, 2),
+        Some(b'x' | b'X') => (TaskStatus::Done, 2),
+        Some(b'-') => (TaskStatus::Cancelled, 2),
+        _ => return None,
+    };
+    if bytes.get(close) != Some(&b']') {
+        return None;
+    }
+    let after = close + 1;
+    if input[after..]
+        .chars()
+        .next()
+        .is_some_and(|character| !character.is_ascii_whitespace())
+    {
+        return None;
+    }
+    Some((status, after))
+}
+
+fn marker(line: &str) -> Option<usize> {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = &line[indent..];
+    let box_start = rest.find('[')?;
+    let marker_text = rest[..box_start].trim_end_matches([' ', '\t']);
+    let valid = if matches!(marker_text, "-" | "*" | "+" | "." | ")") {
+        true
+    } else if let Some(digits) = marker_text.strip_suffix(['.', ')']) {
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    } else {
+        false
+    };
+    valid.then_some(indent + marker_text.len() + 1)
+}
+
+fn line_end(text: &str, start: usize) -> usize {
+    text[start..]
+        .find('\n')
+        .map_or(text.len(), |newline| start + newline)
+}
+
+#[derive(Debug)]
+enum ParsedField {
+    Scheduled(Date),
+    Due(Date),
+    Priority(Priority),
+    Project(String),
+    Repo(String),
+    FollowUp(String),
+}
+
+fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
+    let mut start = content.len();
+    let mut metadata = TaskMetadata::default();
+    while start > 0 {
+        let prefix = &content[..start];
+        let trimmed = prefix.trim_end_matches([' ', '\t']);
+        let Some((field, field_start)) = trailing_field(trimmed) else {
+            break;
+        };
+        let range = base + field_start..base + start;
+        match field {
+            ParsedField::Scheduled(value) => metadata.scheduled = Some(TaskField { value, range }),
+            ParsedField::Due(value) => metadata.due = Some(TaskField { value, range }),
+            ParsedField::Priority(value) => metadata.priority = Some(TaskField { value, range }),
+            ParsedField::Project(value) => metadata.project = Some(TaskField { value, range }),
+            ParsedField::Repo(value) => metadata.repo = Some(TaskField { value, range }),
+            ParsedField::FollowUp(value) => metadata.follow_up = Some(TaskField { value, range }),
+        }
+        start = field_start.saturating_sub(1);
+    }
+    (content[..start].trim().to_owned(), metadata)
+}
+
+fn trailing_field(content: &str) -> Option<(ParsedField, usize)> {
+    let candidates: Vec<_> = content
+        .char_indices()
+        .filter(|(index, character)| *index > 0 && character.is_whitespace())
+        .map(|(index, _)| index)
+        .collect();
+    for index in candidates.into_iter().rev() {
+        let mut remaining = content[index..].trim_start_matches([' ', '\t']);
+        if let Ok(field) = metadata_field.parse_next(&mut remaining)
+            && remaining.is_empty()
+        {
+            return Some((field, index + 1));
+        }
+    }
+    None
+}
+
+fn metadata_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
+    if input.starts_with('⏳') || input.starts_with('📅') {
+        date_field(input)
+    } else if ["🔺", "⏫", "🔼", "🔽", "⏬"]
+        .iter()
+        .any(|symbol| input.starts_with(symbol))
+    {
+        priority_field(input)
+    } else {
+        text_field(input)
+    }
+}
+
+fn date_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
+    let due = input.starts_with('📅');
+    cut_err(alt((
+        terminated(literal("📅"), space1),
+        terminated(literal("⏳"), space1),
+    )))
+    .parse_next(input)?;
+    let date = cut_err(iso_date).parse_next(input)?;
+    Ok(if due {
+        ParsedField::Due(date)
+    } else {
+        ParsedField::Scheduled(date)
+    })
+}
+
+fn priority_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
+    let original = *input;
+    let symbol = ["🔺", "⏫", "🔼", "🔽", "⏬"]
+        .into_iter()
+        .find(|symbol| original.starts_with(symbol))
+        .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
+    let value = match symbol {
+        "🔺" => Priority::Highest,
+        "⏫" => Priority::High,
+        "🔼" => Priority::Medium,
+        "🔽" => Priority::Low,
+        _ => Priority::Lowest,
+    };
+    *input = &original[symbol.len()..];
+    Ok(ParsedField::Priority(value))
+}
+
+fn text_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
+    let kind = ["project:", "repo:", "follow-up:"]
+        .into_iter()
+        .find(|kind| input.starts_with(kind))
+        .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
+    *input = &input[kind.len()..];
+    *input = input.trim_start_matches([' ', '\t']);
+    let value = take_while(1.., |character: char| {
+        character.is_alphanumeric()
+            || matches!(
+                character,
+                '_' | '-' | '/' | '.' | '@' | ':' | '?' | '#' | '&' | '='
+            )
+    })
+    .parse_next(input)?
+    .to_owned();
+    Ok(match kind {
+        "project:" => ParsedField::Project(value),
+        "repo:" => ParsedField::Repo(value),
+        _ => ParsedField::FollowUp(value),
+    })
+}
+
+fn iso_date(input: &mut &str) -> Result<Date, ErrMode<ContextError>> {
+    let date = cut_err(take_while(10..=10, |character: char| {
+        character.is_ascii_digit() || character == '-'
+    }))
+    .parse_next(input)?;
+    if date.as_bytes().get(4) != Some(&b'-') || date.as_bytes().get(7) != Some(&b'-') {
+        return Err(ErrMode::Cut(ContextError::new()));
+    }
+    date.parse::<Date>()
+        .map_err(|_| ErrMode::Cut(ContextError::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn assert_valid(text: &str, tasks: &[Task]) {
+        fn valid<T>(text: &str, field: &Option<TaskField<T>>) {
+            if let Some(field) = field {
+                assert!(field.range.start <= field.range.end && field.range.end <= text.len());
+                assert!(text.is_char_boundary(field.range.start));
+                assert!(text.is_char_boundary(field.range.end));
+                let _ = &text[field.range.clone()];
+            }
+        }
+        for task in tasks {
+            assert!(task.range.start <= task.range.end && task.range.end <= text.len());
+            assert!(text.is_char_boundary(task.range.start));
+            assert!(text.is_char_boundary(task.range.end));
+            let _ = &text[task.range.clone()];
+            assert!(task.title_range.start <= task.title_range.end);
+            assert!(task.title_range.end <= text.len());
+            let _ = &text[task.title_range.clone()];
+            valid(text, &task.metadata.scheduled);
+            valid(text, &task.metadata.due);
+            valid(text, &task.metadata.priority);
+            valid(text, &task.metadata.project);
+            valid(text, &task.metadata.repo);
+            valid(text, &task.metadata.follow_up);
+        }
+    }
+
+    #[test]
+    fn parser_accepts_completed_and_cancelled_states() {
+        for (text, expected) in [
+            ("- [x] done\n", TaskStatus::Done),
+            ("- [X] done\n", TaskStatus::Done),
+            ("- [-] done\n", TaskStatus::Cancelled),
+        ] {
+            let tasks = parse(text);
+            assert_eq!(tasks.len(), 1, "{text:?}: {tasks:#?}");
+            assert_eq!(tasks[0].status, expected);
+            assert_eq!(tasks[0].title, "done");
+        }
+    }
+
+    #[test]
+    fn code_spans_do_not_hide_the_checkbox() {
+        let tasks = parse("- [x] `code`\n");
+        assert_eq!(tasks.len(), 1, "{tasks:#?}");
+        assert_eq!(tasks[0].title, "`code`");
+    }
+
+    #[test]
+    fn parses_checkbox_states_and_nested_items() {
+        let text = "- [ ] parent\n* [ ] star\n+ [ ] plus\n3) [ ] ordered\n. [ ] dot\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 5, "{tasks:#?}");
+        assert_eq!(tasks[0].title, "parent");
+        assert_eq!(tasks[0].status, TaskStatus::Todo);
+        assert_eq!(&text[tasks[0].range.clone()], "- [ ] parent\n");
+        assert_eq!(tasks[1].title, "star");
+        assert_eq!(tasks[2].title, "plus");
+        assert_eq!(tasks[3].title, "ordered");
+        assert_eq!(tasks[4].title, "dot");
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn parses_tasks_metadata_and_strips_it_from_the_title() {
+        let text = "- [ ] Ship parser 📅 2026-11-25 ⏳ 2026-11-24\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 1);
+        let task = &tasks[0];
+        assert_eq!(task.title, "Ship parser");
+        assert_eq!(
+            task.metadata.scheduled.as_ref().map(|field| field.value),
+            Some(Date::constant(2026, 11, 24))
+        );
+        assert_eq!(
+            task.metadata.due.as_ref().map(|field| field.value),
+            Some(Date::constant(2026, 11, 25))
+        );
+        assert_eq!(
+            &text[task.metadata.due.as_ref().expect("due").range.clone()],
+            "📅 2026-11-25"
+        );
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn parses_text_metadata_fields() {
+        let text =
+            "- [ ] Link follow-up project: M3 repo: sic follow-up: https://example.com/pull/1\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Link follow-up");
+        assert_eq!(
+            tasks[0]
+                .metadata
+                .project
+                .as_ref()
+                .map(|field| field.value.as_str()),
+            Some("M3")
+        );
+        assert_eq!(
+            tasks[0]
+                .metadata
+                .repo
+                .as_ref()
+                .map(|field| field.value.as_str()),
+            Some("sic")
+        );
+        assert_eq!(
+            tasks[0]
+                .metadata
+                .follow_up
+                .as_ref()
+                .map(|field| field.value.as_str()),
+            Some("https://example.com/pull/1")
+        );
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn parses_priority_metadata() {
+        let tasks = parse("- [ ] urgent ⏫\n");
+        assert_eq!(tasks[0].title, "urgent");
+        assert_eq!(
+            tasks[0].metadata.priority.as_ref().map(|field| field.value),
+            Some(Priority::High)
+        );
+    }
+
+    #[test]
+    fn invalid_or_unknown_metadata_stays_in_the_title() {
+        let text = "- [ ] Fix 📅 2026-02-30 and 🛫 tomorrow and priority: high\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, text["- [ ] ".len()..].trim_end());
+        assert_eq!(tasks[0].metadata, TaskMetadata::default());
+    }
+
+    #[test]
+    fn code_and_link_destinations_are_not_tasks() {
+        let text = "```md\n- [ ] fenced\n```\n\n    - [ ] indented\n\n`- [ ] inline`\n\n[x](- [ ] destination)\n\n[x](target \"- [ ] title\")\n\n[text](- [ ] wiki)\n";
+        assert!(parse(text).is_empty(), "{:#?}", parse(text));
+    }
+
+    #[test]
+    fn source_ranges_include_crlf() {
+        let text = "- [ ] parent\r\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 1, "{tasks:#?}");
+        assert_eq!(&text[tasks[0].range.clone()], "- [ ] parent\r\n");
+        assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn trailing_due_metadata_is_parsed() {
+        let tasks = parse("- [ ] text 📅 2026-11-25\n");
+        assert_eq!(tasks[0].title, "text");
+        assert!(tasks[0].metadata.due.is_some());
+    }
+
+    fn arbitrary_text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                ::proptest::prelude::any::<char>(),
+                Just('\n'),
+                Just('\r'),
+                Just('\t'),
+                Just('-'),
+                Just('['),
+                Just(']'),
+                Just('x'),
+                Just(' '),
+                Just('📅'),
+                Just('⏳'),
+                Just('⏫'),
+                Just('`'),
+                Just(')'),
+                Just('.'),
+            ],
+            0..500,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    proptest! {
+        #[test]
+        fn task_offsets_stay_inside_the_source(text in arbitrary_text()) {
+            let tasks = parse(&text);
+            assert_valid(&text, &tasks);
+        }
+
+        #[test]
+        fn task_parsing_is_deterministic(text in arbitrary_text()) {
+            prop_assert_eq!(parse(&text), parse(&text));
+        }
+    }
+}

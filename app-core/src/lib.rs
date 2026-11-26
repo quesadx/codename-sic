@@ -7,6 +7,7 @@ pub mod frontmatter;
 pub mod index;
 pub mod markdown;
 pub mod note;
+pub mod task;
 pub mod vault;
 
 /// The workspace version, for diagnostics.
