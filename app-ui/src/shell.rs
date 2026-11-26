@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use app_core::index::{Index, TaskQuery, TaskRecord};
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_runtime::Keymap;
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -22,6 +23,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
+gpui_kit::actions!(tasks, [ToggleTasks]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
@@ -31,10 +33,11 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 /// Fixed M2 command set; command registration is outside M2-008's scope.
 const COMMANDS: [&str; 3] = ["Reload notes", "Switch to note mode", "Quit"];
 
-const CONFIGURABLE_ACTIONS: [&str; 4] = [
+const CONFIGURABLE_ACTIONS: [&str; 5] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "note::SaveNote",
+    "tasks::ToggleTasks",
     "palette::Quit",
 ];
 
@@ -65,6 +68,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::SaveNote",
         "ctrl-s",
         SaveNote,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::ToggleTasks",
+        "ctrl-t",
+        ToggleTasks,
     ));
     bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
 
@@ -190,6 +200,24 @@ pub struct Shell {
     palette: Option<Palette>,
     /// Render the live buffer as Markdown instead of the raw editor.
     preview: bool,
+    pane: SidebarPane,
+    tasks: TaskList,
+    task_selected: usize,
+    /// Like `load_id`, but for the task query.
+    task_load_id: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarPane {
+    Notes,
+    Tasks,
+}
+
+#[derive(Debug)]
+enum TaskList {
+    Loading,
+    Loaded(Vec<TaskRecord>),
+    Error(String),
 }
 
 struct VaultView {
@@ -318,6 +346,10 @@ impl Shell {
             load_id: 0,
             palette: None,
             preview: false,
+            pane: SidebarPane::Notes,
+            tasks: TaskList::Loading,
+            task_selected: 0,
+            task_load_id: 0,
         }
     }
 
@@ -350,6 +382,127 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Build a throwaway index off the UI thread and query every task.
+    ///
+    /// The shared on-disk index is a CLI concern for now; the view only needs a
+    /// consistent read of the current vault.
+    // shortcut: full in-memory rebuild per pane open, upgrade when a vault read is
+    // slow enough to notice or live task updates are needed; then share the persistent
+    // index and watcher with app-runtime.
+    fn load_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.task_load_id = self.task_load_id.wrapping_add(1);
+        let load_id = self.task_load_id;
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.tasks = TaskList::Loaded(Vec::new());
+            cx.notify();
+            return;
+        };
+        self.tasks = TaskList::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory()?;
+                    index.rebuild(&vault)?;
+                    index.tasks(&TaskQuery::default())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.task_load_id != load_id {
+                    return;
+                }
+                shell.tasks = match result {
+                    Ok(mut tasks) => {
+                        sort_tasks(&mut tasks);
+                        TaskList::Loaded(tasks)
+                    }
+                    Err(error) => TaskList::Error(error.to_string()),
+                };
+                if let TaskList::Loaded(tasks) = &shell.tasks {
+                    shell.task_selected = shell.task_selected.min(tasks.len().saturating_sub(1));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane = SidebarPane::Tasks;
+        window.focus(&self.focus, cx);
+        self.load_tasks(window, cx);
+    }
+
+    fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane = SidebarPane::Notes;
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    fn toggle_tasks(&mut self, _: &ToggleTasks, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        match self.pane {
+            SidebarPane::Notes => self.show_tasks(window, cx),
+            SidebarPane::Tasks => self.show_notes(window, cx),
+        }
+    }
+
+    fn select_pane(&mut self, pane: SidebarPane, window: &mut Window, cx: &mut Context<Self>) {
+        match pane {
+            SidebarPane::Notes => self.show_notes(window, cx),
+            SidebarPane::Tasks => self.show_tasks(window, cx),
+        }
+    }
+
+    fn move_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return;
+        };
+        let Some(last) = tasks.len().checked_sub(1) else {
+            return;
+        };
+        let current = self.task_selected.min(last);
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        if next != self.task_selected {
+            self.task_selected = next;
+            cx.notify();
+        }
+    }
+
+    /// Open a task's source note through the normal selection path.
+    fn open_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks.get(index).map(|task| task.path.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Some(note_index) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
+        else {
+            return;
+        };
+        self.pane = SidebarPane::Notes;
+        self.select(note_index, window, cx);
+        cx.notify();
+    }
+
+    fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == SidebarPane::Tasks {
+            self.load_tasks(window, cx);
+        }
     }
 
     /// Move the selection to `index`, refusing while the buffer is dirty.
@@ -429,7 +582,7 @@ impl Shell {
     /// ctrl-s: re-read the file, then write only if nobody changed it under us.
     // shortcut: the guard read and the save run on the UI thread; move them to the
     // background executor when notes grow large or sync makes writes slow.
-    fn save_note(&mut self, _: &SaveNote, _window: &mut Window, cx: &mut Context<Self>) {
+    fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             return;
         }
@@ -471,6 +624,7 @@ impl Shell {
             Err(error) => note.message = Some(error.to_string()),
         }
         cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
     }
 
     /// Take the on-disk version, dropping the buffer.
@@ -495,7 +649,7 @@ impl Shell {
     }
 
     /// Explicitly write the buffer over a newer on-disk version.
-    fn overwrite_note(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn overwrite_note(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -520,6 +674,7 @@ impl Shell {
             Err(error) => note.message = Some(error.to_string()),
         }
         cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
     }
 
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -572,6 +727,7 @@ impl Shell {
                         .as_ref()
                         .and_then(|vault| vault.notes.iter().position(|note| note == &path))
                 {
+                    self.pane = SidebarPane::Notes;
                     self.select(index, window, cx);
                 }
                 self.close_palette(window, cx);
@@ -623,6 +779,7 @@ impl Shell {
             Err(error) => self.error = Some(error),
         }
         cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
     }
 
     fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -673,23 +830,27 @@ impl Shell {
                 )
                 .into_any_element()
         } else if let Some(vault) = &self.vault {
-            if vault.notes.is_empty() {
-                empty_state("No notes yet", muted).into_any_element()
-            } else {
-                let mut rows = Vec::with_capacity(vault.notes.len());
-                for (index, path) in vault.notes.iter().enumerate() {
-                    rows.push(note_row(index, path, vault.selected == Some(index), cx));
+            match self.pane {
+                SidebarPane::Notes if vault.notes.is_empty() => {
+                    empty_state("No notes yet", muted).into_any_element()
                 }
-                div()
-                    .id("note-list")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .into_any_element()
+                SidebarPane::Notes => {
+                    let mut rows = Vec::with_capacity(vault.notes.len());
+                    for (index, path) in vault.notes.iter().enumerate() {
+                        rows.push(note_row(index, path, vault.selected == Some(index), cx));
+                    }
+                    div()
+                        .id("note-list")
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .overflow_y_scroll()
+                        .children(rows)
+                        .into_any_element()
+                }
+                SidebarPane::Tasks => self.task_body(cx),
             }
         } else {
             empty_state("No vault open", muted).into_any_element()
@@ -708,7 +869,65 @@ impl Shell {
             .bg(background)
             .p_4()
             .child(div().text_lg().text_color(foreground).child("sic"))
+            .when(self.vault.is_some(), |sidebar| {
+                sidebar.child(
+                    div()
+                        .id("sidebar-tabs")
+                        .flex()
+                        .gap_1()
+                        .child(pane_tab(
+                            "tab-notes",
+                            "Notes",
+                            self.pane == SidebarPane::Notes,
+                            SidebarPane::Notes,
+                            cx,
+                        ))
+                        .child(pane_tab(
+                            "tab-tasks",
+                            "Tasks",
+                            self.pane == SidebarPane::Tasks,
+                            SidebarPane::Tasks,
+                            cx,
+                        )),
+                )
+            })
             .child(body)
+    }
+
+    fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        match &self.tasks {
+            TaskList::Loading => empty_state("Loading tasks…", muted).into_any_element(),
+            TaskList::Error(error) => div()
+                .id("task-error")
+                .test_support()
+                .aria_label(error.clone())
+                .text_sm()
+                .text_color(danger)
+                .child(error.clone())
+                .into_any_element(),
+            TaskList::Loaded(tasks) if tasks.is_empty() => {
+                empty_state("No tasks", muted).into_any_element()
+            }
+            TaskList::Loaded(tasks) => {
+                let mut rows = Vec::with_capacity(tasks.len());
+                for (index, task) in tasks.iter().enumerate() {
+                    rows.push(task_row(index, task, self.task_selected == index, cx));
+                }
+                div()
+                    .id("task-list")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            }
+        }
     }
 
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -941,7 +1160,11 @@ impl Shell {
         let left = match &self.vault {
             Some(vault) => {
                 let mut left = format!("{} · {}", vault.name, note_count(vault.notes.len()));
-                if let Some(NoteView {
+                if self.pane == SidebarPane::Tasks {
+                    if let TaskList::Loaded(tasks) = &self.tasks {
+                        left.push_str(&format!(" · {}", count_label(tasks.len(), "task")));
+                    }
+                } else if let Some(NoteView {
                     body: NoteBody::Loaded { editor, .. },
                     ..
                 }) = &self.note
@@ -996,6 +1219,14 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
+                if this.pane == SidebarPane::Tasks {
+                    if event.keystroke.key == "enter" {
+                        this.open_task(this.task_selected, window, cx);
+                    } else {
+                        this.move_task_selection(&event.keystroke.key, cx);
+                    }
+                    return;
+                }
                 // Enter opens the selected note; while typing, the editor's own
                 // bindings handle Enter as a newline.
                 if event.keystroke.key == "enter" {
@@ -1013,6 +1244,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(|_, _: &Quit, _, cx| cx.quit()))
             .child(
                 div()
@@ -1096,6 +1328,149 @@ fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
         .text_sm()
         .text_color(color)
         .child(label)
+}
+
+fn pane_tab(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    pane: SidebarPane,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let color = if active {
+        theme.sidebar_foreground
+    } else {
+        theme.muted_foreground
+    };
+    let active_background = theme.list_active;
+    let hover_background = theme.list_hover;
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(label)
+        .aria_selected(active)
+        .flex_1()
+        .flex()
+        .justify_center()
+        .py_1()
+        .rounded(px(4.))
+        .text_xs()
+        .text_color(color)
+        .when(active, |tab| tab.bg(active_background))
+        .hover(|tab| tab.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.select_pane(pane, window, cx);
+        }))
+        .child(label)
+}
+
+fn task_row(
+    index: usize,
+    task: &TaskRecord,
+    selected: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let foreground = if task.status == "todo" {
+        theme.sidebar_foreground
+    } else {
+        theme.muted_foreground
+    };
+    let selected_background = theme.list_active;
+    let hover_background = theme.list_hover;
+    let details_color = theme.muted_foreground;
+    let details = task_details(task);
+    let title = format!("{} {}", task_marker(&task.status), task.title);
+    div()
+        .id(format!("task-{index}"))
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .aria_label(task_label(task))
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .py_1()
+        .px_2()
+        .rounded(px(4.))
+        .overflow_hidden()
+        .text_color(foreground)
+        .when(selected, |row| row.bg(selected_background))
+        .hover(|row| row.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.open_task(index, window, cx);
+        }))
+        .child(div().text_sm().child(title))
+        .when(!details.is_empty(), |row| {
+            row.child(div().text_xs().text_color(details_color).child(details))
+        })
+}
+
+fn task_marker(status: &str) -> &'static str {
+    match status {
+        "done" => "[x]",
+        "cancelled" => "[-]",
+        _ => "[ ]",
+    }
+}
+
+fn task_details(task: &TaskRecord) -> String {
+    let mut details = Vec::new();
+    if let Some(due) = &task.due {
+        details.push(format!("due {due}"));
+    }
+    if let Some(scheduled) = &task.scheduled {
+        details.push(format!("scheduled {scheduled}"));
+    }
+    if let Some(priority) = &task.priority {
+        details.push(priority.clone());
+    }
+    if let Some(project) = &task.project {
+        details.push(format!("project {project}"));
+    }
+    if let Some(repo) = &task.repo {
+        details.push(format!("repo {repo}"));
+    }
+    if let Some(follow_up) = &task.follow_up {
+        details.push(format!("follow-up {follow_up}"));
+    }
+    details.join(" · ")
+}
+
+fn task_label(task: &TaskRecord) -> String {
+    let details = task_details(task);
+    let mut label = format!("{} {}", task_marker(&task.status), task.title);
+    if !details.is_empty() {
+        label.push_str(" · ");
+        label.push_str(&details);
+    }
+    label
+}
+
+/// Open tasks first, then cancelled and done, each by due date and source order.
+fn sort_tasks(tasks: &mut [TaskRecord]) {
+    tasks.sort_by(|a, b| {
+        status_rank(&a.status)
+            .cmp(&status_rank(&b.status))
+            .then_with(|| match (&a.due, &b.due) {
+                (Some(a), Some(b)) => a.cmp(b),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.start.cmp(&b.start))
+    });
+}
+
+fn status_rank(status: &str) -> u8 {
+    match status {
+        "todo" => 0,
+        "cancelled" => 1,
+        _ => 2,
+    }
 }
 
 fn note_row(
@@ -2050,5 +2425,161 @@ mod tests {
             );
         })
         .expect("reloaded preview");
+    }
+
+    fn task_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            "# Alpha\n\n- [ ] alpha task 📅 2026-11-20 project: app\n\
+             - [x] done task 📅 2026-11-19\n\
+             - [ ] later task ⏫\n",
+        );
+        write(
+            &temp.path().join("folder/beta.md"),
+            "- [ ] beta task ⏳ 2026-11-21 repo: sic follow-up: #42\n",
+        );
+        temp
+    }
+
+    fn open_task_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-t", cx);
+        })
+        .expect("open tasks");
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+
+            assert_eq!(window.find("tab-tasks").selected(), Some(true));
+            assert_eq!(window.find("tab-notes").selected(), Some(false));
+            assert_eq!(
+                window.find("task-0").label(),
+                Some("[ ] alpha task · due 2026-11-20 · project app")
+            );
+            assert_eq!(window.find("task-1").label(), Some("[ ] later task · high"));
+            assert_eq!(
+                window.find("task-2").label(),
+                Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            );
+            assert_eq!(
+                window.find("task-3").label(),
+                Some("[x] done task · due 2026-11-19")
+            );
+            assert_eq!(window.find("task-0").selected(), Some(true));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("4 tasks"), "status was {status:?}");
+        })
+        .expect("render tasks");
+    }
+
+    #[gpui_kit::test]
+    fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("end", cx);
+            assert_eq!(window.find("task-3").selected(), Some(true));
+            window.press("home", cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            assert_eq!(window.find("task-2").selected(), Some(true));
+            window.press("enter", cx);
+        })
+        .expect("navigate tasks");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+            assert_eq!(window.find("note-1").selected(), Some(true));
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+            assert!(window.try_find("task-list").is_none());
+        })
+        .expect("open task note");
+    }
+
+    #[gpui_kit::test]
+    fn opening_a_task_with_an_unsaved_buffer_is_refused(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("down", cx);
+            window.press("enter", cx);
+        })
+        .expect("open task with dirty buffer");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert_eq!(window.find("note-0").selected(), Some(true));
+            let message = window.find("note-message");
+            let message = message.label().expect("switch message");
+            assert!(message.contains("Unsaved"), "message was {message:?}");
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+        })
+        .expect("refused task switch");
+    }
+
+    #[gpui_kit::test]
+    fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("empty vault");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sidebar-empty").label(), Some("No tasks"));
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("0 tasks"), "status was {status:?}");
+        })
+        .expect("empty tasks");
+    }
+
+    #[gpui_kit::test]
+    fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("alpha.md"), "plain\n");
+        fs::write(temp.path().join("bad.md"), [0xff, 0xfe]).expect("invalid note");
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let error = window.find("task-error");
+            let error = error.label().expect("task error");
+            assert!(error.contains("UTF-8"), "error was {error:?}");
+
+            window.press("ctrl-t", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(window.try_find("note-editor").is_some());
+        })
+        .expect("task error");
     }
 }

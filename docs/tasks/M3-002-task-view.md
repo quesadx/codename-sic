@@ -2,7 +2,7 @@
 id: M3-002
 title: Task list view
 phase: M3
-status: doing
+status: done
 depends_on: [M3-001, M2-005]
 branch: task/M3-002-task-view
 ---
@@ -50,14 +50,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The Tasks tab lists indexed tasks with correct markers and metadata, open tasks
+- [x] The Tasks tab lists indexed tasks with correct markers and metadata, open tasks
       first.
-- [ ] Arrow keys move the task selection and Enter opens the source note; a dirty buffer
+- [x] Arrow keys move the task selection and Enter opens the source note; a dirty buffer
       refuses the switch with the existing message.
-- [ ] An empty vault says there are no tasks; an index failure shows the error and leaves
+- [x] An empty vault says there are no tasks; an index failure shows the error and leaves
       notes usable.
-- [ ] Showing or opening tasks writes nothing to the vault.
-- [ ] `./scripts/check.sh` passes.
+- [x] Showing or opening tasks writes nothing to the vault.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -74,7 +74,40 @@ refusal, and the desktop launch result in the log.
 
 - 2026-11-25 agent: cut after M3-001 from the PLAN's task-view step; started on branch
   `task/M3-002-task-view`.
+- 2026-11-25 agent: added Notes/Tasks tabs to the sidebar and a configurable
+  `tasks::ToggleTasks` (`ctrl-t`). The Tasks pane builds an in-memory `Index` on the
+  background executor, queries all tasks and sorts them open-first, then by due date,
+  path and source order. Rows show `[ ]`/`[x]`/`[-]`, title and a wrapped metadata line.
+  Up/down/home/end move the selection; Enter or a click switches to Notes and loads the
+  source note through the existing dirty guard. A successful save while the pane is
+  visible re-queries it. Loading, empty and index-error states are explicit. D-0015
+  records the throwaway-index choice and its upgrade limit.
+- 2026-11-25 agent: `cargo test -p app-ui --locked` passes 32/32. New tests cover
+  ordering and metadata, keyboard navigation, opening the source note, refusal with an
+  unsaved buffer, an empty vault and an invalid-UTF-8 note that fails the index while
+  notes stay usable.
+- 2026-11-25 agent: `nix develop -c ./scripts/check.sh` passes fmt, clippy, nextest
+  (119 passed, 1 skipped), doctests, machete, deny, audit, task board and dependency
+  policy. Audit reports the existing nine allowed unmaintained-crate warnings and no
+  vulnerabilities.
+- 2026-11-25 agent: desktop fixture `/tmp/opencode/sic-m3-002-vault` has three tasks in
+  `alpha.md` (two open, one done) and one open task in `folder/beta.md`. X11 launch
+  with `env -u WAYLAND_DISPLAY` showed the Notes tab, then `ctrl-t` showed four task
+  rows in the expected order and the status bar read `4 tasks`.
+  `/tmp/opencode/sic-m3-002-tasks-final.png` shows the pane, `-task-selected.png` shows
+  Down Down selecting the beta task, and `-opened.png` shows Enter opening
+  `folder/beta.md` on the Notes tab. SHA-256 hashes of both notes were identical before
+  and after browsing tasks. A Wayland run stayed alive for 8 seconds with only the known
+  font/Vulkan warnings. Screenshots: `/tmp/opencode/sic-m3-002-notes.png`,
+  `-tasks-final.png`, `-task-selected.png`, `-opened.png`; logs:
+  `/tmp/opencode/sic-m3-002-x11.log`, `-wayland.log`.
 
 ## Result
 
-Filled when done: what shipped, evidence, follow-up task IDs.
+The sidebar now has Notes and Tasks panes. Tasks read the same parser and index as
+M3-001 through a throwaway in-memory index built off the UI thread, with open tasks
+first, due ordering and a wrapped metadata line. Enter opens the source note without
+bypassing the unsaved-buffer guard, and showing tasks never touches the vault. Empty and
+failed-index states stay usable. Follow-ups: M3-003 should add checkbox round-trip
+editing, then quick capture and the agenda; share the persistent index and watcher with
+`app-runtime` when pane-open rebuilds become noticeable (D-0015).

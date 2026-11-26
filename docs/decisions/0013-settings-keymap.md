@@ -28,13 +28,14 @@ ignored.
   while retaining the single blue accent.
 
 `keymap.json` maps GPUI action ids to one keystroke string or an array of strings.
-The configurable M2 actions and defaults are:
+The configurable actions and defaults are:
 
 | Action id | Default |
 |---|---|
 | `palette::OpenNotes` | `ctrl-p` |
 | `palette::OpenCommands` | `ctrl-shift-p` |
 | `note::SaveNote` | `ctrl-s` |
+| `tasks::ToggleTasks` | `ctrl-t` |
 | `palette::Quit` | `ctrl-q` |
 
 An override replaces that action's defaults; it does not merge with them. An empty
