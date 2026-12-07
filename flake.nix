@@ -12,34 +12,96 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f (import nixpkgs { inherit system; }));
+
+      # GPUI dlopens Vulkan/EGL/xkbcommon, which ignores the linker's rpath, so the
+      # dev shell and the package both need these on the loader path.
+      runtimeLibs =
+        pkgs:
+        with pkgs;
+        [
+          libxkbcommon
+          wayland
+          vulkan-loader
+          libGL
+          fontconfig
+          freetype
+          expat
+          alsa-lib
+          libx11
+          libxcursor
+          libxrandr
+          libxi
+          libxext
+          libxcb
+        ];
+
+      # NixOS keeps the Mesa Vulkan ICDs and DRI drivers outside the package.
+      openglRun = ''
+        if [ -d /run/opengl-driver/lib ]; then
+          export LD_LIBRARY_PATH="/run/opengl-driver/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+          export LIBGL_DRIVERS_PATH="/run/opengl-driver/lib/dri''${LIBGL_DRIVERS_PATH:+:$LIBGL_DRIVERS_PATH}"
+          if [ -z "''${VK_ICD_FILENAMES:-}" ]; then
+            export VK_ICD_FILENAMES="$(ls /run/opengl-driver/share/vulkan/icd.d/*.json 2>/dev/null | paste -sd: -)"
+          fi
+        fi
+      '';
     in
     {
+      packages = nixpkgs.lib.genAttrs (builtins.filter (s: nixpkgs.lib.hasSuffix "-linux" s) systems) (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+        in
+        {
+          default = pkgs.rustPlatform.buildRustPackage {
+            pname = "sic";
+            version = "0.0.0";
+            src = ./.;
+            cargoLock.lockFile = ./Cargo.lock;
+            cargoBuildFlags = [ "--package" "app-ui" ];
+
+            # scripts/check.sh is the test gate; a Nix check would rebuild every
+            # test target against a separate release profile.
+            doCheck = false;
+
+            nativeBuildInputs = with pkgs; [
+              makeWrapper
+              pkg-config
+              cmake
+              wayland-scanner
+            ];
+            buildInputs = runtimeLibs pkgs ++ (with pkgs; [ libgit2 sqlite zlib ]);
+
+            postInstall = ''
+              mv $out/bin/app-ui $out/bin/sic
+              install -Dm644 resources/sic.desktop $out/share/applications/sic.desktop
+              install -Dm644 resources/sic.svg $out/share/icons/hicolor/scalable/apps/sic.svg
+
+              wrapProgram $out/bin/sic \
+                --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)} \
+                --run '${openglRun}'
+            '';
+
+            meta = {
+              description = "Local-first Markdown notes, calendar, tasks and projects";
+              mainProgram = "sic";
+            };
+          };
+        }
+      );
+
       devShells = forAllSystems (
         pkgs:
         let
           linuxLibs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux (
-            with pkgs;
-            [
-              libxkbcommon
-              wayland
+            runtimeLibs pkgs
+            ++ (with pkgs; [
               wayland-protocols
               wayland-scanner
-              vulkan-loader
-              libGL
-              fontconfig
-              freetype
-              expat
-              alsa-lib
-              libx11
-              libxcursor
-              libxrandr
-              libxi
-              libxext
-              libxcb
               grim
               wayland-utils
               xdotool
-            ]
+            ])
           );
         in
         {

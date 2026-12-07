@@ -3,7 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** M3 tasks in progress: parser, task view, toggle and quick capture.
+**Status:** M7 editor v1 in progress: installable build, full-text search, wikilinks.
 
 ## Development
 
@@ -22,6 +22,25 @@ Without an interactive shell:
 ```sh
 nix develop -c ./scripts/check.sh
 ```
+
+## Run and install
+
+The flake builds a release binary with its runtime libraries, desktop entry and icon:
+
+```sh
+nix run .# -- ~/notes      # build and launch with a vault
+nix profile install .#     # install `sic` into the current profile
+sic ~/notes
+```
+
+Without a profile install, build once and run the absolute path:
+
+```sh
+nix build .#
+$(pwd)/result/bin/sic ~/notes
+```
+
+The vault argument is optional; without it the app uses `settings.json`.
 
 ## Configuration
 

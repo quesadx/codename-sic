@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=sic
+Comment=Local-first Markdown notes, calendar, tasks and projects
+Exec=sic
+Icon=sic
+Terminal=false
+Categories=Utility;TextEditor;
