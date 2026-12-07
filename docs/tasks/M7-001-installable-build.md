@@ -2,7 +2,7 @@
 id: M7-001
 title: Installable editor build
 phase: M7
-status: todo
+status: doing
 depends_on: []
 branch: task/M7-001-installable-build
 ---
