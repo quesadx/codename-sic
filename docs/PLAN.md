@@ -1,9 +1,9 @@
 # sic — development plan
 
-Status: M6 done (M6-001–M6-006, gate met 2026-11-26); M5 done (M5-001–M5-005, gate
-met 2026-11-26), M4 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo
-git status, board/timeline views, GitHub follow-up resolution and WebDAV/Drive sync
-shipped in M5–M6.
+Status: M7 editor v1 planned (M7-001…M7-003); M6 done (M6-001–M6-006, gate met
+2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done (M4-001–M4-009,
+gate met 2026-11-25). Projects, linked-repo git status, board/timeline views, GitHub
+follow-up resolution and WebDAV/Drive sync shipped in M5–M6. Integrations are frozen.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -37,9 +37,10 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M4 Calendar** | vdir storage, month/week views, events, reminders, ICS, CalDAV | Two-way sync against local Radicale, then Nextcloud |
 | **M5 Projects + git** | Project notes/views, git2 status/branches/log, forge follow-ups | A real repo is linked and follow-ups resolve |
 | **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring | Nextcloud two-way sync; conflicts handled without data loss |
-| **M7 Export + packaging** | HTML/ICS/CSV, Typst PDF spike, DOCX, installer, updater, a11y | Installable builds; exports tested |
+| **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
 
-Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5–M6, **v1.0** = M7.
+Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5–M6, **v1.0** = M7
+(editor). Exports, updater and non-editor packaging move to a post-v1 backlog.
 
 ## M0 — Foundation
 
@@ -180,10 +181,27 @@ WebDAV and GitHub secrets into the OS keyring with an environment fallback. M6-0
 a minimal PKCE loopback flow behind `OAuthProvider` and the Google Drive backend; real
 Google verification depends on app credentials, so Nextcloud remains the gate.
 
-## M7 — Export and packaging
+## M7 — Editor v1
 
-M7: HTML/ICS/CSV export, Typst PDF spike, DOCX, cargo-packager installers, updater,
-diagnostics, accessibility and performance hardening.
+Gate: **install and use the editor daily.** A built app opens the vault, full-text
+search opens a note at its match, and wikilinks/backlinks navigate without data loss.
+No new integration work.
+
+| Task | Title |
+|---|---|
+| [M7-001](tasks/M7-001-installable-build.md) | Installable editor build |
+| [M7-002](tasks/M7-002-fulltext-search.md) | Full-text search pane |
+| [M7-003](tasks/M7-003-wikilinks-backlinks.md) | Wikilink navigation and backlinks |
+
+The editor itself shipped in M2: raw editing, atomic save, external-change refusal,
+fuzzy quick switcher, command palette and the `f5` preview toggle. M7 makes it a daily
+driver instead of adding tabs, plugins or a second rendering engine. Integrations
+(CalDAV, vault sync, Drive, forge follow-ups, projects) are frozen: they stay in the
+tree and must keep their tests green, but they are not on the v1.0 path.
+
+Deferred until after v1.0: HTML/ICS/CSV export, Typst PDF, DOCX, updater, AppImage and
+platform installers, accessibility/performance hardening, tabs/splits, inline live
+preview and a graph view.
 
 ## Spec map
 

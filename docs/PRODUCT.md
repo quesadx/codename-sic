@@ -51,7 +51,8 @@ task → see it in the agenda/calendar → track it in a project linked to a rep
 - **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
 - **v0.2:** M3–M4 — tasks, agenda, local calendar, ICS.
 - **v0.3:** M5–M6 — projects, git/forge, CalDAV, cloud sync.
-- **v1.0:** M7 — exports, installers, updater, accessibility, performance hardening.
+- **v1.0:** M7 — installable editor, full-text search, wikilink navigation/backlinks.
+  Integrations are frozen; exports, updater and extra packaging are post-v1.
 
 ## Non-goals for v1
 
