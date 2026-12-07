@@ -2,7 +2,7 @@
 id: M6-005
 title: PKCE loopback OAuth and Google Drive
 phase: M6
-status: todo
+status: doing
 depends_on: [M6-001, M6-004]
 branch: task/M6-005-oauth-drive
 ---
