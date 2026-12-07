@@ -369,10 +369,13 @@ dependencies = [
  "keyring-core",
  "opendal-core",
  "opendal-http-transport-reqwest",
+ "opendal-service-gdrive",
  "opendal-service-webdav",
  "percent-encoding",
  "reqwest",
+ "ring",
  "rustls",
+ "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -641,6 +644,9 @@ name = "asyncband"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d2050892d4691cf110586070786712b504985a4d37ed64a9cd8a402718e1706"
+dependencies = [
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "atomic"
@@ -5885,6 +5891,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "opendal-service-gdrive"
+version = "0.59.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "451769a355989f8e5695f5158a47833162fdb34a3d2c1db06ffad1fb21e85ec4"
+dependencies = [
+ "asyncband",
+ "bytes",
+ "http",
+ "log",
+ "opendal-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "opendal-service-webdav"
 version = "0.59.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6178,9 +6199,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "piper"
@@ -7503,9 +7524,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "foldhash",
  "indexmap",

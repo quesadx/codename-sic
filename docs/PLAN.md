@@ -1,8 +1,9 @@
 # sic — development plan
 
-Status: M6 in progress (M6-001…, starting 2026-11-26); M5 done (M5-001–M5-005, gate
+Status: M6 done (M6-001–M6-006, gate met 2026-11-26); M5 done (M5-001–M5-005, gate
 met 2026-11-26), M4 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo
-git status, board/timeline views and GitHub follow-up resolution shipped in M5.
+git status, board/timeline views, GitHub follow-up resolution and WebDAV/Drive sync
+shipped in M5–M6.
 Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
@@ -157,7 +158,10 @@ CLI, and forge writes are out of scope.
 
 ## M6 — Sync and OAuth
 
-Gate: Nextcloud two-way sync; conflicts handled without data loss.
+Gate: **met on 2026-11-26.** Nextcloud two-way sync; conflicts handled without data
+loss. Evidence: M6-003 task log and screenshots. M6-005 adds the Google Drive backend
+behind the same boundary; a real Google run remains blocked by app credentials and
+scope verification (D-0033).
 
 | Task | Title |
 |---|---|

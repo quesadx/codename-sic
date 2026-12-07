@@ -2,7 +2,7 @@
 id: M6-005
 title: PKCE loopback OAuth and Google Drive
 phase: M6
-status: doing
+status: done
 depends_on: [M6-001, M6-004]
 branch: task/M6-005-oauth-drive
 ---
@@ -70,15 +70,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The PKCE challenge matches the RFC vector and verifiers/state use system
+- [x] The PKCE challenge matches the RFC vector and verifiers/state use system
       randomness.
-- [ ] A local fake provider completes authorize → callback → exchange → refresh; a
+- [x] A local fake provider completes authorize → callback → exchange → refresh; a
       state mismatch, denial and timeout leave no token.
-- [ ] Tokens are stored only in the keyring and never printed.
-- [ ] `sync.provider = "gdrive"` builds a Drive store with a fresh access token and the
+- [x] Tokens are stored only in the keyring and never printed.
+- [x] `sync.provider = "gdrive"` builds a Drive store with a fresh access token and the
       sync action treats WebDAV and Drive the same.
-- [ ] The real Google limitation is recorded honestly (setup needed, or evidence).
-- [ ] `./scripts/check.sh` passes.
+- [x] The real Google limitation is recorded honestly (setup needed, or evidence).
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -94,7 +94,83 @@ Google setup or the exact blocker in the log.
 ## Log
 
 - 2026-11-26 agent: cut from the PLAN M6 order as the OAuth and Drive task.
+- 2026-12-07 agent: started on branch `task/M6-005-oauth-drive`; status `doing`.
+- 2026-12-07 agent: `app-sync::oauth` adds the `OAuthProvider` trait, `OAuthToken`,
+  `Pkce` and `GoogleOAuth`. `Pkce` takes a 32-byte system-random verifier and computes
+  S256 with ring SHA-256; verifier and state are unpadded base64url from a local
+  encoder, so no base64 crate is added. The RFC 7636 vector
+  `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` →
+  `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM` is a test. `OAuthToken` prints both
+  tokens as `***`.
+- 2026-12-07 agent: the loopback flow binds `127.0.0.1:0`, uses
+  `http://127.0.0.1:<port>/callback`, accepts one matching callback within five minutes
+  and answers unrelated paths with 404. Wrong state, `error=access_denied` and timeout
+  return typed errors before any exchange. The browser is opened with `xdg-open`,
+  `open` or `cmd /C start`; a failed launch returns the authorization URL in the error.
+- 2026-12-07 agent: `GoogleOAuth` uses the Google authorization/token endpoints,
+  `drive.file`, `access_type=offline` and `prompt=consent`. The client id is required in
+  `sync.client_id`; the optional client secret comes from keyring
+  `google-client-secret`/`SIC_GOOGLE_CLIENT_SECRET`. The refresh token is keyring-only
+  (`google-drive`); the access token and expiry stay in memory. A token within 60 s of
+  expiry refreshes; `invalid_grant` falls through to one fresh browser authorization.
+- 2026-12-07 agent: `GdriveStore` uses `opendal-service-gdrive =0.59.5` with the same
+  reqwest/rustls/ring transport as WebDAV. Drive v3 has no ETag and OpenDAL has no
+  conditional gdrive write, so the store uses `modifiedTime` as its version string,
+  checks it immediately before a write/delete and re-stats after a write. The check is
+  not atomic; D-0033 records the `shortcut` and the upgrade path. A token or keyring
+  failure happens before `sync_vault`, so nothing is written.
+- 2026-12-07 agent: `app-runtime` adds `SyncProvider::Gdrive` and `Sync.client_id`.
+  `gdrive` requires a non-empty root folder and client id; WebDAV still requires its
+  endpoint. `SecretKind` gains `google-drive` (keyring only, no environment override)
+  and `google-client-secret` (environment fallback). `app-ui` reuses a fresh cached
+  access token, refreshes in the background, or opens the browser once; the sidebar
+  shows the authorization wait and every failure. The fake-store UI test now runs once
+  with a WebDAV config and once with a gdrive config, proving the action is
+  backend-agnostic.
+- 2026-12-07 agent: tests. `app-sync` 32 passed, 1 ignored (real WebDAV); `app-runtime`
+  19 passed, 1 ignored; `app-ui` 84 passed. OAuth coverage: base64url RFC 4648 vectors,
+  the RFC 7636 PKCE vector, generated verifier properties, authorize URL parameters,
+  the full loopback → callback → local token endpoint → exchange flow, request form
+  (`grant_type=authorization_code`, `code`, `redirect_uri`, `client_id`,
+  `code_verifier`, `client_secret`), refresh (`grant_type=refresh_token`), rejected
+  `invalid_grant`, the 60 s expiry margin, state mismatch, denial, unrelated request,
+  duplicate callback (one exchange), timeout and browser-launch failure. Store coverage:
+  build with a fake token, no token/root leakage, relative-root validation, empty token
+  rejection and missing `modifiedTime`. Settings coverage: valid gdrive, missing
+  root/client id/blank client id, and the WebDAV cases. Keyring status at the end of
+  the task:
+  `caldav: absent`, `webdav: absent`, `github: absent`, `google-drive: absent`,
+  `google-client-secret: absent`; no `SIC_GOOGLE_*` variable was set.
+- 2026-12-07 agent: real Google run is blocked: this machine has no
+  `SIC_GOOGLE_CLIENT_ID` and no Google Cloud project/desktop OAuth client or test
+  account. A real run needs a project with the Drive API enabled, an OAuth desktop
+  client id (the optional client secret in the keyring), a test account, and Google's
+  verification plan for anything beyond `drive.file`. Drive v3 also has no atomic
+  If-Match, so the backend's pre-write version check can lose a concurrent edit; no
+  real Drive sync is claimed. D-0033 records the setup, scope and token policy.
+- 2026-12-07 agent: two lockfile advisories blocked the gate and were fixed without
+  changing a stack pin: `serde_json 1.0.154 → 1.0.157` (RUSTSEC-2026-0649) and
+  `pin-project-lite 0.2.18 → 0.2.19` (yanked crate). The date-sensitive calendar UI
+  test was anchored to today so it does not expire with the month.
+- 2026-12-07 agent: `./scripts/check.sh` passes: fmt, clippy `-D warnings`, 317
+  nextest tests passed with 4 skipped, doctests, machete, deny, audit (10 allowed
+  unmaintained warnings), task board and dependency policy. No `openssl-sys` or
+  `aws-lc-sys` in the tree.
 
 ## Result
 
-TBD.
+PKCE loopback OAuth and the Google Drive backend are implemented behind the existing
+`OAuthProvider` and `RemoteStore` boundaries. Authorization runs without an embedded
+browser, tokens stay in the keyring (refresh token) or memory (access token), and
+`sync.provider = "gdrive"` builds a Drive store that the unchanged sync action treats
+like WebDAV. The local fake endpoint proves the whole flow; a real Google run remains
+blocked by app credentials and Drive v3's missing atomic preconditions, recorded in
+D-0033. The Nextcloud M6 gate is unchanged and was already met by M6-003.
+
+Evidence: the `app-sync`, `app-runtime` and `app-ui` tests above; the keyring status
+transcript; D-0033; and `./scripts/check.sh` green.
+
+Follow-ups: a real Google account run when credentials exist; an atomic Drive
+precondition when Google or OpenDAL provides one; a manual authorization-URL flow that
+keeps the loopback listener alive; multiple Google accounts and other OAuth providers
+remain out of scope.

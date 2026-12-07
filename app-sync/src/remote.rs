@@ -87,6 +87,29 @@ pub enum RemoteError {
     },
 }
 
+/// Translate an OpenDAL service error into the store's typed errors.
+pub(crate) fn map_error(
+    action: &'static str,
+    path: &str,
+    error: opendal_core::Error,
+) -> RemoteError {
+    match error.kind() {
+        opendal_core::ErrorKind::NotFound => RemoteError::NotFound(path.to_owned()),
+        opendal_core::ErrorKind::ConditionNotMatch | opendal_core::ErrorKind::Conflict => {
+            RemoteError::ConditionFailed(path.to_owned())
+        }
+        opendal_core::ErrorKind::Unsupported => RemoteError::Unsupported {
+            operation: action,
+            path: path.to_owned(),
+        },
+        _ => RemoteError::Request {
+            action,
+            path: path.to_owned(),
+            message: error.to_string(),
+        },
+    }
+}
+
 /// Validate a path before it can become a local file name or a remote key.
 pub fn validate_path(path: &str) -> Result<(), RemoteError> {
     let invalid = || RemoteError::InvalidPath(path.to_owned());
@@ -107,6 +130,23 @@ pub fn validate_path(path: &str) -> Result<(), RemoteError> {
     for segment in path.split('/') {
         if segment.is_empty() || matches!(segment, "." | "..") {
             return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+/// Validate an optional store root: relative, no dot segments and no trailing slash.
+pub fn validate_root(root: &str) -> Result<(), RemoteError> {
+    if root.is_empty() {
+        return Ok(());
+    }
+    // Same normalization rule as `validate_path`: OpenDAL trims the root.
+    if root.trim() != root || root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
+        return Err(RemoteError::InvalidPath(root.to_owned()));
+    }
+    for segment in root.split('/') {
+        if segment.is_empty() || matches!(segment, "." | "..") {
+            return Err(RemoteError::InvalidPath(root.to_owned()));
         }
     }
     Ok(())

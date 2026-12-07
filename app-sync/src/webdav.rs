@@ -8,7 +8,6 @@
 //! the same conditional HTTP requests through the same reqwest client, because writing
 //! without a condition would break the no-silent-overwrite rule. D-0030 records this.
 
-use std::sync::Once;
 use std::time::Duration;
 
 use opendal_core::{ErrorKind, HttpTransporter, Metadata, OperationContext, Operator};
@@ -17,9 +16,10 @@ use opendal_service_webdav::Webdav;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use reqwest::header::{IF_MATCH, IF_NONE_MATCH};
 
+use crate::crypto::install_ring_provider;
 use crate::remote::{
     MAX_FILE_SIZE, RemoteEntry, RemoteError, RemoteFile, RemoteMeta, RemoteStore, WriteCondition,
-    validate_endpoint, validate_path,
+    map_error, validate_endpoint, validate_path, validate_root,
 };
 
 /// A WebDAV collection exposed through [`RemoteStore`].
@@ -359,48 +359,6 @@ fn meta_from(path: &str, metadata: &Metadata) -> Result<RemoteMeta, RemoteError>
         size: metadata.content_length(),
         etag: etag.to_owned(),
     })
-}
-
-fn map_error(action: &'static str, path: &str, error: opendal_core::Error) -> RemoteError {
-    match error.kind() {
-        ErrorKind::NotFound => RemoteError::NotFound(path.to_owned()),
-        ErrorKind::ConditionNotMatch | ErrorKind::Conflict => {
-            RemoteError::ConditionFailed(path.to_owned())
-        }
-        ErrorKind::Unsupported => RemoteError::Unsupported {
-            operation: action,
-            path: path.to_owned(),
-        },
-        _ => RemoteError::Request {
-            action,
-            path: path.to_owned(),
-            message: error.to_string(),
-        },
-    }
-}
-
-fn validate_root(root: &str) -> Result<(), RemoteError> {
-    if root.is_empty() {
-        return Ok(());
-    }
-    // Same normalization rule as `validate_path`: OpenDAL trims the root.
-    if root.trim() != root || root.starts_with('/') || root.ends_with('/') || root.contains('\\') {
-        return Err(RemoteError::InvalidPath(root.to_owned()));
-    }
-    for segment in root.split('/') {
-        if segment.is_empty() || matches!(segment, "." | "..") {
-            return Err(RemoteError::InvalidPath(root.to_owned()));
-        }
-    }
-    Ok(())
-}
-
-/// Install the single process-wide crypto provider before the first reqwest client.
-fn install_ring_provider() {
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
 }
 
 #[cfg(test)]

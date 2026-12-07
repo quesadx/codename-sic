@@ -15,10 +15,19 @@ pub enum SecretKind {
     CalDav,
     WebDav,
     GitHub,
+    /// Google Drive OAuth refresh token; keyring only.
+    GoogleDrive,
+    GoogleClientSecret,
 }
 
 impl SecretKind {
-    pub const ALL: [Self; 3] = [Self::CalDav, Self::WebDav, Self::GitHub];
+    pub const ALL: [Self; 5] = [
+        Self::CalDav,
+        Self::WebDav,
+        Self::GitHub,
+        Self::GoogleDrive,
+        Self::GoogleClientSecret,
+    ];
 
     /// Fixed keyring user name and CLI name.
     pub fn as_str(self) -> &'static str {
@@ -26,15 +35,21 @@ impl SecretKind {
             Self::CalDav => "caldav",
             Self::WebDav => "webdav",
             Self::GitHub => "github",
+            Self::GoogleDrive => "google-drive",
+            Self::GoogleClientSecret => "google-client-secret",
         }
     }
 
     /// Environment override for headless use and tests.
-    pub fn env_var(self) -> &'static str {
+    ///
+    /// The refresh token has none: D-0033 keeps it in the keyring only.
+    pub fn env_var(self) -> Option<&'static str> {
         match self {
-            Self::CalDav => "SIC_CALDAV_PASSWORD",
-            Self::WebDav => "SIC_WEBDAV_PASSWORD",
-            Self::GitHub => "SIC_GITHUB_TOKEN",
+            Self::CalDav => Some("SIC_CALDAV_PASSWORD"),
+            Self::WebDav => Some("SIC_WEBDAV_PASSWORD"),
+            Self::GitHub => Some("SIC_GITHUB_TOKEN"),
+            Self::GoogleClientSecret => Some("SIC_GOOGLE_CLIENT_SECRET"),
+            Self::GoogleDrive => None,
         }
     }
 }
@@ -47,6 +62,8 @@ impl FromStr for SecretKind {
             "caldav" => Ok(Self::CalDav),
             "webdav" => Ok(Self::WebDav),
             "github" => Ok(Self::GitHub),
+            "google-drive" => Ok(Self::GoogleDrive),
+            "google-client-secret" => Ok(Self::GoogleClientSecret),
             _ => Err(SecretError::UnknownKind(value.to_owned())),
         }
     }
@@ -70,15 +87,12 @@ impl std::fmt::Debug for Secret {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
-    #[error("unknown secret name {0:?}; use caldav, webdav or github")]
-    UnknownKind(String),
     #[error(
-        "the OS keyring is unavailable: {reason}; set {env_var} for this run or start the Secret Service"
+        "unknown secret name {0:?}; use caldav, webdav, github, google-drive or google-client-secret"
     )]
-    Unavailable {
-        env_var: &'static str,
-        reason: String,
-    },
+    UnknownKind(String),
+    #[error("the OS keyring is unavailable: {reason}; {hint}")]
+    Unavailable { hint: String, reason: String },
     #[error("cannot {action} the {secret} secret in the OS keyring: {reason}")]
     Keyring {
         action: &'static str,
@@ -131,7 +145,9 @@ fn resolve_with(
     kind: SecretKind,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<Option<Secret>, SecretError> {
-    if let Some(value) = env(kind.env_var()).filter(|value| !value.is_empty()) {
+    if let Some(name) = kind.env_var()
+        && let Some(value) = env(name).filter(|value| !value.is_empty())
+    {
         return Ok(Some(Secret(value)));
     }
     get(kind)
@@ -146,11 +162,16 @@ fn init_store(kind: SecretKind) -> Result<(), SecretError> {
     static INIT: OnceLock<Result<(), String>> = OnceLock::new();
     match INIT.get_or_init(open_store) {
         Ok(()) => Ok(()),
-        Err(reason) => Err(SecretError::Unavailable {
-            env_var: kind.env_var(),
-            reason: reason.clone(),
-        }),
+        Err(reason) => Err(unavailable(kind, reason.clone())),
     }
+}
+
+fn unavailable(kind: SecretKind, reason: String) -> SecretError {
+    let hint = match kind.env_var() {
+        Some(name) => format!("set {name} for this run or start the Secret Service"),
+        None => "start the Secret Service".to_owned(),
+    };
+    SecretError::Unavailable { hint, reason }
 }
 
 fn open_store() -> Result<(), String> {
@@ -175,10 +196,7 @@ fn map_error(kind: SecretKind, action: &'static str, error: keyring_core::Error)
     match error {
         keyring_core::Error::PlatformFailure(_)
         | keyring_core::Error::NoStorageAccess(_)
-        | keyring_core::Error::NoDefaultStore => SecretError::Unavailable {
-            env_var: kind.env_var(),
-            reason: error.to_string(),
-        },
+        | keyring_core::Error::NoDefaultStore => unavailable(kind, error.to_string()),
         error => SecretError::Keyring {
             action,
             secret: kind.as_str(),
@@ -218,6 +236,26 @@ mod tests {
         assert!(!delete(SecretKind::CalDav).expect("already absent"));
         assert_eq!(get(SecretKind::CalDav).expect("get"), None);
         assert!(!status(SecretKind::CalDav).expect("status"));
+    }
+
+    #[test]
+    fn oauth_secrets_round_trip_and_the_refresh_token_has_no_environment_override() {
+        mock();
+        assert_eq!(SecretKind::GoogleDrive.env_var(), None);
+        assert_eq!(
+            SecretKind::GoogleClientSecret.env_var(),
+            Some("SIC_GOOGLE_CLIENT_SECRET")
+        );
+        set(SecretKind::GoogleDrive, "refresh-value").expect("set refresh token");
+        assert_eq!(
+            get(SecretKind::GoogleDrive)
+                .expect("get")
+                .expect("present")
+                .expose(),
+            "refresh-value"
+        );
+        assert!(delete(SecretKind::GoogleDrive).expect("delete"));
+        assert!(!status(SecretKind::GoogleDrive).expect("status"));
     }
 
     #[test]

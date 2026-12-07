@@ -22,7 +22,10 @@ use app_git::{
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use app_sync::secrets::{self, SecretKind};
-use app_sync::{RemoteStore, SyncOptions, SyncReport as VaultSyncReport, WebDavStore};
+use app_sync::{
+    GdriveStore, GoogleOAuth, OAuthError, OAuthProvider, OAuthToken, RemoteStore, SyncOptions,
+    SyncReport as VaultSyncReport, WebDavStore,
+};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
@@ -311,8 +314,10 @@ pub struct Shell {
     sync: Option<app_runtime::Sync>,
     /// Persistent index that holds the sync state.
     sync_index: Option<PathBuf>,
-    /// Injected remote store for tests; production opens WebDAV from settings.
+    /// Injected remote store for tests; production opens the configured backend.
     sync_store: Option<Arc<dyn RemoteStore + Send + Sync>>,
+    /// Last Google token; the refresh token lives in the keyring.
+    google_token: Option<OAuthToken>,
     /// A vault sync is in flight; another request is ignored.
     syncing: bool,
     /// Last sync result or refusal, shown in the sidebar.
@@ -619,6 +624,7 @@ impl Shell {
             sync,
             sync_index,
             sync_store: None,
+            google_token: None,
             syncing: false,
             sync_message,
             projects: ProjectState::Loading,
@@ -1519,48 +1525,119 @@ impl Shell {
         };
 
         let injected = self.sync_store.clone();
-        let password = if injected.is_some() {
-            None
+        let cached_token = self.google_token.clone();
+        let (password, client_secret, refresh_token) = if injected.is_some() {
+            (None, None, None)
         } else {
-            match secrets::resolve(SecretKind::WebDav) {
-                Ok(password) => password,
-                Err(error) => {
-                    self.set_sync_message(error.to_string(), cx);
-                    return;
+            match config.provider {
+                app_runtime::SyncProvider::Webdav => match secrets::resolve(SecretKind::WebDav) {
+                    Ok(password) => (password, None, None),
+                    Err(error) => {
+                        self.set_sync_message(error.to_string(), cx);
+                        return;
+                    }
+                },
+                app_runtime::SyncProvider::Gdrive => {
+                    let client_secret = secrets::resolve(SecretKind::GoogleClientSecret);
+                    let refresh_token = secrets::get(SecretKind::GoogleDrive);
+                    match (client_secret, refresh_token) {
+                        (Ok(client_secret), Ok(refresh_token)) => {
+                            (None, client_secret, refresh_token)
+                        }
+                        (Err(error), _) | (_, Err(error)) => {
+                            self.set_sync_message(error.to_string(), cx);
+                            return;
+                        }
+                    }
                 }
             }
         };
+        let client_id = config.client_id.clone();
+        let now = jiff::Timestamp::now();
+        let needs_authorization = injected.is_none()
+            && config.provider == app_runtime::SyncProvider::Gdrive
+            && cached_token
+                .as_ref()
+                .is_none_or(|token| token.needs_refresh(now))
+            && refresh_token.is_none();
         self.syncing = true;
-        self.sync_message = Some("Syncing…".to_owned());
+        self.sync_message = Some(if needs_authorization {
+            "Waiting for Google authorization in the browser…".to_owned()
+        } else {
+            "Syncing…".to_owned()
+        });
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let store: Arc<dyn RemoteStore + Send + Sync> = match injected {
-                        Some(store) => store,
-                        None => Arc::new(
-                            WebDavStore::open(
-                                &config.endpoint,
-                                &config.root,
-                                config.username.as_deref(),
-                                password.as_ref().map(|secret| secret.expose()),
-                            )
-                            .map_err(|error| error.to_string())?,
-                        ),
-                    };
+                    let (store, token): (Arc<dyn RemoteStore + Send + Sync>, Option<OAuthToken>) =
+                        match injected {
+                            Some(store) => (store, None),
+                            None => match config.provider {
+                                app_runtime::SyncProvider::Webdav => (
+                                    Arc::new(
+                                        WebDavStore::open(
+                                            &config.endpoint,
+                                            &config.root,
+                                            config.username.as_deref(),
+                                            password.as_ref().map(|secret| secret.expose()),
+                                        )
+                                        .map_err(|error| error.to_string())?,
+                                    ),
+                                    None,
+                                ),
+                                app_runtime::SyncProvider::Gdrive => {
+                                    let Some(client_id) = client_id else {
+                                        return Err(
+                                            "Google Drive sync has no client_id.".to_owned()
+                                        );
+                                    };
+                                    let provider = GoogleOAuth::new(
+                                        &client_id,
+                                        client_secret
+                                            .as_ref()
+                                            .map(|secret| secret.expose()),
+                                    );
+                                    let token = fresh_google_token(
+                                        &provider,
+                                        cached_token.as_ref(),
+                                        refresh_token.as_ref(),
+                                    )?;
+                                    if let Some(refresh) = token.refresh_token.as_deref() {
+                                        secrets::set(SecretKind::GoogleDrive, refresh).map_err(
+                                            |error| {
+                                                format!(
+                                                    "cannot store the Google refresh token in the OS keyring: {error}"
+                                                )
+                                            },
+                                        )?;
+                                    }
+                                    let store = GdriveStore::open(&config.root, &token.access_token)
+                                        .map_err(|error| error.to_string())?;
+                                    (Arc::new(store), Some(token))
+                                }
+                            },
+                        };
                     let mut index = Index::open(&index_path)
                         .map_err(|error| format!("cannot open the sync state: {error}"))?;
-                    app_sync::sync_vault(
+                    let report = app_sync::sync_vault(
                         &vault,
                         store.as_ref(),
                         &mut index,
                         &SyncOptions::default(),
                     )
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| error.to_string())?;
+                    Ok((report, token))
                 })
                 .await;
 
             let _ = this.update_in(cx, |shell, window, cx| {
                 shell.syncing = false;
+                let result = result.map(|(report, token)| {
+                    if let Some(token) = token {
+                        shell.google_token = Some(token);
+                    }
+                    report
+                });
                 shell.sync_message = Some(vault_sync_result(&sync_stamp(), &result));
                 if result.is_ok() {
                     shell.refresh_after_sync(window, cx);
@@ -4745,6 +4822,27 @@ fn vault_sync_result(stamp: &str, result: &Result<VaultSyncReport, String>) -> S
     }
 }
 
+/// Reuse a live access token, refresh in the background, or authorize once in the
+/// browser. A rejected refresh token falls through to a fresh authorization.
+fn fresh_google_token(
+    provider: &GoogleOAuth,
+    cached: Option<&OAuthToken>,
+    refresh: Option<&secrets::Secret>,
+) -> Result<OAuthToken, String> {
+    let now = jiff::Timestamp::now();
+    if let Some(token) = cached.filter(|token| !token.needs_refresh(now)) {
+        return Ok(token.clone());
+    }
+    if let Some(refresh) = refresh {
+        match provider.refresh(refresh.expose()) {
+            Ok(token) => return Ok(token),
+            Err(OAuthError::InvalidGrant) => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    app_sync::authorize(provider).map_err(|error| error.to_string())
+}
+
 fn note_count(count: usize) -> String {
     count_label(count, "note")
 }
@@ -5390,6 +5488,17 @@ mod tests {
             endpoint: "http://127.0.0.1:1/dav".into(),
             root: "vault".into(),
             username: None,
+            client_id: None,
+        }
+    }
+
+    fn test_gdrive_sync() -> app_runtime::Sync {
+        app_runtime::Sync {
+            provider: app_runtime::SyncProvider::Gdrive,
+            endpoint: String::new(),
+            root: "vault".into(),
+            username: None,
+            client_id: Some("test-client.apps.googleusercontent.com".into()),
         }
     }
 
@@ -6699,12 +6808,16 @@ milestones:
         .expect("missing calendar folder");
 
         write(&temp.path().join("calendar/bad.ics"), "not a calendar");
+        // Anchor the event to today so the month view does not age out of the fixture.
+        let today = jiff::ZonedDateTime::now().date().strftime("%Y%m%d");
         write(
             &temp.path().join("calendar/good.ics"),
-            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
-             BEGIN:VEVENT\r\nUID:good\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART;VALUE=DATE:20261125\r\nSUMMARY:Good event\r\n\
-             END:VEVENT\r\nEND:VCALENDAR\r\n",
+            &format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+                 BEGIN:VEVENT\r\nUID:good\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Good event\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n"
+            ),
         );
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -8429,6 +8542,34 @@ milestones:
             assert!(message.contains("0 pulled · 0 pushed"), "{message:?}");
         })
         .expect("no-op result");
+    }
+
+    #[gpui_kit::test]
+    fn vault_sync_action_treats_a_gdrive_configuration_the_same(cx: &mut TestAppContext) {
+        let temp = fixture_vault();
+        let index = temp.path().join("index.sqlite3");
+        let remote = Arc::new(FakeRemote::new());
+        let (handle, shell) =
+            open_shell_with_sync(Some(temp.path().to_path_buf()), index, remote.clone(), cx);
+        cx.update_entity(&shell, |shell, _| {
+            shell.sync = Some(test_gdrive_sync());
+        });
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-y", cx);
+        })
+        .expect("sync");
+        cx.run_until_parked();
+
+        assert!(remote.has("alpha.md"), "the fake store received the notes");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("sync-message");
+            let message = message.label().expect("sync message");
+            assert!(message.contains("3 pushed"), "{message:?}");
+        })
+        .expect("gdrive sync result");
     }
 
     #[gpui_kit::test]

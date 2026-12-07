@@ -34,11 +34,14 @@ pub struct Sync {
     pub endpoint: String,
     pub root: String,
     pub username: Option<String>,
+    /// Google OAuth client id; the optional client secret lives in the keyring.
+    pub client_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncProvider {
     Webdav,
+    Gdrive,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -161,6 +164,7 @@ struct SyncFile {
     endpoint: String,
     root: String,
     username: Option<String>,
+    client_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -245,22 +249,16 @@ fn optional_field<T: DeserializeOwned>(
 fn resolve_sync(value: SyncFile, path: &Path) -> Option<Sync> {
     let provider = match value.provider.as_str() {
         "webdav" => SyncProvider::Webdav,
+        "gdrive" => SyncProvider::Gdrive,
         _ => {
             tracing::warn!(
                 path = %path.display(),
                 provider = %value.provider,
-                "ignoring sync setting: provider must be webdav"
+                "ignoring sync setting: provider must be webdav or gdrive"
             );
             return None;
         }
     };
-    if !valid_sync_endpoint(&value.endpoint) {
-        tracing::warn!(
-            path = %path.display(),
-            "ignoring sync setting: endpoint must be an absolute http(s) URL with a host and no credentials"
-        );
-        return None;
-    }
     if !valid_sync_root(&value.root) {
         tracing::warn!(
             path = %path.display(),
@@ -268,11 +266,40 @@ fn resolve_sync(value: SyncFile, path: &Path) -> Option<Sync> {
         );
         return None;
     }
+    let client_id = value.client_id.filter(|id| !id.trim().is_empty());
+    match provider {
+        SyncProvider::Webdav => {
+            if !valid_sync_endpoint(&value.endpoint) {
+                tracing::warn!(
+                    path = %path.display(),
+                    "ignoring sync setting: endpoint must be an absolute http(s) URL with a host and no credentials"
+                );
+                return None;
+            }
+        }
+        SyncProvider::Gdrive => {
+            if value.root.is_empty() {
+                tracing::warn!(
+                    path = %path.display(),
+                    "ignoring sync setting: gdrive needs a root folder, not the whole Drive"
+                );
+                return None;
+            }
+            if client_id.is_none() {
+                tracing::warn!(
+                    path = %path.display(),
+                    "ignoring sync setting: gdrive needs a non-empty client_id"
+                );
+                return None;
+            }
+        }
+    }
     Some(Sync {
         provider,
         endpoint: value.endpoint,
         root: value.root,
         username: value.username.filter(|username| !username.is_empty()),
+        client_id,
     })
 }
 
@@ -522,6 +549,7 @@ mod tests {
                 endpoint: "https://cloud.example/remote.php/dav".into(),
                 root: "sic/vault".into(),
                 username: Some("reader".into()),
+                client_id: None,
             })
         );
 
@@ -556,7 +584,44 @@ mod tests {
                 endpoint: "http://127.0.0.1:8080/dav".into(),
                 root: String::new(),
                 username: None,
+                client_id: None,
             })
         );
+    }
+
+    #[test]
+    fn gdrive_sync_settings_need_a_root_folder_and_client_id() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"sync":{"provider":"gdrive","root":"sic/vault","client_id":"123.apps.googleusercontent.com"}}"#,
+        )
+        .expect("settings fixture");
+
+        assert_eq!(
+            Config::load(&paths(temp.path())).settings.sync,
+            Some(Sync {
+                provider: SyncProvider::Gdrive,
+                endpoint: String::new(),
+                root: "sic/vault".into(),
+                username: None,
+                client_id: Some("123.apps.googleusercontent.com".into()),
+            })
+        );
+
+        for sync in [
+            r#"{"provider":"gdrive","root":"","client_id":"id"}"#,
+            r#"{"provider":"gdrive","root":"sic/vault"}"#,
+            r#"{"provider":"gdrive","root":"sic/vault","client_id":"  "}"#,
+        ] {
+            fs::write(
+                temp.path().join("settings.json"),
+                format!(r#"{{"theme":"light","sync":{sync}}}"#),
+            )
+            .expect("invalid gdrive fixture");
+            let config = Config::load(&paths(temp.path()));
+            assert_eq!(config.settings.sync, None, "{sync}");
+            assert_eq!(config.settings.theme, Theme::Light, "{sync}");
+        }
     }
 }
