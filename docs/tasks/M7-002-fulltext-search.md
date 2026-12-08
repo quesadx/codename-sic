@@ -2,7 +2,7 @@
 id: M7-002
 title: Full-text search pane
 phase: M7
-status: todo
+status: doing
 depends_on: []
 branch: task/M7-002-fulltext-search
 ---
@@ -78,6 +78,8 @@ Record the query, result snippet, opened note/caret and the dirty-refusal eviden
 ## Log
 
 - 2026-12-07 agent: cut as the editor-v1 search task after M6 closed.
+- 2026-12-07 agent: started. `ctrl-shift-f` was the follow-up refresh default, so
+  follow-ups moves to `ctrl-shift-r` (D-0029 updated); search takes `ctrl-shift-f`.
 
 ## Result
 
