@@ -3648,6 +3648,8 @@ impl Shell {
     }
 
     /// The open menu's panel, painted after the content so it stays on top.
+    // shortcut: pointer-first menus with no arrow traversal, upgrade when the
+    // menus grow submenus or a keyboard-only menu path is needed.
     fn top_menu_panel(&self, menu: TopMenu, cx: &mut Context<Self>) -> AnyElement {
         let popover = cx.theme().popover;
         let foreground = cx.theme().popover_foreground;
@@ -3838,6 +3840,8 @@ impl Shell {
             }
         }
 
+        // shortcut: fixed offsets under the current three labels, upgrade to
+        // measured trigger bounds when labels or locale make them drift.
         let left = match menu {
             TopMenu::File => 8.,
             TopMenu::View => 62.,
