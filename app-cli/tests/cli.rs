@@ -103,6 +103,29 @@ fn note_ls_exits_cleanly_when_the_reader_closes_the_pipe() {
 }
 
 #[test]
+fn note_show_exits_cleanly_when_the_reader_closes_the_pipe() {
+    let env = Env::new();
+    env.note("one.md", &"x".repeat(512));
+
+    let mut child = env
+        .command()
+        .args(["note", "show", "one.md"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
+}
+
+#[test]
 fn secret_set_rejects_unknown_names() {
     let env = Env::new();
     let output = env.output(&["secret", "set", "not-a-secret"]);

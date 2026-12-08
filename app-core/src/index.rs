@@ -239,6 +239,9 @@ impl Index {
         connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        // The CLI and the app can share one index file; wait out a short writer instead
+        // of failing with SQLITE_BUSY.
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         migrations().to_latest(&mut connection)?;
         Ok(Self { connection })
     }
@@ -456,17 +459,18 @@ impl Index {
 
     /// Notes whose frontmatter `key` has the given scalar string `value`.
     ///
-    /// The comparison is ASCII case-insensitive; a list or non-string value does not
+    /// The comparison is ASCII case-insensitive and ignores whitespace around the stored
+    /// string, matching what the parsers accept; a list or non-string value does not
     /// match.
     pub fn notes_with_frontmatter(
         &self,
         key: &str,
         value: &str,
     ) -> Result<Vec<String>, IndexError> {
-        let value = Value::String(value.to_owned()).to_string();
+        let value = value.trim();
         let mut statement = self.connection.prepare(
             "SELECT n.path FROM frontmatter f JOIN notes n ON n.id = f.note_id
-             WHERE f.key = ?1 AND lower(f.value) = lower(?2) ORDER BY n.path",
+             WHERE f.key = ?1 AND lower(trim(f.value, '\" ')) = lower(?2) ORDER BY n.path",
         )?;
         let rows = statement.query_map(params![key, value], |row| row.get(0))?;
         rows.collect::<Result<_, _>>().map_err(IndexError::from)
@@ -548,11 +552,13 @@ impl Index {
         };
         let fetch = limit.try_into().unwrap_or(i64::MAX);
         let mut hits = search_table(&self.connection, SEARCH_UNICODE, &query, fetch)?;
-        let seen: BTreeSet<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
-        let mut extra = search_table(&self.connection, SEARCH_TRIGRAM, &query, fetch)?;
-        extra.retain(|hit| !seen.contains(hit.path.as_str()));
-        hits.extend(extra);
-        hits.truncate(limit);
+        if hits.len() < limit {
+            let seen: BTreeSet<&str> = hits.iter().map(|hit| hit.path.as_str()).collect();
+            let mut extra = search_table(&self.connection, SEARCH_TRIGRAM, &query, fetch)?;
+            extra.retain(|hit| !seen.contains(hit.path.as_str()));
+            hits.extend(extra);
+            hits.truncate(limit);
+        }
         Ok(hits)
     }
 }
@@ -670,7 +676,7 @@ fn insert_note(
         insert_tag(transaction, note_id, &tag.tag)?;
     }
 
-    for (ordinal, task) in task::parse_at(split.body, split.body_offset)
+    for (ordinal, task) in task::parse_at_with_facts(split.body, split.body_offset, &facts)
         .iter()
         .enumerate()
     {
@@ -1019,6 +1025,17 @@ mod tests {
             .expect("schema version")
     }
 
+    #[test]
+    fn index_waits_for_a_concurrent_writer() {
+        let index = Index::open_in_memory().expect("index");
+        let timeout: i64 = index
+            .connection
+            .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+            .expect("busy timeout");
+
+        assert_eq!(timeout, 5_000);
+    }
+
     fn dump(index: &Index) -> Vec<String> {
         [
             "SELECT id, path, title, hash, mtime_ns, size FROM notes ORDER BY path",
@@ -1229,6 +1246,25 @@ mod tests {
     }
 
     #[test]
+    fn frontmatter_query_ignores_whitespace_around_a_scalar() {
+        let directory = tempdir().expect("temp dir");
+        let root = directory.path().join("vault");
+        fs::create_dir_all(&root).expect("vault dir");
+        fs::write(root.join("spaced.md"), "---\ntype: \" Project \"\n---\n").expect("spaced");
+
+        let vault = Vault::open(&root).expect("vault");
+        let mut index = Index::open_in_memory().expect("index");
+        index.rebuild(&vault).expect("rebuild");
+
+        assert_eq!(
+            index
+                .notes_with_frontmatter("type", "project")
+                .expect("query"),
+            ["spaced.md"]
+        );
+    }
+
+    #[test]
     fn index_search_finds_words_identifiers_and_substrings() {
         let (directory, vault) = fixture_vault();
         let (_, mut index) = open_index(&directory);
@@ -1250,6 +1286,7 @@ mod tests {
             hits[0].snippet
         );
 
+        assert_eq!(index.search("needle", 1).expect("limited search").len(), 1);
         assert!(index.search("no-such-word", 10).expect("search").is_empty());
         assert!(index.search("   ", 10).expect("empty search").is_empty());
     }

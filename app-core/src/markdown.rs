@@ -567,7 +567,6 @@ mod tests {
         let started = Instant::now();
         let facts = parse(&note);
         let elapsed = started.elapsed();
-        eprintln!("markdown: parsed {} bytes in {elapsed:?}", note.len());
         assert!(!facts.headings.is_empty());
         assert!(elapsed < Duration::from_secs(5), "parse took {elapsed:?}");
     }

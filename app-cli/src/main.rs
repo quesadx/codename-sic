@@ -273,7 +273,11 @@ fn note_show(vault: &Vault, path: &str, json: bool) -> anyhow::Result<()> {
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
             Err(error) => return Err(error.into()),
         }
-        stdout.flush()?;
+        if let Err(error) = stdout.flush()
+            && error.kind() != io::ErrorKind::BrokenPipe
+        {
+            return Err(error.into());
+        }
     }
     Ok(())
 }

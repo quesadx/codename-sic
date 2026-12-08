@@ -342,11 +342,37 @@ impl DavRemote {
 }
 
 fn parse_server(server: &str) -> Result<Uri, SyncError> {
-    let uri = Uri::try_from(server).map_err(|_| SyncError::InvalidServer(server.to_string()))?;
-    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.authority().is_none() {
-        return Err(SyncError::InvalidServer(server.to_string()));
+    let invalid = || SyncError::InvalidServer(redact_userinfo(server));
+    let uri = Uri::try_from(server).map_err(|_| invalid())?;
+    // Credentials belong in the keyring, never in a URL that error messages echo.
+    if !matches!(uri.scheme_str(), Some("http" | "https"))
+        || uri.authority().is_none()
+        || uri
+            .authority()
+            .is_some_and(|authority| authority.as_str().contains('@'))
+        || uri.query().is_some()
+        || server.contains('#')
+    {
+        return Err(invalid());
     }
     Ok(uri)
+}
+
+/// Keep `user:password@` out of a rejected URL that may be shown or logged.
+fn redact_userinfo(server: &str) -> String {
+    let Some((scheme, rest)) = server.split_once("://") else {
+        return server.to_owned();
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let Some((_, host)) = authority.split_once('@') else {
+        return server.to_owned();
+    };
+    let mut redacted = format!("{scheme}://<redacted>@{host}");
+    if !path.is_empty() {
+        redacted.push('/');
+        redacted.push_str(path);
+    }
+    redacted
 }
 
 fn client_at(
@@ -1560,6 +1586,23 @@ mod tests {
                 .any(|line| line.contains("precondition"))
         );
         assert!(local_summaries(&store)[0].contains("SUMMARY:Local edit"));
+    }
+
+    #[test]
+    fn server_urls_reject_credentials_and_query_parts() {
+        assert!(parse_server("http://127.0.0.1:5232").is_ok());
+        assert!(parse_server("https://cloud.example/dav").is_ok());
+
+        for server in [
+            "http://user:secret@cloud.example",
+            "http://cloud.example/dav?token=x",
+            "http://cloud.example/dav#fragment",
+        ] {
+            let Err(SyncError::InvalidServer(message)) = parse_server(server) else {
+                panic!("accepted {server}");
+            };
+            assert!(!message.contains("secret"), "{message}");
+        }
     }
 
     #[test]

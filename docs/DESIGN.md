@@ -40,20 +40,27 @@ off; surfaces stay solid.
 
 ## Structure
 
-- Sidebar 248px: wordmark row 34px (vault name at the right), five 44×26px icon
-  options in a 34px toolbar (active option filled, hover fill plus a tooltip naming the
-  pane, what it holds and its keybinding), then a flush 26px-row list. The pane header
-  row is gone; the status bar names the active pane and its count. File rows show the
-  directory muted and the file name in text colour. A two-line 12px key-hint footer
-  closes the sidebar.
+- Top bar 34px across the whole window: the `sic` wordmark, the File/View/Settings
+  menus, and the vault name muted at the right. There is no second wordmark row.
+- Sidebar 248px by default, resized by dragging its right edge (clamped to
+  160–480px, double-click the edge to reset): five icon options in a 34px toolbar
+  (active option filled, hover fill plus a tooltip naming the pane, what it holds and
+  its keybinding), then a flush 26px-row list. The status bar counts the active pane;
+  the toolbar icon marks which one. File rows show the directory muted and the file name
+  in text colour, truncated with an ellipsis. A two-line 12px key-hint footer closes the
+  sidebar.
 - Editor: one 34px header row — the note path as a tab (directory muted, file name in
   text colour, unsaved square dot) with the mode label on the right — then the buffer.
   No second breadcrumb row. Editors use the full width; preview reads in a 760px column
   centred in the pane so long lines stay readable.
+- Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
+  status and source path, a 12px key hint, then the owners, milestones, repositories and
+  tasks sections. An empty board is one line, not three empty columns.
 - Toolbars and status bar share the chrome fill and a hairline; the status bar is one
-  line of 12px metadata carrying the active pane, its count, and the note's word and
+  line of 12px metadata carrying the active pane's count and the note's word and
   character counts.
-- Overlays (palette, event form) are square, bordered, and sit above a dimmed backdrop.
+- Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
+  backdrop.
 
 ## Rules
 

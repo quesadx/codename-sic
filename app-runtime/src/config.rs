@@ -313,7 +313,8 @@ fn valid_sync_endpoint(endpoint: &str) -> bool {
     let authority = rest.split('/').next().unwrap_or_default();
     !authority.is_empty()
         && !authority.contains('@')
-        && !authority.contains(char::is_whitespace)
+        && !endpoint.contains(['?', '#'])
+        && !rest.contains(char::is_whitespace)
         && !endpoint.chars().any(char::is_control)
 }
 
@@ -558,6 +559,9 @@ mod tests {
             r#"{"provider":"webdav","endpoint":"cloud.example"}"#,
             r#"{"provider":"webdav","endpoint":"ftp://cloud.example/dav"}"#,
             r#"{"provider":"webdav","endpoint":"http://user:pass@cloud.example/dav"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav?token=x"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav#fragment"}"#,
+            r#"{"provider":"webdav","endpoint":"https://cloud.example/dav path"}"#,
             r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"/sic"}"#,
             r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"sic/../vault"}"#,
             r#"{"provider":"webdav","endpoint":"https://cloud.example/dav","root":"sic/"}"#,

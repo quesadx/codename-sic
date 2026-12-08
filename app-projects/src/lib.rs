@@ -437,6 +437,26 @@ Body text.
     }
 
     #[test]
+    fn load_finds_projects_whose_type_has_surrounding_whitespace() {
+        let directory = tempdir().expect("temp dir");
+        let root = directory.path().join("vault");
+        fs::create_dir_all(&root).expect("vault dir");
+        fs::write(
+            root.join("spaced.md"),
+            "---\ntype: \" Project \"\n---\n# Spaced\n",
+        )
+        .expect("spaced");
+
+        let vault = Vault::open(&root).expect("vault");
+        let mut index = Index::open_in_memory().expect("index");
+        index.rebuild(&vault).expect("rebuild");
+        let list = load(&vault, &index).expect("projects");
+
+        assert_eq!(list.projects.len(), 1);
+        assert_eq!(list.projects[0].path, "spaced.md");
+    }
+
+    #[test]
     fn repo_paths_resolve_against_the_vault_root() {
         let root = Path::new("/vault");
         assert_eq!(

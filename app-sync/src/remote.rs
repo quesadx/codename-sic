@@ -162,7 +162,8 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), RemoteError> {
     let authority = rest.split('/').next().unwrap_or_default();
     if authority.is_empty()
         || authority.contains('@')
-        || authority.contains(char::is_whitespace)
+        || endpoint.contains(['?', '#'])
+        || rest.contains(char::is_whitespace)
         || rest.chars().any(char::is_control)
     {
         return Err(invalid());
@@ -251,6 +252,9 @@ mod tests {
             "http:///path",
             "http://user:pass@cloud.example",
             "http://cloud example",
+            "https://cloud.example/dav?token=x",
+            "https://cloud.example/dav#fragment",
+            "https://cloud.example/dav path",
         ] {
             assert!(validate_endpoint(endpoint).is_err(), "{endpoint:?}");
         }

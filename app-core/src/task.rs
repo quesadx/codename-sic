@@ -12,6 +12,8 @@ use winnow::combinator::{alt, cut_err, terminated};
 use winnow::error::{ContextError, ErrMode};
 use winnow::token::{literal, take_while};
 
+use crate::markdown::MarkdownFacts;
+
 /// Metadata spans are relative to `text`, just like the task's source range.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskMetadata {
@@ -90,7 +92,9 @@ pub fn parse(text: &str) -> Vec<Task> {
     } else {
         0
     };
-    let mut tasks = parse_body(&text[skip..]);
+    let body = &text[skip..];
+    let facts = crate::markdown::parse(body);
+    let mut tasks = parse_body(body, &facts, 0);
     if skip != 0 {
         for task in &mut tasks {
             task.shift(skip);
@@ -99,12 +103,11 @@ pub fn parse(text: &str) -> Vec<Task> {
     tasks
 }
 
-fn parse_body(text: &str) -> Vec<Task> {
+fn parse_body(text: &str, facts: &MarkdownFacts, fact_base: usize) -> Vec<Task> {
     // GFM decides what is a task list item: nested items count, a lazy paragraph
     // continuation or an indented code block does not. `[-]` is not a GFM marker, so it
     // is accepted separately when the line sits inside a list.
-    let facts = crate::markdown::parse(text);
-    let mut markers = facts.task_markers.into_iter().peekable();
+    let mut markers = facts.task_markers.iter().peekable();
 
     let mut tasks = Vec::new();
     let mut offset = 0;
@@ -117,9 +120,10 @@ fn parse_body(text: &str) -> Vec<Task> {
             continue;
         };
         let box_start = start + content;
+        let fact_box_start = box_start + fact_base;
         while markers
             .peek()
-            .is_some_and(|range| range.start < box_start && range.end <= box_start)
+            .is_some_and(|range| range.start < fact_box_start && range.end <= fact_box_start)
         {
             markers.next();
         }
@@ -128,19 +132,17 @@ fn parse_body(text: &str) -> Vec<Task> {
         };
         let gfm_marker = markers
             .peek()
-            .is_some_and(|range| range.start <= box_start && box_start < range.end);
+            .is_some_and(|range| range.start <= fact_box_start && fact_box_start < range.end);
         let in_list = facts
             .lists
             .iter()
-            .any(|list| list.range.start <= box_start && box_start < list.range.end);
+            .any(|list| list.range.start <= fact_box_start && fact_box_start < list.range.end);
         if !gfm_marker && !(status == TaskStatus::Cancelled && in_list) {
             continue;
         }
-        if facts
-            .code_blocks
-            .iter()
-            .any(|block| block.range.start < box_start + after_box && block.range.end > box_start)
-        {
+        if facts.code_blocks.iter().any(|block| {
+            block.range.start < fact_box_start + after_box && block.range.end > fact_box_start
+        }) {
             continue;
         }
         let content_start = box_start + after_box;
@@ -164,6 +166,19 @@ fn parse_body(text: &str) -> Vec<Task> {
 /// Parse tasks in `text`, shifting every offset by `base`.
 pub fn parse_at(text: &str, base: usize) -> Vec<Task> {
     let mut tasks = parse(text);
+    if base != 0 {
+        for task in &mut tasks {
+            task.shift(base);
+        }
+    }
+    tasks
+}
+
+/// Parse tasks from a body whose Markdown facts were already parsed and shifted by
+/// `base`. The indexer needs those facts for its own rows, so this avoids parsing the
+/// same body twice.
+pub(crate) fn parse_at_with_facts(text: &str, base: usize, facts: &MarkdownFacts) -> Vec<Task> {
+    let mut tasks = parse_body(text, facts, base);
     if base != 0 {
         for task in &mut tasks {
             task.shift(base);
@@ -554,6 +569,18 @@ mod tests {
             "📅 2026-11-25"
         );
         assert_valid(text, &tasks);
+    }
+
+    #[test]
+    fn precomputed_markdown_facts_yield_the_same_tasks() {
+        let text = "# Head\n\n- [ ] one 📅 2026-11-25\n    - [x] two\n```md\n- [ ] fenced\n```\n";
+        let base = 13;
+        let facts = crate::markdown::parse_at(text, base);
+
+        assert_eq!(
+            parse_at_with_facts(text, base, &facts),
+            parse_at(text, base)
+        );
     }
 
     #[test]

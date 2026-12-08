@@ -27,16 +27,16 @@ use app_sync::{
     GdriveStore, GoogleOAuth, OAuthError, OAuthProvider, OAuthToken, RemoteStore, SyncOptions,
     SyncReport as VaultSyncReport, WebDavStore,
 };
-use gpui_kit::base::Selectable;
+use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
 use gpui_kit::{
-    Action, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla,
-    IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render, Role, Styled,
-    Subscription, TestSupportExt, Window, div, prelude::*, px, rems,
+    Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
+    FocusHandle, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render,
+    Role, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px, rems,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -69,6 +69,10 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 /// Base sizes the zoom level multiplies; keep in step with `theme::init`.
 const BASE_FONT_SIZE: f32 = 16.;
 const BASE_MONO_SIZE: f32 = 14.;
+/// Sidebar width in rem at first launch, and the bounds a drag clamps to.
+const SIDEBAR_WIDTH: f32 = 15.5;
+const SIDEBAR_MIN_WIDTH: f32 = 10.;
+const SIDEBAR_MAX_WIDTH: f32 = 30.;
 
 /// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
 /// configurable capture target or daily notes.
@@ -383,6 +387,10 @@ pub struct Shell {
     zoom: f32,
     /// Where the zoom preference is kept; None in tests.
     zoom_path: Option<PathBuf>,
+    /// Sidebar width in rem, changed by the edge handle.
+    sidebar_width: f32,
+    /// Where the sidebar width is kept; None in tests.
+    sidebar_width_path: Option<PathBuf>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -528,6 +536,16 @@ impl SidebarPane {
             Self::Tasks | Self::Agenda => "space toggle · enter open",
             Self::Projects | Self::Links => "enter open · esc notes",
         }
+    }
+}
+
+/// Drag payload for the sidebar edge; only carried, never painted.
+#[derive(Clone)]
+struct SidebarResize;
+
+impl Render for SidebarResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
     }
 }
 
@@ -684,7 +702,7 @@ struct Palette {
     ranked: Vec<String>,
     /// Full-text hits for `Search`, in the order the component shows them.
     hits: Vec<SearchHit>,
-    /// Search hit count, "No matches", or a search error.
+    /// Search hit count, indexing notice, or a search error.
     status: Option<String>,
 }
 
@@ -700,18 +718,25 @@ enum PaletteMode {
 }
 
 impl Shell {
+    // The paths are independent state files; grouping them would hide that.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         vault: Option<PathBuf>,
         caldav: Option<app_runtime::CalDav>,
         sync: Option<app_runtime::Sync>,
         index_path: Option<PathBuf>,
         zoom_path: Option<PathBuf>,
+        sidebar_width_path: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let zoom = zoom_path.as_deref().map(load_zoom).unwrap_or(1.0);
+        let sidebar_width = sidebar_width_path
+            .as_deref()
+            .map(load_sidebar_width)
+            .unwrap_or(SIDEBAR_WIDTH);
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
@@ -782,6 +807,8 @@ impl Shell {
                 .map(|paths| paths.config_dir().to_path_buf()),
             zoom,
             zoom_path,
+            sidebar_width,
+            sidebar_width_path,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -1317,6 +1344,37 @@ impl Shell {
             && let Err(error) = std::fs::write(path, format!("{zoom:.2}\n"))
         {
             tracing::warn!(%error, path = %path.display(), "could not save zoom");
+        }
+        cx.notify();
+    }
+
+    /// Follow the pointer's window x; the sidebar starts at the left edge.
+    fn resize_sidebar(
+        &mut self,
+        event: &DragMoveEvent<SidebarResize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rem = f32::from(window.rem_size());
+        if rem <= 0. {
+            return;
+        }
+        let x = f32::from(event.event.position.x) - f32::from(event.bounds.origin.x);
+        self.set_sidebar_width(x / rem, cx);
+    }
+
+    fn set_sidebar_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        let width = clamp_sidebar_width(width);
+        if (width - self.sidebar_width).abs() < 0.01 {
+            return;
+        }
+        self.sidebar_width = width;
+        // shortcut: one small state write per drag step; debounce if a slow
+        // state directory makes it visible.
+        if let Some(path) = &self.sidebar_width_path
+            && let Err(error) = std::fs::write(path, format!("{width:.2}\n"))
+        {
+            tracing::warn!(%error, path = %path.display(), "could not save sidebar width");
         }
         cx.notify();
     }
@@ -3464,11 +3522,9 @@ impl Shell {
         }
         match result {
             Ok(hits) => {
-                palette.status = Some(if hits.is_empty() {
-                    "No matches".to_owned()
-                } else {
-                    count_label(hits.len(), "match")
-                });
+                // The empty state already says "No results found."; the count is
+                // only worth a line when there are rows to count.
+                palette.status = (!hits.is_empty()).then(|| count_label(hits.len(), "match"));
                 palette.hits = hits;
             }
             Err(error) => {
@@ -3657,6 +3713,7 @@ impl Shell {
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.theme().sidebar;
         let border = cx.theme().sidebar_border;
+        let muted = cx.theme().muted_foreground;
         div()
             .id("top-bar")
             .test_support()
@@ -3664,7 +3721,7 @@ impl Shell {
             .items_center()
             .gap_1()
             .h(rems(2.125))
-            .px_2()
+            .px_3()
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
@@ -3695,6 +3752,19 @@ impl Shell {
                     ),
             )
             .child(div().flex_1())
+            .when_some(self.vault.as_ref(), |bar, vault| {
+                bar.child(
+                    div()
+                        .id("vault-name")
+                        .test_support()
+                        .aria_label(vault.name.clone())
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(vault.name.clone()),
+                )
+            })
     }
 
     fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
@@ -3926,12 +3996,12 @@ impl Shell {
             }
         }
 
-        // shortcut: fixed offsets under the current three labels, upgrade to
-        // measured trigger bounds when labels or locale make them drift.
+        // shortcut: fixed offsets under the wordmark and current labels, upgrade
+        // to measured trigger bounds when labels or locale make them drift.
         let left = match menu {
-            TopMenu::File => 8.,
-            TopMenu::View => 62.,
-            TopMenu::Settings => 124.,
+            TopMenu::File => 38.,
+            TopMenu::View => 74.,
+            TopMenu::Settings => 112.,
         };
         div()
             .id("top-menu")
@@ -3956,7 +4026,6 @@ impl Shell {
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let foreground = theme.sidebar_foreground;
         let background = theme.sidebar;
         let border = theme.sidebar_border;
         let muted = theme.muted_foreground;
@@ -4019,37 +4088,13 @@ impl Shell {
         div()
             .id("sidebar")
             .test_support()
-            .w(rems(15.5))
+            .relative()
+            .w(rems(self.sidebar_width))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .border_r_1()
-            .border_color(border)
             .bg(background)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(rems(2.125))
-                    .px_3()
-                    .border_b_1()
-                    .border_color(border)
-                    .child(div().text_sm().text_color(foreground).child("sic"))
-                    .when_some(self.vault.as_ref(), |row, vault| {
-                        row.child(
-                            div()
-                                .id("vault-name")
-                                .test_support()
-                                .aria_label(vault.name.clone())
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(vault.name.clone()),
-                        )
-                    }),
-            )
+            .on_drag_move(cx.listener(Self::resize_sidebar))
             .when(self.vault.is_some(), |sidebar| {
                 sidebar.child(
                     div()
@@ -4140,6 +4185,20 @@ impl Shell {
                         ),
                 )
             })
+            // Hugging the trailing edge keeps the whole grab band inside the
+            // panel; its hairline takes the place of the right border.
+            // shortcut: pointer-only resize, add arrow keys on a focused
+            // splitter when keyboard resizing is required.
+            .child(
+                resize_handle("sidebar-resize", Axis::Horizontal)
+                    .inside(HandleEdge::Trailing)
+                    .role(Role::Splitter)
+                    .aria_label("Resize sidebar")
+                    .on_double_click(cx.listener(|this, _, _, cx| {
+                        this.set_sidebar_width(SIDEBAR_WIDTH, cx);
+                    }))
+                    .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone())),
+            )
     }
 
     fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -4820,6 +4879,31 @@ impl Shell {
                 .into_any_element();
         };
         let project = &record.project;
+        let mut views = div().flex().items_center().gap_1();
+        for (view, label) in [
+            (ProjectView::List, "List"),
+            (ProjectView::Board, "Board"),
+            (ProjectView::Timeline, "Timeline"),
+        ] {
+            let active = self.project_view == view;
+            views = views.child(
+                div()
+                    .id(format!("project-view-{}", label.to_lowercase()))
+                    .test_support()
+                    .aria_label(label)
+                    .aria_selected(active)
+                    .h(rems(1.5))
+                    .px_2()
+                    .text_sm()
+                    .when(active, |button| button.bg(theme.list_active))
+                    .hover(move |button| button.bg(theme.list_hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.project_view = view;
+                        cx.notify();
+                    }))
+                    .child(label),
+            );
+        }
         let mut children: Vec<AnyElement> = vec![
             div()
                 .flex()
@@ -4827,12 +4911,20 @@ impl Shell {
                 .gap_1()
                 .child(
                     div()
-                        .id("project-title")
-                        .test_support()
-                        .aria_label(project.title.clone())
-                        .text_lg()
-                        .text_color(foreground)
-                        .child(project.title.clone()),
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("project-title")
+                                .test_support()
+                                .aria_label(project.title.clone())
+                                .text_sm()
+                                .text_color(foreground)
+                                .child(project.title.clone()),
+                        )
+                        .child(div().flex_1())
+                        .child(views),
                 )
                 .child(
                     div()
@@ -5129,6 +5221,21 @@ impl Shell {
         };
 
         let visible = self.project_task_indices();
+        if visible.is_empty() {
+            return div()
+                .id("project-board")
+                .test_support()
+                .child(
+                    div()
+                        .id("project-board-empty")
+                        .test_support()
+                        .aria_label("No tasks for this project")
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No tasks for this project"),
+                )
+                .into_any_element();
+        }
         let columns = [
             ("todo", "Todo"),
             ("done", "Done"),
@@ -5566,6 +5673,7 @@ impl Shell {
         let confirm = cx.entity().downgrade();
         let on_query = confirm.clone();
         let cancel = confirm.clone();
+        let empty_status = palette.status.clone();
 
         let command = match palette.mode {
             PaletteMode::Notes => Command::new(&palette.state)
@@ -5630,6 +5738,25 @@ impl Shell {
                 })
                 .on_cancel(move |window, cx| {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                })
+                .empty(move |state, _, cx| {
+                    let message = if let Some(status) = &empty_status {
+                        status.clone()
+                    } else if state.query(cx).is_empty() {
+                        "Type to search notes".to_owned()
+                    } else {
+                        "No results found.".to_owned()
+                    };
+                    div()
+                        .id("search-empty")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .py_6()
+                        .w_full()
+                        .text_center()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(message)
                 }),
             PaletteMode::Commands => Command::new(&palette.state)
                 .placeholder("Run a command")
@@ -5714,7 +5841,7 @@ impl Shell {
                 .text_color(cx.theme().danger_foreground)
                 .child(message)
         });
-        let search_status = (palette.mode == PaletteMode::Search)
+        let search_status = (palette.mode == PaletteMode::Search && !palette.hits.is_empty())
             .then(|| palette.status.clone())
             .flatten()
             .map(|status| {
@@ -5754,17 +5881,17 @@ impl Shell {
     }
 
     fn status_bar(&self, cx: &App) -> impl IntoElement {
-        // The status bar is the only place pane name and count live; the sidebar
-        // drops its header row for the same information.
+        // Each count already names its pane; repeating the pane label here would
+        // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
         let mut left = if self.calendar.is_some() {
             "Calendar".to_owned()
         } else {
             match &self.vault {
                 Some(vault) => {
-                    let mut left = self.pane.label().to_owned();
+                    let mut left = String::new();
                     match self.pane {
                         SidebarPane::Notes => {
-                            left.push_str(&format!(" · {}", note_count(vault.notes.len())));
+                            left.push_str(&note_count(vault.notes.len()));
                             if let Some(NoteView {
                                 body: NoteBody::Loaded { editor, .. },
                                 ..
@@ -5779,38 +5906,36 @@ impl Shell {
                             }
                         }
                         SidebarPane::Tasks => {
-                            if let TaskList::Loaded(tasks) = &self.tasks {
-                                left.push_str(&format!(" · {}", count_label(tasks.len(), "task")));
-                            }
+                            left = match &self.tasks {
+                                TaskList::Loaded(tasks) => count_label(tasks.len(), "task"),
+                                _ => self.pane.label().to_owned(),
+                            };
                         }
                         SidebarPane::Agenda => {
-                            if let TaskList::Loaded(tasks) = &self.tasks {
-                                let open = tasks
-                                    .iter()
-                                    .filter(|task| task.status == TaskStatus::Todo.as_str())
-                                    .count();
-                                left.push_str(&format!(" · {}", count_label(open, "open task")));
-                            }
+                            left = match &self.tasks {
+                                TaskList::Loaded(tasks) => {
+                                    let open = tasks
+                                        .iter()
+                                        .filter(|task| task.status == TaskStatus::Todo.as_str())
+                                        .count();
+                                    count_label(open, "open task")
+                                }
+                                _ => self.pane.label().to_owned(),
+                            };
                         }
                         SidebarPane::Projects => {
-                            if let ProjectState::Loaded(list) = &self.projects {
-                                left.push_str(&format!(
-                                    " · {}",
+                            left = match &self.projects {
+                                ProjectState::Loaded(list) => {
                                     count_label(list.projects.len(), "project")
-                                ));
-                            }
-                            if self.project_open.is_some() {
-                                left.push_str(match self.project_view {
-                                    ProjectView::List => " · list",
-                                    ProjectView::Board => " · board",
-                                    ProjectView::Timeline => " · timeline",
-                                });
-                            }
+                                }
+                                _ => self.pane.label().to_owned(),
+                            };
                         }
                         SidebarPane::Links => {
-                            if let BacklinkLoad::Loaded(paths) = &self.backlinks {
-                                left.push_str(&format!(" · {}", count_label(paths.len(), "link")));
-                            }
+                            left = match &self.backlinks {
+                                BacklinkLoad::Loaded(paths) => count_label(paths.len(), "link"),
+                                _ => self.pane.label().to_owned(),
+                            };
                         }
                     }
                     left
@@ -6106,9 +6231,12 @@ fn top_menu_item(
                 .child(
                     div()
                         .w(rems(0.75))
-                        .text_sm()
+                        .flex()
+                        .justify_center()
                         .text_color(foreground)
-                        .child(if checked { "✓" } else { "" }),
+                        .when(checked, |slot| {
+                            slot.child(Icon::new(IconName::Check).size(rems(0.75)))
+                        }),
                 )
                 .child(
                     div()
@@ -6143,6 +6271,21 @@ fn load_zoom(path: &Path) -> f32 {
         .and_then(|raw| raw.trim().parse::<f32>().ok())
         .map(clamp_zoom)
         .unwrap_or(1.0)
+}
+
+fn clamp_sidebar_width(width: f32) -> f32 {
+    if !width.is_finite() {
+        return SIDEBAR_WIDTH;
+    }
+    width.clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH)
+}
+
+fn load_sidebar_width(path: &Path) -> f32 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f32>().ok())
+        .map(clamp_sidebar_width)
+        .unwrap_or(SIDEBAR_WIDTH)
 }
 
 /// Percent-encode a local path for `App::open_url`, which expects a URI.
@@ -6376,7 +6519,8 @@ fn pane_tool(
         .test_support()
         .aria_label(label)
         .aria_selected(active)
-        .w(rems(2.75))
+        .flex_1()
+        .min_w_0()
         .h(rems(1.625))
         .child(
             Button::new(format!("{id}-button"))
@@ -6385,7 +6529,7 @@ fn pane_tool(
                 .accessibility_label(label)
                 .tooltip(tooltip)
                 .tooltip_show_delay(Duration::from_millis(350))
-                .w(rems(2.75))
+                .w_full()
                 .h(rems(1.625))
                 .px_0()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -6818,7 +6962,7 @@ fn backlink_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_backlink(index, window, cx);
         }))
-        .child(path.to_owned())
+        .child(div().flex_1().min_w_0().truncate().child(path.to_owned()))
 }
 
 fn note_row(
@@ -6857,9 +7001,9 @@ fn note_row(
             cx.notify();
         }))
         .when_some(dir, |row, dir| {
-            row.child(div().text_color(muted).child(format!("{dir}/")))
+            row.child(div().flex_none().text_color(muted).child(format!("{dir}/")))
         })
-        .child(name.to_owned())
+        .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
 }
 
 #[cfg(test)]
@@ -6920,7 +7064,7 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, None, None, index, None, window, cx))
+                cx.new(|cx| Shell::new(vault, None, None, index, None, None, window, cx))
             })
             .expect("open test window")
         })
@@ -7088,6 +7232,7 @@ mod tests {
                         None,
                         Some(test_sync()),
                         Some(index),
+                        None,
                         None,
                         window,
                         cx,
@@ -7283,15 +7428,12 @@ mod tests {
 
             let status = window.find("status-vault");
             let status = status.label().expect("status label");
-            assert!(
-                status.starts_with("Notes · 3 notes"),
-                "status was {status:?}"
-            );
+            assert!(status.starts_with("3 notes"), "status was {status:?}");
             let name = temp.path().file_name().expect("vault name");
             assert_eq!(
                 window.find("vault-name").label(),
                 name.to_str(),
-                "the vault name lives in the sidebar wordmark row"
+                "the vault name lives at the right end of the top bar"
             );
         })
         .expect("render vault list");
@@ -7562,6 +7704,88 @@ mod tests {
         fs::write(&path, "nope").expect("bad zoom file");
         assert_eq!(load_zoom(&path), 1.0);
         assert_eq!(load_zoom(&temp.path().join("missing")), 1.0);
+    }
+
+    #[test]
+    fn sidebar_width_is_clamped_and_read_from_disk() {
+        assert_eq!(clamp_sidebar_width(1.0), SIDEBAR_MIN_WIDTH);
+        assert_eq!(clamp_sidebar_width(100.0), SIDEBAR_MAX_WIDTH);
+        assert_eq!(clamp_sidebar_width(f32::NAN), SIDEBAR_WIDTH);
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = temp.path().join("sidebar-width");
+        fs::write(&path, "20.50\n").expect("width file");
+        assert_eq!(load_sidebar_width(&path), 20.5);
+        fs::write(&path, "nope").expect("bad width file");
+        assert_eq!(load_sidebar_width(&path), SIDEBAR_WIDTH);
+        assert_eq!(
+            load_sidebar_width(&temp.path().join("missing")),
+            SIDEBAR_WIDTH
+        );
+    }
+
+    #[gpui_kit::test]
+    fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        // The default 248px sidebar puts the grab band at 243..248.
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.drag(
+                Point {
+                    x: px(246.),
+                    y: px(120.),
+                },
+                Point {
+                    x: px(360.),
+                    y: px(120.),
+                },
+                cx,
+            );
+        });
+        assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 22.5);
+
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.drag(
+                Point {
+                    x: px(358.),
+                    y: px(120.),
+                },
+                Point {
+                    x: px(40.),
+                    y: px(120.),
+                },
+                cx,
+            );
+            // The tab row shrinks with the panel instead of clipping.
+            let sidebar = window.find("sidebar").bounds();
+            let links = window.find("tab-links").bounds();
+            assert_eq!(sidebar.size.width, px(160.));
+            assert!(links.right() <= sidebar.right());
+        });
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.sidebar_width),
+            SIDEBAR_MIN_WIDTH
+        );
+
+        let _ = cx.update_window(handle, |_, window, cx| {
+            window.drag(
+                Point {
+                    x: px(158.),
+                    y: px(120.),
+                },
+                Point {
+                    x: px(700.),
+                    y: px(120.),
+                },
+                cx,
+            );
+        });
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.sidebar_width),
+            SIDEBAR_MAX_WIDTH
+        );
     }
 
     #[test]
@@ -8134,8 +8358,15 @@ mod tests {
         })
         .expect("open search");
         settle_search(cx);
-        cx.update_window(handle, |_, window, cx| window.input("needle", cx))
-            .expect("type query");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("search-empty").label(),
+                Some("Type to search notes")
+            );
+            window.input("needle", cx);
+        })
+        .expect("type query");
         settle_search(cx);
 
         cx.update_window(handle, |_, window, cx| {
@@ -8152,6 +8383,10 @@ mod tests {
             window.render_frame(cx);
             assert!(command_rows(window).is_empty());
             assert!(window.try_find("search-status").is_none());
+            assert_eq!(
+                window.find("search-empty").label(),
+                Some("Type to search notes")
+            );
             window.input("zzzz", cx);
         })
         .expect("no-match query");
@@ -8160,8 +8395,11 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(command_rows(window).is_empty());
-            let status = window.find("search-status");
-            assert_eq!(status.label(), Some("No matches"));
+            assert!(window.try_find("search-status").is_none());
+            assert_eq!(
+                window.find("search-empty").label(),
+                Some("No results found.")
+            );
         })
         .expect("no matches");
     }
@@ -10533,9 +10771,7 @@ milestones:
             );
             assert!(window.try_find("project-card-2").is_some());
             assert_eq!(window.find("project-card-0").selected(), Some(true));
-            let status = window.find("status-vault");
-            let status = status.label().expect("status label");
-            assert!(status.contains("board"), "{status:?}");
+            assert_eq!(window.find("project-view-board").selected(), Some(true));
 
             window.press("v", cx);
         })
@@ -10562,9 +10798,7 @@ milestones:
             );
             assert_eq!(window.find("timeline-undated-2").label(), Some("[ ] Later"));
             assert_eq!(window.find("timeline-milestone-0").selected(), Some(true));
-            let status = window.find("status-vault");
-            let status = status.label().expect("status label");
-            assert!(status.contains("timeline"), "{status:?}");
+            assert_eq!(window.find("project-view-timeline").selected(), Some(true));
 
             window.press("down", cx);
             assert_eq!(window.find("timeline-milestone-1").selected(), Some(true));
@@ -10583,9 +10817,7 @@ milestones:
             );
 
             window.press("v", cx);
-            let status = window.find("status-vault");
-            let status = status.label().expect("status label");
-            assert!(status.contains("list"), "{status:?}");
+            assert_eq!(window.find("project-view-list").selected(), Some(true));
             assert_eq!(window.find("task-0").selected(), Some(true));
         })
         .expect("timeline view");
@@ -10636,8 +10868,8 @@ milestones:
             assert_eq!(window.find("project-title").label(), Some("Old"));
             window.press("v", cx);
             assert_eq!(
-                window.find("project-board-todo").label(),
-                Some("Todo · 0 tasks")
+                window.find("project-board-empty").label(),
+                Some("No tasks for this project")
             );
             window.press("v", cx);
             assert_eq!(window.find("timeline-empty").label(), Some("No milestones"));
