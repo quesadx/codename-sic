@@ -15,17 +15,20 @@ Implemented in `app-ui/src/theme.rs`; values are the dark theme.
 
 | Role | Value | Used for |
 |---|---|---|
-| content | `#141518` | editor, active tab, content pane |
-| chrome | `#0e0f12` | sidebar, tab bar, toolbars, status bar |
-| popover | `#17191e` | command palette, modal forms |
-| hairline | `#25272d` | every border and divider |
-| hover | `#1a1c21` | row and control hover |
-| active | `#22252b` | selected row, active toggle |
-| text | `#d4d6db` | primary text |
-| muted | `#8a8f99` | secondary text, metadata, hints |
+| content | `#24272e` | editor, active tab, content pane |
+| chrome | `#15171b` | tab bar, title bar, status bar |
+| sidebar | `#1b1e24` | sidebar, top bar, pane headers |
+| popover | `#2e3139` | command palette, modal forms, menus |
+| hairline | `#3d414a` | every border and divider |
+| hover | `#2b2e35` | row and control hover |
+| active | `#363a43` | selected row, active toggle |
+| text | `#e4e6ec` | primary text |
+| muted | `#a6acb8` | secondary text, metadata, hints |
 | accent | `#5b9dff` | focus ring, caret, today, unsaved dot |
 | danger | `#f07178` | errors and conflicts |
 
+The dark theme is a layered gray, not near-black: content, sidebar and chrome each
+get their own step so panels read as separate surfaces and hairlines stay visible.
 Light mode mirrors the roles (`#fcfcfd` content, `#f2f2f4` chrome, `#d9dbe0` hairline,
 accent `#2b63d9`). Radius is `0` for every control, `radius_lg` included; shadows are
 off; surfaces stay solid.
@@ -49,15 +52,16 @@ off; surfaces stay solid.
   the toolbar icon marks which one. File rows show the directory muted and the file name
   in text colour, truncated with an ellipsis.
 - Editor: one 34px header row — the note path as a tab (directory muted, file name in
-  text colour, unsaved square dot) with the mode label on the right — then the buffer.
-  No second breadcrumb row. Editors use the full width; preview reads in a 760px column
-  centred in the pane so long lines stay readable.
+  text colour, unsaved square dot) with the mode label on the right as a full-height
+  cell cut by a hairline — then the buffer. No second breadcrumb row. Editors use the
+  full width; preview reads in a 760px column centred in the pane so long lines stay
+  readable.
 - Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
   status and source path, a 12px key hint, then the owners, milestones, repositories and
   tasks sections. An empty board is one line, not three empty columns.
 - Toolbars and status bar share the chrome fill and a hairline; the status bar is one
-  line of 12px metadata carrying the active pane's count and the note's word and
-  character counts.
+  26px line of 12px metadata carrying the active pane's count and the note's word and
+  character counts, each fact a cell cut by a full-height hairline.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop.
 
@@ -66,6 +70,8 @@ off; surfaces stay solid.
 - No rounded corners, no pills, no gradients, no blur. A control is a rectangle.
 - One accent. Never tint a whole panel or a row with it; use it on the caret, focus,
   today, unsaved and links.
+- A seam between two components is a 1px hairline that snaps to the shared edge and
+  runs its full height. Inline prose and list metadata use `·`; never a `|` glyph.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
