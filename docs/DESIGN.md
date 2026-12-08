@@ -16,8 +16,8 @@ Implemented in `app-ui/src/theme.rs`; values are the dark theme.
 | Role | Value | Used for |
 |---|---|---|
 | content | `#24272e` | editor, active tab, content pane |
-| chrome | `#15171b` | tab bar, title bar, status bar |
-| sidebar | `#1b1e24` | sidebar, top bar, pane headers |
+| chrome | `#15171b` | status bar, inactive chrome, window frame |
+| sidebar | `#1b1e24` | sidebar, top bar, tab and pane headers |
 | popover | `#2e3139` | command palette, modal forms, menus |
 | hairline | `#3d414a` | every border and divider |
 | hover | `#2b2e35` | row and control hover |
@@ -59,9 +59,10 @@ off; surfaces stay solid.
 - Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
   status and source path, a 12px key hint, then the owners, milestones, repositories and
   tasks sections. An empty board is one line, not three empty columns.
-- Toolbars and status bar share the chrome fill and a hairline; the status bar is one
-  26px line of 12px metadata carrying the active pane's count and the note's word and
-  character counts, each fact a cell cut by a full-height hairline.
+- Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
+  darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
+  12px metadata carrying the active pane's count and the note's word and character
+  counts, each fact a cell cut by a full-height hairline.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop.
 
