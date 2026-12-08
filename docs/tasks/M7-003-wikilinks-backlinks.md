@@ -2,7 +2,7 @@
 id: M7-003
 title: Wikilink navigation and backlinks
 phase: M7
-status: todo
+status: doing
 depends_on: [M7-002]
 branch: task/M7-003-wikilinks-backlinks
 ---
