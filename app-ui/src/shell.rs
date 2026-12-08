@@ -30,7 +30,7 @@ use app_sync::{
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, IndexPath, status_bar::StatusBar};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, status_bar::StatusBar};
 use gpui_kit::{
     Action, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render, Role, Styled,
@@ -2231,10 +2231,10 @@ impl Shell {
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let border = theme.border;
-        let background = theme.background;
         let foreground = theme.foreground;
-        let accent = theme.accent;
+        let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
+        let overlay = theme.overlay;
 
         let label = |text: &'static str| {
             div()
@@ -2251,7 +2251,6 @@ impl Shell {
                 .aria_label("Save")
                 .px_3()
                 .py_1()
-                .rounded(px(4.))
                 .text_sm()
                 .text_color(accent)
                 .hover(move |button| button.bg(hover))
@@ -2269,7 +2268,6 @@ impl Shell {
                     .aria_label("Delete")
                     .px_3()
                     .py_1()
-                    .rounded(px(4.))
                     .text_sm()
                     .text_color(danger)
                     .hover(move |button| button.bg(hover))
@@ -2287,7 +2285,6 @@ impl Shell {
                 .aria_label("Cancel")
                 .px_3()
                 .py_1()
-                .rounded(px(4.))
                 .text_sm()
                 .text_color(foreground)
                 .hover(move |button| button.bg(hover))
@@ -2307,8 +2304,8 @@ impl Shell {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(96.))
-            .bg(gpui_kit::hsla(0., 0., 0., 0.35))
+            .pt(px(72.))
+            .bg(overlay)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_calendar_editor(window, cx);
@@ -2324,10 +2321,9 @@ impl Shell {
                     .flex_col()
                     .gap_2()
                     .p_4()
-                    .rounded(px(6.))
                     .border_1()
                     .border_color(border)
-                    .bg(background)
+                    .bg(theme.popover)
                     .text_color(foreground)
                     .child(div().id("calendar-editor-heading").text_sm().child(
                         if editor.source.is_some() {
@@ -2338,24 +2334,25 @@ impl Shell {
                     ))
                     .child(label("Title"))
                     .child(
-                        div()
-                            .id("calendar-editor-title")
-                            .test_support()
-                            .child(Input::new(&editor.title).aria_label("Event title")),
+                        div().id("calendar-editor-title").test_support().child(
+                            Input::new(&editor.title)
+                                .aria_label("Event title")
+                                .text_sm(),
+                        ),
                     )
                     .child(label("Date (YYYY-MM-DD)"))
                     .child(
                         div()
                             .id("calendar-editor-date")
                             .test_support()
-                            .child(Input::new(&editor.date).aria_label("Event date")),
+                            .child(Input::new(&editor.date).aria_label("Event date").text_sm()),
                     )
                     .child(label("Time (HH:MM, empty means all day)"))
                     .child(
                         div()
                             .id("calendar-editor-time")
                             .test_support()
-                            .child(Input::new(&editor.time).aria_label("Event time")),
+                            .child(Input::new(&editor.time).aria_label("Event time").text_sm()),
                     )
                     .when_some(editor.message.clone(), |form, message| {
                         form.child(
@@ -3459,7 +3456,6 @@ impl Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .gap_1()
                         .overflow_y_scroll()
                         .children(rows)
                         .into_any_element()
@@ -3476,22 +3472,35 @@ impl Shell {
         div()
             .id("sidebar")
             .test_support()
-            .w(px(240.))
+            .w(px(248.))
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .gap_2()
             .border_r_1()
             .border_color(border)
             .bg(background)
-            .p_4()
-            .child(div().text_lg().text_color(foreground).child("sic"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .h(px(34.))
+                    .px_3()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(div().text_sm().text_color(foreground).child("sic"))
+                    .when_some(self.vault.as_ref(), |row, vault| {
+                        row.child(div().text_xs().text_color(muted).child(vault.name.clone()))
+                    }),
+            )
             .when(self.vault.is_some(), |sidebar| {
                 sidebar.child(
                     div()
                         .id("sidebar-tabs")
                         .flex()
-                        .gap_1()
+                        .px_1()
+                        .border_b_1()
+                        .border_color(border)
                         .child(pane_tab(
                             "tab-notes",
                             "Notes",
@@ -3529,7 +3538,16 @@ impl Shell {
                         )),
                 )
             })
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_2()
+                    .child(body),
+            )
             .when_some(self.follow_ups_message.clone(), |sidebar, message| {
                 sidebar.child(
                     div()
@@ -3538,6 +3556,8 @@ impl Shell {
                         .aria_label(message.clone())
                         .text_xs()
                         .text_color(danger)
+                        .px_3()
+                        .pb_2()
                         .child(message),
                 )
             })
@@ -3549,6 +3569,8 @@ impl Shell {
                         .aria_label(message.clone())
                         .text_xs()
                         .text_color(muted)
+                        .px_3()
+                        .pb_2()
                         .child(message),
                 )
             })
@@ -3588,7 +3610,6 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .overflow_y_scroll()
                     .children(rows);
                 let message = self.task_message.as_ref().map(|message| {
@@ -3658,7 +3679,6 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .overflow_y_scroll()
                     .children(rows)
                     .into_any_element()
@@ -3700,7 +3720,6 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .overflow_y_scroll()
                     .children(rows)
                     .into_any_element()
@@ -3760,7 +3779,6 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_1()
                     .overflow_y_scroll()
                     .children(children)
                     .into_any_element()
@@ -3775,7 +3793,7 @@ impl Shell {
         let border = theme.border;
         let background = theme.background;
         let foreground = theme.foreground;
-        let accent = theme.accent;
+        let accent = crate::theme::accent(theme);
         let active = theme.list_active;
         let hover = theme.list_hover;
 
@@ -3803,27 +3821,30 @@ impl Shell {
         let header = div()
             .flex()
             .flex_col()
+            .bg(theme.sidebar)
             .border_b_1()
             .border_color(border)
             .child(
                 div()
                     .flex()
                     .items_center()
+                    .h(px(34.))
                     .gap_2()
-                    .px_4()
-                    .py_2()
+                    .px_3()
                     .child(
                         div()
                             .id("calendar-prev")
                             .test_support()
                             .aria_label("Previous")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.step_calendar(false, cx);
                             }))
-                            .child("‹"),
+                            .child(Icon::new(IconName::ChevronLeft).size(px(14.))),
                     )
                     .child(
                         div()
@@ -3839,21 +3860,26 @@ impl Shell {
                             .id("calendar-next")
                             .test_support()
                             .aria_label("Next")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.step_calendar(true, cx);
                             }))
-                            .child("›"),
+                            .child(Icon::new(IconName::ChevronRight).size(px(14.))),
                     )
                     .child(
                         div()
                             .id("calendar-today")
                             .test_support()
                             .aria_label("Today")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
+                            .text_sm()
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.calendar_today(cx);
@@ -3866,8 +3892,11 @@ impl Shell {
                             .id("calendar-month")
                             .test_support()
                             .aria_label("Month")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
+                            .text_sm()
                             .when(view.span == CalendarSpan::Month, move |button| {
                                 button.bg(active).text_color(foreground)
                             })
@@ -3882,8 +3911,11 @@ impl Shell {
                             .id("calendar-week")
                             .test_support()
                             .aria_label("Week")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
+                            .text_sm()
                             .when(view.span == CalendarSpan::Week, move |button| {
                                 button.bg(active).text_color(foreground)
                             })
@@ -3898,8 +3930,11 @@ impl Shell {
                             .id("calendar-close")
                             .test_support()
                             .aria_label("Close calendar")
+                            .flex()
+                            .items_center()
+                            .h(px(24.))
                             .px_2()
-                            .rounded(px(4.))
+                            .text_sm()
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.close_calendar(window, cx);
@@ -3907,7 +3942,7 @@ impl Shell {
                             .child("Close"),
                     ),
             )
-            .child(div().text_xs().text_color(muted).px_4().pb_2().child(hint))
+            .child(div().text_xs().text_color(muted).px_3().pb_1().child(hint))
             .when_some(warning, |header, warning| {
                 header.child(
                     div()
@@ -3916,8 +3951,8 @@ impl Shell {
                         .aria_label(warning.clone())
                         .text_xs()
                         .text_color(danger)
-                        .px_4()
-                        .pb_2()
+                        .px_3()
+                        .pb_1()
                         .child(warning),
                 )
             })
@@ -3929,8 +3964,8 @@ impl Shell {
                         .aria_label(message.clone())
                         .text_xs()
                         .text_color(danger)
-                        .px_4()
-                        .pb_2()
+                        .px_3()
+                        .pb_1()
                         .child(message),
                 )
             })
@@ -3942,8 +3977,8 @@ impl Shell {
                         .aria_label(notice.clone())
                         .text_xs()
                         .text_color(accent)
-                        .px_4()
-                        .pb_2()
+                        .px_3()
+                        .pb_1()
                         .child(notice),
                 )
             });
@@ -4039,7 +4074,7 @@ impl Shell {
         let border = theme.border;
         let active = theme.list_active;
         let hover = theme.list_hover;
-        let accent = theme.accent;
+        let accent = crate::theme::accent(theme);
         let days = calendar_view::week_days(view.anchor);
         let mut columns = Vec::with_capacity(7);
         for (index, day) in days.iter().enumerate() {
@@ -4128,7 +4163,7 @@ impl Shell {
         let border = theme.border;
         let active = theme.list_active;
         let hover = theme.list_hover;
-        let accent = theme.accent;
+        let accent = crate::theme::accent(theme);
         let foreground = theme.foreground;
         let selected = date == view.anchor;
         let is_today = date == today;
@@ -4275,7 +4310,8 @@ impl Shell {
             .flex()
             .flex_col()
             .gap_2()
-            .p_4()
+            .px_3()
+            .py_3()
             .overflow_y_scroll()
             .children(children)
             .into_any_element()
@@ -4626,7 +4662,6 @@ impl Shell {
                         .test_support()
                         .aria_selected(selected)
                         .aria_label(format!("{text} · due {due}"))
-                        .rounded(px(4.))
                         .px_2()
                         .py_1()
                         .text_sm()
@@ -4698,7 +4733,9 @@ impl Shell {
         let danger = theme.danger_foreground;
         let border = theme.border;
         let background = theme.background;
-        let accent = theme.accent;
+        let foreground = theme.foreground;
+        let accent = crate::theme::accent(theme);
+        let hover = theme.list_hover;
         let dirty = self.is_dirty(cx);
 
         let body = if self.calendar.is_some() {
@@ -4732,7 +4769,8 @@ impl Shell {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .p_4()
+                            .px_6()
+                            .py_4()
                             .child(
                                 TextView::markdown("note-preview-text", editor.read(cx).value())
                                     .scrollable(true),
@@ -4744,67 +4782,118 @@ impl Shell {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .p_4()
+                            .px_3()
+                            .py_2()
                             .child(
                                 Textarea::new(editor)
                                     .appearance(false)
                                     .bordered(false)
+                                    .font_family(theme.mono_font_family.clone())
+                                    .text_size(px(14.))
                                     .h_full(),
                             )
                             .into_any_element(),
                     };
+                    let (dir, file) = match path.rsplit_once('/') {
+                        Some((dir, file)) => (Some(dir.to_owned()), file.to_owned()),
+                        None => (None, path.clone()),
+                    };
                     let header = div()
                         .flex()
                         .flex_col()
-                        .border_b_1()
-                        .border_color(border)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .justify_between()
-                                .px_4()
-                                .py_2()
+                                .h(px(34.))
+                                .bg(theme.sidebar)
+                                .border_b_1()
+                                .border_color(border)
                                 .child(
                                     div()
-                                        .id("note-path")
-                                        .test_support()
-                                        .aria_label(path)
-                                        .text_sm()
-                                        .text_color(muted)
-                                        .child(note.path.clone()),
+                                        .h_full()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .pl_3()
+                                        .pr_4()
+                                        .bg(background)
+                                        .border_r_1()
+                                        .border_color(border)
+                                        .child(
+                                            div()
+                                                .max_w(px(320.))
+                                                .truncate()
+                                                .text_sm()
+                                                .text_color(foreground)
+                                                .child(file.clone()),
+                                        )
+                                        .when(dirty, |tab| {
+                                            tab.child(
+                                                div()
+                                                    .id("note-dirty")
+                                                    .test_support()
+                                                    .aria_label("unsaved")
+                                                    .size(px(6.))
+                                                    .bg(accent),
+                                            )
+                                        }),
                                 )
+                                .child(div().flex_1())
                                 .child(
                                     div()
                                         .id("note-mode")
                                         .test_support()
                                         .aria_label(mode)
+                                        .flex()
+                                        .items_center()
+                                        .h(px(24.))
+                                        .mr_2()
+                                        .px_2()
                                         .text_xs()
                                         .text_color(muted)
+                                        .cursor_pointer()
+                                        .hover(move |button| {
+                                            button.bg(hover).text_color(foreground)
+                                        })
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.toggle_preview(&TogglePreview, window, cx);
+                                            },
+                                        ))
                                         .child(mode),
                                 ),
                         )
-                        .when(dirty, |this| {
-                            this.child(
-                                div()
-                                    .id("note-dirty")
-                                    .test_support()
-                                    .aria_label("unsaved")
-                                    .px_4()
-                                    .pb_2()
-                                    .text_xs()
-                                    .text_color(accent)
-                                    .child("● unsaved — save"),
-                            )
-                        })
+                        .child(
+                            div()
+                                .id("note-path")
+                                .test_support()
+                                .aria_label(path)
+                                .flex()
+                                .items_center()
+                                .h(px(26.))
+                                .max_w_full()
+                                .truncate()
+                                .px_3()
+                                .border_b_1()
+                                .border_color(border)
+                                .text_xs()
+                                .text_color(muted)
+                                .when_some(dir, |row, dir| {
+                                    row.child(div().child(format!("{dir}/")))
+                                })
+                                .child(div().text_color(foreground).child(file)),
+                        )
                         .when_some(message, |this, message| {
                             this.child(
                                 div()
                                     .id("note-message")
                                     .test_support()
                                     .aria_label(message.clone())
-                                    .px_4()
-                                    .pb_2()
+                                    .px_3()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(border)
                                     .text_xs()
                                     .text_color(danger)
                                     .child(message),
@@ -4818,9 +4907,11 @@ impl Shell {
                                     .aria_label("File changed on disk")
                                     .flex()
                                     .items_center()
-                                    .gap_3()
-                                    .px_4()
-                                    .pb_2()
+                                    .gap_1()
+                                    .px_3()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(border)
                                     .text_xs()
                                     .text_color(danger)
                                     .child("File changed on disk")
@@ -4829,6 +4920,9 @@ impl Shell {
                                             .id("note-reload")
                                             .test_support()
                                             .aria_label("Reload")
+                                            .px_2()
+                                            .text_color(accent)
+                                            .hover(move |button| button.bg(hover))
                                             .on_click(cx.listener(Self::reload_note))
                                             .child("Reload"),
                                     )
@@ -4837,6 +4931,9 @@ impl Shell {
                                             .id("note-overwrite")
                                             .test_support()
                                             .aria_label("Overwrite")
+                                            .px_2()
+                                            .text_color(accent)
+                                            .hover(move |button| button.bg(hover))
                                             .on_click(cx.listener(Self::overwrite_note))
                                             .child("Overwrite"),
                                     ),
@@ -4869,6 +4966,7 @@ impl Shell {
         let Some(palette) = &self.palette else {
             return div().into_any_element();
         };
+        let overlay = cx.theme().overlay;
         let confirm = cx.entity().downgrade();
         let on_query = confirm.clone();
         let cancel = confirm.clone();
@@ -5027,12 +5125,12 @@ impl Shell {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(96.))
-            .bg(gpui_kit::hsla(0., 0., 0., 0.35))
+            .pt(px(72.))
+            .bg(overlay)
             .on_action(cx.listener(Self::dismiss_palette))
             .child(
                 div()
-                    .w(px(560.))
+                    .w(px(600.))
                     .max_w_full()
                     .flex()
                     .flex_col()
@@ -5101,6 +5199,7 @@ impl Shell {
             .test_support()
             .child(
                 StatusBar::new()
+                    .px_3()
                     .left(
                         div()
                             .id("status-vault")
@@ -5272,8 +5371,9 @@ fn calendar_pill(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let theme = cx.theme();
+    let accent = crate::theme::accent(theme);
     let color = if item.time.is_some() {
-        theme.accent
+        accent
     } else {
         theme.foreground
     };
@@ -5287,7 +5387,7 @@ fn calendar_pill(
         .text_color(color)
         .w_full()
         .truncate()
-        .hover(move |pill| pill.text_color(theme.accent))
+        .hover(move |pill| pill.text_color(accent))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
         }))
@@ -5482,11 +5582,10 @@ fn pane_tab(
         .flex()
         .justify_center()
         .py_1()
-        .rounded(px(4.))
         .text_xs()
         .text_color(color)
         .when(active, |tab| tab.bg(active_background))
-        .hover(|tab| tab.bg(hover_background))
+        .when(!active, |tab| tab.hover(|tab| tab.bg(hover_background)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.select_pane(pane, window, cx);
         }))
@@ -5541,21 +5640,28 @@ fn task_row(
         .test_support()
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .justify_center()
-        .py_1()
+        .items_center()
+        .gap_2()
+        .h(px(26.))
         .px_2()
-        .rounded(px(4.))
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
-        .hover(|row| row.bg(hover_background))
+        .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
-        .child(div().text_sm().child(title))
+        .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
         .when(!details.is_empty(), |row| {
-            row.child(div().text_xs().text_color(details_color).child(details))
+            row.child(
+                div()
+                    .flex_none()
+                    .max_w(px(110.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(details_color)
+                    .child(details),
+            )
         })
 }
 
@@ -5739,10 +5845,11 @@ fn project_card(
         .flex_col()
         .gap_1()
         .p_2()
-        .rounded(px(4.))
         .text_color(foreground)
         .when(selected, |card| card.bg(selected_background))
-        .hover(|card| card.bg(hover_background))
+        .when(!selected, |card| {
+            card.hover(|card| card.bg(hover_background))
+        })
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
@@ -5853,20 +5960,26 @@ fn project_row(
         .test_support()
         .flex_shrink_0()
         .flex()
-        .flex_col()
-        .justify_center()
-        .py_1()
+        .items_center()
+        .gap_2()
+        .h(px(26.))
         .px_2()
-        .rounded(px(4.))
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
-        .hover(|row| row.bg(hover_background))
+        .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_project(index, window, cx);
         }))
-        .child(div().text_sm().child(project.title.clone()))
-        .child(div().text_xs().text_color(muted).child(detail))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(project.title.clone()),
+        )
+        .child(div().flex_none().text_xs().text_color(muted).child(detail))
 }
 
 fn backlink_row(
@@ -5890,11 +6003,10 @@ fn backlink_row(
         .items_center()
         .h(px(24.))
         .px_2()
-        .rounded(px(4.))
         .text_sm()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
-        .hover(|row| row.bg(hover_background))
+        .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_backlink(index, window, cx);
         }))
@@ -5909,8 +6021,13 @@ fn note_row(
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
     let foreground = theme.sidebar_foreground;
+    let muted = theme.muted_foreground;
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
+    let (dir, name) = match path.rsplit_once('/') {
+        Some((dir, name)) => (Some(dir), name),
+        None => (None, path),
+    };
     div()
         .id(format!("note-{index}"))
         .role(Role::ListItem)
@@ -5920,18 +6037,21 @@ fn note_row(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .h(px(24.))
+        .h(px(26.))
         .px_2()
-        .rounded(px(4.))
+        .overflow_hidden()
         .text_sm()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
-        .hover(|row| row.bg(hover_background))
+        .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.select(index, window, cx);
             cx.notify();
         }))
-        .child(path.to_owned())
+        .when_some(dir, |row, dir| {
+            row.child(div().text_color(muted).child(format!("{dir}/")))
+        })
+        .child(name.to_owned())
 }
 
 #[cfg(test)]
@@ -6285,11 +6405,10 @@ mod tests {
 
             let theme = Theme::global(cx);
             assert_eq!(theme.mode, ThemeMode::Dark);
-            assert_eq!(
-                theme.colors.accent,
-                gpui_kit::rgb(crate::theme::ACCENT).into()
-            );
-            assert_eq!(theme.colors.primary, theme.colors.accent);
+            assert_eq!(theme.colors.ring, crate::theme::accent(theme));
+            assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+            assert_eq!(theme.radius, px(0.));
+            assert_eq!(theme.radius_lg, px(0.));
         });
     }
 
@@ -6301,11 +6420,10 @@ mod tests {
 
             let theme = Theme::global(cx);
             assert_eq!(theme.mode, ThemeMode::Light);
-            assert_eq!(
-                theme.colors.accent,
-                gpui_kit::rgb(crate::theme::ACCENT).into()
-            );
-            assert_eq!(theme.colors.primary, theme.colors.accent);
+            assert_eq!(theme.colors.ring, crate::theme::accent(theme));
+            assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+            assert_eq!(theme.radius, px(0.));
+            assert_eq!(theme.radius_lg, px(0.));
         });
     }
 

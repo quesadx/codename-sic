@@ -1,10 +1,26 @@
-//! The application theme: dark with one accent, on top of gpui-component.
+//! The application theme: Zed-like editor chrome, one accent.
+//!
+//! Everything is square: the pinned design language is a code editor's, where
+//! panels are flat fills separated by hairlines and chrome never competes with
+//! the text. Surfaces are solid (no blur, no translucency) and the single
+//! accent is reserved for state: focus, unsaved, today, selection text.
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, rgb};
+use gpui_kit::{App, Hsla, px, rgb};
 
-/// The single accent colour (PRODUCT: one accent).
+/// The single accent colour in the dark theme (PRODUCT: one accent).
 pub(crate) const ACCENT: u32 = 0x5b9dff;
+/// The accent in the light theme, darkened to keep text contrast on white.
+const ACCENT_LIGHT: u32 = 0x2b63d9;
+
+/// The accent as text or a thin indicator, resolved for the active mode.
+pub(crate) fn accent(theme: &Theme) -> Hsla {
+    if theme.is_dark() {
+        rgb(ACCENT).into()
+    } else {
+        rgb(ACCENT_LIGHT).into()
+    }
+}
 
 pub fn init(cx: &mut App, preference: app_runtime::Theme) {
     let mode = match preference {
@@ -13,9 +29,104 @@ pub fn init(cx: &mut App, preference: app_runtime::Theme) {
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        let accent = rgb(ACCENT).into();
-        theme.colors.primary = accent;
-        theme.colors.accent = accent;
-        theme.colors.sidebar_primary = accent;
+        // Zed's UI voices: IBM Plex Sans in the chrome, IBM Plex Mono in the
+        // editor (Zed Sans and Zed Mono are forks of the same family).
+        theme.font_family = "IBM Plex Sans".into();
+        theme.mono_font_family = "IBM Plex Mono".into();
+        theme.mono_font_size = px(14.);
+        // Sharp corners everywhere; a rounded control would break the world.
+        theme.radius = px(0.);
+        theme.radius_lg = px(0.);
+        theme.window_radius = px(0.);
+        theme.shadow = false;
+        // Focus is a tinted border; an outside ring would double it.
+        theme.focus_ring = false;
+
+        let accent = accent(theme);
+        if mode.is_dark() {
+            let text = rgb(0xd4d6db).into();
+            let colors = &mut theme.colors;
+            colors.background = rgb(0x141518).into();
+            colors.foreground = text;
+            colors.sidebar = rgb(0x0e0f12).into();
+            colors.sidebar_foreground = text;
+            colors.sidebar_border = rgb(0x25272d).into();
+            colors.sidebar_accent = rgb(0x22252b).into();
+            colors.sidebar_accent_foreground = text;
+            colors.border = rgb(0x25272d).into();
+            colors.input = rgb(0x2f3239).into();
+            colors.muted = rgb(0x1a1c21).into();
+            colors.muted_foreground = rgb(0x8a8f99).into();
+            colors.list = rgb(0x141518).into();
+            colors.list_hover = rgb(0x1a1c21).into();
+            colors.list_active = rgb(0x22252b).into();
+            colors.list_active_border = accent;
+            colors.list_highlight_foreground = accent;
+            colors.popover = rgb(0x17191e).into();
+            colors.popover_foreground = text;
+            // `accent` is a background token in this kit (selected rows); the
+            // bright blue stays on `ring`, `caret` and explicit indicators.
+            colors.accent = rgb(0x22252b).into();
+            colors.accent_foreground = text;
+            colors.selection = rgb(0x2b4a75).into();
+            colors.caret = accent;
+            colors.ring = accent;
+            colors.link = rgb(0x7fb4ff).into();
+            colors.danger_foreground = rgb(0xf07178).into();
+            colors.scrollbar = rgb(0x141518).into();
+            colors.scrollbar_thumb = rgb(0x34373e).into();
+            colors.scrollbar_thumb_hover = rgb(0x4a4e57).into();
+            colors.tab_bar = rgb(0x0e0f12).into();
+            colors.tab = rgb(0x0e0f12).into();
+            colors.tab_active = rgb(0x141518).into();
+            colors.tab_active_foreground = text;
+            colors.title_bar = rgb(0x0e0f12).into();
+            colors.title_bar_border = rgb(0x25272d).into();
+            colors.status_bar = rgb(0x0e0f12).into();
+            colors.status_bar_border = rgb(0x25272d).into();
+            colors.window_border = rgb(0x25272d).into();
+            colors.overlay = gpui_kit::hsla(0., 0., 0., 0.4);
+        } else {
+            let text = rgb(0x21242a).into();
+            let colors = &mut theme.colors;
+            colors.background = rgb(0xfcfcfd).into();
+            colors.foreground = text;
+            colors.sidebar = rgb(0xf2f2f4).into();
+            colors.sidebar_foreground = text;
+            colors.sidebar_border = rgb(0xd9dbe0).into();
+            colors.sidebar_accent = rgb(0xe6e8ec).into();
+            colors.sidebar_accent_foreground = text;
+            colors.border = rgb(0xd9dbe0).into();
+            colors.input = rgb(0xc9ccd2).into();
+            colors.muted = rgb(0xeceef1).into();
+            colors.muted_foreground = rgb(0x646a74).into();
+            colors.list = rgb(0xfcfcfd).into();
+            colors.list_hover = rgb(0xeceef1).into();
+            colors.list_active = rgb(0xe4e7ec).into();
+            colors.list_active_border = accent;
+            colors.list_highlight_foreground = accent;
+            colors.popover = rgb(0xffffff).into();
+            colors.popover_foreground = text;
+            colors.accent = rgb(0xe4e7ec).into();
+            colors.accent_foreground = text;
+            colors.selection = rgb(0xbcd4f7).into();
+            colors.caret = accent;
+            colors.ring = accent;
+            colors.link = accent;
+            colors.danger_foreground = rgb(0xc0392b).into();
+            colors.scrollbar = rgb(0xfcfcfd).into();
+            colors.scrollbar_thumb = rgb(0xc3c6cc).into();
+            colors.scrollbar_thumb_hover = rgb(0xa8acb4).into();
+            colors.tab_bar = rgb(0xf2f2f4).into();
+            colors.tab = rgb(0xf2f2f4).into();
+            colors.tab_active = rgb(0xfcfcfd).into();
+            colors.tab_active_foreground = text;
+            colors.title_bar = rgb(0xf2f2f4).into();
+            colors.title_bar_border = rgb(0xd9dbe0).into();
+            colors.status_bar = rgb(0xf2f2f4).into();
+            colors.status_bar_border = rgb(0xd9dbe0).into();
+            colors.window_border = rgb(0xd9dbe0).into();
+            colors.overlay = gpui_kit::hsla(0., 0., 0., 0.2);
+        }
     });
 }

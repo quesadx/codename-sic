@@ -44,42 +44,44 @@ pub fn run() {
     if let Some(vault) = &vault {
         reminders::start(vault);
     }
-    gpui_kit::application().run(move |cx: &mut App| {
-        cx.set_global(AppRuntime { _runtime: runtime });
-        gpui_kit::init(cx);
-        shell::init(cx, &config.keymap);
-        theme::init(cx, config.settings.theme);
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::Assets)
+        .run(move |cx: &mut App| {
+            cx.set_global(AppRuntime { _runtime: runtime });
+            gpui_kit::init(cx);
+            shell::init(cx, &config.keymap);
+            theme::init(cx, config.settings.theme);
 
-        let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-        let opened = gpui_kit::open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("sic".into()),
+            let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+            let opened = gpui_kit::open_window(
+                WindowOptions {
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("sic".into()),
+                        ..Default::default()
+                    }),
+                    app_id: Some("sic".into()),
                     ..Default::default()
-                }),
-                app_id: Some("sic".into()),
-                ..Default::default()
-            },
-            cx,
-            |window, cx| {
-                let shell =
-                    cx.new(|cx| shell::Shell::new(vault, caldav, sync, index_path, window, cx));
-                let weak = shell.downgrade();
-                window.on_window_should_close(cx, move |_window, cx| {
-                    weak.update(cx, |shell, cx| shell.can_quit(cx))
-                        .unwrap_or(true)
-                });
-                shell
-            },
-        );
-        if let Err(error) = opened {
-            eprintln!("sic: failed to open the window: {error}");
-            cx.quit();
-        }
+                },
+                cx,
+                |window, cx| {
+                    let shell =
+                        cx.new(|cx| shell::Shell::new(vault, caldav, sync, index_path, window, cx));
+                    let weak = shell.downgrade();
+                    window.on_window_should_close(cx, move |_window, cx| {
+                        weak.update(cx, |shell, cx| shell.can_quit(cx))
+                            .unwrap_or(true)
+                    });
+                    shell
+                },
+            );
+            if let Err(error) = opened {
+                eprintln!("sic: failed to open the window: {error}");
+                cx.quit();
+            }
 
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
 }
 
 #[cfg(test)]
