@@ -4,6 +4,7 @@
 result
 result-*
 .direnv/
+.envrc
 
 # Local worktrees and manual test vaults
 /.worktrees/

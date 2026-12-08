@@ -1,20 +1,59 @@
 # sic — product
 
+<!-- impeccable:product-schema 1 -->
+
 **One-liner:** a fast, local-first desktop workspace where Markdown notes, tasks,
 calendar and projects share one vault.
 
-## User
+## Platform
+
+desktop (native; Rust/GPUI, Linux-first, CI on macOS and Windows)
+
+## Users
 
 Developers who already keep notes in Markdown and work in git repositories. They want
 Obsidian-compatible files without a web app, plus tasks, calendar and project context
 that stay close to the notes.
 
-## Core loop
+## Product Purpose
 
-Open a vault → jump to a note by fuzzy search → write and link → turn a line into a
-task → see it in the agenda/calendar → track it in a project linked to a repo.
+A fast, local-first desktop workspace where Markdown notes, tasks, calendar and
+projects share one vault. Success for v1 is an installable editor with full-text search
+and wikilink navigation; tasks, calendar, projects and sync ship before it.
 
-## Surfaces
+**Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
+line into a task → see it in the agenda/calendar → track it in a project linked to a
+repo.
+
+### Release cuts
+
+- **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
+- **v0.2:** M3–M4 — tasks, agenda, local calendar, ICS.
+- **v0.3:** M5–M6 — projects, git/forge, CalDAV, cloud sync.
+- **v1.0:** M7 — installable editor, full-text search, wikilink navigation/backlinks.
+  Integrations are frozen; exports, updater and extra packaging are post-v1.
+
+## Positioning
+
+Native Rust desktop rendering (GPUI, no webview or browser stack) over
+Obsidian-compatible Markdown files, with tasks, calendar and projects kept as plain
+files in the same vault. Local-first: works offline, no account, no telemetry; SQLite
+is a disposable index and the files stay the truth.
+
+## Operating Context
+
+Developers work in existing git repositories of `.md` files, often created in Obsidian
+(`.obsidian/` preserved but ignored). A vault is a folder passed as the first argument
+or set in `settings.json`; config lives in `$XDG_CONFIG_HOME/sic`
+(`$SIC_CONFIG_DIR` overrides), and `keymap.json` rebinds actions. The calendar reads a
+vault `calendar/` folder as a vdir collection of `.ics` files. Development and primary
+verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu,
+macOS and Windows. GNOME blocks screenshots on the Wayland host, so UI evidence is
+captured under X11.
+
+## Capabilities and Constraints
+
+### Surfaces
 
 - **Vault and notes:** open any folder of `.md` files; wikilinks, embeds, callouts,
   tags, frontmatter, attachments; `.obsidian/` preserved but ignored.
@@ -29,32 +68,49 @@ task → see it in the agenda/calendar → track it in a project linked to a rep
   list, kanban and timeline views; GitHub/GitLab follow-ups.
 - **Command palette:** every command reachable by keyboard.
 
-## UX principles (Zed-like)
-
-- Keyboard first: palette, quick switcher, and keybindings for every frequent action.
-- Instant: no spinners for local work; search and switching feel immediate.
-- Quiet chrome: dense, neutral interface; content is the hierarchy. One accent colour.
-- Native rendering: no webview, no browser stack.
-- Local-first: the app works offline and reads plain files; cloud is opt-in per vault.
-- Predictable data: save is explicit and atomic; external changes are detected, never
-  clobbered.
-
-## Data rules
+### Data rules
 
 - Markdown and iCalendar files are the truth; the SQLite index is disposable.
 - Tasks and project metadata live in the files, not only in the database.
 - Sync conflicts produce conflict copies rather than silent overwrites.
 - No telemetry; no account required.
 
-## Release cuts
-
-- **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
-- **v0.2:** M3–M4 — tasks, agenda, local calendar, ICS.
-- **v0.3:** M5–M6 — projects, git/forge, CalDAV, cloud sync.
-- **v1.0:** M7 — installable editor, full-text search, wikilink navigation/backlinks.
-  Integrations are frozen; exports, updater and extra packaging are post-v1.
-
-## Non-goals for v1
+### Non-goals for v1
 
 Mobile, real-time collaboration/CRDT, a plugin runtime (reserve the boundary only), a web
 version, telemetry, and bundled cloud storage.
+
+Technical constraints live in [AGENTS.md](../AGENTS.md) and
+[stack_revision_2.md](../stack_revision_2.md): exact dependency pins, rustls with ring
+only, permissive licences only, no `unsafe`, read-only git integration, and secrets
+only from the OS keyring with an environment fallback.
+
+## Brand Commitments
+
+- Name `sic`, written lowercase; icon at `resources/sic.svg` and desktop entry at
+  `resources/sic.desktop`.
+- Zed-like keyboard-first editing is a binding UX reference, with quiet chrome: a dense,
+  neutral interface whose content is the hierarchy, and one accent colour.
+
+## Evidence on Hand
+
+- Real vault notes and task records throughout `docs/`; decisions in `docs/decisions/`.
+- `resources/sic.svg` and `resources/sic.desktop` for packaging.
+- GPUI smoke evidence in `docs/spikes/gpui-smoke.md`.
+- No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;
+  do not fabricate them. The licence is TBD.
+
+## Product Principles
+
+- Keyboard first: palette, quick switcher, and keybindings for every frequent action.
+- Instant: no spinners for local work; search and switching feel immediate.
+- Content is the hierarchy: dense, neutral chrome, no ornament competing with the work.
+- Local-first: the app works offline and reads plain files; cloud is opt-in per vault.
+- Predictable data: save is explicit and atomic; external changes are detected, never
+  clobbered.
+
+## Accessibility & Inclusion
+
+Keyboard-first is the confirmed accessibility requirement: every frequent action is
+reachable without a pointer. No formal standard (WCAG or platform accessibility API
+support) has been set for the native UI; do not claim compliance.

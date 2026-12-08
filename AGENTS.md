@@ -5,6 +5,9 @@ tasks and projects, built in Rust on GPUI. The authoritative stack is
 [stack_revision_2.md](stack_revision_2.md); product scope is
 [docs/PRODUCT.md](docs/PRODUCT.md).
 
+Mutable state — current phase, gates, next task — lives in [docs/PLAN.md](docs/PLAN.md)
+and `./scripts/status.sh`. The rules below are durable.
+
 ## Read order
 
 1. This file.
@@ -15,6 +18,19 @@ tasks and projects, built in Rust on GPUI. The authoritative stack is
 
 Do not read the whole stack spec by default. Do not re-litigate settled decisions.
 
+## Where things live
+
+| Crate | Owns |
+|---|---|
+| `app-core` | Vault/note I/O, frontmatter, Markdown and task parsing, SQLite + FTS index |
+| `app-runtime` | Settings/keymap, paths, logging, file watching, index maintenance |
+| `app-calendar` | `calcard`/`chrono` and `libdav` boundaries; vdir store, events, todos, ICS, CalDAV |
+| `app-projects` | Project frontmatter parsing and vault listing |
+| `app-git` | Read-only `git2` snapshots and GitHub follow-ups |
+| `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets |
+| `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |
+| `app-cli` | `sic` binary (vault, search, secret commands) |
+
 ## Non-negotiables
 
 - Files are the source of truth; SQLite is a rebuildable index. The database must never
@@ -22,21 +38,27 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 - Atomic writes: write a temp file in the same directory, sync, rename. Never silently
   delete or overwrite a user file; unresolvable conflicts become conflict copies.
 - GPUI types live only in `app-ui`. Domain crates exchange `&str`/`String`/byte ranges.
-  No `gpui` dependency outside `app-ui`.
-- Exact-pin `gpui-kit` (`=0.11.0`), `gpui-pre` and OpenDAL. Never run `cargo update` on
-  them; upgrades are dedicated tasks with a decision record.
-- Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`.
+  No `gpui-kit` or GPUI dependency outside `app-ui`.
+- Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.11.0, the `opendal-*` 0.59.5
+  crates, `calcard` 0.3.14, `libdav` 0.11.2, the keyring stores 1.0.1. Never run
+  `cargo update` on them; upgrades are dedicated tasks with a decision record.
+- Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
+  (`scripts/check.sh` enforces both).
 - Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,
-  Zlib). No GPL/AGPL/EUPL. The only exceptions are three unmodified MPL-2.0 crates
-  pulled by GPUI (D-0004); new dependencies need a decision record.
+  Zlib). No GPL/AGPL/EUPL. Exceptions are scoped in `deny.toml` with their rationale; a
+  new exception needs a decision record.
 - No telemetry, no required account, no secrets in the repository or config files.
-- `jiff` for time outside `app-calendar`; `chrono` only inside `app-calendar` at the
-  `calcard` boundary.
+  Secrets resolve from the OS keyring, with environment variables as an explicit
+  fallback only (D-0032); never log or print them.
+- `jiff` for time in our crates; `chrono` types appear only across the `calcard`
+  boundary inside `app-calendar`.
+- `app-git` stays read-only; network and git writes go through the user's `git` CLI
+  (D-0028).
 - `unsafe` is forbidden in our crates.
 
 ## Environment (NixOS)
 
-Everything runs inside the dev shell:
+Local work runs inside the dev shell:
 
 ```
 nix develop
@@ -49,6 +71,9 @@ and the GPUI native libraries. Do not install a separate rustup toolchain.
 
 Quality gate: `nix develop -c ./scripts/check.sh` must pass before a task is done.
 
+CI runs the same check on Ubuntu, macOS and Windows. Keep platform-specific code behind
+`cfg` and do not assume the Linux/Wayland host.
+
 UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are
 blocked. For a screenshot or real key injection, run the app under X11
 (`env -u WAYLAND_DISPLAY`), use `xdotool search --name '^sic$'` and
@@ -58,8 +83,9 @@ are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
 
 ## Task workflow (every session)
 
-1. Pick a task: the user names one, or take the first `todo` in the current phase whose
-   `depends_on` entries are `done` (lowest ID). `./scripts/status.sh` shows the board.
+1. Pick a task: the user names one, or take the lowest `todo` in the current phase whose
+   `depends_on` entries are `done`. `./scripts/status.sh` shows the board. If the phase
+   has no `todo`, write the next phase's task files from PLAN (one phase ahead) first.
 2. Create branch `task/<ID>-<slug>`, set `status: doing` and `branch:` in the task file.
    Commit `"<ID>: start"`.
 3. Do only that task's scope. If you find unrelated work, create a new task file with
@@ -67,9 +93,10 @@ are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
 4. Run the verification commands. For UI work, launch the app on the Linux/Wayland
    desktop and record what you saw.
 5. Tick acceptance boxes, add dated Log entries and a Result section. Set
-   `status: done` or `status: blocked`.
+   `status: done` or `status: blocked`. If the task closes a phase gate, update the
+   status line and gate text in `docs/PLAN.md`.
 6. `git rebase main`, run the full check, then `git switch main && git merge --ff-only
-   task/...`, and delete the branch.
+   task/...`, `git push origin main`, and delete the branch.
 7. Report: task ID, what changed, verification evidence, next task.
 
 If a change would alter the stack, stop and write a `proposed` ADR in
@@ -87,7 +114,8 @@ Never run two agents in the same working tree.
 - No force-push, no history rewrite, no secrets, no generated vault databases, no
   binaries over ~1 MB.
 - `Cargo.lock` is committed. Pins change only in dedicated upgrade tasks.
-- If a remote exists later, task branches become PRs; a red branch is never merged.
+- `origin` is GitHub and `main` tracks it. Push after the ff-only merge; a red branch is
+  never merged.
 
 ## Code conventions
 
@@ -95,7 +123,8 @@ Never run two agents in the same working tree.
 - `thiserror` in libraries, `anyhow` at binary/app edges.
 - No `unwrap`/`expect` in library code outside tests; return errors with context.
 - Tests live next to code or in `tests/`. Parsers, frontmatter round-trips, recurrence
-  and sync merges get proptest coverage. UI view-models get `#[gpui::test]` where possible.
+  and sync merges get proptest coverage. UI view-models get `#[gpui_kit::test]` where
+  possible.
 - New crates use the `app-*` names and join the workspace; add one only when a task
   needs it.
 - Comment the why, not the what. Mark deliberate limits with
