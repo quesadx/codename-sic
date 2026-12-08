@@ -19,7 +19,7 @@ that stay close to the notes.
 
 A fast, local-first desktop workspace where Markdown notes, tasks, calendar and
 projects share one vault. Success for v1 is an installable editor with full-text search
-and wikilink navigation; tasks, calendar, projects and sync ship before it.
+and wikilink navigation; tasks, calendar and projects ship before it.
 
 **Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
 line into a task → see it in the agenda/calendar → track it in a project linked to a
@@ -29,9 +29,11 @@ repo.
 
 - **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
 - **v0.2:** M3–M4 — tasks, agenda, local calendar, ICS.
-- **v0.3:** M5–M6 — projects, git/forge, CalDAV, cloud sync.
+- **v0.3:** M5 — projects, git/forge. Remote sync (CalDAV, WebDAV/Nextcloud, Google
+  Drive) is deferred until after v1 (D-0034).
 - **v1.0:** M7 — installable editor, full-text search, wikilink navigation/backlinks.
-  Integrations are frozen; exports, updater and extra packaging are post-v1.
+  Projects and forge are frozen; exports, updater, extra packaging and remote sync are
+  post-v1.
 
 ## Positioning
 
@@ -61,9 +63,10 @@ captured under X11.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
 - **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority,
-  project, repo, follow-up); agenda and filtered views; VTODO for CalDAV.
+  project, repo, follow-up); agenda and filtered views; VTODO mapping for export.
 - **Calendar:** local vdir `.ics` calendars, month/week/agenda views, recurring events,
-  reminders while the app runs, subscriptions, ICS import/export, CalDAV sync.
+  reminders while the app runs, subscriptions, ICS import/export. CalDAV sync is
+  deferred (D-0034).
 - **Projects:** a note with frontmatter (status, milestones, owners, linked repos);
   list, kanban and timeline views; GitHub/GitLab follow-ups.
 - **Command palette:** every command reachable by keyboard.
@@ -72,13 +75,14 @@ captured under X11.
 
 - Markdown and iCalendar files are the truth; the SQLite index is disposable.
 - Tasks and project metadata live in the files, not only in the database.
-- Sync conflicts produce conflict copies rather than silent overwrites.
+- Remote sync, when it returns, must produce conflict copies rather than silent
+  overwrites.
 - No telemetry; no account required.
 
 ### Non-goals for v1
 
 Mobile, real-time collaboration/CRDT, a plugin runtime (reserve the boundary only), a web
-version, telemetry, and bundled cloud storage.
+version, telemetry, bundled cloud storage, and built-in remote sync until after v1.
 
 Technical constraints live in [AGENTS.md](../AGENTS.md) and
 [stack_revision_2.md](../stack_revision_2.md): exact dependency pins, rustls with ring
@@ -105,7 +109,7 @@ only from the OS keyring with an environment fallback.
 - Keyboard first: palette, quick switcher, and keybindings for every frequent action.
 - Instant: no spinners for local work; search and switching feel immediate.
 - Content is the hierarchy: dense, neutral chrome, no ornament competing with the work.
-- Local-first: the app works offline and reads plain files; cloud is opt-in per vault.
+- Local-first: the app works offline and reads plain files; v1 has no remote sync.
 - Predictable data: save is explicit and atomic; external changes are detected, never
   clobbered.
 

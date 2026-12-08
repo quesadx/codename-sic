@@ -5,8 +5,18 @@
 //! the text. Surfaces are solid (no blur, no translucency) and the single
 //! accent is reserved for state: focus, unsaved, today, selection text.
 
+use std::borrow::Cow;
+
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
+
+/// The bundled Lilex faces, so the app does not depend on system fonts.
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/Lilex-Regular.ttf"),
+    include_bytes!("../assets/fonts/Lilex-Bold.ttf"),
+    include_bytes!("../assets/fonts/Lilex-Italic.ttf"),
+    include_bytes!("../assets/fonts/Lilex-BoldItalic.ttf"),
+];
 
 /// The single accent colour in the dark theme (PRODUCT: one accent).
 pub(crate) const ACCENT: u32 = 0x5b9dff;
@@ -27,12 +37,15 @@ pub fn init(cx: &mut App, preference: app_runtime::Theme) {
         app_runtime::Theme::Dark => ThemeMode::Dark,
         app_runtime::Theme::Light => ThemeMode::Light,
     };
+    let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        tracing::warn!(%error, "could not load the bundled Lilex fonts");
+    }
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        // Zed's UI voices: IBM Plex Sans in the chrome, IBM Plex Mono in the
-        // editor (Zed Sans and Zed Mono are forks of the same family).
-        theme.font_family = "IBM Plex Sans".into();
-        theme.mono_font_family = "IBM Plex Mono".into();
+        // One family everywhere; bundle version 2.700 (OFL-1.1, see app-ui/assets/fonts).
+        theme.font_family = "Lilex".into();
+        theme.mono_font_family = "Lilex".into();
         theme.mono_font_size = px(14.);
         // Sharp corners everywhere; a rounded control would break the world.
         theme.radius = px(0.);

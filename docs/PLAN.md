@@ -3,8 +3,9 @@
 Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M6 done (M6-001–M6-006,
 gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done
 (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
-views, GitHub follow-up resolution and WebDAV/Drive sync shipped in M5–M6. Integrations
-are frozen. Product: [PRODUCT.md](PRODUCT.md).
+views and GitHub follow-up resolution shipped in M5. Remote sync (WebDAV/Nextcloud,
+Google Drive and CalDAV) is disabled in the app and deferred post-v1 (D-0034); its code
+stays dormant in the workspace. Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -34,13 +35,14 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M1 Headless vault** | Vault I/O, Markdown/frontmatter parse, SQLite+FTS index, CLI | Fixture vault indexed and searchable via `sic`; index rebuild deterministic |
 | **M2 Walking skeleton UI** | App shell, note list, quick switcher, command palette, editor + save | Edit a real vault from the app without data loss |
 | **M3 Tasks** | Checkbox parsing, task views, quick capture, VTODO mapping, agenda | Tasks round-trip and appear in the agenda |
-| **M4 Calendar** | vdir storage, month/week views, events, reminders, ICS, CalDAV | Two-way sync against local Radicale, then Nextcloud |
+| **M4 Calendar** | vdir storage, month/week views, events, reminders, ICS; CalDAV dormant | Two-way sync against local Radicale, then Nextcloud (historical; disabled in v1) |
 | **M5 Projects + git** | Project notes/views, git2 status/branches/log, forge follow-ups | A real repo is linked and follow-ups resolve |
-| **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring | Nextcloud two-way sync; conflicts handled without data loss |
+| **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring (dormant) | Nextcloud two-way sync verified in M6; disabled in v1 (D-0034) |
 | **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
 
-Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5–M6, **v1.0** = M7
-(editor). Exports, updater and non-editor packaging move to a post-v1 backlog.
+Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
+**v1.0** = M7 (editor). M6 remote sync stays dormant until after v1. Exports, updater and
+non-editor packaging move to a post-v1 backlog.
 
 ## M0 — Foundation
 
@@ -118,7 +120,9 @@ calendar work and shipped as M4-002 rather than blocking the M3 gate.
 ## M4 — Calendar
 
 M4-001 through M4-009 done. Gate: **met on 2026-11-25.** Two-way sync was verified
-against local Radicale and a Docker Nextcloud instance.
+against local Radicale and a Docker Nextcloud instance. CalDAV sync is disabled in the
+app since D-0034; the vdir store, local calendar, ICS import/export and VTODO mapping
+remain.
 
 | Task | Title |
 |---|---|
@@ -157,12 +161,13 @@ timeline views; M5-005 adds the `Forge` trait, GitHub resolution and automatic c
 of closed follow-ups. Local git is read-only in M5; fetch/pull/push stay with the system
 CLI, and forge writes are out of scope.
 
-## M6 — Sync and OAuth
+## M6 — Sync and OAuth (dormant)
 
 Gate: **met on 2026-11-26.** Nextcloud two-way sync; conflicts handled without data
 loss. Evidence: M6-003 task log and screenshots. M6-005 adds the Google Drive backend
 behind the same boundary; a real Google run remains blocked by app credentials and
-scope verification (D-0033).
+scope verification (D-0033). Remote sync is disabled in the app since D-0034: the
+crates and tests stay, but settings and UI entry points are gone.
 
 | Task | Title |
 |---|---|
@@ -195,13 +200,14 @@ work. Evidence: M7-001, M7-002 and M7-003 task logs.
 
 The editor itself shipped in M2: raw editing, atomic save, external-change refusal,
 fuzzy quick switcher, command palette and the `f5` preview toggle. M7 makes it a daily
-driver instead of adding tabs, plugins or a second rendering engine. Integrations
-(CalDAV, vault sync, Drive, forge follow-ups, projects) are frozen: they stay in the
-tree and must keep their tests green, but they are not on the v1.0 path.
+driver instead of adding tabs, plugins or a second rendering engine. Projects and forge
+follow-ups are frozen: they stay in the tree and must keep their tests green, but they
+are not on the v1.0 path. Remote sync (CalDAV, WebDAV/Nextcloud, Google Drive) is
+disabled and deferred (D-0034).
 
-Deferred until after v1.0: HTML/ICS/CSV export, Typst PDF, DOCX, updater, AppImage and
-platform installers, accessibility/performance hardening, tabs/splits, inline live
-preview and a graph view.
+Deferred until after v1.0: remote sync (WebDAV/Nextcloud, Google Drive, CalDAV),
+HTML/ICS/CSV export, Typst PDF, DOCX, updater, AppImage and platform installers,
+accessibility/performance hardening, tabs/splits, inline live preview and a graph view.
 
 ## Spec map
 

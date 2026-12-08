@@ -76,6 +76,10 @@ first command-line argument overrides `settings.json`. Keymap entries replace th
 defaults for that action; an empty array disables it. See
 [D-0013](docs/decisions/0013-settings-keymap.md) for the accepted syntax and limits.
 
+Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is not available in this build.
+Old `sync` and `caldav` settings are ignored with a warning; see
+[D-0034](docs/decisions/0034-remote-sync-dormant.md).
+
 Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. The
 zoom is kept in the app state directory, not in `settings.json`.
 

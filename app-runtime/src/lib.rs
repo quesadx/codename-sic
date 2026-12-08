@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use app_core::index::{Index, IndexError, SyncStats};
 use app_core::vault::Vault;
 
-pub use config::{CalDav, Config, Keymap, Settings, Sync, SyncProvider, Theme};
+pub use config::{Config, Keymap, Settings, Theme};
 pub use paths::AppPaths;
 pub use watch::{VaultWatcher, WatchError};
 

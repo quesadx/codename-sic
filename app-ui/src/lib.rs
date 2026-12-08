@@ -38,8 +38,6 @@ pub fn run() {
         std::env::args_os().nth(1).map(PathBuf::from),
         &config.settings,
     );
-    let caldav = config.settings.caldav.clone();
-    let sync = config.settings.sync.clone();
     let index_path = vault.as_ref().map(|path| runtime.paths.index_path(path));
     let zoom_path = Some(runtime.paths.state_dir().join("zoom"));
     let sidebar_width_path = Some(runtime.paths.state_dir().join("sidebar-width"));
@@ -70,8 +68,6 @@ pub fn run() {
                     let shell = cx.new(|cx| {
                         shell::Shell::new(
                             vault,
-                            caldav,
-                            sync,
                             index_path,
                             zoom_path,
                             sidebar_width_path,
@@ -105,8 +101,6 @@ mod tests {
         let settings = app_runtime::Settings {
             vault: Some("/configured".into()),
             theme: app_runtime::Theme::Light,
-            caldav: None,
-            sync: None,
         };
 
         assert_eq!(

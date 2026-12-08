@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_calendar::{
-    CalDavConfig, CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
-    SyncReport, export_file, import_file, sync as sync_calendar,
+    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
+    import_file,
 };
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
@@ -23,10 +23,6 @@ use app_git::{
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use app_sync::secrets::{self, SecretKind};
-use app_sync::{
-    GdriveStore, GoogleOAuth, OAuthError, OAuthProvider, OAuthToken, RemoteStore, SyncOptions,
-    SyncReport as VaultSyncReport, WebDavStore,
-};
 use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -50,7 +46,6 @@ gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(followups, [RefreshFollowUps]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
-gpui_kit::actions!(sync, [SyncVault]);
 
 /// Shown when a switch is refused because the buffer has unsaved text.
 const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
@@ -60,8 +55,6 @@ const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks."
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when quitting would lose an unsaved buffer or event draft.
 const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
-/// Shown when a local write would race a vault sync.
-const SYNC_BUSY: &str = "A sync is running; try again when it finishes.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "RAW · f5 preview";
@@ -79,7 +72,7 @@ const SIDEBAR_MAX_WIDTH: f32 = 30.;
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 9] = [
     "Reload notes",
     "New note",
     "Search notes",
@@ -88,12 +81,10 @@ const COMMANDS: [&str; 11] = [
     "Toggle calendar",
     "Import ICS",
     "Export ICS",
-    "Sync calendar",
-    "Sync vault",
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 13] = [
+const CONFIGURABLE_ACTIONS: [&str; 12] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
@@ -105,7 +96,6 @@ const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "projects::ToggleProjects",
     "followups::RefreshFollowUps",
     "calendar::ToggleCalendar",
-    "sync::SyncVault",
     "palette::Quit",
 ];
 
@@ -203,13 +193,6 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "calendar::ToggleCalendar",
         "ctrl-shift-c",
         ToggleCalendar,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "sync::SyncVault",
-        "ctrl-shift-y",
-        SyncVault,
     ));
     bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
 
@@ -354,11 +337,7 @@ pub struct Shell {
     calendar: Option<CalendarView>,
     /// Event form over the calendar; None when closed.
     calendar_editor: Option<CalendarEditor>,
-    /// One configured CalDAV collection; the password comes from the keyring.
-    caldav: Option<app_runtime::CalDav>,
-    /// One configured WebDAV vault sync; the password comes from the keyring.
-    sync: Option<app_runtime::Sync>,
-    /// Persistent index shared by sync and full-text search.
+    /// Persistent index shared by search and backlinks.
     index_path: Option<PathBuf>,
     /// The index has been opened and rescanned for the current vault.
     index_ready: bool,
@@ -373,14 +352,6 @@ pub struct Shell {
     backlink_selected: usize,
     /// Like `load_id`, but for the backlink query.
     backlink_load_id: u64,
-    /// Injected remote store for tests; production opens the configured backend.
-    sync_store: Option<Arc<dyn RemoteStore + Send + Sync>>,
-    /// Last Google token; the refresh token lives in the keyring.
-    google_token: Option<OAuthToken>,
-    /// A vault sync is in flight; another request is ignored.
-    syncing: bool,
-    /// Last sync result or refusal, shown in the sidebar.
-    sync_message: Option<String>,
     /// Config directory, for the Settings menu's file links.
     config_dir: Option<PathBuf>,
     /// UI scale; every layout size and text size is relative to the rem size.
@@ -426,8 +397,6 @@ struct CalendarView {
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
     notice: Option<String>,
-    /// A sync is in flight; another request is ignored.
-    syncing: bool,
     /// Like `load_id`, but for the calendar reload.
     load_id: u64,
 }
@@ -452,7 +421,6 @@ impl CalendarView {
             data: CalendarLoad::Loading,
             message: None,
             notice: None,
-            syncing: false,
             load_id: 0,
         }
     }
@@ -526,15 +494,6 @@ impl SidebarPane {
             Self::Tasks => Some("ctrl-t"),
             Self::Agenda => Some("ctrl-g"),
             Self::Projects => Some("ctrl-shift-b"),
-        }
-    }
-
-    /// The key path for the active pane, shown as the sidebar footer.
-    fn hint(self) -> &'static str {
-        match self {
-            Self::Notes => "↑↓ move · enter open",
-            Self::Tasks | Self::Agenda => "space toggle · enter open",
-            Self::Projects | Self::Links => "enter open · esc notes",
         }
     }
 }
@@ -722,8 +681,6 @@ impl Shell {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         vault: Option<PathBuf>,
-        caldav: Option<app_runtime::CalDav>,
-        sync: Option<app_runtime::Sync>,
         index_path: Option<PathBuf>,
         zoom_path: Option<PathBuf>,
         sidebar_width_path: Option<PathBuf>,
@@ -768,7 +725,6 @@ impl Shell {
                 cx,
             ))
         });
-        let sync_message = sync.as_ref().map(|_| "Not synced yet".to_owned());
         Self {
             focus,
             vault,
@@ -788,8 +744,6 @@ impl Shell {
             ics_message: None,
             calendar: None,
             calendar_editor: None,
-            caldav,
-            sync,
             index_path,
             index_ready: false,
             index_rescanning: false,
@@ -798,10 +752,6 @@ impl Shell {
             backlinks: BacklinkLoad::Loaded(Vec::new()),
             backlink_selected: 0,
             backlink_load_id: 0,
-            sync_store: None,
-            google_token: None,
-            syncing: false,
-            sync_message,
             config_dir: app_runtime::AppPaths::resolve()
                 .ok()
                 .map(|paths| paths.config_dir().to_path_buf()),
@@ -1172,9 +1122,6 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> (usize, Vec<String>) {
-        if self.syncing {
-            return (0, vec![SYNC_BUSY.to_owned()]);
-        }
         let FollowUpLoad::Loaded(states) = &self.follow_ups else {
             return (0, Vec::new());
         };
@@ -1768,7 +1715,6 @@ impl Shell {
             "enter" => self.edit_selected_calendar_event(window, cx),
             "i" => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
             "e" => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
-            "s" => self.sync_calendar(window, cx),
             _ => {}
         }
     }
@@ -1898,294 +1844,6 @@ impl Shell {
                 cx.notify();
             }
         }
-    }
-
-    /// `s` and the palette command: sync the configured collection in both directions.
-    fn sync_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.calendar_editor.is_some() {
-            return;
-        }
-        if self.calendar.is_none() {
-            if self.vault.is_none() {
-                return;
-            }
-            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
-            self.load_calendar(window, cx);
-        }
-        let Some(view) = self.calendar.as_mut() else {
-            return;
-        };
-        if view.syncing {
-            return;
-        }
-        let Some(config) = self.caldav.clone() else {
-            view.message = Some("No CalDAV calendar configured.".to_owned());
-            cx.notify();
-            return;
-        };
-        let Some(root) = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().join(CALENDAR_DIR))
-        else {
-            view.message = Some("No vault is open.".to_owned());
-            cx.notify();
-            return;
-        };
-
-        let password = match secrets::resolve(SecretKind::CalDav) {
-            Ok(password) => password,
-            Err(error) => {
-                view.message = Some(error.to_string());
-                view.notice = None;
-                cx.notify();
-                return;
-            }
-        };
-
-        view.syncing = true;
-        view.message = None;
-        view.notice = Some("Syncing…".to_owned());
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let store = CalendarStore::create(root).map_err(|error| error.to_string())?;
-                    let config = CalDavConfig {
-                        server: config.server,
-                        calendar: config.calendar,
-                        username: config.username,
-                    };
-                    sync_calendar(
-                        &store,
-                        &config,
-                        password.as_ref().map(|secret| secret.expose()),
-                    )
-                    .map_err(|error| error.to_string())
-                })
-                .await;
-            let _ = this.update_in(cx, |shell, window, cx| {
-                let Some(view) = shell.calendar.as_mut() else {
-                    return;
-                };
-                view.syncing = false;
-                match result {
-                    Ok(report) => {
-                        view.notice = Some(calendar_sync_notice(&report));
-                        shell.load_calendar(window, cx);
-                    }
-                    Err(message) => {
-                        view.notice = None;
-                        view.message = Some(message);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// ctrl-shift-y and the palette command: sync the vault with the configured store.
-    fn sync_vault(&mut self, _: &SyncVault, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
-            return;
-        }
-        if self.syncing {
-            self.set_sync_message("A sync is already running.".to_owned(), cx);
-            return;
-        }
-        let Some(config) = self.sync.clone() else {
-            self.set_sync_message("Sync is not configured in settings.json.".to_owned(), cx);
-            return;
-        };
-        if self.is_dirty(cx) {
-            self.set_sync_message("Unsaved changes: save before syncing.".to_owned(), cx);
-            return;
-        }
-        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
-            self.set_sync_message("No vault is open.".to_owned(), cx);
-            return;
-        };
-        let Some(index_path) = self.index_path.clone() else {
-            self.set_sync_message("Sync state is unavailable.".to_owned(), cx);
-            return;
-        };
-
-        let injected = self.sync_store.clone();
-        let cached_token = self.google_token.clone();
-        let (password, client_secret, refresh_token) = if injected.is_some() {
-            (None, None, None)
-        } else {
-            match config.provider {
-                app_runtime::SyncProvider::Webdav => match secrets::resolve(SecretKind::WebDav) {
-                    Ok(password) => (password, None, None),
-                    Err(error) => {
-                        self.set_sync_message(error.to_string(), cx);
-                        return;
-                    }
-                },
-                app_runtime::SyncProvider::Gdrive => {
-                    let client_secret = secrets::resolve(SecretKind::GoogleClientSecret);
-                    let refresh_token = secrets::get(SecretKind::GoogleDrive);
-                    match (client_secret, refresh_token) {
-                        (Ok(client_secret), Ok(refresh_token)) => {
-                            (None, client_secret, refresh_token)
-                        }
-                        (Err(error), _) | (_, Err(error)) => {
-                            self.set_sync_message(error.to_string(), cx);
-                            return;
-                        }
-                    }
-                }
-            }
-        };
-        let client_id = config.client_id.clone();
-        let now = jiff::Timestamp::now();
-        let needs_authorization = injected.is_none()
-            && config.provider == app_runtime::SyncProvider::Gdrive
-            && cached_token
-                .as_ref()
-                .is_none_or(|token| token.needs_refresh(now))
-            && refresh_token.is_none();
-        self.syncing = true;
-        self.sync_message = Some(if needs_authorization {
-            "Waiting for Google authorization in the browser…".to_owned()
-        } else {
-            "Syncing…".to_owned()
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = cx
-                .background_spawn(async move {
-                    let (store, token): (Arc<dyn RemoteStore + Send + Sync>, Option<OAuthToken>) =
-                        match injected {
-                            Some(store) => (store, None),
-                            None => match config.provider {
-                                app_runtime::SyncProvider::Webdav => (
-                                    Arc::new(
-                                        WebDavStore::open(
-                                            &config.endpoint,
-                                            &config.root,
-                                            config.username.as_deref(),
-                                            password.as_ref().map(|secret| secret.expose()),
-                                        )
-                                        .map_err(|error| error.to_string())?,
-                                    ),
-                                    None,
-                                ),
-                                app_runtime::SyncProvider::Gdrive => {
-                                    let Some(client_id) = client_id else {
-                                        return Err(
-                                            "Google Drive sync has no client_id.".to_owned()
-                                        );
-                                    };
-                                    let provider = GoogleOAuth::new(
-                                        &client_id,
-                                        client_secret
-                                            .as_ref()
-                                            .map(|secret| secret.expose()),
-                                    );
-                                    let token = fresh_google_token(
-                                        &provider,
-                                        cached_token.as_ref(),
-                                        refresh_token.as_ref(),
-                                    )?;
-                                    if let Some(refresh) = token.refresh_token.as_deref() {
-                                        secrets::set(SecretKind::GoogleDrive, refresh).map_err(
-                                            |error| {
-                                                format!(
-                                                    "cannot store the Google refresh token in the OS keyring: {error}"
-                                                )
-                                            },
-                                        )?;
-                                    }
-                                    let store = GdriveStore::open(&config.root, &token.access_token)
-                                        .map_err(|error| error.to_string())?;
-                                    (Arc::new(store), Some(token))
-                                }
-                            },
-                        };
-                    let mut index = Index::open(&index_path)
-                        .map_err(|error| format!("cannot open the sync state: {error}"))?;
-                    let report = app_sync::sync_vault(
-                        &vault,
-                        store.as_ref(),
-                        &mut index,
-                        &SyncOptions::default(),
-                    )
-                    .map_err(|error| error.to_string())?;
-                    Ok((report, token))
-                })
-                .await;
-
-            let _ = this.update_in(cx, |shell, window, cx| {
-                shell.syncing = false;
-                let result = result.map(|(report, token)| {
-                    if let Some(token) = token {
-                        shell.google_token = Some(token);
-                    }
-                    report
-                });
-                shell.sync_message = Some(vault_sync_result(&sync_stamp(), &result));
-                if result.is_ok() {
-                    shell.refresh_after_sync(window, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn set_sync_message(&mut self, message: String, cx: &mut Context<Self>) {
-        self.sync_message = Some(message);
-        cx.notify();
-    }
-
-    /// Re-list notes after a pull and reload the open note only when its bytes changed.
-    fn refresh_after_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().to_path_buf())
-        else {
-            return;
-        };
-        let selected_path = self
-            .vault
-            .as_ref()
-            .and_then(|view| view.selected_path().map(str::to_owned));
-        if let Ok((vault, name, notes)) = open_vault(&root) {
-            let selected = selected_path
-                .and_then(|path| notes.iter().position(|note| note == &path))
-                .or((!notes.is_empty()).then_some(0));
-            self.vault = Some(VaultView {
-                vault,
-                name,
-                notes,
-                selected,
-            });
-            self.error = None;
-        }
-        let reload = !self.is_dirty(cx)
-            && self.note.as_ref().is_some_and(|note| {
-                let selected = self.vault.as_ref().and_then(|view| view.selected_path());
-                if selected != Some(note.path.as_str()) {
-                    return true;
-                }
-                let NoteBody::Loaded { content, .. } = &note.body else {
-                    return true;
-                };
-                self.vault.as_ref().is_some_and(|view| {
-                    view.vault
-                        .read_note(&note.path)
-                        .map_or(true, |disk| disk.hash != content.hash)
-                })
-            });
-        if reload {
-            self.load_selected(window, cx);
-            self.focus_editor(window, cx);
-        }
-        self.refresh_tasks_if_visible(window, cx);
     }
 
     /// `n`: start a new event on the selected day. The folder is created on save.
@@ -2898,13 +2556,8 @@ impl Shell {
     ///
     /// Only the state byte is rewritten; the rest of the note stays byte-identical.
     // shortcut: the read, rewrite and write run on the UI thread; move them to the
-    // background executor when notes grow large or sync makes writes slow.
+    // background executor when notes grow large.
     fn toggle_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.syncing {
-            self.task_message = Some(SYNC_BUSY.to_owned());
-            cx.notify();
-            return;
-        }
         let Some(record) = (match &self.tasks {
             TaskList::Loaded(tasks) => tasks.get(index).cloned(),
             _ => None,
@@ -3050,11 +2703,6 @@ impl Shell {
     fn capture_task(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         if title.trim().is_empty() {
             self.close_palette(window, cx);
-            return;
-        }
-        if self.syncing {
-            self.capture_message = Some(SYNC_BUSY.to_owned());
-            cx.notify();
             return;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -3266,16 +2914,9 @@ impl Shell {
 
     /// ctrl-s: re-read the file, then write only if nobody changed it under us.
     // shortcut: the guard read and the save run on the UI thread; move them to the
-    // background executor when notes grow large or sync makes writes slow.
+    // background executor when notes grow large.
     fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
-            return;
-        }
-        if self.syncing {
-            if let Some(note) = self.note.as_mut() {
-                note.message = Some(SYNC_BUSY.to_owned());
-            }
-            cx.notify();
             return;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -3343,13 +2984,6 @@ impl Shell {
 
     /// Explicitly write the buffer over a newer on-disk version.
     fn overwrite_note(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.syncing {
-            if let Some(note) = self.note.as_mut() {
-                note.message = Some(SYNC_BUSY.to_owned());
-            }
-            cx.notify();
-            return;
-        }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -3595,14 +3229,6 @@ impl Shell {
                 }
                 6 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
                 7 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
-                8 => {
-                    self.close_palette(window, cx);
-                    self.sync_calendar(window, cx);
-                }
-                9 => {
-                    self.close_palette(window, cx);
-                    self.sync_vault(&SyncVault, window, cx);
-                }
                 _ => {
                     self.close_palette(window, cx);
                     self.quit(cx);
@@ -3713,7 +3339,6 @@ impl Shell {
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.theme().sidebar;
         let border = cx.theme().sidebar_border;
-        let foreground = cx.theme().sidebar_foreground;
         let muted = cx.theme().muted_foreground;
         div()
             .id("top-bar")
@@ -3726,15 +3351,6 @@ impl Shell {
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
-            .child(
-                div()
-                    .id("wordmark")
-                    .test_support()
-                    .aria_label("sic")
-                    .text_sm()
-                    .text_color(foreground)
-                    .child("sic"),
-            )
             .child(
                 Button::new("menu-file")
                     .label("File")
@@ -4006,11 +3622,11 @@ impl Shell {
             }
         }
 
-        // shortcut: fixed offsets under the wordmark and current labels, upgrade
-        // to measured trigger bounds when labels or locale make them drift.
+        // shortcut: fixed offsets under the current labels, upgrade to
+        // measured trigger bounds when labels or locale make them drift.
         let left = match menu {
-            TopMenu::File => 38.,
-            TopMenu::View => 74.,
+            TopMenu::File => 12.,
+            TopMenu::View => 62.,
             TopMenu::Settings => 112.,
         };
         div()
@@ -4160,39 +3776,6 @@ impl Shell {
                         .px_3()
                         .pb_2()
                         .child(message),
-                )
-            })
-            .when_some(self.sync_message.clone(), |sidebar, message| {
-                sidebar.child(
-                    div()
-                        .id("sync-message")
-                        .test_support()
-                        .aria_label(message.clone())
-                        .text_xs()
-                        .text_color(muted)
-                        .px_3()
-                        .pb_2()
-                        .child(message),
-                )
-            })
-            .when(self.vault.is_some() && self.calendar.is_none(), |sidebar| {
-                sidebar.child(
-                    div()
-                        .id("sidebar-hints")
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .px_3()
-                        .py_2()
-                        .border_t_1()
-                        .border_color(border)
-                        .child(div().text_xs().text_color(muted).child(self.pane.hint()))
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(muted)
-                                .child("ctrl-p switcher · ctrl-shift-f search"),
-                        ),
                 )
             })
             // Hugging the trailing edge keeps the whole grab band inside the
@@ -5956,36 +5539,26 @@ impl Shell {
         if self.vault.is_some() && self.is_dirty(cx) {
             left.push_str(" · unsaved");
         }
-        let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
         let percent = (self.zoom * 100.0).round() as i32;
-        let right = if percent == 100 {
-            version.clone()
-        } else {
-            format!("{percent}% · {version}")
-        };
-        div()
-            .id("status")
-            .role(Role::Status)
-            .aria_label(version.clone())
-            .test_support()
-            .child(
-                StatusBar::new()
-                    .px_3()
-                    .left(
-                        div()
-                            .id("status-vault")
-                            .aria_label(left.clone())
-                            .test_support()
-                            .child(left),
-                    )
-                    .right(
-                        div()
-                            .id("status-zoom")
-                            .aria_label(right.clone())
-                            .test_support()
-                            .child(right),
-                    ),
-            )
+        let zoom = (percent != 100).then(|| format!("{percent}%"));
+        div().id("status").role(Role::Status).test_support().child(
+            StatusBar::new()
+                .px_3()
+                .left(
+                    div()
+                        .id("status-vault")
+                        .aria_label(left.clone())
+                        .test_support()
+                        .child(left),
+                )
+                .right(
+                    div()
+                        .id("status-zoom")
+                        .when_some(zoom.clone(), |element, zoom| element.aria_label(zoom))
+                        .test_support()
+                        .children(zoom),
+                ),
+        )
     }
 }
 
@@ -6101,7 +5674,6 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_projects))
             .on_action(cx.listener(Self::refresh_follow_ups))
             .on_action(cx.listener(Self::toggle_calendar))
-            .on_action(cx.listener(Self::sync_vault))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit(cx)))
             .child(self.top_bar(cx))
@@ -6365,78 +5937,6 @@ fn match_offset(text: &str, query: &str) -> Option<usize> {
     }
     let at = folded.find(&query)?;
     source_offsets.get(at).copied()
-}
-
-fn calendar_sync_notice(report: &SyncReport) -> String {
-    let mut notice = format!(
-        "Synced: {} pulled · {} pushed",
-        report.pulled, report.pushed
-    );
-    if report.deleted_local > 0 || report.deleted_remote > 0 {
-        notice.push_str(&format!(
-            " · {} deleted locally · {} deleted remotely",
-            report.deleted_local, report.deleted_remote
-        ));
-    }
-    if report.conflicts > 0 {
-        notice.push_str(&format!(
-            " · {} conflict{}",
-            report.conflicts,
-            if report.conflicts == 1 {
-                " copy"
-            } else {
-                " copies"
-            }
-        ));
-    }
-    if !report.warnings.is_empty() {
-        notice.push_str(&format!(" · {} warnings", report.warnings.len()));
-    }
-    notice
-}
-
-fn sync_stamp() -> String {
-    jiff::ZonedDateTime::now().strftime("%H:%M").to_string()
-}
-
-fn vault_sync_notice(report: &VaultSyncReport) -> String {
-    format!(
-        "{} pulled · {} pushed · {} merged · {} conflicts · {} deleted · {} warnings",
-        report.pulled,
-        report.pushed,
-        report.merged,
-        report.conflicts,
-        report.deleted_remote,
-        report.warnings.len(),
-    )
-}
-
-fn vault_sync_result(stamp: &str, result: &Result<VaultSyncReport, String>) -> String {
-    match result {
-        Ok(report) => format!("Synced {stamp} · {}", vault_sync_notice(report)),
-        Err(error) => format!("Sync failed {stamp} · {error}"),
-    }
-}
-
-/// Reuse a live access token, refresh in the background, or authorize once in the
-/// browser. A rejected refresh token falls through to a fresh authorization.
-fn fresh_google_token(
-    provider: &GoogleOAuth,
-    cached: Option<&OAuthToken>,
-    refresh: Option<&secrets::Secret>,
-) -> Result<OAuthToken, String> {
-    let now = jiff::Timestamp::now();
-    if let Some(token) = cached.filter(|token| !token.needs_refresh(now)) {
-        return Ok(token.clone());
-    }
-    if let Some(refresh) = refresh {
-        match provider.refresh(refresh.expose()) {
-            Ok(token) => return Ok(token),
-            Err(OAuthError::InvalidGrant) => {}
-            Err(error) => return Err(error.to_string()),
-        }
-    }
-    app_sync::authorize(provider).map_err(|error| error.to_string())
 }
 
 fn note_count(count: usize) -> String {
@@ -7020,17 +6520,13 @@ fn note_row(
 mod tests {
     use super::*;
     use std::fs;
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use app_git::ForgeError;
-    use app_sync::{RemoteEntry, RemoteError, RemoteFile, RemoteMeta, WriteCondition};
 
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        AnyWindowHandle, Bounds, Entity, EntityId, Point, TestAppContext, WindowBounds,
-        WindowOptions, size,
+        AnyWindowHandle, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, size,
     };
     use tempfile::TempDir;
 
@@ -7074,198 +6570,9 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, None, None, index, None, None, window, cx))
+                cx.new(|cx| Shell::new(vault, index, None, None, window, cx))
             })
             .expect("open test window")
-        })
-    }
-
-    #[derive(Default)]
-    struct FakeRemote {
-        files: Mutex<BTreeMap<String, (Vec<u8>, String)>>,
-        next: AtomicU64,
-    }
-
-    impl FakeRemote {
-        fn new() -> Self {
-            Self::default()
-        }
-
-        fn put(&self, path: &str, bytes: &[u8]) {
-            let (bytes, etag) = self.store(path, bytes);
-            self.files
-                .lock()
-                .expect("fake files")
-                .insert(path.to_owned(), (bytes, etag));
-        }
-
-        fn has(&self, path: &str) -> bool {
-            self.files.lock().expect("fake files").contains_key(path)
-        }
-
-        fn bytes(&self, path: &str) -> Option<Vec<u8>> {
-            self.files
-                .lock()
-                .expect("fake files")
-                .get(path)
-                .map(|(bytes, _)| bytes.clone())
-        }
-
-        fn store(&self, _path: &str, bytes: &[u8]) -> (Vec<u8>, String) {
-            (
-                bytes.to_vec(),
-                format!("\"fake-{}\"", self.next.fetch_add(1, Ordering::SeqCst) + 1),
-            )
-        }
-    }
-
-    impl RemoteStore for FakeRemote {
-        fn list(&self) -> Result<Vec<RemoteEntry>, RemoteError> {
-            Ok(self
-                .files
-                .lock()
-                .expect("fake files")
-                .iter()
-                .map(|(path, (bytes, etag))| RemoteEntry {
-                    path: path.clone(),
-                    size: bytes.len() as u64,
-                    etag: Some(etag.clone()),
-                })
-                .collect())
-        }
-
-        fn stat(&self, path: &str) -> Result<Option<RemoteMeta>, RemoteError> {
-            Ok(self
-                .files
-                .lock()
-                .expect("fake files")
-                .get(path)
-                .map(|(bytes, etag)| RemoteMeta {
-                    path: path.to_owned(),
-                    size: bytes.len() as u64,
-                    etag: etag.clone(),
-                }))
-        }
-
-        fn read(&self, path: &str) -> Result<RemoteFile, RemoteError> {
-            let files = self.files.lock().expect("fake files");
-            let (bytes, etag) = files
-                .get(path)
-                .ok_or_else(|| RemoteError::NotFound(path.to_owned()))?;
-            Ok(RemoteFile {
-                bytes: bytes.clone(),
-                etag: etag.clone(),
-            })
-        }
-
-        fn write(
-            &self,
-            path: &str,
-            bytes: &[u8],
-            condition: WriteCondition<'_>,
-        ) -> Result<RemoteMeta, RemoteError> {
-            let mut files = self.files.lock().expect("fake files");
-            match condition {
-                WriteCondition::CreateOnly if files.contains_key(path) => {
-                    return Err(RemoteError::ConditionFailed(path.to_owned()));
-                }
-                WriteCondition::IfMatch(etag) => match files.get(path) {
-                    Some((_, current)) if current == etag => {}
-                    Some(_) => return Err(RemoteError::ConditionFailed(path.to_owned())),
-                    None => return Err(RemoteError::NotFound(path.to_owned())),
-                },
-                WriteCondition::CreateOnly => {}
-            }
-            let (stored, etag) = self.store(path, bytes);
-            let size = stored.len() as u64;
-            files.insert(path.to_owned(), (stored, etag.clone()));
-            Ok(RemoteMeta {
-                path: path.to_owned(),
-                size,
-                etag,
-            })
-        }
-
-        fn delete(&self, path: &str, if_match: &str) -> Result<(), RemoteError> {
-            let mut files = self.files.lock().expect("fake files");
-            match files.get(path) {
-                Some((_, etag)) if etag == if_match => {
-                    files.remove(path);
-                    Ok(())
-                }
-                Some(_) => Err(RemoteError::ConditionFailed(path.to_owned())),
-                None => Err(RemoteError::NotFound(path.to_owned())),
-            }
-        }
-    }
-
-    fn test_sync() -> app_runtime::Sync {
-        app_runtime::Sync {
-            provider: app_runtime::SyncProvider::Webdav,
-            endpoint: "http://127.0.0.1:1/dav".into(),
-            root: "vault".into(),
-            username: None,
-            client_id: None,
-        }
-    }
-
-    fn test_gdrive_sync() -> app_runtime::Sync {
-        app_runtime::Sync {
-            provider: app_runtime::SyncProvider::Gdrive,
-            endpoint: String::new(),
-            root: "vault".into(),
-            username: None,
-            client_id: Some("test-client.apps.googleusercontent.com".into()),
-        }
-    }
-
-    fn open_shell_with_sync(
-        vault: Option<PathBuf>,
-        index: PathBuf,
-        store: Arc<FakeRemote>,
-        cx: &mut TestAppContext,
-    ) -> (AnyWindowHandle, Entity<Shell>) {
-        cx.update(gpui_kit::init);
-        cx.update(|cx| crate::shell::init(cx, &Keymap::default()));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds {
-                origin: Point::default(),
-                size: size(px(800.), px(600.)),
-            })),
-            ..Default::default()
-        };
-        cx.update(|cx| {
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                cx.new(|cx| {
-                    let mut shell = Shell::new(
-                        vault,
-                        None,
-                        Some(test_sync()),
-                        Some(index),
-                        None,
-                        None,
-                        window,
-                        cx,
-                    );
-                    shell.sync_store = Some(store);
-                    shell
-                })
-            })
-            .expect("open sync window")
-        })
-    }
-
-    fn editor_text(shell: &Entity<Shell>, cx: &mut TestAppContext) -> String {
-        cx.update(|cx| {
-            let shell = shell.read(cx);
-            let Some(NoteView {
-                body: NoteBody::Loaded { editor, .. },
-                ..
-            }) = &shell.note
-            else {
-                panic!("no loaded note");
-            };
-            editor.read(cx).value().to_string()
         })
     }
 
@@ -7409,9 +6716,7 @@ mod tests {
                 window.find("content").label(),
                 Some("Open a vault to begin")
             );
-            assert_eq!(window.find("wordmark").label(), Some("sic"));
-            let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
-            assert_eq!(window.find("status").label(), Some(version.as_str()));
+            assert_eq!(window.find("status-vault").label(), Some("No vault open"));
             assert!(window.find("sidebar").bounds().size.width > px(0.));
         })
         .expect("render shell");
@@ -7541,14 +6846,6 @@ mod tests {
         let note = shell.note.as_ref().expect("note view");
         match &note.body {
             NoteBody::Loaded { editor, .. } => editor.read(cx).value().to_string(),
-            other => panic!("note is not loaded: {other:?}"),
-        }
-    }
-
-    fn editor_entity_id(shell: &Shell) -> EntityId {
-        let note = shell.note.as_ref().expect("note view");
-        match &note.body {
-            NoteBody::Loaded { editor, .. } => editor.entity_id(),
             other => panic!("note is not loaded: {other:?}"),
         }
     }
@@ -7997,8 +7294,7 @@ mod tests {
                     "Toggle calendar",
                     "Import ICS",
                     "Export ICS",
-                    "Sync calendar",
-                    "Sync vault"
+                    "Quit"
                 ]
             );
         })
@@ -9620,35 +8916,6 @@ milestones:
     }
 
     #[gpui_kit::test]
-    fn calendar_sync_without_settings_reports_missing_configuration(cx: &mut TestAppContext) {
-        let (temp, _, _) = calendar_fixture();
-        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-        cx.run_until_parked();
-        open_calendar(handle, cx);
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("s", cx);
-        })
-        .expect("sync key");
-        cx.run_until_parked();
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window
-                .find("calendar-message")
-                .label()
-                .expect("sync message")
-                .to_owned();
-            assert!(
-                message.contains("No CalDAV calendar configured"),
-                "message was {message:?}"
-            );
-        })
-        .expect("missing configuration shown");
-    }
-
-    #[gpui_kit::test]
     fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestAppContext) {
         let (temp, today, _) = calendar_fixture();
         let source_dir = tempfile::tempdir().expect("source dir");
@@ -11048,278 +10315,6 @@ milestones:
         .expect("agenda error");
     }
 
-    #[test]
-    fn vault_sync_notice_reports_counts_and_warnings() {
-        let report = VaultSyncReport {
-            pulled: 1,
-            pushed: 2,
-            merged: 3,
-            conflicts: 4,
-            deleted_remote: 5,
-            kept_local: 6,
-            skipped: 7,
-            warnings: vec!["a.md: one".into(), "b.md: two".into()],
-        };
-
-        assert_eq!(
-            vault_sync_result("12:00", &Ok(report)),
-            "Synced 12:00 · 1 pulled · 2 pushed · 3 merged · 4 conflicts · 5 deleted · 2 warnings"
-        );
-        assert_eq!(
-            vault_sync_result("12:01", &Err("server refused".into())),
-            "Sync failed 12:01 · server refused"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn vault_sync_without_settings_shows_a_notice(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("sync key");
-        cx.run_until_parked();
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("not configured"), "{message:?}");
-        })
-        .expect("sync notice");
-    }
-
-    #[gpui_kit::test]
-    fn vault_sync_action_pulls_and_pushes_with_a_fake_store(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let index = temp.path().join("index.sqlite3");
-        let remote = Arc::new(FakeRemote::new());
-        remote.put("remote.md", b"# Remote\n");
-        let (handle, shell) = open_shell_with_sync(
-            Some(temp.path().to_path_buf()),
-            index.clone(),
-            remote.clone(),
-            cx,
-        );
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("sync");
-        cx.run_until_parked();
-
-        assert_eq!(
-            remote.bytes("alpha.md").as_deref(),
-            Some(b"alpha".as_slice())
-        );
-        assert_eq!(
-            remote.bytes("folder/beta.md").as_deref(),
-            Some(b"beta".as_slice())
-        );
-        assert_eq!(remote.bytes("zeta.md").as_deref(), Some(b"zeta".as_slice()));
-        assert!(remote.has("zeta.md"), "local note reached the remote");
-        assert_eq!(
-            fs::read_to_string(temp.path().join("remote.md")).expect("pulled note"),
-            "# Remote\n"
-        );
-        assert!(index.exists(), "sync state index was created");
-        assert!(!cx.update(|cx| shell.read(cx).syncing));
-        assert!(cx.update(|cx| {
-            shell
-                .read(cx)
-                .vault
-                .as_ref()
-                .expect("vault")
-                .notes
-                .iter()
-                .any(|note| note == "remote.md")
-        }));
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("1 pulled"), "{message:?}");
-            assert!(message.contains("3 pushed"), "{message:?}");
-            assert!(message.contains("0 conflicts"), "{message:?}");
-        })
-        .expect("sync result");
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("second sync");
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("0 pulled · 0 pushed"), "{message:?}");
-        })
-        .expect("no-op result");
-    }
-
-    #[gpui_kit::test]
-    fn vault_sync_action_treats_a_gdrive_configuration_the_same(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let index = temp.path().join("index.sqlite3");
-        let remote = Arc::new(FakeRemote::new());
-        let (handle, shell) =
-            open_shell_with_sync(Some(temp.path().to_path_buf()), index, remote.clone(), cx);
-        cx.update_entity(&shell, |shell, _| {
-            shell.sync = Some(test_gdrive_sync());
-        });
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("sync");
-        cx.run_until_parked();
-
-        assert!(remote.has("alpha.md"), "the fake store received the notes");
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("3 pushed"), "{message:?}");
-        })
-        .expect("gdrive sync result");
-    }
-
-    #[gpui_kit::test]
-    fn vault_sync_refuses_a_dirty_buffer_and_a_running_sync(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let remote = Arc::new(FakeRemote::new());
-        let (handle, shell) = open_shell_with_sync(
-            Some(temp.path().to_path_buf()),
-            temp.path().join("index.sqlite3"),
-            remote.clone(),
-            cx,
-        );
-
-        append_to_editor(handle, " dirty", cx);
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("dirty sync");
-        cx.run_until_parked();
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("save before syncing"), "{message:?}");
-        })
-        .expect("dirty refusal");
-        assert!(remote.list().expect("remote list").is_empty());
-
-        cx.update_window(handle, |_, window, cx| {
-            window.press("ctrl-s", cx);
-            window.render_frame(cx);
-        })
-        .expect("save");
-        cx.run_until_parked();
-        cx.update_entity(&shell, |shell, _| shell.syncing = true);
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("running sync");
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            let message = window.find("sync-message");
-            let message = message.label().expect("sync message");
-            assert!(message.contains("already running"), "{message:?}");
-        })
-        .expect("running refusal");
-        assert!(remote.list().expect("remote list").is_empty());
-    }
-
-    #[gpui_kit::test]
-    fn a_pull_reloads_the_open_note_only_from_a_clean_buffer(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let remote = Arc::new(FakeRemote::new());
-        let (handle, shell) = open_shell_with_sync(
-            Some(temp.path().to_path_buf()),
-            temp.path().join("index.sqlite3"),
-            remote.clone(),
-            cx,
-        );
-        cx.run_until_parked();
-
-        // The first sync records state for the open note.
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("first sync");
-        cx.run_until_parked();
-
-        // A remote-only edit is pulled into the clean open note.
-        remote.put("alpha.md", b"pulled remote\n");
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("pull sync");
-        cx.run_until_parked();
-
-        assert_eq!(
-            fs::read_to_string(temp.path().join("alpha.md")).expect("pulled note"),
-            "pulled remote\n"
-        );
-        assert_eq!(editor_text(&shell, cx), "pulled remote\n");
-
-        // A dirty buffer is never replaced by a later pull.
-        write(&temp.path().join("alpha.md"), "disk changed\n");
-        append_to_editor(handle, " local edit", cx);
-        let dirty = editor_text(&shell, cx);
-        assert!(dirty.contains("local edit"), "{dirty:?}");
-        cx.update_window(handle, |_, window, cx| {
-            shell.update(cx, |shell, cx| shell.refresh_after_sync(window, cx));
-        })
-        .expect("refresh after sync");
-        cx.run_until_parked();
-        assert_eq!(editor_text(&shell, cx), dirty);
-    }
-
-    #[gpui_kit::test]
-    fn a_noop_sync_keeps_the_same_editor(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let remote = Arc::new(FakeRemote::new());
-        let (handle, shell) = open_shell_with_sync(
-            Some(temp.path().to_path_buf()),
-            temp.path().join("index.sqlite3"),
-            remote,
-            cx,
-        );
-        cx.run_until_parked();
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("first sync");
-        cx.run_until_parked();
-        let before = cx.update(|cx| editor_entity_id(shell.read(cx)));
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-shift-y", cx);
-        })
-        .expect("noop sync");
-        cx.run_until_parked();
-
-        let after = cx.update(|cx| editor_entity_id(shell.read(cx)));
-        assert_eq!(before, after, "an unchanged note must not be reloaded");
-    }
-
     #[gpui_kit::test]
     fn quitting_refuses_an_unsaved_buffer(cx: &mut TestAppContext) {
         let temp = note_fixture();
@@ -11347,40 +10342,6 @@ milestones:
         assert_eq!(
             fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
             "# Alpha\n\n- one\n- two"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn saving_is_refused_while_a_vault_sync_runs(cx: &mut TestAppContext) {
-        let temp = fixture_vault();
-        let remote = Arc::new(FakeRemote::new());
-        let (handle, shell) = open_shell_with_sync(
-            Some(temp.path().to_path_buf()),
-            temp.path().join("index.sqlite3"),
-            remote,
-            cx,
-        );
-        cx.run_until_parked();
-        append_to_editor(handle, " local", cx);
-        cx.update_entity(&shell, |shell, _| shell.syncing = true);
-
-        cx.update_window(handle, |_, window, cx| {
-            window.render_frame(cx);
-            window.press("ctrl-s", cx);
-            window.render_frame(cx);
-            let message = window
-                .find("note-message")
-                .label()
-                .expect("save refusal")
-                .to_owned();
-            assert!(message.contains("sync is running"), "{message:?}");
-        })
-        .expect("refused save");
-        cx.run_until_parked();
-
-        assert_eq!(
-            fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
-            "alpha"
         );
     }
 

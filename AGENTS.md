@@ -24,10 +24,10 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 |---|---|
 | `app-core` | Vault/note I/O, frontmatter, Markdown and task parsing, SQLite + FTS index |
 | `app-runtime` | Settings/keymap, paths, logging, file watching, index maintenance |
-| `app-calendar` | `calcard`/`chrono` and `libdav` boundaries; vdir store, events, todos, ICS, CalDAV |
+| `app-calendar` | `calcard`/`chrono` and `libdav` boundaries; vdir store, events, todos, ICS, CalDAV (dormant) |
 | `app-projects` | Project frontmatter parsing and vault listing |
 | `app-git` | Read-only `git2` snapshots and GitHub follow-ups |
-| `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets |
+| `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets (sync dormant; keyring still used for GitHub) |
 | `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |
 | `app-cli` | `sic` binary (vault, search, secret commands) |
 
@@ -54,6 +54,9 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
   boundary inside `app-calendar`.
 - `app-git` stays read-only; network and git writes go through the user's `git` CLI
   (D-0028).
+- Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is dormant until after v1
+  (D-0034): the code and tests stay, but no app setting, command, keybinding or UI may
+  call it.
 - `unsafe` is forbidden in our crates.
 
 ## Environment (NixOS)

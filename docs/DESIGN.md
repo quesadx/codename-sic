@@ -32,23 +32,22 @@ off; surfaces stay solid.
 
 ## Type
 
-- UI: IBM Plex Sans. Editor: IBM Plex Mono, 14px. Mono is for the buffer and code
-  values only, never as a costume for labels.
+- One font: Lilex (OFL-1.1) for the UI and the editor, bundled so the app does not
+  depend on system fonts. Editor 14px.
 - UI sizes stay on the existing rem scale: 14px rows and controls, 12px metadata and
   status. No display sizes inside the app.
-- Tab and panel titles are sentence case; the wordmark stays lowercase `sic`.
+- Tab and panel titles are sentence case.
 
 ## Structure
 
-- Top bar 34px across the whole window: the `sic` wordmark, the File/View/Settings
-  menus, and the vault name muted at the right. There is no second wordmark row.
+- Top bar 34px across the whole window: the File/View/Settings menus and the vault name
+  muted at the right. There is no `sic` wordmark; the window title carries the app name.
 - Sidebar 248px by default, resized by dragging its right edge (clamped to
   160–480px, double-click the edge to reset): five icon options in a 34px toolbar
   (active option filled, hover fill plus a tooltip naming the pane, what it holds and
   its keybinding), then a flush 26px-row list. The status bar counts the active pane;
   the toolbar icon marks which one. File rows show the directory muted and the file name
-  in text colour, truncated with an ellipsis. A two-line 12px key-hint footer closes the
-  sidebar.
+  in text colour, truncated with an ellipsis.
 - Editor: one 34px header row — the note path as a tab (directory muted, file name in
   text colour, unsaved square dot) with the mode label on the right — then the buffer.
   No second breadcrumb row. Editors use the full width; preview reads in a 760px column
