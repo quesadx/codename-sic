@@ -2,7 +2,7 @@
 id: M8-001
 title: Note tabs and replace flow
 phase: M8
-status: doing
+status: done
 depends_on: []
 branch: task/M8-001-note-tabs
 ---
@@ -111,24 +111,24 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] A plain open replaces a clean active tab, activates an already-open target, never
+- [x] A plain open replaces a clean active tab, activates an already-open target, never
       duplicates a path, and keeps tab order stable.
-- [ ] Ctrl-click and `ctrl-shift-enter` open a new tab, including from the open quick
+- [x] Ctrl-click and `ctrl-shift-enter` open a new tab, including from the open quick
       switcher/search; a new note always opens a tab.
-- [ ] Replacing a dirty active tab shows Save / Discard / Cancel; Save writes and
+- [x] Replacing a dirty active tab shows Save / Discard / Cancel; Save writes and
       replaces, Save conflict/failure keeps the buffer, Discard replaces without writing,
       and Cancel changes nothing.
-- [ ] Sidebar arrows move selection only; Enter opens/activates and focuses the editor.
-- [ ] Each tab keeps its text, dirty state, caret, undo/redo, reading mode and preview
+- [x] Sidebar arrows move selection only; Enter opens/activates and focuses the editor.
+- [x] Each tab keeps its text, dirty state, caret, undo/redo, reading mode and preview
       scroll across switches; `f5` affects only the active tab.
-- [ ] Quit refuses if any tab is dirty, and a background dirty tab is never overwritten by
+- [x] Quit refuses if any tab is dirty, and a background dirty tab is never overwritten by
       a task toggle, capture or follow-up completion.
-- [ ] The tab strip labels files and dirty state, exposes full paths to accessibility,
+- [x] The tab strip labels files and dirty state, exposes full paths to accessibility,
       handles duplicate basenames and overflow, and closes clean tabs to the right
       neighbour (else left, else empty).
-- [ ] Calendar and project dashboards do not leave a stale selected tab; clicking a tab
+- [x] Calendar and project dashboards do not leave a stale selected tab; clicking a tab
       returns to notes and refuses while a calendar event draft is open.
-- [ ] `./scripts/check.sh` passes and the UI evidence is recorded.
+- [x] `./scripts/check.sh` passes and the UI evidence is recorded.
 
 ## Verification
 
@@ -149,7 +149,42 @@ keeps a dirty buffer, the tab strip state and the X11 screenshot paths.
   replace prompts Save / Discard / Cancel; no session persistence. This task also ships
   the any-dirty quit/write-through safety floor; M8-002 covers dirty close, the full
   quit/reload UX and background-tab tests.
+- 2026-12-08 agent: implemented `tabs`/`active` on the shell with a per-tab editor,
+  preview flag, `TextViewState` and load generation. Added `OpenMode`, `open_note`,
+  `activate_tab`, clean-close neighbour rules, the built-in `TabBar`, the save/discard/
+  cancel banner and the any-dirty/write-through guards. Routed every note entry point
+  through `open_note`; added `note::OpenInNewTab` (`ctrl-shift-enter`, also in
+  `CONFIGURABLE_ACTIONS` and the command palette) plus ctrl-click on note rows. Arrow
+  keys now move selection only; Enter opens. Tests: 111 `app-ui` tests pass, including
+  replace/activation, ctrl-click, ctrl-shift-enter from sidebar and search, new-note tab,
+  dirty Save/Discard/Cancel and save conflict, caret/mode/undo preservation, tab switch
+  with a dirty background tab, close neighbours, duplicate labels, search into an open
+  tab, dashboard tab clicks, any-dirty quit and background task writes.
+- 2026-12-08 agent: `nix develop -c ./scripts/check.sh` green (`all checks passed`).
+  A later run caught crates.io yanking `serde 1.0.229` (release yanked at 22:55 UTC,
+  after the green run); with user approval the lockfile moved to `serde 1.0.230` /
+  `serde_core` / `serde_derive` only (`cargo update -p serde --precise 1.0.230`), and
+  the re-run is green. X11 UI run (`env -u WAYLAND_DISPLAY`, vault `/tmp/opencode/sic-m8-001-vault`, config
+  `/tmp/opencode/sic-m8-001-config`): screenshot evidence
+  `/tmp/opencode/sic-m8-001-two-tabs-new.png` (two tabs),
+  `/tmp/opencode/sic-m8-001-prompt-new.png` (dirty replace banner),
+  `/tmp/opencode/sic-m8-001-saved.png` (Save wrote gamma and opened the target),
+  `/tmp/opencode/sic-m8-001-discard-new.png` (Discard left alpha.md untouched),
+  `/tmp/opencode/sic-m8-001-three-tabs.png` and
+  `/tmp/opencode/sic-m8-001-dirty-tab-preserved.png` (three tabs, dirty background tab
+  restored with its buffer), `/tmp/opencode/sic-m8-001-quit-refused.png` (any-dirty
+  quit refusal). The app stayed responsive; the only log noise was the known fontdb
+  metadata warnings.
 
 ## Result
 
-Not started.
+Done. The shell now keeps multiple note tabs with independent editor, undo, caret,
+mode and preview scroll. Plain opens replace the clean active tab or activate an open
+note; ctrl-click, `ctrl-shift-enter` and the palette command open a tab; new notes and
+new wikilink targets always open one. A dirty replace asks Save / Discard / Cancel and
+never writes or drops the buffer implicitly. Quit refuses any dirty tab, and task,
+capture and follow-up writes refuse a dirty tab for their path even when it is not
+active. Clean close selects the right neighbour, else left, else the empty state; dirty
+close is refused with a message until M8-002. Reload notes now keeps open tabs and
+refuses while any tab is dirty. Follow-up: M8-002 owns the dirty close prompt, the full
+quit/reload UX and late-load/background-tab hardening.

@@ -27,12 +27,14 @@ use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::text::TextView;
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
-    FocusHandle, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render,
-    Role, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px, rems,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
+    Render, Role, ScrollHandle, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
+    rems,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -41,14 +43,15 @@ gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
 gpui_kit::actions!(vault, [ReloadNotes]);
 gpui_kit::actions!(view, [ShowNotes, ZoomIn, ZoomOut, ZoomReset]);
-gpui_kit::actions!(note, [NewNote, SaveNote, TogglePreview, OpenLink]);
+gpui_kit::actions!(
+    note,
+    [NewNote, SaveNote, TogglePreview, OpenLink, OpenInNewTab]
+);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(followups, [RefreshFollowUps]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 
-/// Shown when a switch is refused because the buffer has unsaved text.
-const UNSAVED_SWITCH: &str = "Unsaved changes: save before switching.";
 /// Shown when a task toggle would race an unsaved buffer in its note.
 const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
 /// Shown when capture would race an unsaved buffer in the capture note.
@@ -72,9 +75,10 @@ const SIDEBAR_MAX_WIDTH: f32 = 30.;
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "Reload notes",
     "New note",
+    "Open in new tab",
     "Search notes",
     "Capture task",
     "Switch to note mode",
@@ -84,12 +88,13 @@ const COMMANDS: [&str; 9] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 12] = [
+const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
     "note::NewNote",
     "note::SaveNote",
+    "note::OpenInNewTab",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
@@ -106,6 +111,7 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
         KeyBinding::new("ctrl-enter", OpenLink, None),
+        KeyBinding::new("ctrl-shift-enter", OpenInNewTab, None),
         // Keyboard layouts put "+" behind shift on the same key as "="; keep
         // both spellings so the usual ctrl-+ works without a custom keymap.
         KeyBinding::new("ctrl-=", ZoomIn, None),
@@ -151,6 +157,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::SaveNote",
         "ctrl-s",
         SaveNote,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::OpenInNewTab",
+        "ctrl-shift-enter",
+        OpenInNewTab,
     ));
     bindings.extend(bind_action(
         cx,
@@ -314,12 +327,15 @@ pub struct Shell {
     error: Option<String>,
     /// File, View or Settings menu open under the top bar.
     open_menu: Option<TopMenu>,
-    note: Option<NoteView>,
-    /// Incremented per read so a stale background result cannot win.
-    load_id: u64,
+    /// Open note tabs in strip order; each keeps its own editor and mode.
+    tabs: Vec<NoteView>,
+    active: Option<usize>,
+    /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
+    pending_replace: Option<PendingReplace>,
+    tab_scroll: ScrollHandle,
+    /// Monotonic tab-read generation; a late result can never match a new tab.
+    load_seq: u64,
     palette: Option<Palette>,
-    /// Render the live buffer as Markdown instead of the raw editor.
-    preview: bool,
     pane: SidebarPane,
     tasks: TaskList,
     task_selected: usize,
@@ -602,16 +618,37 @@ struct NoteView {
     conflict: bool,
     /// Inline save/switch error, cleared on the next successful action.
     message: Option<String>,
+    /// Raw editor or rendered Markdown, per tab.
+    preview: bool,
+    /// Keeps the reading scroll across mode and tab switches.
+    preview_state: Entity<TextViewState>,
+    /// Incremented per read so a stale result cannot populate this tab.
+    load_id: u64,
+}
+
+/// The active tab a dirty replace would overwrite, and the note to open.
+struct PendingReplace {
+    tab: usize,
+    target: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMode {
+    Replace,
+    NewTab,
 }
 
 impl NoteView {
-    fn loading(path: String) -> Self {
+    fn loading(path: String, cx: &mut Context<Shell>) -> Self {
         Self {
             path,
             body: NoteBody::Loading,
             _editor_events: None,
             conflict: false,
             message: None,
+            preview: false,
+            preview_state: cx.new(|cx| TextViewState::markdown("", cx)),
+            load_id: 0,
         }
     }
 
@@ -621,26 +658,53 @@ impl NoteView {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) -> Self {
-        let (body, _editor_events) = match result {
+        let mut view = Self::loading(path, cx);
+        view.set_loaded(result, window, cx);
+        view
+    }
+
+    /// Replace the body with a freshly read note, clearing the previous state.
+    fn set_loaded(
+        &mut self,
+        result: Result<NoteContent, VaultError>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        let (body, editor_events) = match result {
             Ok(content) => {
+                let text = content.text.clone();
                 let editor =
-                    cx.new(|cx| TextareaState::new(window, cx).default_value(content.text.clone()));
+                    cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()));
                 let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         cx.notify();
                     }
                 });
+                self.preview_state
+                    .update(cx, |state, cx| state.set_text(&text, cx));
                 (NoteBody::Loaded { content, editor }, Some(events))
             }
             Err(error) => (NoteBody::Error(error.to_string()), None),
         };
-        Self {
-            path,
-            body,
-            _editor_events,
-            conflict: false,
-            message: None,
+        self.body = body;
+        self._editor_events = editor_events;
+        self.conflict = false;
+        self.message = None;
+    }
+
+    fn is_dirty(&self, cx: &App) -> bool {
+        match &self.body {
+            NoteBody::Loaded { content, editor } => {
+                editor.read(cx).value().as_str() != content.text
+            }
+            _ => false,
         }
+    }
+
+    /// Refresh the reading view from a newly loaded or externally written body.
+    fn sync_preview(&self, text: &str, cx: &mut Context<Shell>) {
+        self.preview_state
+            .update(cx, |state, cx| state.set_text(text, cx));
     }
 }
 
@@ -716,7 +780,7 @@ impl Shell {
             }
             Some(Err(error)) => (None, Some(error)),
         };
-        let note = vault.as_ref().and_then(|view| {
+        let tab = vault.as_ref().and_then(|view| {
             let path = view.selected_path()?.to_owned();
             Some(NoteView::new(
                 path.clone(),
@@ -725,15 +789,19 @@ impl Shell {
                 cx,
             ))
         });
+        let active = tab.is_some().then_some(0);
+        let tabs = tab.into_iter().collect();
         Self {
             focus,
             vault,
             error,
             open_menu: None,
-            note,
-            load_id: 0,
+            tabs,
+            active,
+            pending_replace: None,
+            tab_scroll: ScrollHandle::new(),
+            load_seq: 0,
             palette: None,
-            preview: false,
             pane: SidebarPane::Notes,
             tasks: TaskList::Loading,
             task_selected: 0,
@@ -775,52 +843,275 @@ impl Shell {
         }
     }
 
-    /// Re-read the selected note without blocking the UI thread.
-    fn load_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_id = self.load_id.wrapping_add(1);
-        let load_id = self.load_id;
-        // Any load cancels a caret left over from a search that never completed.
-        self.pending_caret = None;
-        let Some((vault, path)) = self
-            .vault
-            .as_ref()
-            .and_then(|view| Some((view.vault.clone(), view.selected_path()?.to_owned())))
-        else {
-            self.note = None;
-            cx.notify();
+    fn active_tab(&self) -> Option<&NoteView> {
+        self.tabs.get(self.active?)
+    }
+
+    fn active_tab_mut(&mut self) -> Option<&mut NoteView> {
+        self.tabs.get_mut(self.active?)
+    }
+
+    fn tab_index(&self, path: &str) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.path == path)
+    }
+
+    /// Point the sidebar highlight at the active tab, when its note is listed.
+    fn sync_selection(&mut self) {
+        let Some(path) = self.active_tab().map(|tab| tab.path.clone()) else {
             return;
         };
+        if let Some(vault) = &mut self.vault {
+            vault.selected = vault.notes.iter().position(|note| note == &path);
+        }
+    }
 
-        self.note = Some(NoteView::loading(path.clone()));
+    /// Read a tab's file without blocking the UI thread; a stale result is ignored.
+    fn start_load(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let load_id = self.load_seq;
+        let tab = &mut self.tabs[index];
+        tab.load_id = load_id;
+        tab.body = NoteBody::Loading;
+        tab.conflict = false;
+        tab.message = None;
         cx.spawn_in(window, async move |this, cx| {
             let read_path = path.clone();
             let result = cx
                 .background_spawn(async move { vault.read_note(&read_path) })
                 .await;
             let _ = this.update_in(cx, |shell, window, cx| {
-                if shell.load_id == load_id {
-                    shell.note = Some(NoteView::new(path.clone(), result, window, cx));
-                    let caret = shell.pending_caret.take().filter(|(p, _)| p == &path);
-                    if let (
-                        Some((_, query)),
-                        Some(NoteView {
-                            body: NoteBody::Loaded { content, editor },
-                            ..
-                        }),
-                    ) = (caret, &shell.note)
-                        && let Some(offset) = match_offset(&content.text, &query)
-                    {
-                        editor.update(cx, |state, cx| {
-                            state.set_selected_range(offset..offset, cx);
-                        });
-                        shell.focus_editor(window, cx);
-                    }
-                    shell.refresh_links_if_visible(window, cx);
-                    cx.notify();
+                let Some(tab) = shell.tabs.get_mut(index) else {
+                    return;
+                };
+                if tab.load_id != load_id || tab.path != path {
+                    return;
                 }
+                tab.set_loaded(result, window, cx);
+                if shell.active == Some(index) {
+                    shell.focus_editor(window, cx);
+                }
+                shell.apply_pending_caret(window, cx);
+                shell.refresh_links_if_visible(window, cx);
+                cx.notify();
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Put a pending search caret in the active tab once its note is loaded.
+    fn apply_pending_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((path, query)) = self.pending_caret.clone() else {
+            return false;
+        };
+        let Some(NoteView {
+            body: NoteBody::Loaded { content, editor },
+            ..
+        }) = self.active_tab().filter(|tab| tab.path == path)
+        else {
+            return false;
+        };
+        let Some(offset) = match_offset(&content.text, &query) else {
+            self.pending_caret = None;
+            return false;
+        };
+        editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+        self.pending_caret = None;
+        self.focus_editor(window, cx);
+        true
+    }
+
+    /// Activate a tab and leave the calendar or project dashboard.
+    fn activate_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        if self.tabs.get(index).is_none() {
+            return;
+        }
+        self.active = Some(index);
+        self.pending_replace = None;
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
+        self.pane = SidebarPane::Notes;
+        self.sync_selection();
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// Open a note in the active tab or a new one, never duplicating a path.
+    ///
+    /// Returns false when a dirty active tab needs the replace prompt first.
+    fn open_note(
+        &mut self,
+        path: String,
+        mode: OpenMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return false;
+        }
+        if let Some(index) = self.tab_index(&path) {
+            self.activate_tab(index, window, cx);
+            return true;
+        }
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
+        self.pane = SidebarPane::Notes;
+        let index = match mode {
+            OpenMode::Replace => match self.active {
+                Some(index) if self.tabs.get(index).is_some_and(|tab| tab.is_dirty(cx)) => {
+                    self.pending_replace = Some(PendingReplace {
+                        tab: index,
+                        target: path,
+                    });
+                    cx.notify();
+                    return false;
+                }
+                Some(index) => {
+                    if let Some(tab) = self.tabs.get_mut(index) {
+                        tab.path = path;
+                    }
+                    index
+                }
+                None => {
+                    self.tabs.push(NoteView::loading(path, cx));
+                    self.tabs.len() - 1
+                }
+            },
+            OpenMode::NewTab => {
+                self.tabs.push(NoteView::loading(path, cx));
+                self.tabs.len() - 1
+            }
+        };
+        self.active = Some(index);
+        self.sync_selection();
+        self.start_load(index, window, cx);
+        true
+    }
+
+    /// Close a tab; a dirty tab is refused until M8-002 adds the close prompt.
+    fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if tab.is_dirty(cx) {
+            if let Some(tab) = self.tabs.get_mut(index) {
+                tab.message = Some("Unsaved changes: save before closing.".to_owned());
+            }
+            self.active = Some(index);
+            self.pending_replace = None;
+            self.sync_selection();
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
+        let closed_active = self.active == Some(index);
+        self.pending_replace = None;
+        self.tabs.remove(index);
+        if let Some(active) = self.active {
+            self.active = if index < active {
+                Some(active - 1)
+            } else if index == active {
+                (index < self.tabs.len())
+                    .then_some(index)
+                    .or_else(|| index.checked_sub(1))
+            } else {
+                Some(active)
+            };
+        }
+        self.sync_selection();
+        if closed_active {
+            self.focus_editor(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    /// Sync a tab with bytes written outside its editor, without dirtying it.
+    fn apply_tab_text(
+        &mut self,
+        path: &str,
+        content: NoteContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = content.text.clone();
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == path) else {
+            return;
+        };
+        if let NoteBody::Loaded {
+            content: loaded,
+            editor,
+        } = &mut tab.body
+        {
+            editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+            loaded.text.clone_from(&content.text);
+            loaded.hash = content.hash;
+        }
+        tab.sync_preview(&text, cx);
+    }
+
+    /// Index of a tab with unsaved text for `path`, active or not.
+    fn dirty_tab(&self, path: &str, cx: &App) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| tab.path == path && tab.is_dirty(cx))
+    }
+
+    fn any_dirty(&self, cx: &App) -> bool {
+        self.tabs.iter().any(|tab| tab.is_dirty(cx))
+    }
+
+    fn save_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_replace.take() else {
+            return;
+        };
+        self.active = Some(pending.tab);
+        if !self.try_save_active(window, cx) {
+            cx.notify();
+            return;
+        }
+        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+            tab.path = pending.target;
+        }
+        self.sync_selection();
+        self.start_load(pending.tab, window, cx);
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
+    }
+
+    fn discard_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_replace.take() else {
+            return;
+        };
+        self.active = Some(pending.tab);
+        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+            tab.path = pending.target;
+        }
+        self.sync_selection();
+        self.start_load(pending.tab, window, cx);
+    }
+
+    fn cancel_dirty_prompt(&mut self, cx: &mut Context<Self>) {
+        self.pending_replace = None;
+        self.sync_selection();
         cx.notify();
     }
 
@@ -1155,12 +1446,10 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return (0, Vec::new());
         };
-        let open_path = self.note.as_ref().map(|note| note.path.clone());
-
         let mut completed = 0;
         let mut failures = Vec::new();
         for (path, targets) in plan {
-            if open_path.as_deref() == Some(path.as_str()) && self.is_dirty(cx) {
+            if self.dirty_tab(&path, cx).is_some() {
                 failures.push(format!("{path}: unsaved changes"));
                 continue;
             }
@@ -1197,12 +1486,8 @@ impl Shell {
             match vault.write_note(&path, &text) {
                 Ok(hash) => {
                     completed += positions.len();
-                    if let Some(note) = self.note.as_mut().filter(|note| note.path == path)
-                        && let NoteBody::Loaded { content, editor } = &mut note.body
-                    {
-                        editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-                        *content = NoteContent { text, hash };
-                    }
+                    let content = NoteContent { text, hash };
+                    self.apply_tab_text(&path, content, window, cx);
                 }
                 Err(error) => failures.push(format!("{path}: {error}")),
             }
@@ -1348,7 +1633,7 @@ impl Shell {
     fn load_backlinks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
         let load_id = self.backlink_load_id;
-        let Some(path) = self.note.as_ref().map(|note| note.path.clone()) else {
+        let Some(path) = self.active_tab().map(|tab| tab.path.clone()) else {
             self.backlinks = BacklinkLoad::Loaded(Vec::new());
             cx.notify();
             return;
@@ -1459,18 +1744,20 @@ impl Shell {
 
     /// ctrl-enter: open or create the `[[wikilink]]` under the caret.
     fn open_link(&mut self, _: &OpenLink, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.preview {
-            return;
-        }
-        if self.is_dirty(cx) {
-            self.refuse_switch(cx);
+        self.follow_link(OpenMode::Replace, window, cx);
+    }
+
+    fn open_in_new_tab(&mut self, _: &OpenInNewTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_selected_in_new_tab(window, cx);
+    }
+
+    /// Ctrl-enter on the link under the caret, in the active mode.
+    fn follow_link(&mut self, mode: OpenMode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.active_tab().is_some_and(|tab| tab.preview) {
             return;
         }
         let Some(link) = self.link_under_caret(cx) else {
-            if let Some(note) = self.note.as_mut() {
-                note.message = Some("No link under the cursor.".to_owned());
-            }
-            cx.notify();
+            self.set_active_message("No link under the cursor.".to_owned(), cx);
             return;
         };
         let Some(name) = link
@@ -1480,57 +1767,138 @@ impl Shell {
             .map(str::trim)
             .filter(|name| !name.is_empty())
         else {
-            if let Some(note) = self.note.as_mut() {
-                note.message = Some("Link has no note target.".to_owned());
-            }
-            cx.notify();
+            self.set_active_message("Link has no note target.".to_owned(), cx);
             return;
         };
 
-        let Some(vault) = self.vault.as_mut() else {
-            return;
-        };
-        let resolved = Resolver::new(&vault.notes)
-            .wikilink(&link.target)
-            .map(str::to_owned);
-        let path = match resolved {
-            Some(path) => path,
+        let resolved = self.vault.as_ref().and_then(|vault| {
+            Resolver::new(&vault.notes)
+                .wikilink(&link.target)
+                .map(str::to_owned)
+        });
+        let (path, created) = match resolved {
+            Some(path) => (path, false),
             None => {
                 let relative = if name.ends_with(".md") {
                     name.to_owned()
                 } else {
                     format!("{name}.md")
                 };
-                match vault.vault.create_note(&relative, "") {
-                    Ok(_) | Err(VaultError::AlreadyExists(_)) => relative,
-                    Err(error) => {
-                        if let Some(note) = self.note.as_mut() {
-                            note.message = Some(error.to_string());
-                        }
-                        cx.notify();
+                let created =
+                    self.vault
+                        .as_mut()
+                        .map(|view| match view.vault.create_note(&relative, "") {
+                            Ok(_) | Err(VaultError::AlreadyExists(_)) => Ok(relative),
+                            Err(error) => Err(error.to_string()),
+                        });
+                match created {
+                    Some(Ok(path)) => (path, true),
+                    Some(Err(message)) => {
+                        self.set_active_message(message, cx);
                         return;
                     }
+                    None => return,
                 }
             }
         };
         // A created note is not in the remembered list yet.
-        if !vault.notes.iter().any(|note| note == &path) {
+        if let Some(vault) = &mut self.vault
+            && !vault.notes.iter().any(|note| note == &path)
+        {
             vault.notes.push(path.clone());
             vault.notes.sort();
         }
-        let index = vault.notes.iter().position(|note| note == &path);
-        let (Some(index), Some(note)) = (index, self.note.as_mut()) else {
-            return;
-        };
-        note.message = None;
-        self.pane = SidebarPane::Notes;
-        self.select(index, window, cx);
+        let mode = if created { OpenMode::NewTab } else { mode };
+        self.open_note(path, mode, window, cx);
+    }
+
+    fn set_active_message(&mut self, message: String, cx: &mut Context<Self>) {
+        if let Some(note) = self.active_tab_mut() {
+            note.message = Some(message);
+        }
         cx.notify();
+    }
+
+    /// Ctrl-shift-enter and the palette command: selected row or caret link in a tab.
+    fn open_selected_in_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = &self.palette {
+            let Some(selected) = palette.state.read(cx).selected_index() else {
+                return;
+            };
+            let mode = palette.mode;
+            let path = palette.ranked.get(selected.row).cloned();
+            let hit = palette.hits.get(selected.row).cloned();
+            let query = palette.state.read(cx).query(cx).to_string();
+            match mode {
+                PaletteMode::Notes => {
+                    if let Some(path) = path {
+                        self.close_palette(window, cx);
+                        self.open_note(path, OpenMode::NewTab, window, cx);
+                    }
+                }
+                PaletteMode::Search => {
+                    if let Some(hit) = hit {
+                        self.close_palette(window, cx);
+                        self.pending_caret = Some((hit.path.clone(), query));
+                        if self.open_note(hit.path, OpenMode::NewTab, window, cx) {
+                            self.apply_pending_caret(window, cx);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        self.open_context_in_new_tab(window, cx);
+    }
+
+    /// Open the focused link or the selected row in a new tab.
+    fn open_context_in_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar.is_some() {
+            return;
+        }
+        // In the editor, ctrl-shift-enter follows the link under the caret.
+        let editor_focused = self.active_tab().is_some_and(|tab| {
+            matches!(&tab.body, NoteBody::Loaded { editor, .. }
+                if editor.read(cx).focus_handle(cx).is_focused(window))
+        });
+        if editor_focused {
+            self.follow_link(OpenMode::NewTab, window, cx);
+            return;
+        }
+        let path = match self.pane {
+            SidebarPane::Notes => self
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.selected_path().map(str::to_owned)),
+            SidebarPane::Links => match &self.backlinks {
+                BacklinkLoad::Loaded(paths) => paths.get(self.backlink_selected).cloned(),
+                _ => None,
+            },
+            SidebarPane::Tasks | SidebarPane::Agenda => match &self.tasks {
+                TaskList::Loaded(tasks) => {
+                    tasks.get(self.task_selected).map(|task| task.path.clone())
+                }
+                _ => None,
+            },
+            SidebarPane::Projects if self.project_open.is_some() => match &self.tasks {
+                TaskList::Loaded(tasks) => tasks
+                    .get(self.project_task_selected)
+                    .map(|task| task.path.clone()),
+                _ => None,
+            },
+            SidebarPane::Projects => self
+                .project_at(self.project_selected)
+                .map(|record| record.path.clone()),
+        };
+        if let Some(path) = path {
+            self.open_note(path, OpenMode::NewTab, window, cx);
+        }
     }
 
     /// The wikilink fact whose source range contains the editor caret.
     fn link_under_caret(&self, cx: &App) -> Option<app_core::markdown::Wikilink> {
-        let note = self.note.as_ref()?;
+        let note = self.active_tab()?;
         let NoteBody::Loaded { editor, .. } = &note.body else {
             return None;
         };
@@ -1611,7 +1979,7 @@ impl Shell {
         if self.calendar.take().is_none() {
             return;
         }
-        if self.preview {
+        if self.active_tab().is_some_and(|tab| tab.preview) {
             window.focus(&self.focus, cx);
         } else {
             self.focus_editor(window, cx);
@@ -2567,11 +2935,7 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let is_open_note = self
-            .note
-            .as_ref()
-            .is_some_and(|note| note.path == record.path);
-        if is_open_note && self.is_dirty(cx) {
+        if self.dirty_tab(&record.path, cx).is_some() {
             self.task_message = Some(UNSAVED_TASK_TOGGLE.to_owned());
             cx.notify();
             return;
@@ -2607,12 +2971,8 @@ impl Shell {
         match vault.write_note(&record.path, &text) {
             Ok(hash) => {
                 self.task_message = None;
-                if let Some(note) = self.note.as_mut().filter(|note| note.path == record.path)
-                    && let NoteBody::Loaded { content, editor } = &mut note.body
-                {
-                    editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-                    *content = NoteContent { text, hash };
-                }
+                let content = NoteContent { text, hash };
+                self.apply_tab_text(&record.path, content, window, cx);
             }
             Err(error) => self.task_message = Some(error.to_string()),
         }
@@ -2638,11 +2998,6 @@ impl Shell {
         {
             self.new_note_message =
                 Some("Use a name without empty or dot-prefixed path segments.".to_owned());
-            cx.notify();
-            return;
-        }
-        if self.is_dirty(cx) {
-            self.new_note_message = Some(UNSAVED_SWITCH.to_owned());
             cx.notify();
             return;
         }
@@ -2691,7 +3046,7 @@ impl Shell {
                 self.calendar_editor = None;
                 self.new_note_message = None;
                 self.close_palette(window, cx);
-                self.load_selected(window, cx);
+                self.open_note(relative, OpenMode::NewTab, window, cx);
             }
             Err(message) => {
                 self.new_note_message = Some(message);
@@ -2709,12 +3064,7 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         };
-        if self
-            .note
-            .as_ref()
-            .is_some_and(|note| note.path == CAPTURE_NOTE)
-            && self.is_dirty(cx)
-        {
+        if self.dirty_tab(CAPTURE_NOTE, cx).is_some() {
             self.capture_message = Some(UNSAVED_CAPTURE.to_owned());
             cx.notify();
             return;
@@ -2765,12 +3115,8 @@ impl Shell {
                     }
                     view.notes.insert(index, CAPTURE_NOTE.to_owned());
                 }
-                if let Some(note) = self.note.as_mut().filter(|note| note.path == CAPTURE_NOTE)
-                    && let NoteBody::Loaded { content, editor } = &mut note.body
-                {
-                    editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-                    *content = NoteContent { text, hash };
-                }
+                let content = NoteContent { text, hash };
+                self.apply_tab_text(CAPTURE_NOTE, content, window, cx);
                 self.capture_message = None;
                 self.close_palette(window, cx);
                 self.refresh_tasks_if_visible(window, cx);
@@ -2793,46 +3139,29 @@ impl Shell {
         }
     }
 
-    /// Move the selection to `index`, refusing while the buffer is dirty.
+    /// Open the selected note in the active tab, prompting when it is dirty.
     ///
-    /// Re-selecting the open note re-reads it, unless the buffer has unsaved text.
-    /// Returns whether a load started.
+    /// Returns whether the target became active (an existing tab or a started load).
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return false;
         }
-        let Some(vault) = &self.vault else {
+        let Some(path) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.get(index).cloned())
+        else {
             return false;
         };
-        if vault.selected == Some(index) {
-            if self.is_dirty(cx) {
-                self.refuse_switch(cx);
-                return false;
-            }
-            self.calendar = None;
-            self.calendar_editor = None;
-            self.load_selected(window, cx);
-            return true;
-        }
-        if self.is_dirty(cx) {
-            self.refuse_switch(cx);
-            return false;
-        }
-        self.calendar = None;
-        self.calendar_editor = None;
         if let Some(vault) = &mut self.vault {
             vault.selected = Some(index);
         }
-        self.load_selected(window, cx);
-        true
-    }
-
-    fn refuse_switch(&mut self, cx: &mut Context<Self>) {
-        if let Some(note) = self.note.as_mut() {
-            note.message = Some(UNSAVED_SWITCH.to_owned());
+        let opened = self.open_note(path, OpenMode::Replace, window, cx);
+        if opened {
+            self.focus_editor(window, cx);
         }
-        cx.notify();
+        opened
     }
 
     fn refuse_editor_switch(&mut self, cx: &mut Context<Self>) {
@@ -2848,8 +3177,12 @@ impl Shell {
     /// close button use the same rule.
     pub(crate) fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
         let mut allowed = true;
-        if self.is_dirty(cx) {
-            if let Some(note) = self.note.as_mut() {
+        if self.any_dirty(cx)
+            && let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx))
+        {
+            self.active = Some(index);
+            self.sync_selection();
+            if let Some(note) = self.tabs.get_mut(index) {
                 note.message = Some(UNSAVED_QUIT.to_owned());
             }
             allowed = false;
@@ -2870,32 +3203,25 @@ impl Shell {
         }
     }
 
-    /// The live buffer differs from the bytes we loaded or last wrote.
+    /// The active tab's live buffer differs from the bytes we loaded or last wrote.
     fn is_dirty(&self, cx: &App) -> bool {
-        let Some(note) = &self.note else {
-            return false;
-        };
-        match &note.body {
-            NoteBody::Loaded { content, editor } => {
-                editor.read(cx).value().as_str() != content.text
-            }
-            _ => false,
-        }
+        self.active_tab().is_some_and(|tab| tab.is_dirty(cx))
     }
 
-    /// Hand keyboard focus to the selected note's editor.
+    /// Hand keyboard focus to the active tab's editor.
     fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.preview {
+        if self.palette.is_some() {
             return;
         }
-        if let Some(note) = &self.note
+        if let Some(note) = self.active_tab()
+            && !note.preview
             && let NoteBody::Loaded { editor, .. } = &note.body
         {
             editor.update(cx, |state, cx| state.focus(window, cx));
         }
     }
 
-    /// f5: swap between the raw editor and a preview of its buffer.
+    /// f5: swap the active tab between the raw editor and a preview of its buffer.
     ///
     /// Focus leaves the hidden editor for the shell in preview mode, so typing
     /// cannot silently change a buffer nobody can see.
@@ -2903,8 +3229,18 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        self.preview = !self.preview;
-        if self.preview {
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.preview = !tab.preview;
+        if tab.preview {
+            if let NoteBody::Loaded { editor, .. } = &tab.body {
+                let text = editor.read(cx).value().to_string();
+                tab.sync_preview(&text, cx);
+            }
             window.focus(&self.focus, cx);
         } else {
             self.focus_editor(window, cx);
@@ -2919,15 +3255,26 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
+        if self.active.is_none() {
+            return;
+        }
+        self.try_save_active(window, cx);
+        cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
+    }
+
+    /// Save one tab, re-reading the file first; returns whether the buffer is now safe.
+    fn try_save_tab(&mut self, index: usize, _window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
-            return;
+            return false;
         };
-        let Some(note) = self.note.as_mut() else {
-            return;
+        let Some(note) = self.tabs.get_mut(index) else {
+            return false;
         };
         // A detected conflict stays until the user reloads or overwrites.
         if note.conflict {
-            return;
+            return false;
         }
         let (loaded_hash, editor, text) = match &note.body {
             NoteBody::Loaded { content, editor } => (
@@ -2935,7 +3282,7 @@ impl Shell {
                 editor.clone(),
                 editor.read(cx).value().to_string(),
             ),
-            _ => return,
+            _ => return false,
         };
         match vault.read_note(&note.path) {
             Ok(disk) if disk.hash == loaded_hash => {}
@@ -2943,7 +3290,7 @@ impl Shell {
                 note.conflict = true;
                 note.message = None;
                 cx.notify();
-                return;
+                return false;
             }
         }
         match vault.write_note(&note.path, &text) {
@@ -2953,12 +3300,20 @@ impl Shell {
                     editor,
                 };
                 note.message = None;
+                true
             }
-            Err(error) => note.message = Some(error.to_string()),
+            Err(error) => {
+                note.message = Some(error.to_string());
+                false
+            }
         }
-        cx.notify();
-        self.refresh_tasks_if_visible(window, cx);
-        self.reindex_links_if_visible(window, cx);
+    }
+
+    fn try_save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.active else {
+            return false;
+        };
+        self.try_save_tab(index, window, cx)
     }
 
     /// Take the on-disk version, dropping the buffer.
@@ -2966,15 +3321,20 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(path) = self.note.as_ref().map(|note| note.path.clone()) else {
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
             return;
         };
         match vault.read_note(&path) {
             Ok(content) => {
-                self.note = Some(NoteView::new(path, Ok(content), window, cx));
+                if let Some(note) = self.tabs.get_mut(index) {
+                    note.set_loaded(Ok(content), window, cx);
+                }
             }
             Err(error) => {
-                if let Some(note) = self.note.as_mut() {
+                if let Some(note) = self.tabs.get_mut(index) {
                     note.message = Some(error.to_string());
                 }
             }
@@ -2987,7 +3347,10 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(note) = self.note.as_mut() else {
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(note) = self.tabs.get_mut(index) else {
             return;
         };
         let (editor, text) = match &note.body {
@@ -3004,6 +3367,11 @@ impl Shell {
                 };
                 note.conflict = false;
                 note.message = None;
+                let text = match &note.body {
+                    NoteBody::Loaded { content, .. } => content.text.clone(),
+                    _ => String::new(),
+                };
+                note.sync_preview(&text, cx);
             }
             Err(error) => note.message = Some(error.to_string()),
         }
@@ -3200,14 +3568,9 @@ impl Shell {
         let hit = palette.hits.get(index.row).cloned();
         match mode {
             PaletteMode::Notes => {
-                if let Some(path) = path
-                    && let Some(index) = self
-                        .vault
-                        .as_ref()
-                        .and_then(|vault| vault.notes.iter().position(|note| note == &path))
-                {
+                if let Some(path) = path {
                     self.pane = SidebarPane::Notes;
-                    self.select(index, window, cx);
+                    self.open_note(path, OpenMode::Replace, window, cx);
                 }
                 self.close_palette(window, cx);
             }
@@ -3219,16 +3582,20 @@ impl Shell {
                 1 => self.open_palette(PaletteMode::NewNote, window, cx),
                 2 => {
                     self.close_palette(window, cx);
+                    self.open_context_in_new_tab(window, cx);
+                }
+                3 => {
+                    self.close_palette(window, cx);
                     self.open_search(&OpenSearch, window, cx);
                 }
-                3 => self.open_palette(PaletteMode::Capture, window, cx),
-                4 => self.open_palette(PaletteMode::Notes, window, cx),
-                5 => {
+                4 => self.open_palette(PaletteMode::Capture, window, cx),
+                5 => self.open_palette(PaletteMode::Notes, window, cx),
+                6 => {
                     self.close_palette(window, cx);
                     self.toggle_calendar(&ToggleCalendar, window, cx);
                 }
-                6 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
-                7 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+                7 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+                8 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
                 _ => {
                     self.close_palette(window, cx);
                     self.quit(cx);
@@ -3240,15 +3607,12 @@ impl Shell {
                 let Some(hit) = hit else {
                     return;
                 };
-                let note_index = self
-                    .vault
-                    .as_ref()
-                    .and_then(|vault| vault.notes.iter().position(|note| note == &hit.path));
-                if let Some(note_index) = note_index {
-                    self.pane = SidebarPane::Notes;
-                    if self.select(note_index, window, cx) {
-                        self.pending_caret = Some((hit.path, query));
-                    }
+                self.pane = SidebarPane::Notes;
+                self.pending_caret = Some((hit.path.clone(), query));
+                if self.open_note(hit.path, OpenMode::Replace, window, cx) {
+                    self.apply_pending_caret(window, cx);
+                } else {
+                    self.pending_caret = None;
                 }
             }
             PaletteMode::NewNote => {
@@ -3271,8 +3635,13 @@ impl Shell {
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_dirty(cx) {
-            self.refuse_switch(cx);
+        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
+            self.active = Some(index);
+            self.sync_selection();
+            if let Some(note) = self.tabs.get_mut(index) {
+                note.message = Some("Unsaved changes: save before reloading.".to_owned());
+            }
+            cx.notify();
             return;
         }
         let Some(root) = self
@@ -3284,21 +3653,15 @@ impl Shell {
         };
         match open_vault(&root) {
             Ok((vault, name, notes)) => {
-                let selected_path = self
-                    .vault
-                    .as_ref()
-                    .and_then(|view| view.selected_path().map(str::to_owned));
-                let selected = selected_path
-                    .and_then(|path| notes.iter().position(|note| note == &path))
-                    .or((!notes.is_empty()).then_some(0));
                 self.vault = Some(VaultView {
                     vault,
                     name,
                     notes,
-                    selected,
+                    selected: None,
                 });
                 self.error = None;
-                self.load_selected(window, cx);
+                // Open tabs keep their buffers; the active note may be gone on disk.
+                self.sync_selection();
                 if self.calendar.is_some() {
                     self.load_calendar(window, cx);
                 }
@@ -3316,8 +3679,9 @@ impl Shell {
         }
     }
 
-    fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(vault) = &self.vault else {
+    /// Move the Notes highlight only; Enter opens the selected note.
+    fn move_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(vault) = &mut self.vault else {
             return;
         };
         let Some(last) = vault.notes.len().checked_sub(1) else {
@@ -3331,7 +3695,8 @@ impl Shell {
             "end" => last,
             _ => return,
         };
-        self.select(next, window, cx);
+        vault.selected = Some(next);
+        cx.notify();
     }
 
     /// File, View and Settings menus: pointer access to the actions the
@@ -3410,7 +3775,7 @@ impl Shell {
         match menu {
             TopMenu::File => {
                 let has_vault = self.vault.is_some();
-                let has_note = self.note.is_some();
+                let has_note = self.active_tab().is_some();
                 rows.push(top_menu_item(
                     "menu-file-new-note",
                     "New note",
@@ -3470,12 +3835,12 @@ impl Shell {
             }
             TopMenu::View => {
                 let has_vault = self.vault.is_some();
-                let has_note = self.note.is_some();
+                let has_note = self.active_tab().is_some();
                 let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
                 let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
                 let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
                 let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
-                let preview = self.preview;
+                let preview = self.active_tab().is_some_and(|tab| tab.preview);
                 let calendar = self.calendar.is_some();
                 let can_zoom_in = self.zoom < 2.0;
                 let can_zoom_out = self.zoom > 0.5;
@@ -5010,6 +5375,11 @@ impl Shell {
     }
 
     fn content(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = if self.tabs.is_empty() {
+            None
+        } else {
+            Some(self.tab_strip(cx))
+        };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
@@ -5025,7 +5395,7 @@ impl Shell {
         } else if self.pane == SidebarPane::Projects && self.project_open.is_some() {
             self.project_content(cx)
         } else {
-            match (&self.vault, self.note.as_ref()) {
+            match (&self.vault, self.active_tab()) {
                 (None, _) => centered_hint_message(
                     "content",
                     "Open a vault to begin".to_owned(),
@@ -5044,7 +5414,7 @@ impl Shell {
                     let path = note.path.clone();
                     let message = note.message.clone();
                     let conflict = note.conflict;
-                    let mode = if self.preview { PREVIEW_MODE } else { RAW_MODE };
+                    let mode = if note.preview { PREVIEW_MODE } else { RAW_MODE };
                     let body = match &note.body {
                         NoteBody::Loading => {
                             centered_message("note-loading", "Loading note…".to_owned(), muted)
@@ -5053,7 +5423,7 @@ impl Shell {
                         NoteBody::Error(error) => {
                             centered_message("note-error", error.clone(), danger).into_any_element()
                         }
-                        NoteBody::Loaded { editor, .. } if self.preview => div()
+                        NoteBody::Loaded { .. } if note.preview => div()
                             .id("note-preview")
                             .test_support()
                             .flex_1()
@@ -5068,13 +5438,7 @@ impl Shell {
                                     .min_h_0()
                                     .px_8()
                                     .py_6()
-                                    .child(
-                                        TextView::markdown(
-                                            "note-preview-text",
-                                            editor.read(cx).value(),
-                                        )
-                                        .scrollable(true),
-                                    ),
+                                    .child(TextView::new(&note.preview_state).scrollable(true)),
                             )
                             .into_any_element(),
                         NoteBody::Loaded { editor, .. } => div()
@@ -5197,6 +5561,12 @@ impl Shell {
                                     .child(message),
                             )
                         })
+                        .when(
+                            self.pending_replace
+                                .as_ref()
+                                .is_some_and(|pending| Some(pending.tab) == self.active),
+                            |this| this.child(self.pending_replace_prompt(cx)),
+                        )
                         .when(conflict, |this| {
                             this.child(
                                 div()
@@ -5257,7 +5627,164 @@ impl Shell {
             .flex()
             .flex_col()
             .bg(background)
+            .when_some(tabs, |this, tabs| this.child(tabs))
             .child(body)
+    }
+
+    fn tab_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let accent = crate::theme::accent(theme);
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let hover = theme.list_hover;
+        let foreground = theme.foreground;
+        let mut basenames = BTreeMap::new();
+        for tab in &self.tabs {
+            *basenames
+                .entry(tab.path.rsplit('/').next().unwrap_or(&tab.path))
+                .or_insert(0usize) += 1;
+        }
+        let dashboard = self.calendar.is_some()
+            || (self.pane == SidebarPane::Projects && self.project_open.is_some());
+        let selected = (!dashboard).then_some(self.active).flatten();
+        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
+            let dirty = tab.is_dirty(cx);
+            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path);
+            let label = tab_label(&tab.path, basenames.get(name).copied().unwrap_or(0) > 1);
+            let mut item = Tab::new()
+                .label(label)
+                .aria_label(format!(
+                    "{}{}",
+                    tab.path,
+                    if dirty { " (unsaved)" } else { "" }
+                ))
+                .selected(Some(index) == selected)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate_tab(index, window, cx);
+                }));
+            if dirty {
+                item = item.prefix(
+                    div()
+                        .id(format!("tab-dirty-{index}"))
+                        .test_support()
+                        .aria_label("unsaved")
+                        .size(rems(0.375))
+                        .mr_1()
+                        .bg(accent),
+                );
+            }
+            item.suffix(
+                div()
+                    .id(format!("tab-close-{index}"))
+                    .test_support()
+                    .aria_label(format!(
+                        "Close {}{}",
+                        tab.path,
+                        if dirty { " (unsaved)" } else { "" }
+                    ))
+                    .ml_1()
+                    .size(rems(0.875))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_sm()
+                    .text_color(muted)
+                    .hover(move |close| close.bg(hover).text_color(foreground))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(index, window, cx);
+                    }))
+                    .child(Icon::new(IconName::Close).size(rems(0.625))),
+            )
+        });
+        let mut bar = TabBar::new("note-tabs")
+            .menu(true)
+            .max_width(px(240. * self.zoom))
+            .track_scroll(&self.tab_scroll)
+            .h(rems(2.125))
+            .bg(theme.sidebar)
+            .border_b_1()
+            .border_color(border)
+            .children(tabs);
+        if let Some(selected) = selected {
+            bar = bar.selected_index(selected);
+        }
+        bar.into_any_element()
+    }
+
+    fn pending_replace_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(pending) = &self.pending_replace else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let border = theme.border;
+        let danger = theme.danger_foreground;
+        let accent = crate::theme::accent(theme);
+        let hover = theme.list_hover;
+        div()
+            .id("replace-prompt")
+            .test_support()
+            .aria_label(format!(
+                "Unsaved changes in {}. Replace with {}?",
+                self.tabs
+                    .get(pending.tab)
+                    .map_or("the active note", |tab| tab.path.as_str()),
+                pending.target
+            ))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(border)
+            .text_xs()
+            .text_color(danger)
+            .child("Unsaved changes.")
+            .child(div().flex_1())
+            .child(
+                div()
+                    .id("replace-save")
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label("Save")
+                    .px_2()
+                    .text_color(accent)
+                    .hover(move |button| button.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save_dirty_prompt(window, cx);
+                    }))
+                    .child("Save"),
+            )
+            .child(
+                div()
+                    .id("replace-discard")
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label("Discard")
+                    .px_2()
+                    .text_color(accent)
+                    .hover(move |button| button.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.discard_dirty_prompt(window, cx);
+                    }))
+                    .child("Discard"),
+            )
+            .child(
+                div()
+                    .id("replace-cancel")
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label("Cancel")
+                    .px_2()
+                    .text_color(accent)
+                    .hover(move |button| button.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.cancel_dirty_prompt(cx);
+                    }))
+                    .child("Cancel"),
+            )
+            .into_any_element()
     }
 
     fn palette(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -5488,7 +6015,7 @@ impl Shell {
                         if let Some(NoteView {
                             body: NoteBody::Loaded { editor, .. },
                             ..
-                        }) = &self.note
+                        }) = self.active_tab()
                         {
                             let text = editor.read(cx).value();
                             cells.push(count_label(text.split_whitespace().count(), "word"));
@@ -5522,8 +6049,11 @@ impl Shell {
                 None => vec!["No vault open".to_owned()],
             }
         };
-        if self.vault.is_some() && self.is_dirty(cx) {
+        let dirty_tabs = self.tabs.iter().filter(|tab| tab.is_dirty(cx)).count();
+        if dirty_tabs == 1 {
             cells.push("unsaved".to_owned());
+        } else if dirty_tabs > 1 {
+            cells.push(count_label(dirty_tabs, "unsaved tab"));
         }
         let percent = (self.zoom * 100.0).round() as i32;
         let zoom = (percent != 100).then(|| format!("{percent}%"));
@@ -5656,11 +6186,15 @@ impl Render for Shell {
                 // Enter opens the selected note; while typing, the editor's own
                 // bindings handle Enter as a newline.
                 if event.keystroke.key == "enter" {
-                    this.focus_editor(window, cx);
+                    match this.vault.as_ref().and_then(|vault| vault.selected) {
+                        Some(index) => {
+                            this.select(index, window, cx);
+                        }
+                        None => this.focus_editor(window, cx),
+                    }
                     return;
                 }
-                this.move_selection(&event.keystroke.key, window, cx);
-                cx.notify();
+                this.move_selection(&event.keystroke.key, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
                 this.open_palette(PaletteMode::Notes, window, cx)
@@ -5677,6 +6211,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::new_note_prompt))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::open_link))
+            .on_action(cx.listener(Self::open_in_new_tab))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
@@ -5699,6 +6234,15 @@ impl Render for Shell {
                 root.child(self.top_menu_panel(menu, cx))
             })
             .child(self.palette(cx))
+    }
+}
+
+/// Tabs show the file name unless another open tab shares it.
+fn tab_label(path: &str, duplicated: bool) -> String {
+    if duplicated {
+        path.to_owned()
+    } else {
+        path.rsplit('/').next().unwrap_or(path).to_owned()
     }
 }
 
@@ -6515,8 +7059,18 @@ fn note_row(
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
         .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.select(index, window, cx);
+        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+            if event.modifiers().secondary(cx) {
+                if let Some(path) = this
+                    .vault
+                    .as_ref()
+                    .and_then(|vault| vault.notes.get(index).cloned())
+                {
+                    this.open_note(path, OpenMode::NewTab, window, cx);
+                }
+            } else {
+                this.select(index, window, cx);
+            }
             cx.notify();
         }))
         .when_some(dir, |row, dir| {
@@ -6535,7 +7089,8 @@ mod tests {
     use gpui_kit::component::{Theme, ThemeMode};
     use gpui_kit::test::{TestQueryExt, TestWindowExt};
     use gpui_kit::{
-        AnyWindowHandle, Bounds, Entity, Point, TestAppContext, WindowBounds, WindowOptions, size,
+        AnyWindowHandle, Bounds, Entity, Modifiers, Point, TestAppContext, WindowBounds,
+        WindowOptions, size,
     };
     use tempfile::TempDir;
 
@@ -6843,8 +7398,27 @@ mod tests {
         temp
     }
 
+    fn active_note(shell: &Shell) -> &NoteView {
+        shell.active_tab().expect("note view")
+    }
+
+    fn active_editor(shell: &Shell) -> Entity<TextareaState> {
+        match &active_note(shell).body {
+            NoteBody::Loaded { editor, .. } => editor.clone(),
+            other => panic!("note is not loaded: {other:?}"),
+        }
+    }
+
+    fn tab_paths(shell: &Shell) -> Vec<String> {
+        shell.tabs.iter().map(|tab| tab.path.clone()).collect()
+    }
+
+    fn active_path(shell: &Shell) -> Option<String> {
+        shell.active_tab().map(|tab| tab.path.clone())
+    }
+
     fn loaded_note(shell: &Shell) -> (String, NoteContent) {
-        let note = shell.note.as_ref().expect("note view");
+        let note = active_note(shell);
         match &note.body {
             NoteBody::Loaded { content, .. } => (note.path.clone(), content.clone()),
             other => panic!("note is not loaded: {other:?}"),
@@ -6852,11 +7426,7 @@ mod tests {
     }
 
     fn editor_value(shell: &Shell, cx: &App) -> String {
-        let note = shell.note.as_ref().expect("note view");
-        match &note.body {
-            NoteBody::Loaded { editor, .. } => editor.read(cx).value().to_string(),
-            other => panic!("note is not loaded: {other:?}"),
-        }
+        active_editor(shell).read(cx).value().to_string()
     }
 
     #[gpui_kit::test]
@@ -6899,8 +7469,9 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.press("down", cx);
+            window.press("enter", cx);
         })
-        .expect("move selection");
+        .expect("open selected note");
         cx.run_until_parked();
 
         let (path, content) = cx.update(|cx| loaded_note(shell.read(cx)));
@@ -6922,18 +7493,493 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn plain_opens_replace_and_activate_without_duplicating(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+        })
+        .expect("open beta");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| tab_paths(shell.read(cx))),
+            ["folder/beta.md"]
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-0", cx);
+        })
+        .expect("open alpha");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| tab_paths(shell.read(cx))), ["alpha.md"]);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+        })
+        .expect("reopen beta");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| tab_paths(shell.read(cx))),
+            ["folder/beta.md"]
+        );
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_click_opens_a_tab_and_keeps_a_dirty_background_buffer(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers(
+                "note-1",
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .expect("ctrl-click beta");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| tab_paths(shell.read(cx))),
+            ["alpha.md", "folder/beta.md"]
+        );
+
+        append_to_editor(handle, "!", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-0", cx);
+        })
+        .expect("activate alpha");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("alpha.md".to_owned())
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("tab-dirty-1").is_some());
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            assert!(editor_value(shell.read(cx), cx).ends_with('!'));
+        })
+        .expect("return to the dirty tab");
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_enter_opens_the_selected_note_in_a_new_tab(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+            window.press("ctrl-shift-enter", cx);
+        })
+        .expect("new tab from sidebar");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| tab_paths(shell.read(cx))),
+            ["alpha.md", "folder/beta.md"]
+        );
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_shift_enter_opens_a_quick_switcher_row_in_a_new_tab(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("another", cx))
+            .expect("type query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-shift-enter", cx))
+            .expect("new tab from search");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|cx| tab_paths(shell.read(cx))),
+            ["alpha.md", "folder/beta.md"]
+        );
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+    }
+
+    #[gpui_kit::test]
+    fn dirty_replace_cancel_and_discard_keep_their_contract(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let on_disk = fs::read_to_string(&alpha).expect("alpha");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            window.render_frame(cx);
+            window.click("replace-cancel", cx);
+            window.render_frame(cx);
+        })
+        .expect("cancel replace");
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("alpha.md".to_owned())
+        );
+        assert!(cx.update(|cx| shell.read(cx).pending_replace.is_none()));
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            window.render_frame(cx);
+            window.click("replace-discard", cx);
+        })
+        .expect("discard replace");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+    }
+
+    #[gpui_kit::test]
+    fn dirty_replace_save_conflict_keeps_the_buffer(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+        write(&alpha, "changed elsewhere\n");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+            window.render_frame(cx);
+            window.click("replace-save", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("replace-prompt").is_none());
+            assert!(window.try_find("note-conflict").is_some());
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(editor_value(shell.read(cx), cx).ends_with('!'));
+        })
+        .expect("conflicted replace save");
+        assert_eq!(
+            fs::read_to_string(&alpha).expect("disk note"),
+            "changed elsewhere\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn tab_switch_preserves_dirty_text_caret_and_mode(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+        set_caret(&shell, 8, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("f5", cx);
+            window.press("ctrl-shift-enter", cx);
+        })
+        .expect("preview then new tab");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-0", cx);
+        })
+        .expect("return to alpha");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
+            assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+            let editor = active_editor(shell.read(cx));
+            assert_eq!(editor.read(cx).selected_range(), 8..8);
+            assert!(editor.read(cx).value().ends_with('!'));
+
+            window.press("f5", cx);
+            window.press("ctrl-z", cx);
+            assert!(!editor.read(cx).value().ends_with('!'));
+            window.press("ctrl-y", cx);
+            assert!(editor.read(cx).value().ends_with('!'));
+        })
+        .expect("alpha tab state");
+    }
+
+    #[test]
+    fn duplicate_basenames_use_the_path_as_the_tab_label() {
+        assert_eq!(tab_label("a/note.md", true), "a/note.md");
+        assert_eq!(tab_label("unique.md", false), "unique.md");
+    }
+
+    #[gpui_kit::test]
+    fn closing_tabs_selects_the_right_neighbour_and_refuses_a_dirty_close(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        for id in ["note-1", "note-2"] {
+            cx.update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.click_with_modifiers(
+                    id,
+                    Modifiers {
+                        control: true,
+                        ..Default::default()
+                    },
+                    cx,
+                );
+            })
+            .expect("open extra tabs");
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 3);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-close-1", cx);
+        })
+        .expect("close inactive tab");
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("zeta.md".to_owned())
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-close-1", cx);
+        })
+        .expect("close active tab");
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("Home.md".to_owned())
+        );
+
+        append_to_editor(handle, "!", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-close-0", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("Home.md"));
+            assert!(window.try_find("note-message").is_some());
+        })
+        .expect("dirty close refused");
+    }
+
+    #[gpui_kit::test]
+    fn any_dirty_tab_refuses_quit_and_background_writes(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let original = fs::read_to_string(temp.path().join("alpha.md")).expect("alpha fixture");
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers(
+                "note-1",
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .expect("second tab");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-q", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(window.try_find("note-message").is_some());
+        })
+        .expect("quit refused");
+        assert_eq!(cx.update(|cx| shell.read(cx).active), Some(0));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+        })
+        .expect("back to beta");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|cx| active_path(shell.read(cx))),
+            Some("folder/beta.md".to_owned())
+        );
+
+        open_task_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("space", cx);
+        })
+        .expect("background toggle refused");
+        cx.run_until_parked();
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("alpha"),
+            original
+        );
+    }
+
+    #[gpui_kit::test]
+    fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers(
+                "note-1",
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .expect("open beta tab");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+            .expect("type query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+            .expect("open hit");
+        cx.run_until_parked();
+
+        let (path, text, selected) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let editor = active_editor(shell);
+            (
+                active_path(shell),
+                editor.read(cx).value().to_string(),
+                editor.read(cx).selected_range(),
+            )
+        });
+        assert_eq!(path, Some("alpha.md".to_owned()));
+        assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+        let expected = text.find("needle").expect("needle offset");
+        assert_eq!(selected, expected..expected);
+    }
+
+    #[gpui_kit::test]
+    fn tab_clicks_leave_calendar_and_project_dashboards(cx: &mut TestAppContext) {
+        let (temp, _, _) = calendar_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(0usize, cx);
+            window.render_frame(cx);
+        })
+        .expect("tab from calendar");
+        assert!(cx.update(|cx| shell.read(cx).calendar.is_none()));
+
+        open_calendar(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            window.click(0usize, cx);
+            window.render_frame(cx);
+            assert!(window.try_find("calendar-editor").is_some());
+            let message = window
+                .find("calendar-editor-message")
+                .label()
+                .expect("editor refusal")
+                .to_owned();
+            assert!(message.contains("Save or cancel"), "{message:?}");
+        })
+        .expect("tab refused during event draft");
+    }
+
+    #[gpui_kit::test]
+    fn tab_click_leaves_the_project_dashboard(cx: &mut TestAppContext) {
+        let temp = project_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_project_pane(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("open dashboard");
+        assert!(cx.update(|cx| shell.read(cx).project_open.is_some()));
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(0usize, cx);
+            window.render_frame(cx);
+        })
+        .expect("tab from dashboard");
+        assert!(cx.update(|cx| shell.read(cx).project_open.is_none()));
+        assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Notes);
+    }
+
+    #[gpui_kit::test]
     fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
         let temp = note_fixture();
         let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
         cx.run_until_parked();
         fs::remove_file(temp.path().join("alpha.md")).expect("delete note");
 
-        // Re-reading the still-selected path reports the missing file.
+        // Closing the tab and opening the stale row reports the missing file.
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.press("up", cx);
+            window.click("tab-close-0", cx);
+            window.render_frame(cx);
+            window.click("note-0", cx);
         })
-        .expect("reload deleted note");
+        .expect("reopen deleted note");
         cx.run_until_parked();
 
         cx.update_window(handle, |_, window, cx| {
@@ -6945,8 +7991,8 @@ mod tests {
             assert_eq!(window.find("note-path").label(), Some("alpha.md"));
             assert!(window.try_find("sidebar").is_some());
 
-            // The app still responds; moving on loads the next note.
-            window.press("down", cx);
+            // The app still responds; opening the next note recovers.
+            window.click("note-1", cx);
         })
         .expect("render deleted note error");
         cx.run_until_parked();
@@ -7297,6 +8343,7 @@ mod tests {
                 [
                     "Reload notes",
                     "New note",
+                    "Open in new tab",
                     "Search notes",
                     "Capture task",
                     "Switch to note mode",
@@ -7389,7 +8436,7 @@ mod tests {
     #[gpui_kit::test]
     fn new_note_creates_opens_and_refuses_dot_names(cx: &mut TestAppContext) {
         let temp = palette_fixture();
-        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
@@ -7411,6 +8458,7 @@ mod tests {
             let status = status.label().expect("status label");
             assert!(status.contains("4 notes"), "status was {status:?}");
             assert!(window.find("note-path").label().is_some());
+            assert_eq!(shell.read(cx).tabs.len(), 2);
         })
         .expect("new note open");
 
@@ -7650,10 +8698,7 @@ mod tests {
         let (path, text, selected) = cx.update(|cx| {
             let shell = shell.read(cx);
             let (path, content) = loaded_note(shell);
-            let editor = match &shell.note.as_ref().expect("note view").body {
-                NoteBody::Loaded { editor, .. } => editor,
-                other => panic!("note is not loaded: {other:?}"),
-            };
+            let editor = active_editor(shell);
             (path, content.text, editor.read(cx).selected_range())
         });
         assert_eq!(path, "alpha.md");
@@ -7790,7 +8835,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn search_enter_refuses_a_dirty_buffer(cx: &mut TestAppContext) {
+    fn search_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext) {
         let temp = search_fixture();
         let index = temp.path().join("index.sqlite3");
         let alpha = temp.path().join("alpha.md");
@@ -7816,13 +8861,15 @@ mod tests {
         .expect("open hit");
         cx.run_until_parked();
 
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("replace-prompt").is_some());
+        })
+        .expect("replace prompt");
         cx.update(|cx| {
             let shell = shell.read(cx);
             assert_eq!(loaded_note(shell).0, "alpha.md");
-            assert_eq!(
-                shell.note.as_ref().and_then(|note| note.message.as_deref()),
-                Some(UNSAVED_SWITCH)
-            );
+            assert!(shell.pending_replace.is_some());
             assert!(shell.palette.is_none());
         });
         assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
@@ -7843,14 +8890,7 @@ mod tests {
 
     /// Put the editor caret at a byte offset, without changing the buffer.
     fn set_caret(shell: &Entity<Shell>, offset: usize, cx: &mut TestAppContext) {
-        let editor = cx.update(|cx| {
-            let shell = shell.read(cx);
-            let note = shell.note.as_ref().expect("note view");
-            match &note.body {
-                NoteBody::Loaded { editor, .. } => editor.clone(),
-                other => panic!("note is not loaded: {other:?}"),
-            }
-        });
+        let editor = cx.update(|cx| active_editor(shell.read(cx)));
         cx.update(|cx| {
             editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
         });
@@ -7966,7 +9006,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn ctrl_enter_refuses_to_switch_a_dirty_buffer(cx: &mut TestAppContext) {
+    fn ctrl_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext) {
         let temp = link_fixture();
         let alpha = temp.path().join("alpha.md");
         let on_disk = fs::read_to_string(&alpha).expect("alpha");
@@ -7983,13 +9023,15 @@ mod tests {
 
         set_caret(&shell, offset, cx);
         press_ctrl_enter(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("replace-prompt").is_some());
+        })
+        .expect("replace prompt");
         cx.update(|cx| {
             let shell = shell.read(cx);
             assert_eq!(loaded_note(shell).0, "alpha.md");
-            assert_eq!(
-                shell.note.as_ref().and_then(|note| note.message.as_deref()),
-                Some(UNSAVED_SWITCH)
-            );
+            assert!(shell.pending_replace.is_some());
         });
         assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
     }
@@ -8028,6 +9070,7 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.press("down", cx);
+            window.press("enter", cx);
         })
         .expect("reopen beta");
         cx.run_until_parked();
@@ -8260,9 +9303,9 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn switching_with_unsaved_text_is_refused_until_saved(cx: &mut TestAppContext) {
+    fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
         let temp = note_fixture();
-        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
         cx.run_until_parked();
 
         append_to_editor(handle, "!", cx);
@@ -8270,25 +9313,27 @@ mod tests {
             window.render_frame(cx);
             window.click("note-1", cx);
             window.render_frame(cx);
-            assert_eq!(window.find("note-0").selected(), Some(true));
-            assert_eq!(window.find("note-1").selected(), Some(false));
             assert_eq!(window.find("note-path").label(), Some("alpha.md"));
-            let message = window.find("note-message");
-            let message = message.label().expect("switch message");
-            assert!(message.contains("Unsaved"), "message was {message:?}");
+            assert!(window.try_find("replace-prompt").is_some());
+            assert_eq!(shell.read(cx).tabs.len(), 1);
 
-            window.press("ctrl-s", cx);
-            window.click("note-1", cx);
+            window.click("replace-save", cx);
         })
-        .expect("blocked then saved");
+        .expect("prompt then save");
         cx.run_until_parked();
 
+        assert_eq!(
+            fs::read_to_string(temp.path().join("alpha.md")).expect("saved alpha"),
+            "# Alpha\n\n- one\n- two!"
+        );
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            assert_eq!(window.find("note-1").selected(), Some(true));
             assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+            assert!(window.try_find("replace-prompt").is_none());
+            assert_eq!(window.find("note-1").selected(), Some(true));
+            assert_eq!(shell.read(cx).tabs.len(), 1);
         })
-        .expect("switch after save");
+        .expect("replaced after save");
     }
 
     #[gpui_kit::test]
@@ -8375,8 +9420,10 @@ mod tests {
         cx.run_until_parked();
         append_to_editor(handle, "!", cx);
 
+        cx.update_window(handle, |_, window, cx| window.press("f5", cx))
+            .expect("enter preview");
+        cx.run_until_parked();
         cx.update_window(handle, |_, window, cx| {
-            window.press("f5", cx);
             window.render_frame(cx);
             let texts = painted_text(window);
             assert!(
@@ -8387,6 +9434,10 @@ mod tests {
             window.press("f5", cx);
             window.input("?", cx);
             window.press("f5", cx);
+        })
+        .expect("edit then preview");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let texts = painted_text(window);
             assert!(
@@ -8394,7 +9445,7 @@ mod tests {
                 "preview did not follow the next edit: {texts:?}"
             );
         })
-        .expect("preview the buffer");
+        .expect("preview follows the buffer");
     }
 
     #[gpui_kit::test]
@@ -9608,7 +10659,7 @@ milestones:
     }
 
     #[gpui_kit::test]
-    fn opening_a_task_with_an_unsaved_buffer_is_refused(cx: &mut TestAppContext) {
+    fn opening_a_task_with_an_unsaved_buffer_prompts(cx: &mut TestAppContext) {
         let temp = task_fixture();
         let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
         cx.run_until_parked();
@@ -9627,13 +10678,10 @@ milestones:
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert_eq!(window.find("note-path").label(), Some("alpha.md"));
-            assert_eq!(window.find("note-0").selected(), Some(true));
-            let message = window.find("note-message");
-            let message = message.label().expect("switch message");
-            assert!(message.contains("Unsaved"), "message was {message:?}");
+            assert!(window.try_find("replace-prompt").is_some());
             assert_eq!(window.find("tab-notes").selected(), Some(true));
         })
-        .expect("refused task switch");
+        .expect("prompted task switch");
     }
 
     #[gpui_kit::test]
@@ -10268,11 +11316,9 @@ milestones:
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            let message_row = window.find("note-message");
-            let message = message_row.label().expect("refusal message");
-            assert!(message.contains("Unsaved changes"), "{message:?}");
+            assert!(window.try_find("replace-prompt").is_some());
         })
-        .expect("task refusal");
+        .expect("task prompt");
 
         open_project_pane(handle, cx);
         cx.update_window(handle, |_, window, cx| {
@@ -10285,11 +11331,9 @@ milestones:
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            let message_row = window.find("note-message");
-            let message = message_row.label().expect("refusal message");
-            assert!(message.contains("Unsaved changes"), "{message:?}");
+            assert!(window.try_find("replace-prompt").is_some());
         })
-        .expect("note refusal");
+        .expect("note prompt");
     }
 
     #[gpui_kit::test]
