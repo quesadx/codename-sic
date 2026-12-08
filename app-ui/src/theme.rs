@@ -57,48 +57,52 @@ pub fn init(cx: &mut App, preference: app_runtime::Theme) {
 
         let accent = accent(theme);
         if mode.is_dark() {
-            let text = rgb(0xd4d6db).into();
+            // A dark gray, not near-black: each layer steps up from the tab and
+            // status bars, so panels read as separate surfaces and the hairlines
+            // between them stay visible.
+            let text = rgb(0xe4e6ec).into();
+            let hairline = rgb(0x3a3e47);
             let colors = &mut theme.colors;
-            colors.background = rgb(0x141518).into();
+            colors.background = rgb(0x21242a).into();
             colors.foreground = text;
-            colors.sidebar = rgb(0x0e0f12).into();
+            colors.sidebar = rgb(0x1b1e24).into();
             colors.sidebar_foreground = text;
-            colors.sidebar_border = rgb(0x25272d).into();
-            colors.sidebar_accent = rgb(0x22252b).into();
+            colors.sidebar_border = hairline.into();
+            colors.sidebar_accent = rgb(0x2a2d35).into();
             colors.sidebar_accent_foreground = text;
-            colors.border = rgb(0x25272d).into();
-            colors.input = rgb(0x2f3239).into();
-            colors.muted = rgb(0x1a1c21).into();
-            colors.muted_foreground = rgb(0x8a8f99).into();
-            colors.list = rgb(0x141518).into();
-            colors.list_hover = rgb(0x1a1c21).into();
-            colors.list_active = rgb(0x22252b).into();
+            colors.border = hairline.into();
+            colors.input = rgb(0x4a4e58).into();
+            colors.muted = rgb(0x2a2d34).into();
+            colors.muted_foreground = rgb(0xa3a9b5).into();
+            colors.list = rgb(0x21242a).into();
+            colors.list_hover = rgb(0x292c33).into();
+            colors.list_active = rgb(0x33373f).into();
             colors.list_active_border = accent;
             colors.list_highlight_foreground = accent;
-            colors.popover = rgb(0x17191e).into();
+            colors.popover = rgb(0x2c2f37).into();
             colors.popover_foreground = text;
             // `accent` is a background token in this kit (selected rows); the
             // bright blue stays on `ring`, `caret` and explicit indicators.
-            colors.accent = rgb(0x22252b).into();
+            colors.accent = rgb(0x33373f).into();
             colors.accent_foreground = text;
-            colors.selection = rgb(0x2b4a75).into();
+            colors.selection = rgb(0x34527d).into();
             colors.caret = accent;
             colors.ring = accent;
-            colors.link = rgb(0x7fb4ff).into();
+            colors.link = rgb(0x8ab8ff).into();
             colors.danger_foreground = rgb(0xf07178).into();
-            colors.scrollbar = rgb(0x141518).into();
-            colors.scrollbar_thumb = rgb(0x34373e).into();
-            colors.scrollbar_thumb_hover = rgb(0x4a4e57).into();
-            colors.tab_bar = rgb(0x0e0f12).into();
-            colors.tab = rgb(0x0e0f12).into();
-            colors.tab_active = rgb(0x141518).into();
+            colors.scrollbar = rgb(0x21242a).into();
+            colors.scrollbar_thumb = rgb(0x41454f).into();
+            colors.scrollbar_thumb_hover = rgb(0x575c67).into();
+            colors.tab_bar = rgb(0x16181d).into();
+            colors.tab = rgb(0x16181d).into();
+            colors.tab_active = rgb(0x21242a).into();
             colors.tab_active_foreground = text;
-            colors.title_bar = rgb(0x0e0f12).into();
-            colors.title_bar_border = rgb(0x25272d).into();
-            colors.status_bar = rgb(0x0e0f12).into();
-            colors.status_bar_border = rgb(0x25272d).into();
-            colors.window_border = rgb(0x25272d).into();
-            colors.overlay = gpui_kit::hsla(0., 0., 0., 0.4);
+            colors.title_bar = rgb(0x16181d).into();
+            colors.title_bar_border = hairline.into();
+            colors.status_bar = rgb(0x16181d).into();
+            colors.status_bar_border = hairline.into();
+            colors.window_border = hairline.into();
+            colors.overlay = gpui_kit::hsla(0., 0., 0., 0.45);
         } else {
             let text = rgb(0x21242a).into();
             let colors = &mut theme.colors;

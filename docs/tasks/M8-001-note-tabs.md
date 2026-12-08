@@ -1,0 +1,155 @@
+---
+id: M8-001
+title: Note tabs and replace flow
+phase: M8
+status: todo
+depends_on: []
+branch: ""
+---
+
+## Goal
+
+Give the shell multiple note tabs with Obsidian-style opening: a plain open replaces the
+active tab's file, a modifier or `ctrl-shift-enter` opens a new tab, and every tab keeps
+its own editor, undo, caret, scroll, dirty state and mode. Replacing a dirty tab asks
+Save / Discard / Cancel. This task does not change the note editor itself.
+
+## Context
+
+- `app-ui/src/shell.rs` holds a single `Shell.note: Option<NoteView>`, one global
+  `preview: bool`, one `load_id`, and an `is_dirty` that reads the open editor. Note
+  entry points (`select`, `load_selected`, `new_note`, `open_link`, `open_backlink`,
+  `open_task`, `open_project_note`, `open_project_task`, the palette and search) all
+  assume one open note.
+- `select` refuses while the buffer is dirty (`UNSAVED_SWITCH`). Tabs replace that rule
+  for tab switching and note replacement; a dirty *replace* is guarded by the prompt in
+  this task, and a dirty *close* is guarded by M8-002.
+- `NoteView` owns `path`, `NoteBody` (`NoteContent` plus the `TextareaState` entity),
+  `conflict` and `message`; `VaultView.selected` is the sidebar selection. `NoteView` is
+  the natural tab payload; `VaultView.selected` becomes selection/highlight only.
+- `gpui-component 0.11` already provides `gpui_kit::component::tab::{Tab, TabBar}`:
+  `Tab::prefix`/`suffix`/`aria_label`/`on_click`, and `TabBar::selected_index`,
+  `menu(true)`, `max_width` and `track_scroll`. Use it instead of a custom strip. A close
+  suffix must call `cx.stop_propagation()` so it does not also activate the tab.
+- `ClickEvent::modifiers()` is available; ctrl-click (cmd-click on macOS) means "open in
+  a new tab".
+- The current `f5` preview re-creates `TextView::markdown` every frame, so scroll resets.
+  Keep one `TextViewState` per tab and update it only while reading mode is visible.
+- User decisions: plain open replaces the active tab; a modifier or keyboard action opens
+  a new tab; a dirty active tab prompts Save / Discard / Cancel; no session persistence.
+- Many existing `app-ui` tests assert the old dirty-switch refusal. Update them
+  deliberately: switching to an already-open tab or opening a new tab is allowed; task
+  toggles, capture and quit keep their own guards.
+
+## Scope
+
+In:
+
+- Replace `Shell.note` with `tabs: Vec<NoteView>` plus `active: Option<usize>` (or a
+  small `Tab` wrapper that also holds `preview`, `preview_state` and `load_id`). Every
+  tab keeps its editor entity alive, so undo, caret, selection and scroll survive tab
+  switches.
+- Add `open_note(path, OpenMode)` with `OpenMode::Replace` and `OpenMode::NewTab`:
+  - if the path is already open, activate that tab and do not reload or duplicate it;
+  - `Replace` reuses the active tab when it is clean, and otherwise starts the dirty
+    replace prompt;
+  - `NewTab` pushes and loads a new tab;
+  - a new note always uses `NewTab`.
+- Route all note entry points through it. Plain click/Enter, quick switcher, search hit,
+  wikilink, backlink, task and project opens use `Replace`. Ctrl-click on a row and a new
+  `note::OpenInNewTab` action (`ctrl-shift-enter`) use `NewTab`. The action is
+  context-sensitive: in the editor it opens the wikilink under the caret; in the Notes,
+  Links, Tasks/Agenda or project panes it opens the selected row. Add the action to the
+  configurable keymap list and the command palette ("Open in new tab"). Support the same
+  modifier on a highlighted quick-switcher/search row; if the `Command` component cannot
+  pass the modifier through, add a small palette action instead of silently dropping it.
+- Dirty replace prompt: an inline banner under the active tab's header with Save /
+  Discard / Cancel. Store the pending target and disposition. Save runs the normal
+  hash-guarded save helper; on success the replace proceeds, on conflict/failure the
+  prompt closes and the existing conflict/message banner remains with the buffer intact.
+  Discard replaces without writing. Cancel clears the pending open. Only one prompt at a
+  time.
+- Tab strip in the content pane above the note header: built-in `TabBar` and `Tab`,
+  filename label, dirty-dot prefix, close suffix, full-path `aria_label` (a tooltip only
+  if the component already provides one), duplicate basenames shown as `dir/name`, overflow
+  menu, selected index. Clicking a tab activates it and leaves the calendar/project
+  dashboard; if the calendar event editor is open, refuse the switch until it is saved or
+  cancelled.
+- Clean tab close from the tab `x`; a dirty tab close is refused with a clear message in
+  this task and gets the full prompt in M8-002. Closing the active clean tab selects its
+  right neighbour, else its left; closing the last tab shows the empty state.
+- Keep `vault.selected` in sync with the active tab, and keep arrow keys in the Notes
+  pane moving selection only. Enter opens the selected note. This prevents a dirty clean
+  tab from reloading its editor on every arrow press.
+- Move `save_note`, `reload_note`, `overwrite_note`, `focus_editor` and `is_dirty` to the
+  active tab. Add a `try_save_active` helper that returns whether the buffer is now safe,
+  and reuse it for `ctrl-s` and the dirty replace prompt.
+- Add `dirty_tab(path)` / `any_dirty` helpers and ship the data-safety floor with the
+  tabs: `can_quit` refuses if **any** tab is dirty (a simple message here; M8-002 refines
+  it), and `toggle_task`, `capture_task`, `complete_follow_ups` and every other
+  write-through path check the tab for that path, not only the active tab. A background
+  dirty tab must never be overwritten or dropped by a write aimed at its file.
+- Per-tab reading mode: keep `preview: bool` and a `TextViewState` with each tab; `f5`
+  toggles the active tab only. Sync the state from the editor when entering reading mode
+  or while it is visible. Keep the mode pill and header behavior per tab.
+- Status bar: show unsaved state for the active tab (and later the count across tabs).
+- Tests: replace a clean active tab; activate an already-open tab; ctrl-click and
+  `ctrl-shift-enter` create tabs from the sidebar and the quick switcher/search; a
+  `ctrl-shift-enter` on a wikilink opens the target in a new tab; new note creates a tab;
+  dirty replace Save success, Save conflict, Discard and Cancel; arrow selection does not
+  open; Enter opens; search lands the caret in an already-open tab; switching tabs
+  preserves dirty text, caret, undo/redo and mode; tab strip dirty/close/overflow state;
+  calendar/project tab click; any-dirty quit and background write-through refusal. Update
+  existing dirty-switch tests to the new intent.
+
+Out:
+
+- Dirty close prompt, the full quit/close message set, reload lifecycle and
+  background-tab UX (M8-002).
+- Session persistence, drag-reorder, pinned tabs, splits, save-all, tab history.
+- Replacing the note editor with zorite or any other live-preview engine (M9).
+
+## Acceptance criteria
+
+- [ ] A plain open replaces a clean active tab, activates an already-open target, never
+      duplicates a path, and keeps tab order stable.
+- [ ] Ctrl-click and `ctrl-shift-enter` open a new tab, including from the open quick
+      switcher/search; a new note always opens a tab.
+- [ ] Replacing a dirty active tab shows Save / Discard / Cancel; Save writes and
+      replaces, Save conflict/failure keeps the buffer, Discard replaces without writing,
+      and Cancel changes nothing.
+- [ ] Sidebar arrows move selection only; Enter opens/activates and focuses the editor.
+- [ ] Each tab keeps its text, dirty state, caret, undo/redo, reading mode and preview
+      scroll across switches; `f5` affects only the active tab.
+- [ ] Quit refuses if any tab is dirty, and a background dirty tab is never overwritten by
+      a task toggle, capture or follow-up completion.
+- [ ] The tab strip labels files and dirty state, exposes full paths to accessibility,
+      handles duplicate basenames and overflow, and closes clean tabs to the right
+      neighbour (else left, else empty).
+- [ ] Calendar and project dashboards do not leave a stale selected tab; clicking a tab
+      returns to notes and refuses while a calendar event draft is open.
+- [ ] `./scripts/check.sh` passes and the UI evidence is recorded.
+
+## Verification
+
+```
+nix develop -c cargo test -p app-ui
+SIC_CONFIG_DIR=/tmp/opencode/sic-m8-001-config \
+  nix develop -c cargo run -p app-ui -- /tmp/opencode/sic-m8-001-vault
+nix develop -c ./scripts/check.sh
+```
+
+Record: two tabs open, replace/new-tab, the dirty prompt branches, a tab switch that
+keeps a dirty buffer, the tab strip state and the X11 screenshot paths.
+
+## Log
+
+- 2026-12-08 agent: cut as the first post-v1 task. Decisions from planning: replace the
+  active tab on a plain open; ctrl-click / `ctrl-shift-enter` opens a new tab; a dirty
+  replace prompts Save / Discard / Cancel; no session persistence. This task also ships
+  the any-dirty quit/write-through safety floor; M8-002 covers dirty close, the full
+  quit/reload UX and background-tab tests.
+
+## Result
+
+Not started.

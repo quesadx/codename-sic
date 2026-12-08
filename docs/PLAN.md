@@ -1,6 +1,7 @@
 # sic — development plan
 
-Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M6 done (M6-001–M6-006,
+Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and M9 Live
+Preview are planned post-v1 (M9 is spike-gated, not started); M6 done (M6-001–M6-006,
 gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done
 (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
 views and GitHub follow-up resolution shipped in M5. Remote sync (WebDAV/Nextcloud,
@@ -39,9 +40,12 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M5 Projects + git** | Project notes/views, git2 status/branches/log, forge follow-ups | A real repo is linked and follow-ups resolve |
 | **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring (dormant) | Nextcloud two-way sync verified in M6; disabled in v1 (D-0034) |
 | **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
+| **M8 Tabs** | Multiple note tabs, replace-active/new-tab flows, dirty prompts | Open, replace and close several notes without losing an edit; check green |
+| **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
-**v1.0** = M7 (editor). M6 remote sync stays dormant until after v1. Exports, updater and
+**v1.0** = M7 (editor). M8 (tabs) and M9 (Live Preview) are post-v1; M9 is conditional
+on its spike. M6 remote sync stays dormant until after v1. Exports, updater and
 non-editor packaging move to a post-v1 backlog.
 
 ## M0 — Foundation
@@ -207,7 +211,52 @@ disabled and deferred (D-0034).
 
 Deferred until after v1.0: remote sync (WebDAV/Nextcloud, Google Drive, CalDAV),
 HTML/ICS/CSV export, Typst PDF, DOCX, updater, AppImage and platform installers,
-accessibility/performance hardening, tabs/splits, inline live preview and a graph view.
+accessibility/performance hardening, splits and a graph view. Tabs are M8 and true Live
+Preview is M9; both are post-v1, and M9 is spike-gated.
+
+## M8 — Tabs (post-v1)
+
+Gate: **not started.** Several notes open in tabs, replace and new-tab flows, dirty
+replace/close prompts, and a safe quit; `./scripts/check.sh` green. No tab persistence,
+drag-reorder or splits.
+
+| Task | Title |
+|---|---|
+| [M8-001](tasks/M8-001-note-tabs.md) | Note tabs and replace flow |
+| [M8-002](tasks/M8-002-tab-safety.md) | Tab close, quit and reload safety |
+
+M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
+replaces the active tab's file when it is clean; an already-open note activates its tab;
+a dirty replace asks Save / Discard / Cancel. Ctrl-click on a note row or
+`ctrl-shift-enter` opens a new tab; a new note always opens one. Each tab keeps its own
+editor, undo, caret, dirty state and reading mode. M8-001 also ships the safety floor:
+quit refuses while any tab is dirty, and background task/capture writes refuse the tab
+for that path. M8-002 adds the full close/quit/reload UX and tests. M9 can start in
+parallel only as the explicitly marked spike; the editor swap depends on M8's tab model.
+
+## M9 — Live Preview (post-v1, spike-gated)
+
+Gate: **not started; conditional on M9-001.** True Obsidian-style Live Preview in the
+note tabs, with rendered Markdown while typing and source revealed under the caret.
+M9-002..004 stay blocked unless the spike passes; otherwise D-0012 remains and no pins
+change.
+
+| Task | Title |
+|---|---|
+| [M9-001](tasks/M9-001-live-preview-spike.md) | Live Preview stack and editor spike |
+| [M9-002](tasks/M9-002-gpui-kit-upgrade.md) | gpui-kit 0.13 and Rust 1.100 upgrade |
+| [M9-003](tasks/M9-003-live-editor-core.md) | Live editor core |
+| [M9-004](tasks/M9-004-live-editor-interactions.md) | Live editor interactions and hardening |
+
+M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
+`gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;
+sic is on Rust 1.99.1, `gpui-kit 0.11.0` and `gpui-pre 0.3.14`. D-0035 records the
+proposed path and the go/no-go gates (app build, 100 KB typing p95 under 50 ms,
+reveal-on-caret, scroll, undo, save/conflict, IME and accessibility). On a go, M9-002
+lands the upgrade, M9-003 replaces the note editor with zorite while keeping the save
+and tab contracts, and M9-004 routes links and hardens scroll, keybindings and
+accessibility. On a no-go, D-0035 is rejected, D-0012 stays, and the read-only preview is
+the fallback.
 
 ## Spec map
 

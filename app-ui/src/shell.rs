@@ -5159,13 +5159,15 @@ impl Shell {
                                 .child(
                                     div()
                                         .id("note-mode")
+                                        .role(Role::Button)
                                         .test_support()
                                         .aria_label(mode)
                                         .flex()
                                         .items_center()
-                                        .h(rems(1.5))
-                                        .mr_2()
-                                        .px_2()
+                                        .h_full()
+                                        .px_3()
+                                        .border_l_1()
+                                        .border_color(border)
                                         .text_xs()
                                         .text_color(muted)
                                         .cursor_pointer()
@@ -5476,89 +5478,96 @@ impl Shell {
     fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
-        let mut left = if self.calendar.is_some() {
-            "Calendar".to_owned()
+        let mut cells = if self.calendar.is_some() {
+            vec!["Calendar".to_owned()]
         } else {
             match &self.vault {
-                Some(vault) => {
-                    let mut left = String::new();
-                    match self.pane {
-                        SidebarPane::Notes => {
-                            left.push_str(&note_count(vault.notes.len()));
-                            if let Some(NoteView {
-                                body: NoteBody::Loaded { editor, .. },
-                                ..
-                            }) = &self.note
-                            {
-                                let text = editor.read(cx).value();
-                                left.push_str(&format!(
-                                    " · {} · {}",
-                                    count_label(text.split_whitespace().count(), "word"),
-                                    count_label(text.chars().count(), "char")
-                                ));
-                            }
+                Some(vault) => match self.pane {
+                    SidebarPane::Notes => {
+                        let mut cells = vec![note_count(vault.notes.len())];
+                        if let Some(NoteView {
+                            body: NoteBody::Loaded { editor, .. },
+                            ..
+                        }) = &self.note
+                        {
+                            let text = editor.read(cx).value();
+                            cells.push(count_label(text.split_whitespace().count(), "word"));
+                            cells.push(count_label(text.chars().count(), "char"));
                         }
-                        SidebarPane::Tasks => {
-                            left = match &self.tasks {
-                                TaskList::Loaded(tasks) => count_label(tasks.len(), "task"),
-                                _ => self.pane.label().to_owned(),
-                            };
-                        }
-                        SidebarPane::Agenda => {
-                            left = match &self.tasks {
-                                TaskList::Loaded(tasks) => {
-                                    let open = tasks
-                                        .iter()
-                                        .filter(|task| task.status == TaskStatus::Todo.as_str())
-                                        .count();
-                                    count_label(open, "open task")
-                                }
-                                _ => self.pane.label().to_owned(),
-                            };
-                        }
-                        SidebarPane::Projects => {
-                            left = match &self.projects {
-                                ProjectState::Loaded(list) => {
-                                    count_label(list.projects.len(), "project")
-                                }
-                                _ => self.pane.label().to_owned(),
-                            };
-                        }
-                        SidebarPane::Links => {
-                            left = match &self.backlinks {
-                                BacklinkLoad::Loaded(paths) => count_label(paths.len(), "link"),
-                                _ => self.pane.label().to_owned(),
-                            };
-                        }
+                        cells
                     }
-                    left
-                }
-                None => "No vault open".to_owned(),
+                    SidebarPane::Tasks => vec![match &self.tasks {
+                        TaskList::Loaded(tasks) => count_label(tasks.len(), "task"),
+                        _ => self.pane.label().to_owned(),
+                    }],
+                    SidebarPane::Agenda => vec![match &self.tasks {
+                        TaskList::Loaded(tasks) => {
+                            let open = tasks
+                                .iter()
+                                .filter(|task| task.status == TaskStatus::Todo.as_str())
+                                .count();
+                            count_label(open, "open task")
+                        }
+                        _ => self.pane.label().to_owned(),
+                    }],
+                    SidebarPane::Projects => vec![match &self.projects {
+                        ProjectState::Loaded(list) => count_label(list.projects.len(), "project"),
+                        _ => self.pane.label().to_owned(),
+                    }],
+                    SidebarPane::Links => vec![match &self.backlinks {
+                        BacklinkLoad::Loaded(paths) => count_label(paths.len(), "link"),
+                        _ => self.pane.label().to_owned(),
+                    }],
+                },
+                None => vec!["No vault open".to_owned()],
             }
         };
         if self.vault.is_some() && self.is_dirty(cx) {
-            left.push_str(" · unsaved");
+            cells.push("unsaved".to_owned());
         }
         let percent = (self.zoom * 100.0).round() as i32;
         let zoom = (percent != 100).then(|| format!("{percent}%"));
-        div().id("status").role(Role::Status).test_support().child(
-            StatusBar::new()
-                .px_3()
-                .left(
+        let border = cx.theme().status_bar_border;
+        // Each fact is a cell cut by a full-height hairline, so the bar snaps to
+        // the same 26px grid as the rows above it.
+        let mut bar = StatusBar::new().h(rems(1.625)).py_0().px_0().left(
+            div()
+                .id("status-vault")
+                .aria_label(cells.join(" · "))
+                .test_support()
+                .flex()
+                .h_full()
+                .items_center()
+                .children(cells.into_iter().enumerate().map(|(index, cell)| {
                     div()
-                        .id("status-vault")
-                        .aria_label(left.clone())
-                        .test_support()
-                        .child(left),
-                )
-                .right(
-                    div()
-                        .id("status-zoom")
-                        .when_some(zoom.clone(), |element, zoom| element.aria_label(zoom))
-                        .test_support()
-                        .children(zoom),
-                ),
-        )
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .px_3()
+                        .when(index > 0, |cell| cell.border_l_1().border_color(border))
+                        .child(cell)
+                })),
+        );
+        if let Some(zoom) = zoom {
+            bar = bar.right(
+                div()
+                    .id("status-zoom")
+                    .aria_label(zoom.clone())
+                    .test_support()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .border_l_1()
+                    .border_color(border)
+                    .child(zoom),
+            );
+        }
+        div()
+            .id("status")
+            .role(Role::Status)
+            .test_support()
+            .child(bar)
     }
 }
 

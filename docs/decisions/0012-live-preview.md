@@ -44,6 +44,12 @@ successor) builds against the then-current `gpui-pre` without a fork, per-keystr
 is acceptable at ~100 KB notes, and the host can provide scroll-into-view. A future
 `editor_host`-based WYSIWYG surface is a separate, larger task with its own ADR.
 
+## Update
+
+- 2026-12-08: D-0035 is proposed to re-spike `zorite-editor 0.11.13` against
+  `gpui-kit 0.13.0` / `gpui-pre 0.3.16` / Rust 1.100. Nothing is adopted until M9-001
+  passes; the fallback in this decision remains the default.
+
 ## Consequences
 
 v0.1 ships a read/preview toggle rather than WYSIWYG editing. The escape hatch is clear:
