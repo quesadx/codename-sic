@@ -2,7 +2,7 @@
 id: M7-001
 title: Installable editor build
 phase: M7
-status: doing
+status: done
 depends_on: []
 branch: task/M7-001-installable-build
 ---
@@ -46,14 +46,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `nix build .#` produces `result/bin/sic` and the same binary stays alive when
+- [x] `nix build .#` produces `result/bin/sic` and the same binary stays alive when
       launched with a fixture vault on this Wayland host.
-- [ ] `nix run .# -- <fixture-vault>` opens the app without a dev shell.
-- [ ] `result/bin/sic` finds the Wayland/Vulkan/X11/font libraries from the package, not
+- [x] `nix run .# -- <fixture-vault>` opens the app without a dev shell.
+- [x] `result/bin/sic` finds the Wayland/Vulkan/X11/font libraries from the package, not
       from the caller's environment; `/run/opengl-driver` is added on NixOS when present.
-- [ ] `desktop-file-validate` accepts `result/share/applications/sic.desktop`; the icon
+- [x] `desktop-file-validate` accepts `result/share/applications/sic.desktop`; the icon
       is installed at the path named there.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -71,7 +71,32 @@ evidence and the desktop validation result.
 ## Log
 
 - 2026-12-07 agent: cut as the first M7 editor-v1 task after M6 closed.
+- 2026-12-07 agent: added `packages.<system>.default` (Linux only) from
+  `rustPlatform.buildRustPackage`, runtime libs extracted into a shared `runtimeLibs`
+  so the dev shell and wrapper cannot drift, desktop entry and placeholder SVG, and the
+  README "Run and install" section. `doCheck = false`: `scripts/check.sh` is the test
+  gate and a Nix check would rebuild every test target in release.
 
 ## Result
 
-TBD.
+Done. `nix build .#` produces `/nix/store/w2jq25r9y96mqrmippmmljfh616rsd4b-sic-0.0.0`
+(`result/bin/sic`, release profile, 12m29s compile after vendoring). The wrapper prepends
+the package runtime libraries to `LD_LIBRARY_PATH` and, on NixOS, prepends
+`/run/opengl-driver/lib`, sets `LIBGL_DRIVERS_PATH` and fills `VK_ICD_FILENAMES` only
+when unset.
+
+Verification on this GNOME/Wayland host:
+
+- `env -u LD_LIBRARY_PATH -u LD_PRELOAD ./result/bin/sic /tmp/opencode/sic-m7-001-vault`
+  stayed alive; the log selected the AMD RADV Renoir Vulkan adapter, so the packaged
+  loader and NixOS ICDs resolve without the dev shell.
+- `env -u LD_LIBRARY_PATH -u LD_PRELOAD nix run .# -- /tmp/opencode/sic-m7-001-vault`
+  stayed alive for 8s (`.sic-wrapped`, pid 128094) and stopped cleanly. `ldd` resolves
+  `libxkbcommon` and its X11 variant from the package store paths.
+- `desktop-file-validate result/share/applications/sic.desktop` passes; `Icon=sic`
+  resolves to the installed `share/icons/hicolor/scalable/apps/sic.svg`.
+- `nix develop -c ./scripts/check.sh` passes (the usual 10 allowed `cargo audit`
+  unmaintained warnings).
+
+Follow-ups: CI does not build the package yet; add a Linux packaging job when M7
+closes. AppImage/cargo-packager stays deferred per scope and the post-v1 backlog.
