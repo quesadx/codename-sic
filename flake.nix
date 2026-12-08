@@ -127,7 +127,7 @@
               ++ [
                 # `run` builds and launches the app; extra args pass through.
                 (pkgs.writeShellScriptBin "run" ''
-                  exec cargo run -p app-ui "$@"
+                  exec cargo run -p app-ui -- "$@"
                 '')
               ]
               ++ linuxLibs;

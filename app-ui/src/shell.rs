@@ -3713,6 +3713,7 @@ impl Shell {
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.theme().sidebar;
         let border = cx.theme().sidebar_border;
+        let foreground = cx.theme().sidebar_foreground;
         let muted = cx.theme().muted_foreground;
         div()
             .id("top-bar")
@@ -3725,6 +3726,15 @@ impl Shell {
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
+            .child(
+                div()
+                    .id("wordmark")
+                    .test_support()
+                    .aria_label("sic")
+                    .text_sm()
+                    .text_color(foreground)
+                    .child("sic"),
+            )
             .child(
                 Button::new("menu-file")
                     .label("File")
@@ -7399,6 +7409,7 @@ mod tests {
                 window.find("content").label(),
                 Some("Open a vault to begin")
             );
+            assert_eq!(window.find("wordmark").label(), Some("sic"));
             let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
             assert_eq!(window.find("status").label(), Some(version.as_str()));
             assert!(window.find("sidebar").bounds().size.width > px(0.));
