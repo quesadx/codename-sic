@@ -32,7 +32,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
-use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, status_bar::StatusBar};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
 use gpui_kit::{
     Action, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render, Role, Styled,
@@ -43,7 +43,9 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
-gpui_kit::actions!(note, [SaveNote, TogglePreview, OpenLink]);
+gpui_kit::actions!(vault, [ReloadNotes]);
+gpui_kit::actions!(view, [ShowNotes]);
+gpui_kit::actions!(note, [NewNote, SaveNote, TogglePreview, OpenLink]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(followups, [RefreshFollowUps]);
@@ -70,8 +72,9 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "Reload notes",
+    "New note",
     "Search notes",
     "Capture task",
     "Switch to note mode",
@@ -83,10 +86,11 @@ const COMMANDS: [&str; 10] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 12] = [
+const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
+    "note::NewNote",
     "note::SaveNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
@@ -129,6 +133,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "search::OpenSearch",
         "ctrl-shift-f",
         OpenSearch,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::NewNote",
+        "ctrl-shift-n",
+        NewNote,
     ));
     bindings.extend(bind_action(
         cx,
@@ -304,6 +315,8 @@ pub struct Shell {
     focus: FocusHandle,
     vault: Option<VaultView>,
     error: Option<String>,
+    /// File, View or Settings menu open under the top bar.
+    open_menu: Option<TopMenu>,
     note: Option<NoteView>,
     /// Incremented per read so a stale background result cannot win.
     load_id: u64,
@@ -319,6 +332,8 @@ pub struct Shell {
     task_load_id: u64,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
+    /// New-note prompt error, shown under the prompt until the next attempt.
+    new_note_message: Option<String>,
     /// Import/export prompt error, shown under the prompt until the next attempt.
     ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
@@ -352,6 +367,8 @@ pub struct Shell {
     syncing: bool,
     /// Last sync result or refusal, shown in the sidebar.
     sync_message: Option<String>,
+    /// Config directory, for the Settings menu's file links.
+    config_dir: Option<PathBuf>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -430,6 +447,13 @@ enum CalendarLoad {
     Loading,
     Loaded(CalendarData),
     Error(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TopMenu {
+    File,
+    View,
+    Settings,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -655,6 +679,7 @@ enum PaletteMode {
     Notes,
     Commands,
     Search,
+    NewNote,
     Capture,
     ImportIcs,
     ExportIcs,
@@ -702,6 +727,7 @@ impl Shell {
             focus,
             vault,
             error,
+            open_menu: None,
             note,
             load_id: 0,
             palette: None,
@@ -712,6 +738,7 @@ impl Shell {
             task_message: None,
             task_load_id: 0,
             capture_message: None,
+            new_note_message: None,
             ics_message: None,
             calendar: None,
             calendar_editor: None,
@@ -729,6 +756,9 @@ impl Shell {
             google_token: None,
             syncing: false,
             sync_message,
+            config_dir: app_runtime::AppPaths::resolve()
+                .ok()
+                .map(|paths| paths.config_dir().to_path_buf()),
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -1228,6 +1258,12 @@ impl Shell {
         self.calendar_editor = None;
         self.focus_editor(window, cx);
         cx.notify();
+    }
+
+    fn show_notes_action(&mut self, _: &ShowNotes, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_none() {
+            self.show_notes(window, cx);
+        }
     }
 
     /// Show backlinks for the open note, rebuilding the index first if needed.
@@ -2432,6 +2468,13 @@ impl Shell {
         self.open_palette(PaletteMode::Capture, window, cx);
     }
 
+    fn new_note_prompt(&mut self, _: &NewNote, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
+            return;
+        }
+        self.open_palette(PaletteMode::NewNote, window, cx);
+    }
+
     fn select_pane(&mut self, pane: SidebarPane, window: &mut Window, cx: &mut Context<Self>) {
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
@@ -2814,6 +2857,83 @@ impl Shell {
     /// Enter in the capture prompt: append one task to the vault's Inbox note.
     ///
     /// The prompt stays open with its title on failure, so the user can retry.
+    /// Create a note from a typed name and open it. An existing note is opened
+    /// rather than overwritten.
+    fn new_note(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let title = title.trim();
+        if title.is_empty() {
+            self.new_note_message = Some("Enter a note name.".to_owned());
+            cx.notify();
+            return;
+        }
+        if title
+            .split(['/', '\\'])
+            .any(|part| part.is_empty() || part.starts_with('.'))
+        {
+            self.new_note_message =
+                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.new_note_message = Some(UNSAVED_SWITCH.to_owned());
+            cx.notify();
+            return;
+        }
+        if self.calendar_editor.is_some() {
+            self.new_note_message = Some("Save or cancel the event first.".to_owned());
+            cx.notify();
+            return;
+        }
+
+        let relative = if title.ends_with(".md") {
+            title.to_owned()
+        } else {
+            format!("{title}.md")
+        };
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            match view.vault.create_note(&relative, "") {
+                Ok(_) => {
+                    let index = view
+                        .notes
+                        .partition_point(|note| note.as_str() < relative.as_str());
+                    view.notes.insert(index, relative.clone());
+                    view.selected = Some(index);
+                    Ok(())
+                }
+                Err(VaultError::AlreadyExists(_)) => {
+                    match view.notes.iter().position(|note| note == &relative) {
+                        Some(index) => {
+                            view.selected = Some(index);
+                            Ok(())
+                        }
+                        None => Err(format!("{relative} already exists.")),
+                    }
+                }
+                Err(error) => Err(error.to_string()),
+            }
+        };
+
+        match result {
+            Ok(()) => {
+                self.pane = SidebarPane::Notes;
+                self.calendar = None;
+                self.calendar_editor = None;
+                self.new_note_message = None;
+                self.close_palette(window, cx);
+                self.load_selected(window, cx);
+            }
+            Err(message) => {
+                self.new_note_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
     fn capture_task(&mut self, title: &str, window: &mut Window, cx: &mut Context<Self>) {
         if title.trim().is_empty() {
             self.close_palette(window, cx);
@@ -3148,6 +3268,7 @@ impl Shell {
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
         match mode {
             PaletteMode::Capture => self.capture_message = None,
+            PaletteMode::NewNote => self.new_note_message = None,
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
             _ => {}
         }
@@ -3350,23 +3471,24 @@ impl Shell {
                     self.close_palette(window, cx);
                     self.reload(window, cx);
                 }
-                1 => {
+                1 => self.open_palette(PaletteMode::NewNote, window, cx),
+                2 => {
                     self.close_palette(window, cx);
                     self.open_search(&OpenSearch, window, cx);
                 }
-                2 => self.open_palette(PaletteMode::Capture, window, cx),
-                3 => self.open_palette(PaletteMode::Notes, window, cx),
-                4 => {
+                3 => self.open_palette(PaletteMode::Capture, window, cx),
+                4 => self.open_palette(PaletteMode::Notes, window, cx),
+                5 => {
                     self.close_palette(window, cx);
                     self.toggle_calendar(&ToggleCalendar, window, cx);
                 }
-                5 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
-                6 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
-                7 => {
+                6 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+                7 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+                8 => {
                     self.close_palette(window, cx);
                     self.sync_calendar(window, cx);
                 }
-                8 => {
+                9 => {
                     self.close_palette(window, cx);
                     self.sync_vault(&SyncVault, window, cx);
                 }
@@ -3391,6 +3513,10 @@ impl Shell {
                         self.pending_caret = Some((hit.path, query));
                     }
                 }
+            }
+            PaletteMode::NewNote => {
+                let title = state.read(cx).query(cx).to_string();
+                self.new_note(&title, window, cx);
             }
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
@@ -3447,6 +3573,12 @@ impl Shell {
         self.rescan_index(window, cx);
     }
 
+    fn reload_notes(&mut self, _: &ReloadNotes, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_none() {
+            self.reload(window, cx);
+        }
+    }
+
     fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = &self.vault else {
             return;
@@ -3463,6 +3595,273 @@ impl Shell {
             _ => return,
         };
         self.select(next, window, cx);
+    }
+
+    /// File, View and Settings menus: pointer access to the actions the
+    /// palette and keymap already own.
+    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = cx.theme().sidebar;
+        let border = cx.theme().sidebar_border;
+        div()
+            .id("top-bar")
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(px(34.))
+            .px_2()
+            .bg(sidebar)
+            .border_b_1()
+            .border_color(border)
+            .child(
+                Button::new("menu-file")
+                    .label("File")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::File, cx))),
+            )
+            .child(
+                Button::new("menu-view")
+                    .label("View")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::View, cx))),
+            )
+            .child(
+                Button::new("menu-settings")
+                    .label("Settings")
+                    .ghost()
+                    .small()
+                    .compact()
+                    .on_click(
+                        cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::Settings, cx)),
+                    ),
+            )
+            .child(div().flex_1())
+    }
+
+    fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
+        self.open_menu = (self.open_menu != Some(menu)).then_some(menu);
+        cx.notify();
+    }
+
+    /// The open menu's panel, painted after the content so it stays on top.
+    fn top_menu_panel(&self, menu: TopMenu, cx: &mut Context<Self>) -> AnyElement {
+        let popover = cx.theme().popover;
+        let foreground = cx.theme().popover_foreground;
+        let border = cx.theme().border;
+        let mut rows: Vec<AnyElement> = Vec::new();
+
+        match menu {
+            TopMenu::File => {
+                let has_vault = self.vault.is_some();
+                let has_note = self.note.is_some();
+                rows.push(top_menu_item(
+                    "menu-file-new-note",
+                    "New note",
+                    "ctrl-shift-n",
+                    has_vault,
+                    false,
+                    cx,
+                    |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-file-save",
+                    "Save",
+                    "ctrl-s",
+                    has_note,
+                    false,
+                    cx,
+                    |this, window, cx| this.save_note(&SaveNote, window, cx),
+                ));
+                rows.push(top_menu_separator(cx));
+                rows.push(top_menu_item(
+                    "menu-file-open",
+                    "Go to note",
+                    "ctrl-p",
+                    has_vault,
+                    false,
+                    cx,
+                    |this, window, cx| this.open_palette(PaletteMode::Notes, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-file-search",
+                    "Search notes",
+                    "ctrl-shift-f",
+                    has_vault,
+                    false,
+                    cx,
+                    |this, window, cx| this.open_search(&OpenSearch, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-file-reload",
+                    "Reload notes",
+                    "",
+                    has_vault,
+                    false,
+                    cx,
+                    |this, window, cx| this.reload(window, cx),
+                ));
+                rows.push(top_menu_separator(cx));
+                rows.push(top_menu_item(
+                    "menu-file-quit",
+                    "Quit",
+                    "ctrl-q",
+                    true,
+                    false,
+                    cx,
+                    |this, _, cx| this.quit(cx),
+                ));
+            }
+            TopMenu::View => {
+                let has_vault = self.vault.is_some();
+                let has_note = self.note.is_some();
+                let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
+                let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
+                let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
+                let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
+                let preview = self.preview;
+                let calendar = self.calendar.is_some();
+                rows.push(top_menu_item(
+                    "menu-view-notes",
+                    "Notes",
+                    "",
+                    true,
+                    notes,
+                    cx,
+                    |this, window, cx| this.show_notes(window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-tasks",
+                    "Tasks",
+                    "ctrl-t",
+                    true,
+                    tasks,
+                    cx,
+                    |this, window, cx| this.show_tasks(window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-agenda",
+                    "Agenda",
+                    "ctrl-g",
+                    true,
+                    agenda,
+                    cx,
+                    |this, window, cx| this.show_agenda(window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-projects",
+                    "Projects",
+                    "ctrl-shift-b",
+                    true,
+                    projects,
+                    cx,
+                    |this, window, cx| this.show_projects(window, cx),
+                ));
+                rows.push(top_menu_separator(cx));
+                rows.push(top_menu_item(
+                    "menu-view-preview",
+                    "Toggle preview",
+                    "f5",
+                    has_note,
+                    preview,
+                    cx,
+                    |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-calendar",
+                    "Calendar",
+                    "ctrl-shift-c",
+                    has_vault,
+                    calendar,
+                    cx,
+                    |this, window, cx| this.toggle_calendar(&ToggleCalendar, window, cx),
+                ));
+            }
+            TopMenu::Settings => {
+                let folder = self.config_dir.as_deref().map(file_url);
+                let settings = self
+                    .config_dir
+                    .as_ref()
+                    .filter(|dir| dir.join("settings.json").is_file())
+                    .map(|dir| file_url(&dir.join("settings.json")));
+                let keymap = self
+                    .config_dir
+                    .as_ref()
+                    .filter(|dir| dir.join("keymap.json").is_file())
+                    .map(|dir| file_url(&dir.join("keymap.json")));
+
+                let enabled = folder.is_some();
+                rows.push(top_menu_item(
+                    "menu-settings-folder",
+                    "Open config folder",
+                    "",
+                    enabled,
+                    false,
+                    cx,
+                    move |_, _, cx| {
+                        if let Some(url) = &folder {
+                            cx.open_url(url);
+                        }
+                    },
+                ));
+                let enabled = settings.is_some();
+                rows.push(top_menu_item(
+                    "menu-settings-settings",
+                    "Open settings.json",
+                    "",
+                    enabled,
+                    false,
+                    cx,
+                    move |_, _, cx| {
+                        if let Some(url) = &settings {
+                            cx.open_url(url);
+                        }
+                    },
+                ));
+                let enabled = keymap.is_some();
+                rows.push(top_menu_item(
+                    "menu-settings-keymap",
+                    "Open keymap.json",
+                    "",
+                    enabled,
+                    false,
+                    cx,
+                    move |_, _, cx| {
+                        if let Some(url) = &keymap {
+                            cx.open_url(url);
+                        }
+                    },
+                ));
+            }
+        }
+
+        let left = match menu {
+            TopMenu::File => 8.,
+            TopMenu::View => 62.,
+            TopMenu::Settings => 124.,
+        };
+        div()
+            .id("top-menu")
+            .test_support()
+            .occlude()
+            .absolute()
+            .top(px(34.))
+            .left(px(left))
+            .w(px(240.))
+            .py_1()
+            .bg(popover)
+            .text_color(foreground)
+            .border_1()
+            .border_color(border)
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.open_menu = None;
+                cx.notify();
+            }))
+            .children(rows)
+            .into_any_element()
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5156,6 +5555,17 @@ impl Shell {
                 .on_cancel(move |window, cx| {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
+            PaletteMode::NewNote => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("New note name")
+                .items([CommandItem::new().label("Create note")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
             PaletteMode::Capture => Command::new(&palette.state)
                 .filterable(false)
                 .placeholder("Capture a task in Inbox.md")
@@ -5191,6 +5601,10 @@ impl Shell {
                 }),
         };
         let message = match palette.mode {
+            PaletteMode::NewNote => self
+                .new_note_message
+                .clone()
+                .map(|message| ("new-note-message", message)),
             PaletteMode::Capture => self
                 .capture_message
                 .clone()
@@ -5354,6 +5768,13 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
+                if this.open_menu.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.open_menu = None;
+                        cx.notify();
+                    }
+                    return;
+                }
                 // The event form is modal: only Escape closes it; everything else is
                 // for its inputs (or ignored when the shell holds focus).
                 if this.calendar_editor.is_some() {
@@ -5429,6 +5850,9 @@ impl Render for Shell {
                 this.open_palette(PaletteMode::Commands, window, cx)
             }))
             .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::reload_notes))
+            .on_action(cx.listener(Self::show_notes_action))
+            .on_action(cx.listener(Self::new_note_prompt))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::toggle_preview))
@@ -5440,6 +5864,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::sync_vault))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit(cx)))
+            .child(self.top_bar(cx))
             .child(
                 div()
                     .flex_1()
@@ -5449,6 +5874,9 @@ impl Render for Shell {
                     .child(self.content(cx)),
             )
             .child(self.status_bar(cx))
+            .when_some(self.open_menu, |root, menu| {
+                root.child(self.top_menu_panel(menu, cx))
+            })
             .child(self.palette(cx))
     }
 }
@@ -5533,6 +5961,89 @@ fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
 }
 
 /// Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
+fn top_menu_item(
+    id: &'static str,
+    label: &'static str,
+    shortcut: &'static str,
+    enabled: bool,
+    checked: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let foreground = cx.theme().popover_foreground;
+    let muted = cx.theme().muted_foreground;
+    let hover = cx.theme().list_hover;
+    div()
+        .id(id)
+        .role(Role::MenuItem)
+        .test_support()
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .h(px(28.))
+        .px_3()
+        .when(enabled, |row| {
+            row.cursor_pointer()
+                .hover(move |row| row.bg(hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    on_click(this, window, cx);
+                    this.open_menu = None;
+                    cx.notify();
+                }))
+        })
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .w(px(12.))
+                        .text_sm()
+                        .text_color(foreground)
+                        .child(if checked { "✓" } else { "" }),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if enabled { foreground } else { muted })
+                        .child(label),
+                ),
+        )
+        .child(div().text_xs().text_color(muted).child(shortcut))
+        .into_any_element()
+}
+
+fn top_menu_separator(cx: &mut Context<Shell>) -> AnyElement {
+    div()
+        .h(px(1.))
+        .mx_2()
+        .my_1()
+        .bg(cx.theme().border)
+        .into_any_element()
+}
+
+/// Percent-encode a local path for `App::open_url`, which expects a URI.
+fn file_url(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let mut url = if path.starts_with('/') {
+        "file://".to_owned()
+    } else {
+        "file:///".to_owned()
+    };
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'-' | b'_' | b'.' | b'~' => {
+                url.push(byte as char);
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
 fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
     let query = query.trim();
     if query.is_empty() {
@@ -6902,6 +7413,26 @@ mod tests {
             .collect()
     }
 
+    fn menu_rows(window: &Window) -> Vec<String> {
+        window
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .filter_map(|row| row.label().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn file_urls_encode_spaces_and_windows_drive_letters() {
+        assert_eq!(
+            file_url(Path::new("/home/a b/settings.json")),
+            "file:///home/a%20b/settings.json"
+        );
+        assert_eq!(
+            file_url(Path::new(r"C:\Users\A B\x.json")),
+            "file:///C:/Users/A%20B/x.json"
+        );
+    }
+
     #[gpui_kit::test]
     fn palette_ranks_hme_and_enter_selects_the_note(cx: &mut TestAppContext) {
         let temp = palette_fixture();
@@ -7081,6 +7612,7 @@ mod tests {
                 command_rows(window),
                 [
                     "Reload notes",
+                    "New note",
                     "Search notes",
                     "Capture task",
                     "Switch to note mode",
@@ -7088,8 +7620,7 @@ mod tests {
                     "Import ICS",
                     "Export ICS",
                     "Sync calendar",
-                    "Sync vault",
-                    "Quit"
+                    "Sync vault"
                 ]
             );
         })
@@ -7119,8 +7650,14 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.press("ctrl-shift-p", cx);
-            window.press("down", cx);
-            window.press("down", cx);
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query("capture", window, cx));
+                }
+            });
+            window.render_frame(cx);
             window.press("enter", cx);
         })
         .expect("open capture");
@@ -7132,9 +7669,14 @@ mod tests {
         cx.update_window(handle, |_, window, cx| {
             window.press("escape", cx);
             window.press("ctrl-shift-p", cx);
-            window.press("down", cx);
-            window.press("down", cx);
-            window.press("down", cx);
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query("switch", window, cx));
+                }
+            });
+            window.render_frame(cx);
             window.press("enter", cx);
         })
         .expect("switch to note mode");
@@ -7145,15 +7687,150 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
-            for _ in 0..9 {
-                window.press("down", cx);
-            }
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query("quit", window, cx));
+                }
+            });
+            window.render_frame(cx);
             window.press("enter", cx);
         })
         .expect("run quit");
         cx.run_until_parked();
 
         cx.update(|cx| assert!(shell.read(cx).palette.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn new_note_creates_opens_and_refuses_dot_names(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-n", cx);
+            window.input("project plan", cx);
+            window.press("enter", cx);
+        })
+        .expect("create note");
+        cx.run_until_parked();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("project plan.md")).expect("created note"),
+            ""
+        );
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("palette").is_none());
+            let status = window.find("status-vault");
+            let status = status.label().expect("status label");
+            assert!(status.contains("4 notes"), "status was {status:?}");
+            assert!(window.find("note-path").label().is_some());
+        })
+        .expect("new note open");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("ctrl-shift-n", cx);
+            window.input(".hidden", cx);
+            window.press("enter", cx);
+        })
+        .expect("refuse hidden name");
+        assert!(!temp.path().join(".hidden.md").exists());
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let row = window.find("new-note-message");
+            let message = row.label().expect("message");
+            assert!(message.contains("dot-prefixed"), "message was {message:?}");
+        })
+        .expect("refusal shown");
+    }
+
+    #[gpui_kit::test]
+    fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("top-bar").is_some());
+            window.click("menu-file", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                menu_rows(window),
+                [
+                    "New note",
+                    "Save",
+                    "Go to note",
+                    "Search notes",
+                    "Reload notes",
+                    "Quit"
+                ]
+            );
+            window.click("menu-file-new-note", cx);
+        })
+        .expect("open new note from File menu");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("palette").is_some());
+            window.input("from toolbar", cx);
+            window.press("enter", cx);
+        })
+        .expect("create note");
+        cx.run_until_parked();
+
+        assert!(temp.path().join("from toolbar.md").is_file());
+    }
+
+    #[gpui_kit::test]
+    fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-view", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                menu_rows(window),
+                [
+                    "Notes",
+                    "Tasks",
+                    "Agenda",
+                    "Projects",
+                    "Toggle preview",
+                    "Calendar"
+                ]
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert!(menu_rows(window).is_empty());
+        })
+        .expect("view menu");
+    }
+
+    #[gpui_kit::test]
+    fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-settings", cx);
+            window.render_frame(cx);
+            assert_eq!(
+                menu_rows(window),
+                [
+                    "Open config folder",
+                    "Open settings.json",
+                    "Open keymap.json"
+                ]
+            );
+        })
+        .expect("settings menu");
     }
 
     #[gpui_kit::test]
@@ -8537,17 +9214,22 @@ milestones:
                 today.strftime("%Y%m%d")
             ),
         );
-        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
         cx.run_until_parked();
         open_calendar(handle, cx);
 
-        // "Import ICS" is the sixth command; the next prompt takes the path.
+        // The next prompt takes the ICS path.
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.press("ctrl-shift-p", cx);
-            for _ in 0..5 {
-                window.press("down", cx);
-            }
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query("Import", window, cx));
+                }
+            });
+            window.render_frame(cx);
             window.press("enter", cx);
         })
         .expect("open import prompt");
