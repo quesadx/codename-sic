@@ -1,19 +1,20 @@
 //! The application shell: sidebar, note list, content pane and status bar.
 //!
-//! The vault is read on this thread, from the filesystem, at startup and on the
-//! palette's reload command; no index is involved. Note bodies are read in the
-//! background so a large or slow file never blocks the UI thread.
+//! Note bodies are read from the filesystem in the background so a large or slow
+//! file never blocks the UI thread. Full-text search reads the persistent SQLite
+//! index in the background; the notes themselves remain the source of truth.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 use app_calendar::{
     CalDavConfig, CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
     SyncReport, export_file, import_file, sync as sync_calendar,
 };
-use app_core::index::{Index, TaskQuery, TaskRecord};
+use app_core::index::{Index, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::{
@@ -39,6 +40,7 @@ use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
+gpui_kit::actions!(search, [OpenSearch]);
 gpui_kit::actions!(note, [SaveNote, TogglePreview]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
@@ -66,8 +68,9 @@ const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "Reload notes",
+    "Search notes",
     "Capture task",
     "Switch to note mode",
     "Toggle calendar",
@@ -78,9 +81,10 @@ const COMMANDS: [&str; 9] = [
     "Quit",
 ];
 
-const CONFIGURABLE_ACTIONS: [&str; 11] = [
+const CONFIGURABLE_ACTIONS: [&str; 12] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
+    "search::OpenSearch",
     "note::SaveNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
@@ -91,6 +95,9 @@ const CONFIGURABLE_ACTIONS: [&str; 11] = [
     "sync::SyncVault",
     "palette::Quit",
 ];
+
+/// Wait before querying the index, so a fumbled keystroke does not run a search.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
@@ -112,6 +119,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "palette::OpenCommands",
         "ctrl-shift-p",
         OpenCommands,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "search::OpenSearch",
+        "ctrl-shift-f",
+        OpenSearch,
     ));
     bindings.extend(bind_action(
         cx,
@@ -152,7 +166,7 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         cx,
         keymap,
         "followups::RefreshFollowUps",
-        "ctrl-shift-f",
+        "ctrl-shift-r",
         RefreshFollowUps,
     ));
     bindings.extend(bind_action(
@@ -312,8 +326,16 @@ pub struct Shell {
     caldav: Option<app_runtime::CalDav>,
     /// One configured WebDAV vault sync; the password comes from the keyring.
     sync: Option<app_runtime::Sync>,
-    /// Persistent index that holds the sync state.
-    sync_index: Option<PathBuf>,
+    /// Persistent index shared by sync and full-text search.
+    index_path: Option<PathBuf>,
+    /// The index has been opened and rescanned for the current vault.
+    index_ready: bool,
+    /// A rescan is in flight; another request is ignored.
+    index_rescanning: bool,
+    /// Incremented per search query so a stale result cannot win.
+    search_load_id: u64,
+    /// Note path and query whose first match should get the caret after loading.
+    pending_caret: Option<(String, String)>,
     /// Injected remote store for tests; production opens the configured backend.
     sync_store: Option<Arc<dyn RemoteStore + Send + Sync>>,
     /// Last Google token; the refresh token lives in the keyring.
@@ -554,12 +576,17 @@ struct Palette {
     mode: PaletteMode,
     /// Note paths in the order the component shows them.
     ranked: Vec<String>,
+    /// Full-text hits for `Search`, in the order the component shows them.
+    hits: Vec<SearchHit>,
+    /// Search hit count, "No matches", or a search error.
+    status: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PaletteMode {
     Notes,
     Commands,
+    Search,
     Capture,
     ImportIcs,
     ExportIcs,
@@ -570,7 +597,7 @@ impl Shell {
         vault: Option<PathBuf>,
         caldav: Option<app_runtime::CalDav>,
         sync: Option<app_runtime::Sync>,
-        sync_index: Option<PathBuf>,
+        index_path: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -622,7 +649,11 @@ impl Shell {
             calendar_editor: None,
             caldav,
             sync,
-            sync_index,
+            index_path,
+            index_ready: false,
+            index_rescanning: false,
+            search_load_id: 0,
+            pending_caret: None,
             sync_store: None,
             google_token: None,
             syncing: false,
@@ -647,6 +678,8 @@ impl Shell {
     fn load_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.load_id = self.load_id.wrapping_add(1);
         let load_id = self.load_id;
+        // Any load cancels a caret left over from a search that never completed.
+        self.pending_caret = None;
         let Some((vault, path)) = self
             .vault
             .as_ref()
@@ -665,7 +698,22 @@ impl Shell {
                 .await;
             let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.load_id == load_id {
-                    shell.note = Some(NoteView::new(path, result, window, cx));
+                    shell.note = Some(NoteView::new(path.clone(), result, window, cx));
+                    let caret = shell.pending_caret.take().filter(|(p, _)| p == &path);
+                    if let (
+                        Some((_, query)),
+                        Some(NoteView {
+                            body: NoteBody::Loaded { content, editor },
+                            ..
+                        }),
+                    ) = (caret, &shell.note)
+                        && let Some(offset) = match_offset(&content.text, &query)
+                    {
+                        editor.update(cx, |state, cx| {
+                            state.set_selected_range(offset..offset, cx);
+                        });
+                        shell.focus_editor(window, cx);
+                    }
                     cx.notify();
                 }
             });
@@ -814,7 +862,7 @@ impl Shell {
         self.repo_project = None;
     }
 
-    /// ctrl-shift-f: resolve every `follow-up:` link, show states and complete closed
+    /// ctrl-shift-r: resolve every `follow-up:` link, show states and complete closed
     /// tasks in their notes.
     fn refresh_follow_ups(
         &mut self,
@@ -1519,7 +1567,7 @@ impl Shell {
             self.set_sync_message("No vault is open.".to_owned(), cx);
             return;
         };
-        let Some(index_path) = self.sync_index.clone() else {
+        let Some(index_path) = self.index_path.clone() else {
             self.set_sync_message("Sync state is unavailable.".to_owned(), cx);
             return;
         };
@@ -2579,27 +2627,28 @@ impl Shell {
     /// Move the selection to `index`, refusing while the buffer is dirty.
     ///
     /// Re-selecting the open note re-reads it, unless the buffer has unsaved text.
-    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Returns whether a load started.
+    fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
-            return;
+            return false;
         }
         let Some(vault) = &self.vault else {
-            return;
+            return false;
         };
         if vault.selected == Some(index) {
             if self.is_dirty(cx) {
                 self.refuse_switch(cx);
-            } else {
-                self.calendar = None;
-                self.calendar_editor = None;
-                self.load_selected(window, cx);
+                return false;
             }
-            return;
+            self.calendar = None;
+            self.calendar_editor = None;
+            self.load_selected(window, cx);
+            return true;
         }
         if self.is_dirty(cx) {
             self.refuse_switch(cx);
-            return;
+            return false;
         }
         self.calendar = None;
         self.calendar_editor = None;
@@ -2607,6 +2656,7 @@ impl Shell {
             vault.selected = Some(index);
         }
         self.load_selected(window, cx);
+        true
     }
 
     fn refuse_switch(&mut self, cx: &mut Context<Self>) {
@@ -2821,7 +2871,142 @@ impl Shell {
             state,
             mode,
             ranked,
+            hits: Vec::new(),
+            status: None,
         });
+        cx.notify();
+    }
+
+    /// ctrl-shift-f and the palette command: search the persistent vault index.
+    fn open_search(&mut self, _: &OpenSearch, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.vault.is_none() {
+            return;
+        }
+        self.open_palette(PaletteMode::Search, window, cx);
+        self.rescan_index(window, cx);
+    }
+
+    /// Rebuild or refresh the persistent index without blocking the UI thread.
+    fn rescan_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.index_rescanning {
+            return;
+        }
+        let Some((vault, index_path)) = self
+            .vault
+            .as_ref()
+            .and_then(|view| Some((view.vault.clone(), self.index_path.clone()?)))
+        else {
+            if let Some(palette) = &mut self.palette {
+                palette.status = Some("Search is unavailable: no index path.".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+
+        self.index_rescanning = true;
+        self.index_ready = false;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    app_runtime::rescan(&vault, &index_path).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.index_rescanning = false;
+                // Keep whatever index exists usable even if the refresh failed.
+                shell.index_ready = true;
+                if let Err(error) = result {
+                    tracing::warn!(%error, "search index rescan failed");
+                }
+                // A query typed while the index was building runs now.
+                let query = shell
+                    .palette
+                    .as_ref()
+                    .filter(|palette| palette.mode == PaletteMode::Search)
+                    .map(|palette| palette.state.read(cx).query(cx).to_string());
+                if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
+                    shell.run_search(&query, window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Search the index in the background; the newest query wins.
+    fn run_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_load_id = self.search_load_id.wrapping_add(1);
+        let load_id = self.search_load_id;
+        let query = query.trim().to_owned();
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        if palette.mode != PaletteMode::Search {
+            return;
+        }
+        if query.is_empty() {
+            palette.hits.clear();
+            palette.status = None;
+            cx.notify();
+            return;
+        }
+        if !self.index_ready {
+            palette.status = Some("Indexing…".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(index_path) = self.index_path.clone() else {
+            palette.status = Some("Search is unavailable: no index path.".to_owned());
+            cx.notify();
+            return;
+        };
+
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            let result = cx
+                .background_spawn(async move {
+                    Index::open(&index_path)
+                        .and_then(|index| index.search(&query, 50))
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| shell.apply_search(load_id, result, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Apply one background search result, unless a newer query superseded it.
+    fn apply_search(
+        &mut self,
+        load_id: u64,
+        result: Result<Vec<SearchHit>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_load_id != load_id {
+            return;
+        }
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        if palette.mode != PaletteMode::Search {
+            return;
+        }
+        match result {
+            Ok(hits) => {
+                palette.status = Some(if hits.is_empty() {
+                    "No matches".to_owned()
+                } else {
+                    count_label(hits.len(), "match")
+                });
+                palette.hits = hits;
+            }
+            Err(error) => {
+                palette.hits.clear();
+                palette.status = Some(error);
+            }
+        }
         cx.notify();
     }
 
@@ -2853,6 +3038,7 @@ impl Shell {
         let mode = palette.mode;
         let state = palette.state.clone();
         let path = palette.ranked.get(index.row).cloned();
+        let hit = palette.hits.get(index.row).cloned();
         match mode {
             PaletteMode::Notes => {
                 if let Some(path) = path
@@ -2871,19 +3057,23 @@ impl Shell {
                     self.close_palette(window, cx);
                     self.reload(window, cx);
                 }
-                1 => self.open_palette(PaletteMode::Capture, window, cx),
-                2 => self.open_palette(PaletteMode::Notes, window, cx),
-                3 => {
+                1 => {
+                    self.close_palette(window, cx);
+                    self.open_search(&OpenSearch, window, cx);
+                }
+                2 => self.open_palette(PaletteMode::Capture, window, cx),
+                3 => self.open_palette(PaletteMode::Notes, window, cx),
+                4 => {
                     self.close_palette(window, cx);
                     self.toggle_calendar(&ToggleCalendar, window, cx);
                 }
-                4 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
-                5 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
-                6 => {
+                5 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+                6 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+                7 => {
                     self.close_palette(window, cx);
                     self.sync_calendar(window, cx);
                 }
-                7 => {
+                8 => {
                     self.close_palette(window, cx);
                     self.sync_vault(&SyncVault, window, cx);
                 }
@@ -2892,6 +3082,23 @@ impl Shell {
                     self.quit(cx);
                 }
             },
+            PaletteMode::Search => {
+                let query = state.read(cx).query(cx).to_string();
+                self.close_palette(window, cx);
+                let Some(hit) = hit else {
+                    return;
+                };
+                let note_index = self
+                    .vault
+                    .as_ref()
+                    .and_then(|vault| vault.notes.iter().position(|note| note == &hit.path));
+                if let Some(note_index) = note_index {
+                    self.pane = SidebarPane::Notes;
+                    if self.select(note_index, window, cx) {
+                        self.pending_caret = Some((hit.path, query));
+                    }
+                }
+            }
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
                 self.capture_task(&title, window, cx);
@@ -2944,6 +3151,7 @@ impl Shell {
         }
         cx.notify();
         self.refresh_tasks_if_visible(window, cx);
+        self.rescan_index(window, cx);
     }
 
     fn move_selection(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -4394,6 +4602,49 @@ impl Shell {
                 .on_cancel(move |window, cx| {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
+            PaletteMode::Search => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Search notes")
+                .items(palette.hits.iter().enumerate().map(|(row, hit)| {
+                    let title = hit.title.clone();
+                    let path = hit.path.clone();
+                    // FTS snippets keep source newlines; one line keeps the row compact.
+                    let snippet = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let id = format!("search-hit-{row}");
+                    CommandItem::new().label(title.clone()).child(move |_, cx| {
+                        div()
+                            .id(id.clone())
+                            .test_support()
+                            .aria_label(format!("{title} · {path} · {snippet}"))
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child(title.clone()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(path.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(snippet.clone()),
+                            )
+                            .into_any_element()
+                    })
+                }))
+                .on_query(move |query, window, cx| {
+                    let query = query.to_owned();
+                    let _ = on_query.update(cx, |shell, cx| shell.run_search(&query, window, cx));
+                })
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
             PaletteMode::Commands => Command::new(&palette.state)
                 .placeholder("Run a command")
                 .items(
@@ -4462,6 +4713,18 @@ impl Shell {
                 .text_color(cx.theme().danger_foreground)
                 .child(message)
         });
+        let search_status = (palette.mode == PaletteMode::Search)
+            .then(|| palette.status.clone())
+            .flatten()
+            .map(|status| {
+                div()
+                    .id("search-status")
+                    .test_support()
+                    .aria_label(status.clone())
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(status)
+            });
 
         div()
             .id("palette")
@@ -4483,7 +4746,8 @@ impl Shell {
                     .flex_col()
                     .gap_2()
                     .child(command)
-                    .when_some(message, |prompt, message| prompt.child(message)),
+                    .when_some(message, |prompt, message| prompt.child(message))
+                    .when_some(search_status, |prompt, status| prompt.child(status)),
             )
             .into_any_element()
     }
@@ -4639,6 +4903,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
                 this.open_palette(PaletteMode::Commands, window, cx)
             }))
+            .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
@@ -4769,6 +5034,26 @@ fn count_label(count: usize, noun: &str) -> String {
     } else {
         format!("{count} {noun}s")
     }
+}
+
+/// Byte offset of the first case-insensitive `query` occurrence in `text`.
+///
+/// Lowercasing can change byte lengths, so keep the source offset of each folded
+/// byte; otherwise a caret would drift after any expanded character.
+fn match_offset(text: &str, query: &str) -> Option<usize> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Some(0);
+    }
+    let mut folded = String::new();
+    let mut source_offsets = Vec::new();
+    for (offset, character) in text.char_indices() {
+        let lower: String = character.to_lowercase().collect();
+        source_offsets.extend(std::iter::repeat_n(offset, lower.len()));
+        folded.push_str(&lower);
+    }
+    let at = folded.find(&query)?;
+    source_offsets.get(at).copied()
 }
 
 fn calendar_sync_notice(report: &SyncReport) -> String {
@@ -5346,6 +5631,23 @@ mod tests {
         keymap: &Keymap,
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, Entity<Shell>) {
+        open_shell_with_index_keymap(vault, keymap, None, cx)
+    }
+
+    fn open_shell_with_index(
+        vault: Option<PathBuf>,
+        index: PathBuf,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<Shell>) {
+        open_shell_with_index_keymap(vault, &Keymap::default(), Some(index), cx)
+    }
+
+    fn open_shell_with_index_keymap(
+        vault: Option<PathBuf>,
+        keymap: &Keymap,
+        index: Option<PathBuf>,
+        cx: &mut TestAppContext,
+    ) -> (AnyWindowHandle, Entity<Shell>) {
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::shell::init(cx, keymap));
         let options = WindowOptions {
@@ -5357,7 +5659,7 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, None, None, None, window, cx))
+                cx.new(|cx| Shell::new(vault, None, None, index, window, cx))
             })
             .expect("open test window")
         })
@@ -5940,6 +6242,26 @@ mod tests {
         temp
     }
 
+    fn search_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            "# Alpha\n\nthe needle sits here\n",
+        );
+        write(
+            &temp.path().join("folder/beta.md"),
+            "# Beta\n\nanother note\n",
+        );
+        temp
+    }
+
+    /// Let the debounced query and its background index read finish.
+    fn settle_search(cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        cx.executor().advance_clock(SEARCH_DEBOUNCE);
+        cx.run_until_parked();
+    }
+
     fn command_rows(window: &Window) -> Vec<String> {
         window
             .find_all_by_role(Role::ListBoxOption)
@@ -6127,6 +6449,7 @@ mod tests {
                 command_rows(window),
                 [
                     "Reload notes",
+                    "Search notes",
                     "Capture task",
                     "Switch to note mode",
                     "Toggle calendar",
@@ -6165,6 +6488,7 @@ mod tests {
             window.render_frame(cx);
             window.press("ctrl-shift-p", cx);
             window.press("down", cx);
+            window.press("down", cx);
             window.press("enter", cx);
         })
         .expect("open capture");
@@ -6178,6 +6502,7 @@ mod tests {
             window.press("ctrl-shift-p", cx);
             window.press("down", cx);
             window.press("down", cx);
+            window.press("down", cx);
             window.press("enter", cx);
         })
         .expect("switch to note mode");
@@ -6188,7 +6513,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.press("ctrl-shift-p", cx);
-            for _ in 0..7 {
+            for _ in 0..9 {
                 window.press("down", cx);
             }
             window.press("enter", cx);
@@ -6197,6 +6522,247 @@ mod tests {
         cx.run_until_parked();
 
         cx.update(|cx| assert!(shell.read(cx).palette.is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn search_finds_body_hits_and_rebuilds_a_missing_index(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        assert!(!index.exists());
+        let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index.clone(), cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+            assert!(window.try_find("palette").is_some());
+        })
+        .expect("open search");
+        settle_search(cx);
+        assert!(index.exists(), "opening search rebuilt the missing index");
+
+        cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+            .expect("type query");
+        settle_search(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Alpha"]);
+            let status = window.find("search-status");
+            assert_eq!(status.label(), Some("1 match"));
+            let row = window.find("search-hit-0");
+            let row = row.label().expect("search row");
+            assert!(row.contains("alpha.md"), "row: {row:?}");
+            assert!(row.contains("[needle]"), "row: {row:?}");
+
+            // Escape closes the overlay and returns focus to the shell.
+            window.press("escape", cx);
+            assert!(window.try_find("palette").is_none());
+            window.press("down", cx);
+            assert_eq!(window.find("note-1").selected(), Some(true));
+
+            // A title-only match is found too.
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("search results");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("Beta", cx))
+            .expect("title query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Beta"]);
+            assert_eq!(window.find("search-status").label(), Some("1 match"));
+        })
+        .expect("title match");
+    }
+
+    #[gpui_kit::test]
+    fn search_enter_opens_the_note_at_the_first_match(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let alpha = temp.path().join("alpha.md");
+        let before = fs::read_to_string(&alpha).expect("alpha");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+            .expect("type query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.press("enter", cx))
+            .expect("open hit");
+        cx.run_until_parked();
+
+        let (path, text, selected) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let (path, content) = loaded_note(shell);
+            let editor = match &shell.note.as_ref().expect("note view").body {
+                NoteBody::Loaded { editor, .. } => editor,
+                other => panic!("note is not loaded: {other:?}"),
+            };
+            (path, content.text, editor.read(cx).selected_range())
+        });
+        assert_eq!(path, "alpha.md");
+        let expected = text.find("needle").expect("needle offset");
+        assert_eq!(selected, expected..expected);
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
+    }
+
+    #[gpui_kit::test]
+    fn search_empty_query_clears_and_no_matches_is_reported(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+            .expect("type query");
+        settle_search(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Alpha"]);
+            for _ in 0.."needle".len() {
+                window.press("backspace", cx);
+            }
+        })
+        .expect("clear query");
+        settle_search(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(command_rows(window).is_empty());
+            assert!(window.try_find("search-status").is_none());
+            window.input("zzzz", cx);
+        })
+        .expect("no-match query");
+        settle_search(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(command_rows(window).is_empty());
+            let status = window.find("search-status");
+            assert_eq!(status.label(), Some("No matches"));
+        })
+        .expect("no matches");
+    }
+
+    #[gpui_kit::test]
+    fn reload_notes_refreshes_the_search_index(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+
+        // Build the index once, then leave search.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+            .expect("close search");
+
+        // A note added after the index was built is invisible until reload.
+        write(&temp.path().join("fresh.md"), "# Fresh\n\nkumquat\n");
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("reload notes");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| window.press("ctrl-shift-f", cx))
+            .expect("reopen search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("kumquat", cx))
+            .expect("type query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Fresh"]);
+        })
+        .expect("refreshed index");
+    }
+
+    #[gpui_kit::test]
+    fn stale_search_result_cannot_replace_a_newer_query(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+            shell.update(cx, |shell, cx| {
+                let hit = |path: &str, title: &str| SearchHit {
+                    path: path.to_owned(),
+                    title: title.to_owned(),
+                    snippet: title.to_owned(),
+                };
+                shell.search_load_id = 2;
+                shell.apply_search(1, Ok(vec![hit("alpha.md", "stale")]), cx);
+                let palette = shell.palette.as_ref().expect("search palette");
+                assert!(palette.hits.is_empty(), "stale result must be dropped");
+
+                shell.apply_search(2, Ok(vec![hit("folder/beta.md", "fresh")]), cx);
+                let palette = shell.palette.as_ref().expect("search palette");
+                assert_eq!(palette.hits.len(), 1);
+                assert_eq!(palette.hits[0].title, "fresh");
+            });
+        })
+        .expect("stale search guard");
+    }
+
+    #[gpui_kit::test]
+    fn search_enter_refuses_a_dirty_buffer(cx: &mut TestAppContext) {
+        let temp = search_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let alpha = temp.path().join("alpha.md");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "dirty", cx);
+        let on_disk = fs::read_to_string(&alpha).expect("alpha");
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-f", cx);
+        })
+        .expect("open search");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| window.input("another", cx))
+            .expect("type query");
+        settle_search(cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(command_rows(window), ["Beta"]);
+            window.press("enter", cx);
+        })
+        .expect("open hit");
+        cx.run_until_parked();
+
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(loaded_note(shell).0, "alpha.md");
+            assert_eq!(
+                shell.note.as_ref().and_then(|note| note.message.as_deref()),
+                Some(UNSAVED_SWITCH)
+            );
+            assert!(shell.palette.is_none());
+        });
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
     }
 
     /// Press Enter to focus the editor, then append `text` to the buffer.
@@ -7043,11 +7609,11 @@ milestones:
         cx.run_until_parked();
         open_calendar(handle, cx);
 
-        // "Import ICS" is the fifth command; the next prompt takes the path.
+        // "Import ICS" is the sixth command; the next prompt takes the path.
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             window.press("ctrl-shift-p", cx);
-            for _ in 0..4 {
+            for _ in 0..5 {
                 window.press("down", cx);
             }
             window.press("enter", cx);
@@ -7848,7 +8414,7 @@ milestones:
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.press("ctrl-shift-f", cx);
+            window.press("ctrl-shift-r", cx);
         })
         .expect("refresh follow-ups");
         cx.run_until_parked();
@@ -7906,7 +8472,7 @@ milestones:
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.press("ctrl-shift-f", cx);
+            window.press("ctrl-shift-r", cx);
         })
         .expect("refresh follow-ups");
         cx.run_until_parked();
@@ -7954,7 +8520,7 @@ milestones:
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.press("ctrl-shift-f", cx);
+            window.press("ctrl-shift-r", cx);
         })
         .expect("refresh follow-ups");
         cx.run_until_parked();

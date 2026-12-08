@@ -2,7 +2,7 @@
 id: M7-002
 title: Full-text search pane
 phase: M7
-status: doing
+status: done
 depends_on: []
 branch: task/M7-002-fulltext-search
 ---
@@ -54,14 +54,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `ctrl-shift-f` opens a usable search surface and escape restores the previous
+- [x] `ctrl-shift-f` opens a usable search surface and escape restores the previous
       focus without editing a note.
-- [ ] Typing finds title and body matches with snippets; the list cannot be displaced
+- [x] Typing finds title and body matches with snippets; the list cannot be displaced
       by an older query result.
-- [ ] Enter opens the hit through the existing dirty-buffer rule and puts the caret on
+- [x] Enter opens the hit through the existing dirty-buffer rule and puts the caret on
       the first match; nothing is written to disk by searching.
-- [ ] A missing/stale index is rebuilt off the UI thread; "Reload notes" refreshes it.
-- [ ] `./scripts/check.sh` passes.
+- [x] A missing/stale index is rebuilt off the UI thread; "Reload notes" refreshes it.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -80,7 +80,34 @@ Record the query, result snippet, opened note/caret and the dirty-refusal eviden
 - 2026-12-07 agent: cut as the editor-v1 search task after M6 closed.
 - 2026-12-07 agent: started. `ctrl-shift-f` was the follow-up refresh default, so
   follow-ups moves to `ctrl-shift-r` (D-0029 updated); search takes `ctrl-shift-f`.
+- 2026-12-07 agent: renamed the shell's `sync_index` to `index_path`; search now opens
+  and rescans it off the UI thread (and "Reload notes" rescans again). Added the
+  debounced `PaletteMode::Search` with a generation guard, title/path/snippet rows,
+  hit-count status, and enter-through-`select` with a caret on the first
+  case-insensitive match. Added six app-ui tests and moved the command list index for
+  "Search notes" (command #1). `cargo test -p app-ui` 90 passed; `./scripts/check.sh`
+  green.
+- 2026-12-07 agent: desktop evidence on X11/Xwayland. Query `needle` showed `Alpha` /
+  `alpha.md` / `the [needle] sits here in the alpha note` and `1 match`; enter opened
+  `alpha.md` with the caret before `needle`; with a dirty buffer the switch was refused
+  ("Unsaved changes: save before switching.") and the buffer survived. The note bytes
+  on disk were unchanged by search.
 
 ## Result
 
-TBD.
+Done. Full-text search reuses the persistent vault index (the former `sync_index`):
+opening search and "Reload notes" run `app_runtime::rescan` off the UI thread, typing
+runs `Index::search(query, 50)` after a 120 ms debounce with a generation guard, and
+enter follows `Shell::select` (dirty-buffer refusal included) before placing the caret
+at the first case-insensitive occurrence of the query. Rows show title, path and the
+`[...]` snippet; the status line shows the hit count or "No matches". The palette
+command "Search notes" and a configurable `search::OpenSearch` action use the same path.
+Follow-ups moved from `ctrl-shift-f` to `ctrl-shift-r` to free the search key (D-0029).
+
+Verification: `nix develop -c cargo test -p app-ui` (90 passed, six new search tests
+covering body/title hits and snippets, missing-index rebuild, reload refresh, caret and
+unchanged bytes, empty query, no matches, dirty refusal, stale-result guard);
+`nix develop -c ./scripts/check.sh` green.
+
+Known cosmetic follow-up: the Command palette's search icon logs "renders blank" because
+the app does not install `gpui_kit::assets::Assets`; it does not affect search behavior.

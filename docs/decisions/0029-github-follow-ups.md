@@ -31,7 +31,8 @@ loses a task edit. Keyring storage belongs to M6.
 - The token comes from `SIC_GITHUB_TOKEN` when set and is never written to settings.
   Without it, public repositories use GitHub's anonymous rate limit. M6 replaces the
   environment variable with the OS keyring.
-- `followups::RefreshFollowUps` (`ctrl-shift-f`) runs from any pane. It builds a
+- `followups::RefreshFollowUps` (`ctrl-shift-r`; `ctrl-shift-f` moved to full-text
+  search in M7-002) runs from any pane. It builds a
   throwaway index, resolves every unique link in the background, records per-link state
   or error keyed by the original URL, shows `follow-up open/closed/merged` on task rows,
   and prints a summary in the sidebar.
