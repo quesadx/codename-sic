@@ -337,7 +337,7 @@ impl Syncer<'_> {
         match (local_changed, remote_changed) {
             (false, false) => {}
             (true, false) => self.push_existing(path, local, remote)?,
-            (false, true) => self.pull_existing(path)?,
+            (false, true) => self.pull_existing(path, &state.local_hash)?,
             (true, true) => match self.store.read(path) {
                 Ok(file) => {
                     self.merge_or_conflict(path, local, &file.bytes, &file.etag, Some(&state.base))?
@@ -387,13 +387,20 @@ impl Syncer<'_> {
         Ok(())
     }
 
-    fn pull_existing(&mut self, path: &str) -> Result<(), SyncError> {
+    fn pull_existing(&mut self, path: &str, expected: &str) -> Result<(), SyncError> {
         match self.store.read(path) {
             Ok(file) => {
                 let Ok(text) = str::from_utf8(&file.bytes) else {
                     self.warn(path, "remote note is not valid UTF-8; left untouched");
                     return Ok(());
                 };
+                if !self.local_unchanged(path, expected) {
+                    self.warn(
+                        path,
+                        "local note changed during the pull; remote note left unpulled",
+                    );
+                    return Ok(());
+                }
                 match self.vault.write_note(path, text) {
                     Ok(_) => {
                         self.put_state(path, &file.bytes, &file.etag)?;
@@ -410,6 +417,12 @@ impl Syncer<'_> {
             Err(error) => self.warn(path, format!("cannot read the remote file: {error}")),
         }
         Ok(())
+    }
+
+    /// Re-read a note just before a local write; an edit made after the scan wins.
+    fn local_unchanged(&self, path: &str, expected: &str) -> bool {
+        fs::read(self.vault.root().join(path))
+            .is_ok_and(|bytes| blake3::hash(&bytes).to_hex().as_str() == expected)
     }
 
     fn merge_or_conflict(
@@ -430,7 +443,7 @@ impl Syncer<'_> {
             return self.conflict_copy(path, local, remote_bytes, remote_etag);
         };
         match diffy::merge(base_text, local_text, remote_text) {
-            Ok(merged) => self.push_merged(path, &merged, remote_etag),
+            Ok(merged) => self.push_merged(path, local, &merged, remote_etag),
             Err(_) => self.conflict_copy(path, local, remote_bytes, remote_etag),
         }
     }
@@ -438,9 +451,17 @@ impl Syncer<'_> {
     fn push_merged(
         &mut self,
         path: &str,
+        local: &LocalNote,
         merged: &str,
         remote_etag: &str,
     ) -> Result<(), SyncError> {
+        if !self.local_unchanged(path, local.hash.to_hex().as_str()) {
+            self.warn(
+                path,
+                "local note changed during the merge; both sides left unchanged",
+            );
+            return Ok(());
+        }
         if let Err(error) = self.vault.write_note(path, merged) {
             self.warn(path, format!("cannot write the merged note: {error}"));
             return Ok(());

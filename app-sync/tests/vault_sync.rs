@@ -13,11 +13,15 @@ use app_sync::remote::{
 use app_sync::{SyncOptions, SyncReport, sync_vault};
 use tempfile::TempDir;
 
+type ReadHook = Box<dyn Fn(&str)>;
+
 #[derive(Default)]
 struct FakeRemote {
     files: RefCell<BTreeMap<String, (String, Vec<u8>)>>,
     next_etag: Cell<usize>,
     reject_updates: Cell<bool>,
+    /// Simulates another process editing the vault during a remote read.
+    before_read: RefCell<Option<ReadHook>>,
 }
 
 impl FakeRemote {
@@ -75,6 +79,9 @@ impl RemoteStore for FakeRemote {
     }
 
     fn read(&self, path: &str) -> Result<RemoteFile, RemoteError> {
+        if let Some(hook) = self.before_read.borrow().as_ref() {
+            hook(path);
+        }
         match self.files.borrow().get(path) {
             Some((etag, bytes)) => Ok(RemoteFile {
                 bytes: bytes.clone(),
@@ -216,6 +223,62 @@ fn one_sided_edits_converge() {
     let report = run(&vault, &remote, &mut index);
     assert_eq!(report.pulled, 1, "{report:?}");
     assert_eq!(local_text(&vault, "a.md"), "remote edit\n");
+}
+
+#[test]
+fn an_external_edit_during_a_pull_is_not_overwritten() {
+    let (_directory, vault, mut index) = fixture();
+    write_local(&vault, "a.md", "base\n");
+    let remote = FakeRemote::default();
+    run(&vault, &remote, &mut index);
+
+    remote.insert("a.md", "remote\n");
+    let root = vault.root().to_path_buf();
+    *remote.before_read.borrow_mut() = Some(Box::new(move |path| {
+        fs::write(root.join(path), "external\n").unwrap();
+    }));
+
+    let report = run(&vault, &remote, &mut index);
+
+    assert_eq!(report.pulled, 0, "{report:?}");
+    assert_eq!(local_text(&vault, "a.md"), "external\n");
+    assert_eq!(remote.bytes("a.md"), b"remote\n".to_vec());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|line| line.contains("changed during the pull")),
+        "{report:?}"
+    );
+    assert_eq!(index.sync_state("a.md").unwrap().unwrap().base, b"base\n");
+}
+
+#[test]
+fn an_external_edit_during_a_merge_is_not_overwritten() {
+    let (_directory, vault, mut index) = fixture();
+    write_local(&vault, "a.md", "one\ntwo\nthree\n");
+    let remote = FakeRemote::default();
+    run(&vault, &remote, &mut index);
+
+    write_local(&vault, "a.md", "ONE\ntwo\nthree\n");
+    remote.insert("a.md", "one\ntwo\nTHREE\n");
+    let root = vault.root().to_path_buf();
+    *remote.before_read.borrow_mut() = Some(Box::new(move |path| {
+        fs::write(root.join(path), "external\n").unwrap();
+    }));
+
+    let report = run(&vault, &remote, &mut index);
+
+    assert_eq!(report.merged, 0, "{report:?}");
+    assert_eq!(local_text(&vault, "a.md"), "external\n");
+    assert_eq!(remote.bytes("a.md"), b"one\ntwo\nTHREE\n".to_vec());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|line| line.contains("changed during the merge")),
+        "{report:?}"
+    );
 }
 
 #[test]

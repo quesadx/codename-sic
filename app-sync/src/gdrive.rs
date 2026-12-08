@@ -117,8 +117,9 @@ impl RemoteStore for GdriveStore {
             if !entry.metadata().is_file() {
                 continue;
             }
+            // One odd name must not fail the whole listing; sync validates each
+            // path and reports the ones it cannot use.
             let path = entry.path().to_owned();
-            validate_path(&path)?;
             result.push(RemoteEntry {
                 path,
                 size: entry.metadata().content_length(),

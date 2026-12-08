@@ -364,7 +364,7 @@ fn redact_userinfo(server: &str) -> String {
         return server.to_owned();
     };
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let Some((_, host)) = authority.split_once('@') else {
+    let Some((_, host)) = authority.rsplit_once('@') else {
         return server.to_owned();
     };
     let mut redacted = format!("{scheme}://<redacted>@{host}");
@@ -1603,6 +1603,10 @@ mod tests {
             };
             assert!(!message.contains("secret"), "{message}");
         }
+        assert_eq!(
+            redact_userinfo("http://user:p@ss@cloud.example/dav"),
+            "http://<redacted>@cloud.example/dav"
+        );
     }
 
     #[test]

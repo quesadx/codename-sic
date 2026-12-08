@@ -154,7 +154,7 @@ pub fn validate_root(root: &str) -> Result<(), RemoteError> {
 
 /// Accept only absolute HTTP(S) endpoints without embedded credentials.
 pub fn validate_endpoint(endpoint: &str) -> Result<(), RemoteError> {
-    let invalid = || RemoteError::InvalidEndpoint(endpoint.to_owned());
+    let invalid = || RemoteError::InvalidEndpoint(redact_userinfo(endpoint));
     let rest = endpoint
         .strip_prefix("http://")
         .or_else(|| endpoint.strip_prefix("https://"))
@@ -169,6 +169,23 @@ pub fn validate_endpoint(endpoint: &str) -> Result<(), RemoteError> {
         return Err(invalid());
     }
     Ok(())
+}
+
+/// Keep `user:password@` out of an error the UI may show.
+fn redact_userinfo(endpoint: &str) -> String {
+    let Some((scheme, rest)) = endpoint.split_once("://") else {
+        return endpoint.to_owned();
+    };
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let Some((_, host)) = authority.rsplit_once('@') else {
+        return endpoint.to_owned();
+    };
+    let mut redacted = format!("{scheme}://<redacted>@{host}");
+    if !path.is_empty() {
+        redacted.push('/');
+        redacted.push_str(path);
+    }
+    redacted
 }
 
 #[cfg(test)]
@@ -257,6 +274,20 @@ mod tests {
             "https://cloud.example/dav path",
         ] {
             assert!(validate_endpoint(endpoint).is_err(), "{endpoint:?}");
+        }
+    }
+
+    #[test]
+    fn endpoint_errors_do_not_echo_credentials() {
+        for (endpoint, secret) in [
+            ("http://user:secret@cloud.example/dav", "secret"),
+            ("http://user:p@ss@cloud.example/dav", "p@ss"),
+        ] {
+            let Err(RemoteError::InvalidEndpoint(message)) = validate_endpoint(endpoint) else {
+                panic!("accepted {endpoint}");
+            };
+            assert!(!message.contains(secret), "{message}");
+            assert!(message.contains("cloud.example"), "{message}");
         }
     }
 }

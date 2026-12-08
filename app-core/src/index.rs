@@ -459,9 +459,8 @@ impl Index {
 
     /// Notes whose frontmatter `key` has the given scalar string `value`.
     ///
-    /// The comparison is ASCII case-insensitive and ignores whitespace around the stored
-    /// string, matching what the parsers accept; a list or non-string value does not
-    /// match.
+    /// The comparison is ASCII case-insensitive and ignores surrounding quotes and
+    /// spaces on the stored scalar string; a list or non-string value does not match.
     pub fn notes_with_frontmatter(
         &self,
         key: &str,
