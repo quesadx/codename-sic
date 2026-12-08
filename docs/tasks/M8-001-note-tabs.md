@@ -2,9 +2,9 @@
 id: M8-001
 title: Note tabs and replace flow
 phase: M8
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: task/M8-001-note-tabs
 ---
 
 ## Goal
