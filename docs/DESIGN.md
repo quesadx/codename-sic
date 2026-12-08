@@ -35,21 +35,24 @@ off; surfaces stay solid.
 - UI: IBM Plex Sans. Editor: IBM Plex Mono, 14px. Mono is for the buffer and code
   values only, never as a costume for labels.
 - UI sizes stay on the existing rem scale: 14px rows and controls, 12px metadata and
-  status, 12px breadcrumb. No display sizes inside the app.
+  status. No display sizes inside the app.
 - Tab and panel titles are sentence case; the wordmark stays lowercase `sic`.
 
 ## Structure
 
-- Sidebar 248px: wordmark row 34px; five 44×26px icon options in a 34px toolbar
-  (active option filled, hover fill plus a tooltip naming the pane, what it holds and
-  its keybinding); a 26px pane header with the active pane name and count; then a flush
-  26px-row list. File rows show the directory muted and the file name in text colour.
-  A two-line 12px key-hint footer closes the sidebar.
-- Editor: 34px tab bar (unsaved square dot, mode label on the right), 26px breadcrumb,
-  then the buffer. Editors use the full width; preview reads in a 760px column centred
-  in the pane so long lines stay readable.
+- Sidebar 248px: wordmark row 34px (vault name at the right), five 44×26px icon
+  options in a 34px toolbar (active option filled, hover fill plus a tooltip naming the
+  pane, what it holds and its keybinding), then a flush 26px-row list. The pane header
+  row is gone; the status bar names the active pane and its count. File rows show the
+  directory muted and the file name in text colour. A two-line 12px key-hint footer
+  closes the sidebar.
+- Editor: one 34px header row — the note path as a tab (directory muted, file name in
+  text colour, unsaved square dot) with the mode label on the right — then the buffer.
+  No second breadcrumb row. Editors use the full width; preview reads in a 760px column
+  centred in the pane so long lines stay readable.
 - Toolbars and status bar share the chrome fill and a hairline; the status bar is one
-  line of 12px metadata.
+  line of 12px metadata carrying the active pane, its count, and the note's word and
+  character counts.
 - Overlays (palette, event form) are square, bordered, and sit above a dimmed backdrop.
 
 ## Rules

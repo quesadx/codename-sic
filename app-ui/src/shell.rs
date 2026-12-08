@@ -3465,38 +3465,6 @@ impl Shell {
         self.select(next, window, cx);
     }
 
-    /// Count shown next to the active pane's name in the sidebar header.
-    fn pane_count(&self) -> Option<String> {
-        match self.pane {
-            SidebarPane::Notes => self
-                .vault
-                .as_ref()
-                .map(|vault| note_count(vault.notes.len())),
-            SidebarPane::Tasks => match &self.tasks {
-                TaskList::Loaded(tasks) => Some(count_label(tasks.len(), "task")),
-                _ => None,
-            },
-            SidebarPane::Agenda => match &self.tasks {
-                TaskList::Loaded(tasks) => {
-                    let open = tasks
-                        .iter()
-                        .filter(|task| task.status == TaskStatus::Todo.as_str())
-                        .count();
-                    Some(count_label(open, "open task"))
-                }
-                _ => None,
-            },
-            SidebarPane::Projects => match &self.projects {
-                ProjectState::Loaded(list) => Some(count_label(list.projects.len(), "project")),
-                _ => None,
-            },
-            SidebarPane::Links => match &self.backlinks {
-                BacklinkLoad::Loaded(paths) => Some(count_label(paths.len(), "link")),
-                _ => None,
-            },
-        }
-    }
-
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let foreground = theme.sidebar_foreground;
@@ -3580,72 +3548,61 @@ impl Shell {
                     .border_color(border)
                     .child(div().text_sm().text_color(foreground).child("sic"))
                     .when_some(self.vault.as_ref(), |row, vault| {
-                        row.child(div().text_xs().text_color(muted).child(vault.name.clone()))
+                        row.child(
+                            div()
+                                .id("vault-name")
+                                .test_support()
+                                .aria_label(vault.name.clone())
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(vault.name.clone()),
+                        )
                     }),
             )
             .when(self.vault.is_some(), |sidebar| {
-                sidebar
-                    .child(
-                        div()
-                            .id("sidebar-tabs")
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .h(px(34.))
-                            .px_1()
-                            .border_b_1()
-                            .border_color(border)
-                            .child(pane_tool(
-                                "tab-notes",
-                                SidebarPane::Notes,
-                                self.pane == SidebarPane::Notes,
-                                cx,
-                            ))
-                            .child(pane_tool(
-                                "tab-tasks",
-                                SidebarPane::Tasks,
-                                self.pane == SidebarPane::Tasks,
-                                cx,
-                            ))
-                            .child(pane_tool(
-                                "tab-agenda",
-                                SidebarPane::Agenda,
-                                self.pane == SidebarPane::Agenda,
-                                cx,
-                            ))
-                            .child(pane_tool(
-                                "tab-projects",
-                                SidebarPane::Projects,
-                                self.pane == SidebarPane::Projects,
-                                cx,
-                            ))
-                            .child(pane_tool(
-                                "tab-links",
-                                SidebarPane::Links,
-                                self.pane == SidebarPane::Links,
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("sidebar-pane-header")
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .h(px(26.))
-                            .px_3()
-                            .border_b_1()
-                            .border_color(border)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(foreground)
-                                    .child(self.pane.label()),
-                            )
-                            .when_some(self.pane_count(), |header, count| {
-                                header.child(div().text_xs().text_color(muted).child(count))
-                            }),
-                    )
+                sidebar.child(
+                    div()
+                        .id("sidebar-tabs")
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .h(px(34.))
+                        .px_1()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(pane_tool(
+                            "tab-notes",
+                            SidebarPane::Notes,
+                            self.pane == SidebarPane::Notes,
+                            cx,
+                        ))
+                        .child(pane_tool(
+                            "tab-tasks",
+                            SidebarPane::Tasks,
+                            self.pane == SidebarPane::Tasks,
+                            cx,
+                        ))
+                        .child(pane_tool(
+                            "tab-agenda",
+                            SidebarPane::Agenda,
+                            self.pane == SidebarPane::Agenda,
+                            cx,
+                        ))
+                        .child(pane_tool(
+                            "tab-projects",
+                            SidebarPane::Projects,
+                            self.pane == SidebarPane::Projects,
+                            cx,
+                        ))
+                        .child(pane_tool(
+                            "tab-links",
+                            SidebarPane::Links,
+                            self.pane == SidebarPane::Links,
+                            cx,
+                        )),
+                )
             })
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .when_some(self.follow_ups_message.clone(), |sidebar, message| {
@@ -3941,7 +3898,8 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        let hint = "←→ day · ↑↓ week · pgup/pgdn month · m/w view · t today · n new · enter edit · i import · e export · r reload";
+        // Only keys without a visible button; the header's buttons teach the rest.
+        let hint = "←→ day · ↑↓ week · n new · enter edit · i import · e export · r reload";
         let warning = match &view.data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
@@ -4373,12 +4331,6 @@ impl Shell {
                 .into_any_element();
         };
         let project = &record.project;
-        let owners = if project.owners.is_empty() {
-            "none".to_owned()
-        } else {
-            project.owners.join(", ")
-        };
-
         let mut children: Vec<AnyElement> = vec![
             div()
                 .flex()
@@ -4410,15 +4362,20 @@ impl Shell {
                         .child("e edit note · r refresh repos · v view · esc close"),
                 )
                 .into_any_element(),
-            div()
-                .id("project-owners")
-                .test_support()
-                .aria_label(owners.clone())
-                .text_sm()
-                .text_color(foreground)
-                .child(format!("Owners: {owners}"))
-                .into_any_element(),
         ];
+        if !project.owners.is_empty() {
+            let owners = project.owners.join(", ");
+            children.push(
+                div()
+                    .id("project-owners")
+                    .test_support()
+                    .aria_label(owners.clone())
+                    .text_sm()
+                    .text_color(foreground)
+                    .child(format!("Owners: {owners}"))
+                    .into_any_element(),
+            );
+        }
 
         match self.project_view {
             ProjectView::List => {
@@ -4977,11 +4934,26 @@ impl Shell {
                                         .border_color(border)
                                         .child(
                                             div()
-                                                .max_w(px(320.))
+                                                .id("note-path")
+                                                .test_support()
+                                                .aria_label(path)
+                                                .flex()
+                                                .items_center()
+                                                .max_w(px(420.))
                                                 .truncate()
                                                 .text_sm()
-                                                .text_color(foreground)
-                                                .child(file.clone()),
+                                                .when_some(dir, |label, dir| {
+                                                    label.child(
+                                                        div()
+                                                            .text_color(muted)
+                                                            .child(format!("{dir}/")),
+                                                    )
+                                                })
+                                                .child(
+                                                    div()
+                                                        .text_color(foreground)
+                                                        .child(file.clone()),
+                                                ),
                                         )
                                         .when(dirty, |tab| {
                                             tab.child(
@@ -5018,26 +4990,6 @@ impl Shell {
                                         ))
                                         .child(mode),
                                 ),
-                        )
-                        .child(
-                            div()
-                                .id("note-path")
-                                .test_support()
-                                .aria_label(path)
-                                .flex()
-                                .items_center()
-                                .h(px(26.))
-                                .max_w_full()
-                                .truncate()
-                                .px_3()
-                                .border_b_1()
-                                .border_color(border)
-                                .text_xs()
-                                .text_color(muted)
-                                .when_some(dir, |row, dir| {
-                                    row.child(div().child(format!("{dir}/")))
-                                })
-                                .child(div().text_color(foreground).child(file)),
                         )
                         .when_some(message, |this, message| {
                             this.child(
@@ -5298,54 +5250,73 @@ impl Shell {
     }
 
     fn status_bar(&self, cx: &App) -> impl IntoElement {
-        let left = match &self.vault {
-            Some(vault) => {
-                let mut left = format!("{} · {}", vault.name, note_count(vault.notes.len()));
-                if self.pane == SidebarPane::Tasks {
-                    if let TaskList::Loaded(tasks) = &self.tasks {
-                        left.push_str(&format!(" · {}", count_label(tasks.len(), "task")));
+        // The status bar is the only place pane name and count live; the sidebar
+        // drops its header row for the same information.
+        let mut left = if self.calendar.is_some() {
+            "Calendar".to_owned()
+        } else {
+            match &self.vault {
+                Some(vault) => {
+                    let mut left = self.pane.label().to_owned();
+                    match self.pane {
+                        SidebarPane::Notes => {
+                            left.push_str(&format!(" · {}", note_count(vault.notes.len())));
+                            if let Some(NoteView {
+                                body: NoteBody::Loaded { editor, .. },
+                                ..
+                            }) = &self.note
+                            {
+                                let text = editor.read(cx).value();
+                                left.push_str(&format!(
+                                    " · {} · {}",
+                                    count_label(text.split_whitespace().count(), "word"),
+                                    count_label(text.chars().count(), "char")
+                                ));
+                            }
+                        }
+                        SidebarPane::Tasks => {
+                            if let TaskList::Loaded(tasks) = &self.tasks {
+                                left.push_str(&format!(" · {}", count_label(tasks.len(), "task")));
+                            }
+                        }
+                        SidebarPane::Agenda => {
+                            if let TaskList::Loaded(tasks) = &self.tasks {
+                                let open = tasks
+                                    .iter()
+                                    .filter(|task| task.status == TaskStatus::Todo.as_str())
+                                    .count();
+                                left.push_str(&format!(" · {}", count_label(open, "open task")));
+                            }
+                        }
+                        SidebarPane::Projects => {
+                            if let ProjectState::Loaded(list) = &self.projects {
+                                left.push_str(&format!(
+                                    " · {}",
+                                    count_label(list.projects.len(), "project")
+                                ));
+                            }
+                            if self.project_open.is_some() {
+                                left.push_str(match self.project_view {
+                                    ProjectView::List => " · list",
+                                    ProjectView::Board => " · board",
+                                    ProjectView::Timeline => " · timeline",
+                                });
+                            }
+                        }
+                        SidebarPane::Links => {
+                            if let BacklinkLoad::Loaded(paths) = &self.backlinks {
+                                left.push_str(&format!(" · {}", count_label(paths.len(), "link")));
+                            }
+                        }
                     }
-                } else if self.pane == SidebarPane::Agenda {
-                    if let TaskList::Loaded(tasks) = &self.tasks {
-                        let open = tasks
-                            .iter()
-                            .filter(|task| task.status == TaskStatus::Todo.as_str())
-                            .count();
-                        left.push_str(&format!(" · {}", count_label(open, "open task")));
-                    }
-                } else if self.pane == SidebarPane::Projects {
-                    if let ProjectState::Loaded(list) = &self.projects {
-                        left.push_str(&format!(
-                            " · {}",
-                            count_label(list.projects.len(), "project")
-                        ));
-                    }
-                    if self.project_open.is_some() {
-                        left.push_str(match self.project_view {
-                            ProjectView::List => " · list",
-                            ProjectView::Board => " · board",
-                            ProjectView::Timeline => " · timeline",
-                        });
-                    }
-                } else if let Some(NoteView {
-                    body: NoteBody::Loaded { editor, .. },
-                    ..
-                }) = &self.note
-                {
-                    let text = editor.read(cx).value();
-                    left.push_str(&format!(
-                        " · {} · {}",
-                        count_label(text.split_whitespace().count(), "word"),
-                        count_label(text.chars().count(), "char")
-                    ));
+                    left
                 }
-                if self.is_dirty(cx) {
-                    left.push_str(" · unsaved");
-                }
-                left
+                None => "No vault open".to_owned(),
             }
-            None => "No vault open".to_owned(),
         };
+        if self.vault.is_some() && self.is_dirty(cx) {
+            left.push_str(" · unsaved");
+        }
         let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
         div()
             .id("status")
@@ -6147,11 +6118,16 @@ fn project_row(
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let project = &record.project;
-    let detail = format!(
-        "{} · {}",
-        project.status,
-        count_label(project.owners.len(), "owner")
-    );
+    // An owner count of zero says nothing; leave the status alone.
+    let detail = if project.owners.is_empty() {
+        project.status.clone()
+    } else {
+        format!(
+            "{} · {}",
+            project.status,
+            count_label(project.owners.len(), "owner")
+        )
+    };
     let label = format!("{} · {detail}", project.title);
     div()
         .id(format!("project-{index}"))
@@ -6669,11 +6645,15 @@ mod tests {
 
             let status = window.find("status-vault");
             let status = status.label().expect("status label");
-            assert!(status.contains("3 notes"), "status was {status:?}");
-            let name = temp.path().file_name().expect("vault name");
             assert!(
-                status.contains(name.to_str().expect("utf-8 vault name")),
+                status.starts_with("Notes · 3 notes"),
                 "status was {status:?}"
+            );
+            let name = temp.path().file_name().expect("vault name");
+            assert_eq!(
+                window.find("vault-name").label(),
+                name.to_str(),
+                "the vault name lives in the sidebar wordmark row"
             );
         })
         .expect("render vault list");
@@ -8222,6 +8202,7 @@ milestones:
 
             assert!(window.try_find("calendar").is_some());
             assert!(window.try_find("calendar-month-grid").is_some());
+            assert_eq!(window.find("status-vault").label(), Some("Calendar"));
             assert_eq!(window.find("calendar-title").label(), Some(month.as_str()));
             assert_eq!(
                 window.find(format!("calendar-day-{today}")).label(),
@@ -8286,6 +8267,10 @@ milestones:
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             assert!(window.try_find("calendar").is_some());
+            assert_eq!(
+                window.find("status-vault").label(),
+                Some("Calendar · unsaved")
+            );
             window.press("ctrl-shift-c", cx);
         })
         .expect("close calendar");
@@ -9510,10 +9495,7 @@ milestones:
                 window.find("project-0").label(),
                 Some("Sic · active · 2 owners")
             );
-            assert_eq!(
-                window.find("project-1").label(),
-                Some("Old · done · 0 owners")
-            );
+            assert_eq!(window.find("project-1").label(), Some("Old · done"));
             let error_row = window.find("project-error-0");
             let error = error_row.label().expect("project error label");
             assert!(error.contains("Projects/Broken.md"), "{error:?}");
