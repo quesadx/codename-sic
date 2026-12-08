@@ -27,6 +27,8 @@ use app_sync::{
     GdriveStore, GoogleOAuth, OAuthError, OAuthProvider, OAuthToken, RemoteStore, SyncOptions,
     SyncReport as VaultSyncReport, WebDavStore,
 };
+use gpui_kit::base::Selectable;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
@@ -437,6 +439,58 @@ enum SidebarPane {
     Agenda,
     Projects,
     Links,
+}
+
+impl SidebarPane {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Notes => "Notes",
+            Self::Tasks => "Tasks",
+            Self::Agenda => "Agenda",
+            Self::Projects => "Projects",
+            Self::Links => "Links",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Notes => IconName::FileText,
+            Self::Tasks => IconName::CircleCheck,
+            Self::Agenda => IconName::Calendar,
+            Self::Projects => IconName::Folder,
+            Self::Links => IconName::ExternalLink,
+        }
+    }
+
+    /// One line for the pane tooltip: what it holds, not what it is called.
+    fn info(self) -> &'static str {
+        match self {
+            Self::Notes => "All notes in the vault",
+            Self::Tasks => "Every task in the vault",
+            Self::Agenda => "Open tasks by date",
+            Self::Projects => "Milestones, repos and follow-ups",
+            Self::Links => "Notes that link to this one",
+        }
+    }
+
+    /// The binding that opens this pane, when one exists.
+    fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::Notes | Self::Links => None,
+            Self::Tasks => Some("ctrl-t"),
+            Self::Agenda => Some("ctrl-g"),
+            Self::Projects => Some("ctrl-shift-b"),
+        }
+    }
+
+    /// The key path for the active pane, shown as the sidebar footer.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Notes => "↑↓ move · enter open",
+            Self::Tasks | Self::Agenda => "space toggle · enter open",
+            Self::Projects | Self::Links => "enter open · esc notes",
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -3411,6 +3465,38 @@ impl Shell {
         self.select(next, window, cx);
     }
 
+    /// Count shown next to the active pane's name in the sidebar header.
+    fn pane_count(&self) -> Option<String> {
+        match self.pane {
+            SidebarPane::Notes => self
+                .vault
+                .as_ref()
+                .map(|vault| note_count(vault.notes.len())),
+            SidebarPane::Tasks => match &self.tasks {
+                TaskList::Loaded(tasks) => Some(count_label(tasks.len(), "task")),
+                _ => None,
+            },
+            SidebarPane::Agenda => match &self.tasks {
+                TaskList::Loaded(tasks) => {
+                    let open = tasks
+                        .iter()
+                        .filter(|task| task.status == TaskStatus::Todo.as_str())
+                        .count();
+                    Some(count_label(open, "open task"))
+                }
+                _ => None,
+            },
+            SidebarPane::Projects => match &self.projects {
+                ProjectState::Loaded(list) => Some(count_label(list.projects.len(), "project")),
+                _ => None,
+            },
+            SidebarPane::Links => match &self.backlinks {
+                BacklinkLoad::Loaded(paths) => Some(count_label(paths.len(), "link")),
+                _ => None,
+            },
+        }
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let foreground = theme.sidebar_foreground;
@@ -3424,6 +3510,7 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .gap_2()
+                .p_3()
                 .child(
                     div()
                         .id("sidebar-error")
@@ -3442,9 +3529,12 @@ impl Shell {
                 .into_any_element()
         } else if let Some(vault) = &self.vault {
             match self.pane {
-                SidebarPane::Notes if vault.notes.is_empty() => {
-                    empty_state("No notes yet", muted).into_any_element()
-                }
+                SidebarPane::Notes if vault.notes.is_empty() => empty_state_hint(
+                    "No notes yet",
+                    "Drop a Markdown file into the vault.",
+                    muted,
+                )
+                .into_any_element(),
                 SidebarPane::Notes => {
                     let mut rows = Vec::with_capacity(vault.notes.len());
                     for (index, path) in vault.notes.iter().enumerate() {
@@ -3494,60 +3584,70 @@ impl Shell {
                     }),
             )
             .when(self.vault.is_some(), |sidebar| {
-                sidebar.child(
-                    div()
-                        .id("sidebar-tabs")
-                        .flex()
-                        .px_1()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(pane_tab(
-                            "tab-notes",
-                            "Notes",
-                            self.pane == SidebarPane::Notes,
-                            SidebarPane::Notes,
-                            cx,
-                        ))
-                        .child(pane_tab(
-                            "tab-tasks",
-                            "Tasks",
-                            self.pane == SidebarPane::Tasks,
-                            SidebarPane::Tasks,
-                            cx,
-                        ))
-                        .child(pane_tab(
-                            "tab-agenda",
-                            "Agenda",
-                            self.pane == SidebarPane::Agenda,
-                            SidebarPane::Agenda,
-                            cx,
-                        ))
-                        .child(pane_tab(
-                            "tab-projects",
-                            "Projects",
-                            self.pane == SidebarPane::Projects,
-                            SidebarPane::Projects,
-                            cx,
-                        ))
-                        .child(pane_tab(
-                            "tab-links",
-                            "Links",
-                            self.pane == SidebarPane::Links,
-                            SidebarPane::Links,
-                            cx,
-                        )),
-                )
+                sidebar
+                    .child(
+                        div()
+                            .id("sidebar-tabs")
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .h(px(34.))
+                            .px_1()
+                            .border_b_1()
+                            .border_color(border)
+                            .child(pane_tool(
+                                "tab-notes",
+                                SidebarPane::Notes,
+                                self.pane == SidebarPane::Notes,
+                                cx,
+                            ))
+                            .child(pane_tool(
+                                "tab-tasks",
+                                SidebarPane::Tasks,
+                                self.pane == SidebarPane::Tasks,
+                                cx,
+                            ))
+                            .child(pane_tool(
+                                "tab-agenda",
+                                SidebarPane::Agenda,
+                                self.pane == SidebarPane::Agenda,
+                                cx,
+                            ))
+                            .child(pane_tool(
+                                "tab-projects",
+                                SidebarPane::Projects,
+                                self.pane == SidebarPane::Projects,
+                                cx,
+                            ))
+                            .child(pane_tool(
+                                "tab-links",
+                                SidebarPane::Links,
+                                self.pane == SidebarPane::Links,
+                                cx,
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id("sidebar-pane-header")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .h(px(26.))
+                            .px_3()
+                            .border_b_1()
+                            .border_color(border)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(foreground)
+                                    .child(self.pane.label()),
+                            )
+                            .when_some(self.pane_count(), |header, count| {
+                                header.child(div().text_xs().text_color(muted).child(count))
+                            }),
+                    )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_2()
-                    .child(body),
-            )
+            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .when_some(self.follow_ups_message.clone(), |sidebar, message| {
                 sidebar.child(
                     div()
@@ -3574,6 +3674,26 @@ impl Shell {
                         .child(message),
                 )
             })
+            .when(self.vault.is_some() && self.calendar.is_none(), |sidebar| {
+                sidebar.child(
+                    div()
+                        .id("sidebar-hints")
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(border)
+                        .child(div().text_xs().text_color(muted).child(self.pane.hint()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(muted)
+                                .child("ctrl-p switcher · ctrl-shift-f search"),
+                        ),
+                )
+            })
     }
 
     fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -3586,12 +3706,14 @@ impl Shell {
                 .id("task-error")
                 .test_support()
                 .aria_label(error.clone())
+                .p_3()
                 .text_sm()
                 .text_color(danger)
                 .child(error.clone())
                 .into_any_element(),
             TaskList::Loaded(tasks) if tasks.is_empty() => {
-                empty_state("No tasks", muted).into_any_element()
+                empty_state_hint("No tasks", "Write - [ ] in a note or press ctrl-n.", muted)
+                    .into_any_element()
             }
             TaskList::Loaded(tasks) => {
                 let mut rows = Vec::with_capacity(tasks.len());
@@ -3617,6 +3739,8 @@ impl Shell {
                         .id("task-message")
                         .test_support()
                         .aria_label(message.clone())
+                        .px_3()
+                        .py_1()
                         .text_xs()
                         .text_color(danger)
                         .child(message.clone())
@@ -3626,7 +3750,6 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .when_some(message, |body, message| body.child(message))
                     .child(list)
                     .into_any_element()
@@ -3644,12 +3767,14 @@ impl Shell {
                 .id("project-error")
                 .test_support()
                 .aria_label(error.clone())
+                .p_3()
                 .text_sm()
                 .text_color(danger)
                 .child(error.clone())
                 .into_any_element(),
             ProjectState::Loaded(list) if list.projects.is_empty() && list.errors.is_empty() => {
-                empty_state("No projects", muted).into_any_element()
+                empty_state_hint("No projects", "Add project frontmatter to a note.", muted)
+                    .into_any_element()
             }
             ProjectState::Loaded(list) => {
                 let mut rows = Vec::with_capacity(list.projects.len() + list.errors.len());
@@ -3666,6 +3791,8 @@ impl Shell {
                             .id(format!("project-error-{index}"))
                             .test_support()
                             .aria_label(label.clone())
+                            .px_3()
+                            .py_1()
                             .text_xs()
                             .text_color(danger)
                             .child(label)
@@ -3696,12 +3823,14 @@ impl Shell {
                 .id("links-error")
                 .test_support()
                 .aria_label(error.clone())
+                .p_3()
                 .text_sm()
                 .text_color(danger)
                 .child(error.clone())
                 .into_any_element(),
             BacklinkLoad::Loaded(paths) if paths.is_empty() => {
-                empty_state("No backlinks", muted).into_any_element()
+                empty_state_hint("No backlinks", "No other note links here yet.", muted)
+                    .into_any_element()
             }
             BacklinkLoad::Loaded(paths) => {
                 let mut rows = Vec::with_capacity(paths.len());
@@ -3737,6 +3866,7 @@ impl Shell {
                 .id("agenda-error")
                 .test_support()
                 .aria_label(error.clone())
+                .p_3()
                 .text_sm()
                 .text_color(danger)
                 .child(error.clone())
@@ -3744,7 +3874,12 @@ impl Shell {
             TaskList::Loaded(tasks) => {
                 let groups = agenda_groups(tasks, jiff::ZonedDateTime::now().date());
                 if groups.is_empty() {
-                    return empty_state("No tasks", muted).into_any_element();
+                    return empty_state_hint(
+                        "No tasks",
+                        "Write - [ ] in a note or press ctrl-n.",
+                        muted,
+                    )
+                    .into_any_element();
                 }
                 let mut children: Vec<AnyElement> = Vec::new();
                 for group in groups {
@@ -3755,8 +3890,9 @@ impl Shell {
                             .aria_label(group.label.clone())
                             .text_xs()
                             .text_color(muted)
-                            .px_2()
-                            .pt_1()
+                            .px_3()
+                            .pt_2()
+                            .pb_1()
                             .child(group.label)
                             .into_any_element(),
                     );
@@ -4744,12 +4880,20 @@ impl Shell {
             self.project_content(cx)
         } else {
             match (&self.vault, self.note.as_ref()) {
-                (None, _) => centered_message("content", "Open a vault to begin".to_owned(), muted)
-                    .into_any_element(),
-                (Some(_), None) => {
-                    centered_message("content-empty", "No note open".to_owned(), muted)
-                        .into_any_element()
-                }
+                (None, _) => centered_hint_message(
+                    "content",
+                    "Open a vault to begin".to_owned(),
+                    "Pass a vault folder as the first argument.".to_owned(),
+                    muted,
+                )
+                .into_any_element(),
+                (Some(_), None) => centered_hint_message(
+                    "content-empty",
+                    "No note open".to_owned(),
+                    "ctrl-p switcher · ctrl-shift-f search".to_owned(),
+                    muted,
+                )
+                .into_any_element(),
                 (Some(_), Some(note)) => {
                     let path = note.path.clone();
                     let message = note.message.clone();
@@ -4769,11 +4913,22 @@ impl Shell {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
-                            .px_6()
-                            .py_4()
+                            .flex()
+                            .justify_center()
                             .child(
-                                TextView::markdown("note-preview-text", editor.read(cx).value())
-                                    .scrollable(true),
+                                div()
+                                    .w_full()
+                                    .max_w(px(760.))
+                                    .min_h_0()
+                                    .px_8()
+                                    .py_6()
+                                    .child(
+                                        TextView::markdown(
+                                            "note-preview-text",
+                                            editor.read(cx).value(),
+                                        )
+                                        .scrollable(true),
+                                    ),
                             )
                             .into_any_element(),
                         NoteBody::Loaded { editor, .. } => div()
@@ -5548,48 +5703,94 @@ fn centered_message(id: &'static str, label: String, color: Hsla) -> impl IntoEl
         .child(label)
 }
 
+fn centered_hint_message(
+    id: &'static str,
+    label: String,
+    hint: String,
+    color: Hsla,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .aria_label(label.clone())
+        .test_support()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_4()
+        .child(div().text_sm().text_color(color).child(label))
+        .child(div().text_xs().text_color(color).child(hint))
+}
+
 fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
     div()
         .id("sidebar-empty")
         .aria_label(label)
         .test_support()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
         .text_sm()
         .text_color(color)
         .child(label)
 }
 
-fn pane_tab(
+fn empty_state_hint(label: &'static str, hint: &'static str, color: Hsla) -> impl IntoElement {
+    div()
+        .id("sidebar-empty")
+        .aria_label(label)
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .child(div().text_sm().text_color(color).child(label))
+        .child(div().text_xs().text_color(color).child(hint))
+}
+
+/// A sidebar pane option in the toolbar row: icon only, with a tooltip that
+/// gives the pane's name, what it holds, and its keybinding.
+fn pane_tool(
     id: &'static str,
-    label: &'static str,
-    active: bool,
     pane: SidebarPane,
+    active: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
-    let color = if active {
-        theme.sidebar_foreground
-    } else {
-        theme.muted_foreground
+    let muted = theme.muted_foreground;
+    let foreground = theme.sidebar_foreground;
+    let color = if active { foreground } else { muted };
+    let label = pane.label();
+    let info = pane.info();
+    let tooltip = match pane.shortcut() {
+        Some(shortcut) => format!("{label} · {info} · {shortcut}"),
+        None => format!("{label} · {info}"),
     };
-    let active_background = theme.list_active;
-    let hover_background = theme.list_hover;
     div()
         .id(id)
         .test_support()
         .aria_label(label)
         .aria_selected(active)
-        .flex_1()
-        .flex()
-        .justify_center()
-        .py_1()
-        .text_xs()
-        .text_color(color)
-        .when(active, |tab| tab.bg(active_background))
-        .when(!active, |tab| tab.hover(|tab| tab.bg(hover_background)))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.select_pane(pane, window, cx);
-        }))
-        .child(label)
+        .w(px(44.))
+        .h(px(26.))
+        .child(
+            Button::new(format!("{id}-button"))
+                .ghost()
+                .selected(active)
+                .accessibility_label(label)
+                .tooltip(tooltip)
+                .tooltip_show_delay(Duration::from_millis(350))
+                .w(px(44.))
+                .h(px(26.))
+                .px_0()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.select_pane(pane, window, cx);
+                }))
+                .child(Icon::new(pane.icon()).size(px(14.)).text_color(color)),
+        )
 }
 
 /// Replace the given checkbox state bytes with `x`.
@@ -5643,7 +5844,7 @@ fn task_row(
         .items_center()
         .gap_2()
         .h(px(26.))
-        .px_2()
+        .px_3()
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -5963,7 +6164,7 @@ fn project_row(
         .items_center()
         .gap_2()
         .h(px(26.))
-        .px_2()
+        .px_3()
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -6001,8 +6202,8 @@ fn backlink_row(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .h(px(24.))
-        .px_2()
+        .h(px(26.))
+        .px_3()
         .text_sm()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -6038,7 +6239,7 @@ fn note_row(
         .flex()
         .items_center()
         .h(px(26.))
-        .px_2()
+        .px_3()
         .overflow_hidden()
         .text_sm()
         .text_color(foreground)

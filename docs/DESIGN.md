@@ -40,10 +40,14 @@ off; surfaces stay solid.
 
 ## Structure
 
-- Sidebar 248px: wordmark row 34px, five pane tabs with a sharp active fill, then a
+- Sidebar 248px: wordmark row 34px; five 44×26px icon options in a 34px toolbar
+  (active option filled, hover fill plus a tooltip naming the pane, what it holds and
+  its keybinding); a 26px pane header with the active pane name and count; then a flush
   26px-row list. File rows show the directory muted and the file name in text colour.
+  A two-line 12px key-hint footer closes the sidebar.
 - Editor: 34px tab bar (unsaved square dot, mode label on the right), 26px breadcrumb,
-  then the buffer. Editors use the full width; preview reads at a comfortable inset.
+  then the buffer. Editors use the full width; preview reads in a 760px column centred
+  in the pane so long lines stay readable.
 - Toolbars and status bar share the chrome fill and a hairline; the status bar is one
   line of 12px metadata.
 - Overlays (palette, event form) are square, bordered, and sit above a dimmed backdrop.
