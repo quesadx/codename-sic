@@ -2,7 +2,7 @@
 id: M7-003
 title: Wikilink navigation and backlinks
 phase: M7
-status: doing
+status: done
 depends_on: [M7-002]
 branch: task/M7-003-wikilinks-backlinks
 ---
@@ -48,14 +48,14 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] With the caret inside `[[target]]`, `ctrl-enter` opens the existing target; with
+- [x] With the caret inside `[[target]]`, `ctrl-enter` opens the existing target; with
       no target note, it creates one and opens it without touching other files.
-- [ ] Aliases and `#heading`/`^block` suffixes resolve to the note path; a caret outside
+- [x] Aliases and `#heading`/`^block` suffixes resolve to the note path; a caret outside
       a link produces a clear notice.
-- [ ] The Links pane lists backlinks for the open note and opens one on enter/click;
+- [x] The Links pane lists backlinks for the open note and opens one on enter/click;
       it refreshes after save/reload and never blocks editing.
-- [ ] A dirty buffer is never switched or overwritten by link navigation.
-- [ ] `./scripts/check.sh` passes.
+- [x] A dirty buffer is never switched or overwritten by link navigation.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -72,7 +72,33 @@ Record the link target, created note bytes, backlink list and dirty-refusal evid
 ## Log
 
 - 2026-12-07 agent: cut as the editor-v1 link task after M6 closed.
+- 2026-12-07 agent: `ctrl-enter` now parses the live buffer with
+  `app_core::markdown`, finds the enclosing wikilink and resolves it through a public
+  `app_core::index::Resolver` (same rules as the index: case-insensitive path or stem,
+  `#heading`/`^block` stripped). Missing targets are created with
+  `Vault::create_note` (refuses overwrite and paths outside the vault), added to the
+  sidebar list and opened via `Shell::select`. The Links tab queries `Index::backlinks`
+  off the UI thread with a generation guard; opening the pane or saving triggers an
+  incremental rescan, note loads requery, and error/empty states stay in the pane.
+- 2026-12-07 agent: verification: `cargo test -p app-ui` 98 passed (8 new tests cover
+  existing open, alias/heading, create-once, no-link notice, dirty refusal, backlink
+  keyboard/click, empty and index-error states, save refresh); `cargo test -p app-core`
+  and `./scripts/check.sh` green.
+- 2026-12-07 agent: UI evidence under X11 (`env -u WAYLAND_DISPLAY`): `ctrl-enter` on
+  `[[folder/beta|the beta]]` opened `folder/beta.md`; Links showed `alpha.md` and enter
+  opened it; `ctrl-enter` on `[[Fresh Note]]` created a 0-byte `Fresh Note.md` and
+  opened it (3 notes listed); switching with an unsaved `!` kept the buffer and showed
+  "Unsaved changes: save before switching." Screenshots:
+  `/tmp/opencode/sic-m7-003-{beta,links,backlink-open,created,keytest}.png`.
 
 ## Result
 
-TBD.
+Done. Wikilink navigation and backlinks work without data loss. `note::OpenLink`
+(`ctrl-enter`) opens an existing target or creates an empty note through the atomic
+create path, then follows the normal selection path, so dirty buffers keep the
+save-before-switching refusal. Aliases, `#heading` and `^block` resolve with the same
+`Resolver` the index uses. The fifth sidebar tab lists `Index::backlinks` for the open
+note, refreshed on pane open/save/note load with the background generation guard; an
+index failure shows a notice and leaves editing usable. Markdown links, embeds, graph
+and heading-level jumps stay out of scope.
+

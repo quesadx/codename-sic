@@ -1,10 +1,10 @@
 # sic — development plan
 
-Status: M7 editor v1 planned (M7-001…M7-003); M6 done (M6-001–M6-006, gate met
-2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done (M4-001–M4-009,
-gate met 2026-11-25). Projects, linked-repo git status, board/timeline views, GitHub
-follow-up resolution and WebDAV/Drive sync shipped in M5–M6. Integrations are frozen.
-Product: [PRODUCT.md](PRODUCT.md).
+Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M6 done (M6-001–M6-006,
+gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done
+(M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
+views, GitHub follow-up resolution and WebDAV/Drive sync shipped in M5–M6. Integrations
+are frozen. Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -183,9 +183,9 @@ Google verification depends on app credentials, so Nextcloud remains the gate.
 
 ## M7 — Editor v1
 
-Gate: **install and use the editor daily.** A built app opens the vault, full-text
-search opens a note at its match, and wikilinks/backlinks navigate without data loss.
-No new integration work.
+Gate: **met on 2026-12-07.** A built app opens the vault, full-text search opens a note
+at its match, and wikilinks/backlinks navigate without data loss. No new integration
+work. Evidence: M7-001, M7-002 and M7-003 task logs.
 
 | Task | Title |
 |---|---|
