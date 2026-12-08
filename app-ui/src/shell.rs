@@ -14,7 +14,7 @@ use app_calendar::{
     CalDavConfig, CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar,
     SyncReport, export_file, import_file, sync as sync_calendar,
 };
-use app_core::index::{Index, SearchHit, TaskQuery, TaskRecord};
+use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::{
@@ -41,7 +41,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
-gpui_kit::actions!(note, [SaveNote, TogglePreview]);
+gpui_kit::actions!(note, [SaveNote, TogglePreview, OpenLink]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(followups, [RefreshFollowUps]);
@@ -102,6 +102,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
 pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
+        KeyBinding::new("ctrl-enter", OpenLink, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
@@ -336,6 +337,11 @@ pub struct Shell {
     search_load_id: u64,
     /// Note path and query whose first match should get the caret after loading.
     pending_caret: Option<(String, String)>,
+    /// Backlinks for the open note, shown in the Links pane.
+    backlinks: BacklinkLoad,
+    backlink_selected: usize,
+    /// Like `load_id`, but for the backlink query.
+    backlink_load_id: u64,
     /// Injected remote store for tests; production opens the configured backend.
     sync_store: Option<Arc<dyn RemoteStore + Send + Sync>>,
     /// Last Google token; the refresh token lives in the keyring.
@@ -430,6 +436,14 @@ enum SidebarPane {
     Tasks,
     Agenda,
     Projects,
+    Links,
+}
+
+#[derive(Debug)]
+enum BacklinkLoad {
+    Loading,
+    Loaded(Vec<String>),
+    Error(String),
 }
 
 #[derive(Debug)]
@@ -654,6 +668,9 @@ impl Shell {
             index_rescanning: false,
             search_load_id: 0,
             pending_caret: None,
+            backlinks: BacklinkLoad::Loaded(Vec::new()),
+            backlink_selected: 0,
+            backlink_load_id: 0,
             sync_store: None,
             google_token: None,
             syncing: false,
@@ -714,6 +731,7 @@ impl Shell {
                         });
                         shell.focus_editor(window, cx);
                     }
+                    shell.refresh_links_if_visible(window, cx);
                     cx.notify();
                 }
             });
@@ -995,7 +1013,7 @@ impl Shell {
                                 shell.load_tasks(window, cx);
                                 shell.load_projects(window, cx);
                             }
-                            SidebarPane::Notes => {}
+                            SidebarPane::Notes | SidebarPane::Links => {}
                         }
                     }
                     Err(error) => {
@@ -1158,14 +1176,231 @@ impl Shell {
         cx.notify();
     }
 
+    /// Show backlinks for the open note, rebuilding the index first if needed.
+    fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Links;
+        window.focus(&self.focus, cx);
+        if self.index_path.is_none() {
+            self.backlinks =
+                BacklinkLoad::Error("Links are unavailable: no index path.".to_owned());
+            cx.notify();
+            return;
+        }
+        self.backlinks = BacklinkLoad::Loading;
+        self.rescan_index(window, cx);
+    }
+
+    /// Query the persistent index for notes linking to the open note.
+    fn load_backlinks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
+        let load_id = self.backlink_load_id;
+        let Some(path) = self.note.as_ref().map(|note| note.path.clone()) else {
+            self.backlinks = BacklinkLoad::Loaded(Vec::new());
+            cx.notify();
+            return;
+        };
+        let Some(index_path) = self.index_path.clone() else {
+            self.backlinks =
+                BacklinkLoad::Error("Links are unavailable: no index path.".to_owned());
+            cx.notify();
+            return;
+        };
+
+        self.backlinks = BacklinkLoad::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    Index::open(&index_path)
+                        .and_then(|index| index.backlinks(&path))
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                shell.apply_backlinks(load_id, result, cx)
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Apply one background backlink query, unless a newer one superseded it.
+    fn apply_backlinks(
+        &mut self,
+        load_id: u64,
+        result: Result<Vec<String>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backlink_load_id != load_id {
+            return;
+        }
+        self.backlinks = match result {
+            Ok(paths) => BacklinkLoad::Loaded(paths),
+            Err(error) => BacklinkLoad::Error(error),
+        };
+        self.clamp_backlink_selection();
+        cx.notify();
+    }
+
+    fn clamp_backlink_selection(&mut self) {
+        let count = match &self.backlinks {
+            BacklinkLoad::Loaded(paths) => paths.len(),
+            _ => 0,
+        };
+        self.backlink_selected = self.backlink_selected.min(count.saturating_sub(1));
+    }
+
+    /// Re-query when the pane is visible; note changes do not alter the index.
+    fn refresh_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == SidebarPane::Links && self.index_ready {
+            self.load_backlinks(window, cx);
+        }
+    }
+
+    /// Request an index refresh when the pane is visible, e.g. after a save.
+    fn reindex_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane == SidebarPane::Links {
+            self.rescan_index(window, cx);
+        }
+    }
+
+    fn move_backlink_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let BacklinkLoad::Loaded(paths) = &self.backlinks else {
+            return;
+        };
+        let Some(last) = paths.len().checked_sub(1) else {
+            return;
+        };
+        let next = match key {
+            "up" => self.backlink_selected.saturating_sub(1),
+            "down" => (self.backlink_selected + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        if next != self.backlink_selected {
+            self.backlink_selected = next;
+            cx.notify();
+        }
+    }
+
+    /// Enter or click on a backlink row: open that note.
+    fn open_backlink(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = (match &self.backlinks {
+            BacklinkLoad::Loaded(paths) => paths.get(index).cloned(),
+            _ => None,
+        }) else {
+            return;
+        };
+        let Some(note_index) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
+        else {
+            return;
+        };
+        self.pane = SidebarPane::Notes;
+        self.select(note_index, window, cx);
+        cx.notify();
+    }
+
+    /// ctrl-enter: open or create the `[[wikilink]]` under the caret.
+    fn open_link(&mut self, _: &OpenLink, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.preview {
+            return;
+        }
+        if self.is_dirty(cx) {
+            self.refuse_switch(cx);
+            return;
+        }
+        let Some(link) = self.link_under_caret(cx) else {
+            if let Some(note) = self.note.as_mut() {
+                note.message = Some("No link under the cursor.".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+        let Some(name) = link
+            .target
+            .split(['#', '^'])
+            .next()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        else {
+            if let Some(note) = self.note.as_mut() {
+                note.message = Some("Link has no note target.".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+
+        let Some(vault) = self.vault.as_mut() else {
+            return;
+        };
+        let resolved = Resolver::new(&vault.notes)
+            .wikilink(&link.target)
+            .map(str::to_owned);
+        let path = match resolved {
+            Some(path) => path,
+            None => {
+                let relative = if name.ends_with(".md") {
+                    name.to_owned()
+                } else {
+                    format!("{name}.md")
+                };
+                match vault.vault.create_note(&relative, "") {
+                    Ok(_) | Err(VaultError::AlreadyExists(_)) => relative,
+                    Err(error) => {
+                        if let Some(note) = self.note.as_mut() {
+                            note.message = Some(error.to_string());
+                        }
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        };
+        // A created note is not in the remembered list yet.
+        if !vault.notes.iter().any(|note| note == &path) {
+            vault.notes.push(path.clone());
+            vault.notes.sort();
+        }
+        let index = vault.notes.iter().position(|note| note == &path);
+        let (Some(index), Some(note)) = (index, self.note.as_mut()) else {
+            return;
+        };
+        note.message = None;
+        self.pane = SidebarPane::Notes;
+        self.select(index, window, cx);
+        cx.notify();
+    }
+
+    /// The wikilink fact whose source range contains the editor caret.
+    fn link_under_caret(&self, cx: &App) -> Option<app_core::markdown::Wikilink> {
+        let note = self.note.as_ref()?;
+        let NoteBody::Loaded { editor, .. } = &note.body else {
+            return None;
+        };
+        let state = editor.read(cx);
+        let caret = state.cursor();
+        app_core::markdown::parse(&state.value())
+            .wikilinks
+            .into_iter()
+            .find(|link| link.range.start <= caret && caret <= link.range.end)
+    }
+
     fn toggle_tasks(&mut self, _: &ToggleTasks, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             return;
         }
         match self.pane {
-            SidebarPane::Notes | SidebarPane::Agenda | SidebarPane::Projects => {
-                self.show_tasks(window, cx)
-            }
+            SidebarPane::Notes
+            | SidebarPane::Agenda
+            | SidebarPane::Projects
+            | SidebarPane::Links => self.show_tasks(window, cx),
             SidebarPane::Tasks => self.show_notes(window, cx),
         }
     }
@@ -1177,9 +1412,10 @@ impl Shell {
         }
         match self.pane {
             SidebarPane::Agenda => self.show_notes(window, cx),
-            SidebarPane::Notes | SidebarPane::Tasks | SidebarPane::Projects => {
-                self.show_agenda(window, cx)
-            }
+            SidebarPane::Notes
+            | SidebarPane::Tasks
+            | SidebarPane::Projects
+            | SidebarPane::Links => self.show_agenda(window, cx),
         }
     }
 
@@ -2151,6 +2387,7 @@ impl Shell {
             SidebarPane::Tasks => self.show_tasks(window, cx),
             SidebarPane::Agenda => self.show_agenda(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
+            SidebarPane::Links => self.show_links(window, cx),
         }
     }
 
@@ -2620,7 +2857,7 @@ impl Shell {
                 self.load_projects(window, cx);
                 self.load_tasks(window, cx);
             }
-            SidebarPane::Notes => {}
+            SidebarPane::Notes | SidebarPane::Links => {}
         }
     }
 
@@ -2796,6 +3033,7 @@ impl Shell {
         }
         cx.notify();
         self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
     }
 
     /// Take the on-disk version, dropping the buffer.
@@ -2853,6 +3091,7 @@ impl Shell {
         }
         cx.notify();
         self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
     }
 
     fn open_palette(&mut self, mode: PaletteMode, window: &mut Window, cx: &mut Context<Self>) {
@@ -2917,6 +3156,9 @@ impl Shell {
                 shell.index_ready = true;
                 if let Err(error) = result {
                     tracing::warn!(%error, "search index rescan failed");
+                }
+                if shell.pane == SidebarPane::Links {
+                    shell.load_backlinks(window, cx);
                 }
                 // A query typed while the index was building runs now.
                 let query = shell
@@ -3225,6 +3467,7 @@ impl Shell {
                 SidebarPane::Tasks => self.task_body(cx),
                 SidebarPane::Agenda => self.agenda_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
+                SidebarPane::Links => self.link_body(cx),
             }
         } else {
             empty_state("No vault open", muted).into_any_element()
@@ -3275,6 +3518,13 @@ impl Shell {
                             "Projects",
                             self.pane == SidebarPane::Projects,
                             SidebarPane::Projects,
+                            cx,
+                        ))
+                        .child(pane_tab(
+                            "tab-links",
+                            "Links",
+                            self.pane == SidebarPane::Links,
+                            SidebarPane::Links,
                             cx,
                         )),
                 )
@@ -3403,6 +3653,48 @@ impl Shell {
                 }
                 div()
                     .id("project-list")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn link_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        match &self.backlinks {
+            BacklinkLoad::Loading => empty_state("Loading links…", muted).into_any_element(),
+            BacklinkLoad::Error(error) => div()
+                .id("links-error")
+                .test_support()
+                .aria_label(error.clone())
+                .text_sm()
+                .text_color(danger)
+                .child(error.clone())
+                .into_any_element(),
+            BacklinkLoad::Loaded(paths) if paths.is_empty() => {
+                empty_state("No backlinks", muted).into_any_element()
+            }
+            BacklinkLoad::Loaded(paths) => {
+                let mut rows = Vec::with_capacity(paths.len());
+                for (index, path) in paths.iter().enumerate() {
+                    rows.push(backlink_row(
+                        index,
+                        path,
+                        self.backlink_selected == index,
+                        cx,
+                    ));
+                }
+                div()
+                    .id("backlink-list")
                     .test_support()
                     .flex_1()
                     .min_h_0()
@@ -4878,6 +5170,14 @@ impl Render for Shell {
                     }
                     return;
                 }
+                if this.pane == SidebarPane::Links {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.show_notes(window, cx),
+                        "enter" => this.open_backlink(this.backlink_selected, window, cx),
+                        key => this.move_backlink_selection(key, cx),
+                    }
+                    return;
+                }
                 if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
                     if event.keystroke.key == "space" {
                         this.toggle_task(this.task_selected, window, cx);
@@ -4905,6 +5205,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::save_note))
+            .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
@@ -5566,6 +5867,38 @@ fn project_row(
         }))
         .child(div().text_sm().child(project.title.clone()))
         .child(div().text_xs().text_color(muted).child(detail))
+}
+
+fn backlink_row(
+    index: usize,
+    path: &str,
+    selected: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let foreground = theme.sidebar_foreground;
+    let selected_background = theme.list_active;
+    let hover_background = theme.list_hover;
+    div()
+        .id(format!("backlink-{index}"))
+        .role(Role::ListItem)
+        .aria_selected(selected)
+        .aria_label(path.to_owned())
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .h(px(24.))
+        .px_2()
+        .rounded(px(4.))
+        .text_sm()
+        .text_color(foreground)
+        .when(selected, |row| row.bg(selected_background))
+        .hover(|row| row.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.open_backlink(index, window, cx);
+        }))
+        .child(path.to_owned())
 }
 
 fn note_row(
@@ -6763,6 +7096,301 @@ mod tests {
             assert!(shell.palette.is_none());
         });
         assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+    }
+
+    fn link_fixture() -> TempDir {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            "# Alpha\n\nSee [[folder/beta|the beta]] and [[folder/beta#Beta]] too.\n",
+        );
+        write(
+            &temp.path().join("folder/beta.md"),
+            "# Beta\n\nBack to [[alpha]].\n",
+        );
+        temp
+    }
+
+    /// Put the editor caret at a byte offset, without changing the buffer.
+    fn set_caret(shell: &Entity<Shell>, offset: usize, cx: &mut TestAppContext) {
+        let editor = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let note = shell.note.as_ref().expect("note view");
+            match &note.body {
+                NoteBody::Loaded { editor, .. } => editor.clone(),
+                other => panic!("note is not loaded: {other:?}"),
+            }
+        });
+        cx.update(|cx| {
+            editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+        });
+    }
+
+    fn press_ctrl_enter(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-enter", cx);
+        })
+        .expect("open link");
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_enter_opens_a_wikilink_with_alias_and_heading(cx: &mut TestAppContext) {
+        let temp = link_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+        let text = cx.update(|cx| editor_value(shell.read(cx), cx));
+        let alias = text.find("folder/beta|").expect("alias link") + 2;
+        let heading = text.find("#Beta").expect("heading link") + 1;
+
+        set_caret(&shell, alias, cx);
+        press_ctrl_enter(handle, cx);
+        assert_eq!(
+            cx.update(|cx| loaded_note(shell.read(cx)).0),
+            "folder/beta.md"
+        );
+
+        // Back to alpha: the heading suffix resolves to the same note.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-0", cx);
+        })
+        .expect("reopen alpha");
+        cx.run_until_parked();
+        set_caret(&shell, heading, cx);
+        press_ctrl_enter(handle, cx);
+        assert_eq!(
+            cx.update(|cx| loaded_note(shell.read(cx)).0),
+            "folder/beta.md"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_enter_creates_a_missing_wikilink_once(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("alpha.md"),
+            "# Alpha\n\nDraft [[Fresh Note]].\n",
+        );
+        let created = temp.path().join("Fresh Note.md");
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+        let offset = cx.update(|cx| {
+            editor_value(shell.read(cx), cx)
+                .find("Fresh Note")
+                .expect("link")
+                + 2
+        });
+
+        set_caret(&shell, offset, cx);
+        press_ctrl_enter(handle, cx);
+        assert_eq!(
+            cx.update(|cx| loaded_note(shell.read(cx)).0),
+            "Fresh Note.md"
+        );
+        assert_eq!(fs::read(&created).expect("created note"), b"");
+
+        // The target now resolves, so a second open reads it instead of writing.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+        })
+        .expect("reopen alpha");
+        cx.run_until_parked();
+        set_caret(&shell, offset, cx);
+        press_ctrl_enter(handle, cx);
+        assert_eq!(
+            cx.update(|cx| loaded_note(shell.read(cx)).0),
+            "Fresh Note.md"
+        );
+        assert_eq!(fs::read(&created).expect("created note"), b"");
+        let copies = fs::read_dir(temp.path())
+            .expect("vault")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name() == "Fresh Note.md")
+            .count();
+        assert_eq!(copies, 1);
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_enter_outside_a_link_shows_a_notice(cx: &mut TestAppContext) {
+        let temp = link_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        set_caret(&shell, 0, cx);
+        press_ctrl_enter(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("note-message").label(),
+                Some("No link under the cursor.")
+            );
+        })
+        .expect("render notice");
+        assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    }
+
+    #[gpui_kit::test]
+    fn ctrl_enter_refuses_to_switch_a_dirty_buffer(cx: &mut TestAppContext) {
+        let temp = link_fixture();
+        let alpha = temp.path().join("alpha.md");
+        let on_disk = fs::read_to_string(&alpha).expect("alpha");
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+        let offset = cx.update(|cx| {
+            editor_value(shell.read(cx), cx)
+                .find("folder/beta|")
+                .expect("link")
+                + 2
+        });
+        append_to_editor(handle, " dirty", cx);
+
+        set_caret(&shell, offset, cx);
+        press_ctrl_enter(handle, cx);
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            assert_eq!(loaded_note(shell).0, "alpha.md");
+            assert_eq!(
+                shell.note.as_ref().and_then(|note| note.message.as_deref()),
+                Some(UNSAVED_SWITCH)
+            );
+        });
+        assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+    }
+
+    #[gpui_kit::test]
+    fn links_pane_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
+        let temp = link_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("note-1", cx);
+        })
+        .expect("open beta");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-links", cx);
+        })
+        .expect("open links pane");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("tab-links").selected(), Some(true));
+            assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
+            window.press("enter", cx);
+        })
+        .expect("open backlink by keyboard");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+
+        // Click-through works too.
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("down", cx);
+        })
+        .expect("reopen beta");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-links", cx);
+        })
+        .expect("reopen links pane");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("backlink-0", cx);
+        })
+        .expect("open backlink by click");
+        cx.run_until_parked();
+        assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    }
+
+    #[gpui_kit::test]
+    fn links_pane_shows_no_backlinks(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let index = temp.path().join("index.sqlite3");
+        let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-links", cx);
+        })
+        .expect("open links pane");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sidebar-empty").label(), Some("No backlinks"));
+        })
+        .expect("empty backlinks");
+    }
+
+    #[gpui_kit::test]
+    fn links_pane_reports_a_missing_index_and_keeps_editing_usable(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-links", cx);
+            window.render_frame(cx);
+            let error = window.find("links-error");
+            let error = error.label().expect("links error");
+            assert!(error.contains("unavailable"), "error was {error:?}");
+            window.click("tab-notes", cx);
+        })
+        .expect("index error");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("note-editor").is_some());
+            window.press("ctrl-end", cx);
+            window.input(" still editable", cx);
+        })
+        .expect("editing after index error");
+        assert!(cx.update(|cx| editor_value(shell.read(cx), cx).ends_with(" still editable")));
+    }
+
+    #[gpui_kit::test]
+    fn links_pane_refreshes_after_save(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("alpha.md"), "# Alpha\n");
+        let index = temp.path().join("index.sqlite3");
+        let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+        cx.run_until_parked();
+
+        append_to_editor(handle, "\n[[alpha]]", cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-links", cx);
+        })
+        .expect("open links pane");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("sidebar-empty").label(), Some("No backlinks"));
+            window.press("ctrl-s", cx);
+        })
+        .expect("save while links are visible");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
+        })
+        .expect("refreshed backlinks");
     }
 
     /// Press Enter to focus the editor, then append `text` to the buffer.

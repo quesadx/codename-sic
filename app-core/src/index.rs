@@ -868,13 +868,14 @@ fn match_query(query: &str) -> Option<String> {
 }
 
 /// Maps link targets to vault paths so backlinks need no query-time resolution.
-struct Resolver {
+pub struct Resolver {
     /// Lowercase path without `.md`, or file stem, to vault path.
     by_name: BTreeMap<String, String>,
 }
 
 impl Resolver {
-    fn new(paths: &[String]) -> Self {
+    /// Build from the vault's note paths.
+    pub fn new(paths: &[String]) -> Self {
         let mut by_name = BTreeMap::new();
         for path in paths {
             let without_extension = path.strip_suffix(".md").unwrap_or(path);
@@ -890,7 +891,8 @@ impl Resolver {
         Self { by_name }
     }
 
-    fn wikilink(&self, target: &str) -> Option<&str> {
+    /// Resolve a wikilink target, ignoring `#heading` and `^block` suffixes.
+    pub fn wikilink(&self, target: &str) -> Option<&str> {
         let target = target.split(['#', '^']).next().unwrap_or_default().trim();
         self.lookup(target)
     }
