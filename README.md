@@ -76,6 +76,9 @@ first command-line argument overrides `settings.json`. Keymap entries replace th
 defaults for that action; an empty array disables it. See
 [D-0013](docs/decisions/0013-settings-keymap.md) for the accepted syntax and limits.
 
+Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. The
+zoom is kept in the app state directory, not in `settings.json`.
+
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
 `.ics` file per event) and opens with `ctrl-shift-c`; see
 [D-0021](docs/decisions/0021-calendar-views.md).

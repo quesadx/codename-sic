@@ -36,7 +36,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, statu
 use gpui_kit::{
     Action, AnyElement, App, AppContext, ClickEvent, Context, Entity, FocusHandle, Hsla,
     IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Render, Role, Styled,
-    Subscription, TestSupportExt, Window, div, prelude::*, px,
+    Subscription, TestSupportExt, Window, div, prelude::*, px, rems,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -44,7 +44,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str};
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
 gpui_kit::actions!(vault, [ReloadNotes]);
-gpui_kit::actions!(view, [ShowNotes]);
+gpui_kit::actions!(view, [ShowNotes, ZoomIn, ZoomOut, ZoomReset]);
 gpui_kit::actions!(note, [NewNote, SaveNote, TogglePreview, OpenLink]);
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
@@ -66,6 +66,9 @@ const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "RAW · f5 preview";
 const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
+/// Base sizes the zoom level multiplies; keep in step with `theme::init`.
+const BASE_FONT_SIZE: f32 = 16.;
+const BASE_MONO_SIZE: f32 = 14.;
 
 /// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
 /// configurable capture target or daily notes.
@@ -109,6 +112,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
         KeyBinding::new("ctrl-enter", OpenLink, None),
+        // Keyboard layouts put "+" behind shift on the same key as "="; keep
+        // both spellings so the usual ctrl-+ works without a custom keymap.
+        KeyBinding::new("ctrl-=", ZoomIn, None),
+        KeyBinding::new("ctrl-+", ZoomIn, None),
+        KeyBinding::new("ctrl-shift-=", ZoomIn, None),
+        KeyBinding::new("ctrl--", ZoomOut, None),
+        KeyBinding::new("ctrl-0", ZoomReset, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
@@ -369,6 +379,10 @@ pub struct Shell {
     sync_message: Option<String>,
     /// Config directory, for the Settings menu's file links.
     config_dir: Option<PathBuf>,
+    /// UI scale; every layout size and text size is relative to the rem size.
+    zoom: f32,
+    /// Where the zoom preference is kept; None in tests.
+    zoom_path: Option<PathBuf>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -691,11 +705,18 @@ impl Shell {
         caldav: Option<app_runtime::CalDav>,
         sync: Option<app_runtime::Sync>,
         index_path: Option<PathBuf>,
+        zoom_path: Option<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let zoom = zoom_path.as_deref().map(load_zoom).unwrap_or(1.0);
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_size = px(BASE_FONT_SIZE * zoom);
+            theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
+        });
+        window.set_rem_size(px(BASE_FONT_SIZE * zoom));
 
         let (vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
@@ -759,6 +780,8 @@ impl Shell {
             config_dir: app_runtime::AppPaths::resolve()
                 .ok()
                 .map(|paths| paths.config_dir().to_path_buf()),
+            zoom,
+            zoom_path,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -1264,6 +1287,38 @@ impl Shell {
         if self.palette.is_none() {
             self.show_notes(window, cx);
         }
+    }
+
+    fn zoom_in(&mut self, _: &ZoomIn, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(self.zoom + 0.1, window, cx);
+    }
+
+    fn zoom_out(&mut self, _: &ZoomOut, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(self.zoom - 0.1, window, cx);
+    }
+
+    fn zoom_reset(&mut self, _: &ZoomReset, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_zoom(1.0, window, cx);
+    }
+
+    fn set_zoom(&mut self, zoom: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let zoom = clamp_zoom(zoom);
+        if (zoom - self.zoom).abs() < 0.001 {
+            return;
+        }
+        self.zoom = zoom;
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_size = px(BASE_FONT_SIZE * zoom);
+            theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
+        });
+        window.set_rem_size(px(BASE_FONT_SIZE * zoom));
+        window.refresh();
+        if let Some(path) = &self.zoom_path
+            && let Err(error) = std::fs::write(path, format!("{zoom:.2}\n"))
+        {
+            tracing::warn!(%error, path = %path.display(), "could not save zoom");
+        }
+        cx.notify();
     }
 
     /// Show backlinks for the open note, rebuilding the index first if needed.
@@ -2394,7 +2449,7 @@ impl Shell {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(72.))
+            .pt(rems(4.5))
             .bg(overlay)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
@@ -2405,7 +2460,7 @@ impl Shell {
                 div()
                     .id("calendar-editor")
                     .test_support()
-                    .w(px(460.))
+                    .w(rems(28.75))
                     .max_w_full()
                     .flex()
                     .flex_col()
@@ -3608,7 +3663,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(34.))
+            .h(rems(2.125))
             .px_2()
             .bg(sidebar)
             .border_b_1()
@@ -3726,6 +3781,9 @@ impl Shell {
                 let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
                 let preview = self.preview;
                 let calendar = self.calendar.is_some();
+                let can_zoom_in = self.zoom < 2.0;
+                let can_zoom_out = self.zoom > 0.5;
+                let can_reset_zoom = self.zoom != 1.0;
                 rows.push(top_menu_item(
                     "menu-view-notes",
                     "Notes",
@@ -3780,6 +3838,34 @@ impl Shell {
                     calendar,
                     cx,
                     |this, window, cx| this.toggle_calendar(&ToggleCalendar, window, cx),
+                ));
+                rows.push(top_menu_separator(cx));
+                rows.push(top_menu_item(
+                    "menu-view-zoom-in",
+                    "Zoom in",
+                    "ctrl-+",
+                    can_zoom_in,
+                    false,
+                    cx,
+                    |this, window, cx| this.zoom_in(&ZoomIn, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-zoom-out",
+                    "Zoom out",
+                    "ctrl--",
+                    can_zoom_out,
+                    false,
+                    cx,
+                    |this, window, cx| this.zoom_out(&ZoomOut, window, cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-zoom-reset",
+                    "Reset zoom",
+                    "ctrl-0",
+                    can_reset_zoom,
+                    self.zoom == 1.0,
+                    cx,
+                    |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
                 ));
             }
             TopMenu::Settings => {
@@ -3852,9 +3938,9 @@ impl Shell {
             .test_support()
             .occlude()
             .absolute()
-            .top(px(34.))
-            .left(px(left))
-            .w(px(240.))
+            .top(rems(2.125))
+            .left(rems(left / 16.))
+            .w(rems(15.))
             .py_1()
             .bg(popover)
             .text_color(foreground)
@@ -3933,7 +4019,7 @@ impl Shell {
         div()
             .id("sidebar")
             .test_support()
-            .w(px(248.))
+            .w(rems(15.5))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -3945,7 +4031,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .h(px(34.))
+                    .h(rems(2.125))
                     .px_3()
                     .border_b_1()
                     .border_color(border)
@@ -3971,7 +4057,7 @@ impl Shell {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .h(px(34.))
+                        .h(rems(2.125))
                         .px_1()
                         .border_b_1()
                         .border_color(border)
@@ -4325,7 +4411,7 @@ impl Shell {
                 div()
                     .flex()
                     .items_center()
-                    .h(px(34.))
+                    .h(rems(2.125))
                     .gap_2()
                     .px_3()
                     .child(
@@ -4335,13 +4421,13 @@ impl Shell {
                             .aria_label("Previous")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.step_calendar(false, cx);
                             }))
-                            .child(Icon::new(IconName::ChevronLeft).size(px(14.))),
+                            .child(Icon::new(IconName::ChevronLeft).size(rems(0.875))),
                     )
                     .child(
                         div()
@@ -4359,13 +4445,13 @@ impl Shell {
                             .aria_label("Next")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .hover(move |button| button.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.step_calendar(true, cx);
                             }))
-                            .child(Icon::new(IconName::ChevronRight).size(px(14.))),
+                            .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
                     )
                     .child(
                         div()
@@ -4374,7 +4460,7 @@ impl Shell {
                             .aria_label("Today")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .text_sm()
                             .hover(move |button| button.bg(hover))
@@ -4391,7 +4477,7 @@ impl Shell {
                             .aria_label("Month")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .text_sm()
                             .when(view.span == CalendarSpan::Month, move |button| {
@@ -4410,7 +4496,7 @@ impl Shell {
                             .aria_label("Week")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .text_sm()
                             .when(view.span == CalendarSpan::Week, move |button| {
@@ -4429,7 +4515,7 @@ impl Shell {
                             .aria_label("Close calendar")
                             .flex()
                             .items_center()
-                            .h(px(24.))
+                            .h(rems(1.5))
                             .px_2()
                             .text_sm()
                             .hover(move |button| button.bg(hover))
@@ -5278,7 +5364,7 @@ impl Shell {
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(px(760.))
+                                    .max_w(rems(47.5))
                                     .min_h_0()
                                     .px_8()
                                     .py_6()
@@ -5304,7 +5390,7 @@ impl Shell {
                                     .appearance(false)
                                     .bordered(false)
                                     .font_family(theme.mono_font_family.clone())
-                                    .text_size(px(14.))
+                                    .text_size(rems(0.875))
                                     .h_full(),
                             )
                             .into_any_element(),
@@ -5320,7 +5406,7 @@ impl Shell {
                             div()
                                 .flex()
                                 .items_center()
-                                .h(px(34.))
+                                .h(rems(2.125))
                                 .bg(theme.sidebar)
                                 .border_b_1()
                                 .border_color(border)
@@ -5342,7 +5428,7 @@ impl Shell {
                                                 .aria_label(path)
                                                 .flex()
                                                 .items_center()
-                                                .max_w(px(420.))
+                                                .max_w(rems(26.25))
                                                 .truncate()
                                                 .text_sm()
                                                 .when_some(dir, |label, dir| {
@@ -5364,7 +5450,7 @@ impl Shell {
                                                     .id("note-dirty")
                                                     .test_support()
                                                     .aria_label("unsaved")
-                                                    .size(px(6.))
+                                                    .size(rems(0.375))
                                                     .bg(accent),
                                             )
                                         }),
@@ -5377,7 +5463,7 @@ impl Shell {
                                         .aria_label(mode)
                                         .flex()
                                         .items_center()
-                                        .h(px(24.))
+                                        .h(rems(1.5))
                                         .mr_2()
                                         .px_2()
                                         .text_xs()
@@ -5650,12 +5736,12 @@ impl Shell {
             .flex()
             .justify_center()
             .items_start()
-            .pt(px(72.))
+            .pt(rems(4.5))
             .bg(overlay)
             .on_action(cx.listener(Self::dismiss_palette))
             .child(
                 div()
-                    .w(px(600.))
+                    .w(rems(37.5))
                     .max_w_full()
                     .flex()
                     .flex_col()
@@ -5736,6 +5822,12 @@ impl Shell {
             left.push_str(" · unsaved");
         }
         let version = format!("sic {}", env!("CARGO_PKG_VERSION"));
+        let percent = (self.zoom * 100.0).round() as i32;
+        let right = if percent == 100 {
+            version.clone()
+        } else {
+            format!("{percent}% · {version}")
+        };
         div()
             .id("status")
             .role(Role::Status)
@@ -5751,7 +5843,13 @@ impl Shell {
                             .test_support()
                             .child(left),
                     )
-                    .right(version),
+                    .right(
+                        div()
+                            .id("status-zoom")
+                            .aria_label(right.clone())
+                            .test_support()
+                            .child(right),
+                    ),
             )
     }
 }
@@ -5856,6 +5954,9 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::reload_notes))
             .on_action(cx.listener(Self::show_notes_action))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::new_note_prompt))
             .on_action(cx.listener(Self::save_note))
             .on_action(cx.listener(Self::open_link))
@@ -5986,7 +6087,7 @@ fn top_menu_item(
         .items_center()
         .justify_between()
         .gap_4()
-        .h(px(28.))
+        .h(rems(1.75))
         .px_3()
         .when(enabled, |row| {
             row.cursor_pointer()
@@ -6004,7 +6105,7 @@ fn top_menu_item(
                 .gap_2()
                 .child(
                     div()
-                        .w(px(12.))
+                        .w(rems(0.75))
                         .text_sm()
                         .text_color(foreground)
                         .child(if checked { "✓" } else { "" }),
@@ -6022,11 +6123,26 @@ fn top_menu_item(
 
 fn top_menu_separator(cx: &mut Context<Shell>) -> AnyElement {
     div()
-        .h(px(1.))
+        .h(rems(0.0625))
         .mx_2()
         .my_1()
         .bg(cx.theme().border)
         .into_any_element()
+}
+
+fn clamp_zoom(zoom: f32) -> f32 {
+    if !zoom.is_finite() {
+        return 1.0;
+    }
+    (zoom.clamp(0.5, 2.0) * 10.0).round() / 10.0
+}
+
+fn load_zoom(path: &Path) -> f32 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| raw.trim().parse::<f32>().ok())
+        .map(clamp_zoom)
+        .unwrap_or(1.0)
 }
 
 /// Percent-encode a local path for `App::open_url`, which expects a URI.
@@ -6260,8 +6376,8 @@ fn pane_tool(
         .test_support()
         .aria_label(label)
         .aria_selected(active)
-        .w(px(44.))
-        .h(px(26.))
+        .w(rems(2.75))
+        .h(rems(1.625))
         .child(
             Button::new(format!("{id}-button"))
                 .ghost()
@@ -6269,13 +6385,13 @@ fn pane_tool(
                 .accessibility_label(label)
                 .tooltip(tooltip)
                 .tooltip_show_delay(Duration::from_millis(350))
-                .w(px(44.))
-                .h(px(26.))
+                .w(rems(2.75))
+                .h(rems(1.625))
                 .px_0()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_pane(pane, window, cx);
                 }))
-                .child(Icon::new(pane.icon()).size(px(14.)).text_color(color)),
+                .child(Icon::new(pane.icon()).size(rems(0.875)).text_color(color)),
         )
 }
 
@@ -6329,7 +6445,7 @@ fn task_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(px(26.))
+        .h(rems(1.625))
         .px_3()
         .overflow_hidden()
         .text_color(foreground)
@@ -6343,7 +6459,7 @@ fn task_row(
             row.child(
                 div()
                     .flex_none()
-                    .max_w(px(110.))
+                    .max_w(rems(6.875))
                     .truncate()
                     .text_xs()
                     .text_color(details_color)
@@ -6654,7 +6770,7 @@ fn project_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(px(26.))
+        .h(rems(1.625))
         .px_3()
         .overflow_hidden()
         .text_color(foreground)
@@ -6693,7 +6809,7 @@ fn backlink_row(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .h(px(26.))
+        .h(rems(1.625))
         .px_3()
         .text_sm()
         .text_color(foreground)
@@ -6729,7 +6845,7 @@ fn note_row(
         .flex_shrink_0()
         .flex()
         .items_center()
-        .h(px(26.))
+        .h(rems(1.625))
         .px_3()
         .overflow_hidden()
         .text_sm()
@@ -6804,7 +6920,7 @@ mod tests {
         };
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| Shell::new(vault, None, None, index, window, cx))
+                cx.new(|cx| Shell::new(vault, None, None, index, None, window, cx))
             })
             .expect("open test window")
         })
@@ -6967,8 +7083,15 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::open_window(options, cx, move |window, cx| {
                 cx.new(|cx| {
-                    let mut shell =
-                        Shell::new(vault, None, Some(test_sync()), Some(index), window, cx);
+                    let mut shell = Shell::new(
+                        vault,
+                        None,
+                        Some(test_sync()),
+                        Some(index),
+                        None,
+                        window,
+                        cx,
+                    );
                     shell.sync_store = Some(store);
                     shell
                 })
@@ -7426,6 +7549,22 @@ mod tests {
     }
 
     #[test]
+    fn zoom_is_clamped_and_read_from_disk() {
+        assert_eq!(clamp_zoom(0.1), 0.5);
+        assert_eq!(clamp_zoom(3.0), 2.0);
+        assert_eq!(clamp_zoom(f32::NAN), 1.0);
+        assert_eq!(clamp_zoom(1.06), 1.1);
+
+        let temp = tempfile::tempdir().expect("temp dir");
+        let path = temp.path().join("zoom");
+        fs::write(&path, "1.20\n").expect("zoom file");
+        assert_eq!(load_zoom(&path), 1.2);
+        fs::write(&path, "nope").expect("bad zoom file");
+        assert_eq!(load_zoom(&path), 1.0);
+        assert_eq!(load_zoom(&temp.path().join("missing")), 1.0);
+    }
+
+    #[test]
     fn file_urls_encode_spaces_and_windows_drive_letters() {
         assert_eq!(
             file_url(Path::new("/home/a b/settings.json")),
@@ -7752,6 +7891,54 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn zoom_keys_scale_the_rem_and_clamp(cx: &mut TestAppContext) {
+        let temp = palette_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+        fn press(handle: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+            cx.update_window(handle, |_, window, cx| window.press(key, cx))
+                .expect("zoom key");
+            cx.run_until_parked();
+        }
+        fn rem(handle: AnyWindowHandle, cx: &mut TestAppContext) -> f32 {
+            cx.update_window(handle, |_, window, _| f32::from(window.rem_size()))
+                .expect("rem size")
+        }
+
+        assert_eq!(rem(handle, cx), 16.0);
+
+        press(handle, "ctrl-=", cx);
+        assert!((rem(handle, cx) - 17.6).abs() < 0.01);
+        let label = cx
+            .update_window(handle, |_, window, _| {
+                window.find("status-zoom").label().map(str::to_owned)
+            })
+            .expect("zoom label");
+        assert!(
+            label.as_ref().is_some_and(|label| label.contains("110%")),
+            "{label:?}"
+        );
+
+        press(handle, "ctrl--", cx);
+        assert_eq!(rem(handle, cx), 16.0);
+
+        for _ in 0..20 {
+            press(handle, "ctrl--", cx);
+        }
+        assert!((rem(handle, cx) - 8.0).abs() < 0.01);
+        assert_eq!(cx.update(|cx| shell.read(cx).zoom), 0.5);
+
+        for _ in 0..30 {
+            press(handle, "ctrl-=", cx);
+        }
+        assert!((rem(handle, cx) - 32.0).abs() < 0.01);
+        assert_eq!(cx.update(|cx| shell.read(cx).zoom), 2.0);
+
+        press(handle, "ctrl-0", cx);
+        assert!((rem(handle, cx) - 16.0).abs() < 0.01);
+    }
+
+    #[gpui_kit::test]
     fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
         let temp = palette_fixture();
         let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -7806,11 +7993,20 @@ mod tests {
                     "Agenda",
                     "Projects",
                     "Toggle preview",
-                    "Calendar"
+                    "Calendar",
+                    "Zoom in",
+                    "Zoom out",
+                    "Reset zoom"
                 ]
             );
-            window.press("escape", cx);
+            window.click("menu-view-zoom-in", cx);
             window.render_frame(cx);
+            let label = window
+                .find("status-zoom")
+                .label()
+                .expect("zoom label")
+                .to_owned();
+            assert!(label.contains("110%"), "{label:?}");
             assert!(menu_rows(window).is_empty());
         })
         .expect("view menu");

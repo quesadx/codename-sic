@@ -41,6 +41,7 @@ pub fn run() {
     let caldav = config.settings.caldav.clone();
     let sync = config.settings.sync.clone();
     let index_path = vault.as_ref().map(|path| runtime.paths.index_path(path));
+    let zoom_path = Some(runtime.paths.state_dir().join("zoom"));
     if let Some(vault) = &vault {
         reminders::start(vault);
     }
@@ -65,8 +66,9 @@ pub fn run() {
                 },
                 cx,
                 |window, cx| {
-                    let shell =
-                        cx.new(|cx| shell::Shell::new(vault, caldav, sync, index_path, window, cx));
+                    let shell = cx.new(|cx| {
+                        shell::Shell::new(vault, caldav, sync, index_path, zoom_path, window, cx)
+                    });
                     let weak = shell.downgrade();
                     window.on_window_should_close(cx, move |_window, cx| {
                         weak.update(cx, |shell, cx| shell.can_quit(cx))
