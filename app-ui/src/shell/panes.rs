@@ -2,6 +2,27 @@
 
 use super::*;
 
+/// Open the shared index and reconcile it with the vault.
+///
+/// The index is the same one search uses; a rescan stats each note and parses only
+/// what changed, instead of rebuilding both FTS tables for every pane open.
+/// shortcut: the first pane open on a cold index pays the full rebuild; seed the
+/// index at startup if that becomes visible.
+fn pane_index(vault: &Vault, index_path: Option<&Path>) -> Result<Index, String> {
+    match index_path {
+        Some(path) => {
+            let mut index = Index::open(path).map_err(|error| error.to_string())?;
+            index.rescan(vault).map_err(|error| error.to_string())?;
+            Ok(index)
+        }
+        None => {
+            let mut index = Index::open_in_memory().map_err(|error| error.to_string())?;
+            index.rebuild(vault).map_err(|error| error.to_string())?;
+            Ok(index)
+        }
+    }
+}
+
 impl Shell {
     /// Build a throwaway index off the UI thread and query every task.
     ///
@@ -18,13 +39,16 @@ impl Shell {
             cx.notify();
             return;
         };
+        let index_path = self.index_path.clone();
         self.tasks = TaskList::Loading;
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let mut index = Index::open_in_memory()?;
-                    index.rebuild(&vault)?;
-                    index.tasks(&TaskQuery::default())
+                    pane_index(&vault, index_path.as_deref()).and_then(|index| {
+                        index
+                            .tasks(&TaskQuery::default())
+                            .map_err(|error| error.to_string())
+                    })
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
@@ -59,12 +83,13 @@ impl Shell {
             cx.notify();
             return;
         };
+        let index_path = self.index_path.clone();
         self.projects = ProjectState::Loading;
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let mut index = Index::open_in_memory().map_err(|error| error.to_string())?;
-                    index.rebuild(&vault).map_err(|error| error.to_string())?;
+                    let index = pane_index(&vault, index_path.as_deref())
+                        .map_err(|error| error.to_string())?;
                     app_projects::load(&vault, &index).map_err(|error| error.to_string())
                 })
                 .await;
