@@ -34,7 +34,7 @@ use gpui_kit::{
     Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
     FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
     Render, Role, ScrollHandle, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
-    rems,
+    relative, rems,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -81,7 +81,7 @@ const COMMANDS: [&str; 10] = [
     "Open in new tab",
     "Search notes",
     "Capture task",
-    "Switch to note mode",
+    "Show notes",
     "Toggle calendar",
     "Import ICS",
     "Export ICS",
@@ -512,6 +512,16 @@ impl SidebarPane {
             Self::Projects => Some("ctrl-shift-b"),
         }
     }
+
+    /// One muted line naming the keys the pane itself owns.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Notes => "enter open · ctrl-p switcher",
+            Self::Tasks | Self::Agenda => "space toggle · enter open",
+            Self::Projects => "enter open · esc notes",
+            Self::Links => "enter open · esc notes",
+        }
+    }
 }
 
 /// Drag payload for the sidebar edge; only carried, never painted.
@@ -704,7 +714,7 @@ impl NoteView {
     /// Refresh the reading view from a newly loaded or externally written body.
     fn sync_preview(&self, text: &str, cx: &mut Context<Shell>) {
         self.preview_state
-            .update(cx, |state, cx| state.set_text(text, cx));
+            .update(cx, |state, cx| state.set_text(preview_body(text), cx));
     }
 }
 
@@ -727,6 +737,8 @@ struct Palette {
     hits: Vec<SearchHit>,
     /// Search hit count, indexing notice, or a search error.
     status: Option<String>,
+    /// Give focus back to the editor when this palette closes; the shell when false.
+    return_to_editor: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -2131,6 +2143,7 @@ impl Shell {
 
     fn calendar_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         match key {
+            "escape" => self.close_calendar(window, cx),
             "left" => self.move_calendar_day(-1, cx),
             "right" => self.move_calendar_day(1, cx),
             "up" => self.move_calendar_day(-7, cx),
@@ -2600,6 +2613,9 @@ impl Shell {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_calendar_editor(window, cx);
+                    // Keep the same Escape from also closing the calendar now that
+                    // the editor is gone.
+                    cx.stop_propagation();
                 }
             }))
             .child(
@@ -2656,7 +2672,23 @@ impl Shell {
                                 .child(message),
                         )
                     })
-                    .child(div().flex().gap_2().justify_end().children(buttons)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("calendar-editor-hint")
+                                    .test_support()
+                                    .aria_label("enter save · esc cancel")
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("enter save · esc cancel"),
+                            )
+                            .child(div().flex().gap_2().children(buttons)),
+                    ),
             )
             .into_any_element()
     }
@@ -3264,6 +3296,19 @@ impl Shell {
         self.active_tab().is_some_and(|tab| tab.is_dirty(cx))
     }
 
+    /// Whether the active raw editor owns keyboard focus.
+    fn editor_focused(&self, window: &Window, cx: &App) -> bool {
+        self.active_tab().is_some_and(|note| {
+            !note.preview
+                && match &note.body {
+                    NoteBody::Loaded { editor, .. } => {
+                        editor.read(cx).focus_handle(cx).is_focused(window)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
     /// Hand keyboard focus to the active tab's editor when its buffer is visible.
     fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
@@ -3461,6 +3506,12 @@ impl Shell {
             (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
             _ => Vec::new(),
         };
+        // Opening another palette mode from a command in the palette keeps the
+        // original focus target.
+        let return_to_editor = self.palette.as_ref().map_or_else(
+            || self.editor_focused(window, cx),
+            |palette| palette.return_to_editor,
+        );
         let state = cx.new(|cx| CommandState::new(window, cx));
         state.update(cx, |state, cx| state.focus(window, cx));
         self.palette = Some(Palette {
@@ -3469,6 +3520,7 @@ impl Shell {
             ranked,
             hits: Vec::new(),
             status: None,
+            return_to_editor,
         });
         cx.notify();
     }
@@ -3608,8 +3660,15 @@ impl Shell {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.palette = None;
-        window.focus(&self.focus, cx);
+        let return_to_editor = self
+            .palette
+            .take()
+            .is_some_and(|palette| palette.return_to_editor);
+        if return_to_editor {
+            self.focus_active_note(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
         cx.notify();
     }
 
@@ -4209,6 +4268,22 @@ impl Shell {
                         .child(message),
                 )
             })
+            .when(self.vault.is_some() && self.calendar.is_none(), |sidebar| {
+                sidebar.child(
+                    div()
+                        .id("pane-hint")
+                        .test_support()
+                        .aria_label(self.pane.hint())
+                        .border_t_1()
+                        .border_color(border)
+                        .px_3()
+                        .py_1()
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(self.pane.hint()),
+                )
+            })
             // Hugging the trailing edge keeps the whole grab band inside the
             // panel; its hairline takes the place of the right border.
             // shortcut: pointer-only resize, add arrow keys on a focused
@@ -4470,8 +4545,9 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        // Only keys without a visible button; the header's buttons teach the rest.
-        let hint = "←→ day · ↑↓ week · n new · enter edit · i import · e export · r reload";
+        // The header buttons are pointer targets; repeat their keys here so the
+        // whole calendar key path stays visible.
+        let hint = "←→ day · ↑↓ week · m/w view · t today · n new · enter edit · i/e ics · r reload · esc close";
         let warning = match &view.data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
@@ -4608,7 +4684,18 @@ impl Shell {
                             .child("Close"),
                     ),
             )
-            .child(div().text_xs().text_color(muted).px_3().pb_1().child(hint))
+            .child(
+                div()
+                    .id("calendar-hint")
+                    .test_support()
+                    .aria_label(hint)
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .px_3()
+                    .pb_1()
+                    .child(hint),
+            )
             .when_some(warning, |header, warning| {
                 header.child(
                     div()
@@ -4723,7 +4810,7 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(div().flex().gap_1().px_2().py_1().children(weekday_header))
+            .child(div().flex().py_1().children(weekday_header))
             .children(weeks)
             .into_any_element()
     }
@@ -4840,6 +4927,7 @@ impl Shell {
         children.push(
             div()
                 .flex()
+                .flex_shrink_0()
                 .justify_end()
                 .child(
                     div()
@@ -4850,19 +4938,35 @@ impl Shell {
                 )
                 .into_any_element(),
         );
-        for (index, item) in items.iter().take(2).enumerate() {
+        // A month cell has room for two event lines plus the day number; when
+        // more events exist, one line stays and the rest get a week link.
+        let shown = if items.len() > 2 { 1 } else { items.len() };
+        for (index, item) in items.iter().take(shown).enumerate() {
             children.push(calendar_pill(
                 format!("calendar-event-{date}-{index}"),
                 item,
                 cx,
             ));
         }
-        if items.len() > 2 {
+        if items.len() > shown {
+            let extra = items.len() - shown;
             children.push(
                 div()
+                    .id(format!("calendar-more-{date}"))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("+{extra} more"))
+                    .flex_shrink_0()
+                    .cursor_pointer()
                     .text_xs()
-                    .text_color(muted)
-                    .child(format!("+{} more", items.len() - 2))
+                    .text_color(accent)
+                    .hover(move |more| more.text_color(foreground))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.select_calendar_day(date, cx);
+                        this.set_calendar_span(CalendarSpan::Week, cx);
+                    }))
+                    .child(format!("+{extra} more"))
                     .into_any_element(),
             );
         }
@@ -4877,10 +4981,11 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_1()
             .border_1()
             .border_color(border)
-            .p_1()
+            .px_1()
+            .py(px(1.))
+            .line_height(relative(1.1))
             .overflow_hidden()
             .text_color(foreground)
             .when(selected, |day| day.bg(active))
@@ -4928,6 +5033,12 @@ impl Shell {
                     .child(label),
             );
         }
+        let hint = match self.project_view {
+            ProjectView::Timeline => {
+                "e edit note · r refresh repos · v view · enter open task · ←→ months · esc close"
+            }
+            _ => "e edit note · r refresh repos · v view · enter open task · esc close",
+        };
         let mut children: Vec<AnyElement> = vec![
             div()
                 .flex()
@@ -4962,9 +5073,12 @@ impl Shell {
                 .child(
                     div()
                         .id("project-hint")
+                        .test_support()
+                        .aria_label(hint)
+                        .truncate()
                         .text_xs()
                         .text_color(muted)
-                        .child("e edit note · r refresh repos · v view · esc close"),
+                        .child(hint),
                 )
                 .into_any_element(),
         ];
@@ -5103,9 +5217,10 @@ impl Shell {
                 .aria_label(declared.clone())
                 .flex()
                 .flex_col()
+                .min_w_0()
                 .text_sm()
                 .text_color(foreground)
-                .child(declared.clone());
+                .child(div().truncate().child(declared.clone()));
             match view {
                 Some(view) => {
                     let (label, color) = match &view.result {
@@ -5117,6 +5232,7 @@ impl Shell {
                             .id(format!("project-repo-{index}-status"))
                             .test_support()
                             .aria_label(label.clone())
+                            .truncate()
                             .text_xs()
                             .text_color(color)
                             .child(label),
@@ -5132,6 +5248,7 @@ impl Shell {
                                     .id(format!("project-repo-{index}-commit-{commit_index}"))
                                     .test_support()
                                     .aria_label(label.clone())
+                                    .truncate()
                                     .text_xs()
                                     .text_color(muted)
                                     .child(label),
@@ -5150,6 +5267,7 @@ impl Shell {
                             .id(format!("project-repo-{index}-status"))
                             .test_support()
                             .aria_label(label)
+                            .truncate()
                             .text_xs()
                             .text_color(muted)
                             .child(label),
@@ -5356,7 +5474,8 @@ impl Shell {
         let months = timeline_months(self.timeline_anchor);
         let mut columns = Vec::with_capacity(months.len());
         for month in months {
-            let label = format!("{}-{:02}", month.year(), month.month());
+            let id = format!("{}-{:02}", month.year(), month.month());
+            let label = month.strftime("%b %Y").to_string();
             let mut milestones = Vec::new();
             for &index in &dated {
                 let milestone = &project.milestones[index];
@@ -5386,7 +5505,7 @@ impl Shell {
             }
             columns.push(
                 div()
-                    .id(format!("timeline-month-{label}"))
+                    .id(format!("timeline-month-{id}"))
                     .test_support()
                     .aria_label(label.clone())
                     .flex_1()
@@ -5824,12 +5943,42 @@ impl Shell {
             PaletteMode::Notes => Command::new(&palette.state)
                 .filterable(false)
                 .placeholder("Go to a note")
-                .items(
-                    palette
-                        .ranked
-                        .iter()
-                        .map(|path| CommandItem::new().label(path.clone())),
-                )
+                .items(palette.ranked.iter().map(|path| {
+                    let path = path.clone();
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                    let dir = path
+                        .strip_suffix(&name)
+                        .filter(|dir| !dir.is_empty())
+                        .map(str::to_owned);
+                    CommandItem::new().label(path).child(move |_, cx| {
+                        let mut row = div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap();
+                        if let Some(dir) = &dir {
+                            row = row.child(
+                                div()
+                                    .flex_none()
+                                    .max_w(relative(0.6))
+                                    .truncate()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(dir.clone()),
+                            );
+                        }
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(cx.theme().foreground)
+                                .child(name.clone()),
+                        )
+                        .into_any_element()
+                    })
+                }))
                 .on_query(move |query, _, cx| {
                     let query = query.to_owned();
                     let _ = on_query.update(cx, |shell, cx| shell.rank_notes(&query, cx));
@@ -5962,42 +6111,46 @@ impl Shell {
                     let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
         };
-        let message = match palette.mode {
+        let footer = match palette.mode {
             PaletteMode::NewNote => self
                 .new_note_message
                 .clone()
-                .map(|message| ("new-note-message", message)),
+                .map(|message| ("new-note-message", message, true)),
             PaletteMode::Capture => self
                 .capture_message
                 .clone()
-                .map(|message| ("capture-message", message)),
+                .map(|message| ("capture-message", message, true)),
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
-                .map(|message| ("ics-message", message)),
+                .map(|message| ("ics-message", message, true)),
+            PaletteMode::Search if !palette.hits.is_empty() => palette
+                .status
+                .clone()
+                .map(|status| ("search-status", status, false)),
             _ => None,
-        }
-        .map(|(id, message)| {
-            div()
-                .id(id)
-                .test_support()
-                .aria_label(message.clone())
-                .text_xs()
-                .text_color(cx.theme().danger_foreground)
-                .child(message)
-        });
-        let search_status = (palette.mode == PaletteMode::Search && !palette.hits.is_empty())
-            .then(|| palette.status.clone())
-            .flatten()
-            .map(|status| {
+        };
+        let command = if let Some((id, message, danger)) = footer {
+            command.footer(move |_, _, cx| {
                 div()
-                    .id("search-status")
+                    .id(id)
                     .test_support()
-                    .aria_label(status.clone())
+                    .aria_label(message.clone())
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .px_3()
+                    .py_2()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(status)
-            });
+                    .text_color(if danger {
+                        cx.theme().danger_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(message.clone())
+            })
+        } else {
+            command
+        };
 
         div()
             .id("palette")
@@ -6017,10 +6170,7 @@ impl Shell {
                     .max_w_full()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(command)
-                    .when_some(message, |prompt, message| prompt.child(message))
-                    .when_some(search_status, |prompt, status| prompt.child(status)),
+                    .child(command),
             )
             .into_any_element()
     }
@@ -6028,8 +6178,11 @@ impl Shell {
     fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
-        let mut cells = if self.calendar.is_some() {
-            vec!["Calendar".to_owned()]
+        let mut cells = if let Some(view) = &self.calendar {
+            vec![match &view.data {
+                CalendarLoad::Loaded(data) => count_label(data.items.len(), "event"),
+                _ => "Calendar".to_owned(),
+            }]
         } else {
             match &self.vault {
                 Some(vault) => match self.pane {
@@ -6197,7 +6350,9 @@ impl Render for Shell {
                     return;
                 }
                 if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
-                    if event.keystroke.key == "space" {
+                    if event.keystroke.key == "escape" {
+                        this.show_notes(window, cx);
+                    } else if event.keystroke.key == "space" {
                         this.toggle_task(this.task_selected, window, cx);
                     } else if event.keystroke.key == "enter" {
                         this.open_task(this.task_selected, window, cx);
@@ -6258,6 +6413,27 @@ impl Render for Shell {
             })
             .child(self.palette(cx))
     }
+}
+
+/// The reading view shows the note body, not the YAML envelope that carries its
+/// metadata. Only a leading, closed `---` block is removed; the buffer and the
+/// bytes saved stay exactly as the editor holds them.
+fn preview_body(text: &str) -> &str {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return text;
+    };
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        end += line.len();
+        if content == "---" || content == "..." {
+            return &rest[end..];
+        }
+    }
+    text
 }
 
 /// Tabs show the file name, then the last directory/name, then the full path.
@@ -6358,6 +6534,7 @@ fn calendar_pill(
         .id(id)
         .test_support()
         .aria_label(calendar_view::item_text(item))
+        .flex_shrink_0()
         .text_xs()
         .text_color(color)
         .w_full()
@@ -7012,16 +7189,9 @@ fn project_row(
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let project = &record.project;
-    // An owner count of zero says nothing; leave the status alone.
-    let detail = if project.owners.is_empty() {
-        project.status.clone()
-    } else {
-        format!(
-            "{} · {}",
-            project.status,
-            count_label(project.owners.len(), "owner")
-        )
-    };
+    // The dashboard already lists the owners; status is the one fact worth the
+    // row's trailing space without squeezing the title.
+    let detail = project.status.clone();
     let label = format!("{} · {detail}", project.title);
     div()
         .id(format!("project-{index}"))
@@ -7130,7 +7300,14 @@ fn note_row(
             cx.notify();
         }))
         .when_some(dir, |row, dir| {
-            row.child(div().flex_none().text_color(muted).child(format!("{dir}/")))
+            row.child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.6))
+                    .truncate()
+                    .text_color(muted)
+                    .child(format!("{dir}/")),
+            )
         })
         .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
 }
@@ -8268,6 +8445,24 @@ mod tests {
     }
 
     #[test]
+    fn preview_body_hides_only_a_closed_leading_block() {
+        assert_eq!(
+            preview_body("---\ntitle: Hidden\n---\n\n# Body\n"),
+            "\n# Body\n"
+        );
+        assert_eq!(
+            preview_body("---\r\ntitle: Hidden\r\n---\r\n# Body\r\n"),
+            "# Body\r\n"
+        );
+        assert_eq!(
+            preview_body("---\ntitle: Hidden\n\n# Body\n"),
+            "---\ntitle: Hidden\n\n# Body\n"
+        );
+        assert_eq!(preview_body("# Body\n\n---\n"), "# Body\n\n---\n");
+        assert_eq!(preview_body("plain"), "plain");
+    }
+
+    #[test]
     fn zoom_is_clamped_and_read_from_disk() {
         assert_eq!(clamp_zoom(0.1), 0.5);
         assert_eq!(clamp_zoom(3.0), 2.0);
@@ -8545,6 +8740,46 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn palette_cancel_returns_focus_to_the_editor_that_opened_it(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert!(
+                active_editor(shell.read(cx))
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "the editor starts focused"
+            );
+            window.press("ctrl-p", cx);
+            assert!(window.try_find("palette").is_some());
+            window.press("escape", cx);
+            assert!(window.try_find("palette").is_none());
+            assert!(
+                active_editor(shell.read(cx))
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "closing the switcher must return focus to the editor"
+            );
+            window.input("x", cx);
+        })
+        .expect("focus returns to the editor");
+        cx.run_until_parked();
+
+        assert!(
+            cx.update(|cx| editor_value(shell.read(cx), cx))
+                .contains('x'),
+            "typing after cancel must reach the buffer"
+        );
+    }
+
+    #[gpui_kit::test]
     fn command_palette_reloads_notes(cx: &mut TestAppContext) {
         let temp = palette_fixture();
         let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -8560,7 +8795,7 @@ mod tests {
                     "Open in new tab",
                     "Search notes",
                     "Capture task",
-                    "Switch to note mode",
+                    "Show notes",
                     "Toggle calendar",
                     "Import ICS",
                     "Export ICS",
@@ -8617,7 +8852,7 @@ mod tests {
                 if let Some(palette) = &shell.palette {
                     palette
                         .state
-                        .update(cx, |state, cx| state.set_query("switch", window, cx));
+                        .update(cx, |state, cx| state.set_query("show notes", window, cx));
                 }
             });
             window.render_frame(cx);
@@ -9712,6 +9947,32 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn preview_hides_the_yaml_frontmatter_envelope(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(
+            &temp.path().join("note.md"),
+            "---\ntitle: Hidden\n---\n\n# Body\n\nVisible text\n",
+        );
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.press("f5", cx);
+            window.render_frame(cx);
+            let texts = painted_text(window);
+            assert!(
+                texts.iter().any(|text| text.contains("Visible text")),
+                "preview lost the body: {texts:?}"
+            );
+            assert!(
+                !texts.iter().any(|text| text.contains("title: Hidden")),
+                "preview rendered the frontmatter: {texts:?}"
+            );
+        })
+        .expect("preview without frontmatter");
+    }
+
+    #[gpui_kit::test]
     fn saving_from_preview_writes_the_buffer_and_still_refuses_external_changes(
         cx: &mut TestAppContext,
     ) {
@@ -9911,6 +10172,8 @@ milestones:
                  DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Release day\r\nEND:VEVENT\r\n\
                  BEGIN:VEVENT\r\nUID:timed\r\nDTSTAMP:20260101T000000Z\r\n\
                  DTSTART:{today}T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:focus\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T150000\r\nSUMMARY:Focus block\r\nEND:VEVENT\r\n\
                  BEGIN:VEVENT\r\nUID:cancelled\r\nDTSTAMP:20260101T000000Z\r\n\
                  DTSTART:{today}T100000\r\nSTATUS:CANCELLED\r\nSUMMARY:Hidden\r\n\
                  END:VEVENT\r\n\
@@ -9947,7 +10210,7 @@ milestones:
 
             assert!(window.try_find("calendar").is_some());
             assert!(window.try_find("calendar-month-grid").is_some());
-            assert_eq!(window.find("status-vault").label(), Some("Calendar"));
+            assert_eq!(window.find("status-vault").label(), Some("4 events"));
             assert_eq!(window.find("calendar-title").label(), Some(month.as_str()));
             assert_eq!(
                 window.find(format!("calendar-day-{today}")).label(),
@@ -9958,7 +10221,7 @@ milestones:
                 Some(true)
             );
             assert_eq!(window.find_all_by_label("Release day").len(), 1);
-            assert_eq!(window.find_all_by_label("09:00 Standup").len(), 1);
+            assert!(window.try_find_by_label("09:00 Standup").is_none());
             assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
             assert!(window.try_find_by_label("Hidden").is_none());
 
@@ -9984,6 +10247,20 @@ milestones:
             );
             window.press("t", cx);
 
+            // The extra events on today are behind a link that opens the week.
+            let more = format!("calendar-more-{today}");
+            assert_eq!(window.find(more.clone()).label(), Some("+2 more"));
+            window.click(more, cx);
+            assert!(window.try_find("calendar-week-grid").is_some());
+            assert_eq!(
+                window.find(format!("calendar-day-{today}")).selected(),
+                Some(true)
+            );
+            assert_eq!(window.find_all_by_label("09:00 Standup").len(), 1);
+            assert_eq!(window.find_all_by_label("15:00 Focus block").len(), 1);
+            window.press("m", cx);
+            assert!(window.try_find("calendar-month-grid").is_some());
+
             // A day click selects that cell; the week view lists the same events.
             window.click(format!("calendar-day-{tomorrow}"), cx);
             assert_eq!(
@@ -10001,6 +10278,10 @@ milestones:
 
             window.press("m", cx);
             assert!(window.try_find("calendar-month-grid").is_some());
+            window.press("escape", cx);
+            assert!(window.try_find("calendar").is_none());
+            window.press("ctrl-shift-c", cx);
+            assert!(window.try_find("calendar").is_some());
             window.press("ctrl-shift-c", cx);
             assert!(window.try_find("calendar").is_none());
         })
@@ -10014,7 +10295,7 @@ milestones:
             assert!(window.try_find("calendar").is_some());
             assert_eq!(
                 window.find("status-vault").label(),
-                Some("Calendar · unsaved")
+                Some("4 events · unsaved")
             );
             window.press("ctrl-shift-c", cx);
         })
@@ -10089,7 +10370,9 @@ milestones:
 
     #[gpui_kit::test]
     fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
-        let (temp, today, _) = calendar_fixture();
+        let temp = tempfile::tempdir().expect("temp vault");
+        write(&temp.path().join("note.md"), "# Note\n");
+        let today = jiff::ZonedDateTime::now().date();
         let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
         cx.run_until_parked();
         open_calendar(handle, cx);
@@ -10100,6 +10383,10 @@ milestones:
             window.press("n", cx);
             window.render_frame(cx);
             assert!(window.try_find("calendar-editor").is_some());
+            assert_eq!(
+                window.find("calendar-editor-hint").label(),
+                Some("enter save · esc cancel")
+            );
             assert!(window.try_find("calendar-editor-delete").is_none());
             window.input("New event", cx);
             window.press("enter", cx);
@@ -10143,8 +10430,8 @@ milestones:
             window.render_frame(cx);
             assert_eq!(window.find_all_by_label("Renamed").len(), 1);
 
-            // "Release day" sorts before "Renamed"; the second label edits Renamed.
-            window.click(format!("calendar-event-{today}-1"), cx);
+            // The renamed event is now the only row in today's cell.
+            window.click(format!("calendar-event-{today}-0"), cx);
             window.render_frame(cx);
             window.click("calendar-editor-delete", cx);
         })
@@ -10156,7 +10443,6 @@ milestones:
             window.render_frame(cx);
             assert!(window.try_find("calendar-editor").is_none());
             assert_eq!(window.find_all_by_label("Renamed").len(), 0);
-            assert_eq!(window.find_all_by_label("Release day").len(), 1);
         })
         .expect("deleted event gone");
         cx.update(|cx| {
@@ -10320,7 +10606,7 @@ milestones:
                 .label()
                 .expect("notice")
                 .to_owned();
-            assert!(notice.contains("Exported 5 items"), "notice was {notice:?}");
+            assert!(notice.contains("Exported 6 items"), "notice was {notice:?}");
         })
         .expect("export notice");
 
@@ -10541,6 +10827,30 @@ milestones:
             assert!(status.contains("6 open tasks"), "status was {status:?}");
         })
         .expect("saved task in agenda");
+    }
+
+    #[gpui_kit::test]
+    fn sidebar_hint_names_the_pane_keys_and_escape_returns_to_notes(cx: &mut TestAppContext) {
+        let temp = task_fixture();
+        let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        open_task_pane(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("pane-hint").label(),
+                Some("space toggle · enter open")
+            );
+            window.press("escape", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+            assert_eq!(
+                window.find("pane-hint").label(),
+                Some("enter open · ctrl-p switcher")
+            );
+        })
+        .expect("hint and escape");
     }
 
     #[gpui_kit::test]
@@ -11209,10 +11519,7 @@ milestones:
             window.render_frame(cx);
 
             assert_eq!(window.find("tab-projects").selected(), Some(true));
-            assert_eq!(
-                window.find("project-0").label(),
-                Some("Sic · active · 2 owners")
-            );
+            assert_eq!(window.find("project-0").label(), Some("Sic · active"));
             assert_eq!(window.find("project-1").label(), Some("Old · done"));
             let error_row = window.find("project-error-0");
             let error = error_row.label().expect("project error label");
@@ -11380,11 +11687,11 @@ milestones:
 
             assert_eq!(
                 window.find("timeline-month-2026-12").label(),
-                Some("2026-12")
+                Some("Dec 2026")
             );
             assert_eq!(
                 window.find("timeline-month-2027-01").label(),
-                Some("2027-01")
+                Some("Jan 2027")
             );
             assert_eq!(
                 window.find("timeline-milestone-0").label(),
@@ -11406,12 +11713,12 @@ milestones:
             assert!(window.try_find("timeline-month-2026-12").is_none());
             assert_eq!(
                 window.find("timeline-month-2027-03").label(),
-                Some("2027-03")
+                Some("Mar 2027")
             );
             window.press("left", cx);
             assert_eq!(
                 window.find("timeline-month-2026-12").label(),
-                Some("2026-12")
+                Some("Dec 2026")
             );
 
             window.press("v", cx);
