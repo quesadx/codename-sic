@@ -6,7 +6,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -255,9 +254,9 @@ impl Index {
         let resolver = Resolver::new(&paths);
 
         let transaction = self.connection.transaction()?;
-        transaction.execute("DELETE FROM notes_fts", [])?;
-        transaction.execute("DELETE FROM notes_fts_trigram", [])?;
-        transaction.execute("DELETE FROM notes", [])?;
+        execute_cached(&transaction, "DELETE FROM notes_fts", [])?;
+        execute_cached(&transaction, "DELETE FROM notes_fts_trigram", [])?;
+        execute_cached(&transaction, "DELETE FROM notes", [])?;
 
         for path in &paths {
             let (content, metadata) = read_note(vault, path)?;
@@ -288,7 +287,9 @@ impl Index {
         }
         let upserts: Vec<String> = upserts.into_iter().collect();
         let removals: Vec<String> = removals.into_iter().collect();
-        self.apply(vault, &current, &upserts, &removals)
+        // A watcher event names a path that just changed, so read it whatever its
+        // mtime says.
+        self.apply(vault, &current, &upserts, &removals, true)
     }
 
     /// Compare the whole vault with the index and update only what differs.
@@ -302,7 +303,7 @@ impl Index {
             .into_iter()
             .filter(|path| !current_set.contains(path.as_str()))
             .collect();
-        self.apply(vault, &current, &current, &removals)
+        self.apply(vault, &current, &current, &removals, false)
     }
 
     /// Indexed note paths in sorted order.
@@ -366,6 +367,7 @@ impl Index {
         current: &[String],
         upserts: &[String],
         removals: &[String],
+        force: bool,
     ) -> Result<SyncStats, IndexError> {
         let resolver = Resolver::new(current);
         let transaction = self.connection.transaction()?;
@@ -380,23 +382,40 @@ impl Index {
         }
 
         for path in upserts {
-            let existing = transaction
-                .query_row(
-                    "SELECT id, hash FROM notes WHERE path = ?1",
-                    [path],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-                )
-                .optional()?;
-            let (content, metadata) = read_note(vault, path)?;
-            let hash = content.hash.to_hex().to_string();
-            if existing
-                .as_ref()
-                .is_some_and(|(_, previous)| previous == &hash)
+            let existing = query_cached(
+                &transaction,
+                "SELECT id, hash, mtime_ns, size FROM notes WHERE path = ?1",
+                [path],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+            // A stat is enough to skip a file that still has the indexed size and
+            // mtime, so a rescan costs one syscall per note instead of a full read.
+            if !force
+                && existing.as_ref().is_some_and(|(_, _, mtime, size)| {
+                    unchanged_on_disk(vault, path, *mtime, *size)
+                })
             {
                 stats.unchanged += 1;
                 continue;
             }
-            if let Some((id, _)) = existing {
+            let (content, metadata) = read_note(vault, path)?;
+            let hash = content.hash.to_hex().to_string();
+            if existing
+                .as_ref()
+                .is_some_and(|(_, previous, _, _)| previous == &hash)
+            {
+                stats.unchanged += 1;
+                continue;
+            }
+            if let Some((id, _, _, _)) = existing {
                 delete_note_rows(&transaction, id)?;
             } else {
                 structural = true;
@@ -573,13 +592,16 @@ fn sync_state_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncStateRec
 }
 
 fn read_note(vault: &Vault, path: &str) -> Result<(NoteContent, fs::Metadata), IndexError> {
-    let content = vault.read_note(path)?;
-    let metadata =
-        fs::metadata(vault.root().join(path)).map_err(|source| IndexError::Metadata {
-            path: path.to_owned(),
-            source,
-        })?;
-    Ok((content, metadata))
+    Ok(vault.read_note_with_metadata(path)?)
+}
+
+/// Whether the file on disk still matches the size and mtime the index holds.
+///
+/// shortcut: a rewrite that keeps both size and mtime looks unchanged, upgrade
+/// when a tool in the vault restores mtimes.
+fn unchanged_on_disk(vault: &Vault, path: &str, mtime: i64, size: i64) -> bool {
+    fs::metadata(vault.root().join(path))
+        .is_ok_and(|metadata| mtime_ns(&metadata) == mtime && metadata.len() as i64 == size)
 }
 
 fn insert_note(
@@ -607,7 +629,8 @@ fn insert_note(
                 .to_owned()
         });
 
-    transaction.execute(
+    execute_cached(
+        transaction,
         "INSERT INTO notes (path, title, hash, mtime_ns, size) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![
             path,
@@ -620,7 +643,8 @@ fn insert_note(
     let note_id = transaction.last_insert_rowid();
 
     for (ordinal, heading) in facts.headings.iter().enumerate() {
-        transaction.execute(
+        execute_cached(
+            transaction,
             "INSERT INTO headings (note_id, ordinal, level, text, start, end)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -635,7 +659,8 @@ fn insert_note(
     }
 
     for (ordinal, link) in facts.links.iter().enumerate() {
-        transaction.execute(
+        execute_cached(
+            transaction,
             "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
              VALUES (?1, 'markdown', ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -650,7 +675,8 @@ fn insert_note(
         )?;
     }
     for (ordinal, link) in facts.wikilinks.iter().enumerate() {
-        transaction.execute(
+        execute_cached(
+            transaction,
             "INSERT INTO links (note_id, kind, ordinal, target, text, resolved_path, start, end)
              VALUES (?1, 'wikilink', ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
@@ -679,7 +705,8 @@ fn insert_note(
         .iter()
         .enumerate()
     {
-        transaction.execute(
+        execute_cached(
+            transaction,
             "INSERT INTO tasks (note_id, ordinal, status, title, start, end, title_start,
                                 title_end, scheduled, due, priority, project, repo, follow_up)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
@@ -705,23 +732,53 @@ fn insert_note(
         )?;
     }
 
-    transaction.execute(
+    execute_cached(
+        transaction,
         "INSERT INTO notes_fts (rowid, title, body) VALUES (?1, ?2, ?3)",
         params![note_id, title, split.body],
     )?;
-    transaction.execute(
+    execute_cached(
+        transaction,
         "INSERT INTO notes_fts_trigram (rowid, title, body) VALUES (?1, ?2, ?3)",
         params![note_id, title, split.body],
     )?;
     Ok(())
 }
 
+/// Run one statement from the connection's statement cache.
+///
+/// A rebuild runs these statements once per row, so parsing each SQL string once
+/// instead of per row is most of the difference between a slow and a fast index.
+fn execute_cached(
+    transaction: &rusqlite::Transaction<'_>,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<usize> {
+    transaction.prepare_cached(sql)?.execute(params)
+}
+
+/// Read one row through the statement cache.
+fn query_cached<T, P, F>(
+    transaction: &rusqlite::Transaction<'_>,
+    sql: &str,
+    params: P,
+    map: F,
+) -> rusqlite::Result<T>
+where
+    P: rusqlite::Params,
+    F: FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+{
+    transaction.prepare_cached(sql)?.query_row(params, map)
+}
+
 fn delete_note(transaction: &rusqlite::Transaction<'_>, path: &str) -> rusqlite::Result<bool> {
-    let id = transaction
-        .query_row("SELECT id FROM notes WHERE path = ?1", [path], |row| {
-            row.get::<_, i64>(0)
-        })
-        .optional()?;
+    let id = query_cached(
+        transaction,
+        "SELECT id FROM notes WHERE path = ?1",
+        [path],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()?;
     match id {
         Some(id) => {
             delete_note_rows(transaction, id)?;
@@ -732,9 +789,17 @@ fn delete_note(transaction: &rusqlite::Transaction<'_>, path: &str) -> rusqlite:
 }
 
 fn delete_note_rows(transaction: &rusqlite::Transaction<'_>, note_id: i64) -> rusqlite::Result<()> {
-    transaction.execute("DELETE FROM notes_fts WHERE rowid = ?1", [note_id])?;
-    transaction.execute("DELETE FROM notes_fts_trigram WHERE rowid = ?1", [note_id])?;
-    transaction.execute("DELETE FROM notes WHERE id = ?1", [note_id])?;
+    execute_cached(
+        transaction,
+        "DELETE FROM notes_fts WHERE rowid = ?1",
+        [note_id],
+    )?;
+    execute_cached(
+        transaction,
+        "DELETE FROM notes_fts_trigram WHERE rowid = ?1",
+        [note_id],
+    )?;
+    execute_cached(transaction, "DELETE FROM notes WHERE id = ?1", [note_id])?;
     Ok(())
 }
 
@@ -764,7 +829,8 @@ fn resolve_all_links(
         } else {
             resolver.wikilink(&target)
         };
-        transaction.execute(
+        execute_cached(
+            transaction,
             "UPDATE links SET resolved_path = ?1 WHERE rowid = ?2",
             params![resolved, rowid],
         )?;
@@ -804,7 +870,8 @@ fn insert_tag(
     note_id: i64,
     tag: &str,
 ) -> rusqlite::Result<()> {
-    transaction.execute(
+    execute_cached(
+        transaction,
         "INSERT OR IGNORE INTO tags (note_id, tag) VALUES (?1, ?2)",
         params![note_id, tag],
     )?;
@@ -841,7 +908,8 @@ fn insert_frontmatter(
         fields.push((key.as_str(), value.clone()));
     }
     for (key, value) in fields {
-        transaction.execute(
+        execute_cached(
+            transaction,
             "INSERT OR REPLACE INTO frontmatter (note_id, key, value) VALUES (?1, ?2, ?3)",
             params![note_id, key, value.to_string()],
         )?;
@@ -963,8 +1031,6 @@ pub enum IndexError {
     Migration(#[from] rusqlite_migration::Error),
     #[error(transparent)]
     Vault(#[from] VaultError),
-    #[error("failed to inspect note {path}: {source}")]
-    Metadata { path: String, source: io::Error },
 }
 
 #[cfg(test)]
@@ -1547,6 +1613,43 @@ mod tests {
                 unchanged: 6,
                 removed: 0
             }
+        );
+    }
+
+    #[test]
+    fn index_rescan_trusts_mtime_but_a_watcher_event_reads_the_note() {
+        let (directory, vault) = fixture_vault();
+        let path = vault.root().join("plain.md");
+        fs::write(&path, "## Plain note\n").expect("write");
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+
+        // Same length and the mtime put back, so only the bytes differ.
+        let original = fs::metadata(&path).expect("metadata");
+        fs::write(&path, "## Plain line\n").expect("edit");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_times(fs::FileTimes::new().set_modified(original.modified().expect("mtime")))
+            .expect("restore mtime");
+
+        // A rescan trusts size and mtime: one stat per note instead of a read.
+        let stats = index.rescan(&vault).expect("rescan");
+        assert_eq!(stats.indexed, 0);
+        assert_eq!(
+            index.note("plain.md").expect("note").expect("row").title,
+            "Plain note"
+        );
+
+        // A watcher event names the path that changed, so it is always re-read.
+        let stats = index
+            .sync_paths(&vault, &["plain.md".to_owned()])
+            .expect("sync");
+        assert_eq!(stats.indexed, 1);
+        assert_eq!(
+            index.note("plain.md").expect("note").expect("row").title,
+            "Plain line"
         );
     }
 

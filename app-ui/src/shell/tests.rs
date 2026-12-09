@@ -199,6 +199,26 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
 }
 
 #[gpui_kit::test]
+fn the_notes_tree_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    for index in 0..400 {
+        write(&temp.path().join(format!("note{index:03}.md")), "# Note\n");
+    }
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("note-0").is_some(), "first row is in view");
+        assert!(
+            window.try_find("note-399").is_none(),
+            "a row far below the viewport is not rendered"
+        );
+    })
+    .expect("frame");
+}
+
+#[gpui_kit::test]
 fn new_note_prompt_creates_the_note_in_the_chosen_folder(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

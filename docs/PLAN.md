@@ -217,10 +217,10 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 
 ## M8 — Tabs (post-v1)
 
-Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006 and M8-007 done, M8-002
-todo).** Several notes open in tabs, replace and new-tab flows, dirty replace/close
-prompts, and a safe quit; `./scripts/check.sh` green. No tab persistence, drag-reorder or
-splits.
+Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008 and
+M8-009 done, M8-002 todo).** Several notes open in tabs, replace and new-tab flows,
+dirty replace/close prompts, and a safe quit; `./scripts/check.sh` green. No tab
+persistence, drag-reorder or splits.
 
 | Task | Title |
 |---|---|
@@ -231,6 +231,8 @@ splits.
 | [M8-005](tasks/M8-005-ui-hardening.md) | Hardening pass over the recent UI changes |
 | [M8-006](tasks/M8-006-ui-flow.md) | UI flow completion |
 | [M8-007](tasks/M8-007-vault-flow.md) | Vault tree, syntax highlighting and view tabs |
+| [M8-008](tasks/M8-008-open-path-perf.md) | Open-path and index performance |
+| [M8-009](tasks/M8-009-tree-virtualization.md) | Virtualized vault tree |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;

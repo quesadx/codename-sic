@@ -203,6 +203,7 @@ impl Shell {
         {
             vault.notes.push(path.clone());
             vault.notes.sort();
+            self.rebuild_tree();
         }
         let mode = if created { OpenMode::NewTab } else { mode };
         self.open_note(path, mode, window, cx);

@@ -13,7 +13,7 @@ blake3 = "1"
 ignore = "0.4"
 jiff = "1"
 pulldown-cmark = "0.13"
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "cache"] }
 rusqlite_migration = "2.7.0"
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }

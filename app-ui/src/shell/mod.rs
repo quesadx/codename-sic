@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +24,10 @@ use app_git::{
 use app_projects::{self, Project, ProjectList, ProjectRecord};
 use app_runtime::Keymap;
 use app_sync::secrets::{self, SecretKind};
-use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
+use gpui_kit::base::{
+    HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
+    v_virtual_list,
+};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
@@ -34,8 +38,8 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, statu
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
     FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
-    Render, Role, ScrollHandle, SharedString, Styled, Subscription, TestSupportExt, WeakEntity,
-    Window, div, prelude::*, px, relative, rems,
+    Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled, Subscription, TestSupportExt,
+    WeakEntity, Window, div, prelude::*, px, relative, rems, size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -64,8 +68,10 @@ const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "Raw";
 const PREVIEW_MODE: &str = "Preview";
 /// Base sizes the zoom level multiplies; keep in step with `theme::init`.
-const BASE_FONT_SIZE: f32 = 16.;
-const BASE_MONO_SIZE: f32 = 14.;
+const BASE_FONT_SIZE: f32 = 16.0;
+const BASE_MONO_SIZE: f32 = 13.0;
+/// One tree row, in rems; the virtual list needs the pixel height up front.
+const TREE_ROW_REMS: f32 = 1.625;
 /// Sidebar width in rem at first launch, and the bounds a drag clamps to.
 const SIDEBAR_WIDTH: f32 = 15.5;
 const SIDEBAR_MIN_WIDTH: f32 = 10.;
@@ -421,6 +427,9 @@ pub struct Shell {
     collapsed: BTreeSet<String>,
     /// Where the folded folders are kept; None in tests.
     collapsed_path: Option<PathBuf>,
+    /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
+    tree: TreeRows,
+    tree_scroll: VirtualListScrollHandle,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -736,22 +745,25 @@ impl NoteView {
     ) {
         let (body, editor_events) = match result {
             Ok(content) => {
-                let text = content.text.clone();
                 let editor = cx.new(|cx| {
                     EditorState::new(window, cx)
                         // syntect: Markdown headings, emphasis, code and links.
                         .language("markdown")
                         .line_number(false)
                         .folding(false)
-                        .default_value(text.clone())
+                        .default_value(content.text.clone())
                 });
                 let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         cx.notify();
                     }
                 });
-                self.preview_state
-                    .update(cx, |state, cx| state.set_text(&text, cx));
+                // Only a tab in reading mode renders the preview, and switching to
+                // it re-syncs from the editor, so opening a note parses no Markdown.
+                if self.preview {
+                    self.preview_state
+                        .update(cx, |state, cx| state.set_text(&content.text, cx));
+                }
                 (NoteBody::Loaded { content, editor }, Some(events))
             }
             Err(error) => (NoteBody::Error(error.to_string()), None),
@@ -773,6 +785,9 @@ impl NoteView {
 
     /// Refresh the reading view from a newly loaded or externally written body.
     fn sync_preview(&self, text: &str, cx: &mut Context<Shell>) {
+        if !self.preview {
+            return;
+        }
         self.preview_state
             .update(cx, |state, cx| state.set_text(preview_body(text), cx));
     }
@@ -864,6 +879,14 @@ impl Shell {
             }
             Some(Err(error)) => (None, Some(error)),
         };
+        let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
+            TreeRows::build(
+                &view.folders,
+                &view.notes,
+                &collapsed,
+                tree_row_height(zoom),
+            )
+        });
         let tab = vault.as_ref().and_then(|view| {
             let path = view.selected_path()?.to_owned();
             Some(NoteView::new(
@@ -918,6 +941,8 @@ impl Shell {
             layout_path,
             collapsed,
             collapsed_path,
+            tree,
+            tree_scroll: VirtualListScrollHandle::new(),
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -958,7 +983,11 @@ impl Shell {
             return;
         };
         if let Some(vault) = &mut self.vault {
-            vault.selected = vault.notes.iter().position(|note| note == &path);
+            // `notes` is sorted, so search it instead of scanning on every tab move.
+            vault.selected = vault
+                .notes
+                .binary_search_by(|note| note.as_str().cmp(&path))
+                .ok();
         }
     }
 }
@@ -970,13 +999,12 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         .file_name()
         .and_then(|name| name.to_str())
         .map_or_else(|| vault.root().display().to_string(), str::to_owned);
-    let notes = vault.list_notes().map_err(|error| error.to_string())?;
-    let folders = vault.list_folders().map_err(|error| error.to_string())?;
+    let entries = vault.list_entries().map_err(|error| error.to_string())?;
     Ok(OpenedVault {
         vault,
         name,
-        notes,
-        folders,
+        notes: entries.notes,
+        folders: entries.folders,
     })
 }
 

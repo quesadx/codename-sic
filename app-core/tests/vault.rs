@@ -90,6 +90,28 @@ fn a_parent_ignore_file_does_not_hide_vault_notes() {
 }
 
 #[test]
+fn one_walk_lists_the_same_notes_and_folders_as_the_two_lists() {
+    let (_temp, vault) = fixture();
+    vault.create_folder("empty").unwrap();
+    vault.create_folder("empty/nested").unwrap();
+
+    let entries = vault.list_entries().unwrap();
+    assert_eq!(entries.notes, vault.list_notes().unwrap());
+    assert_eq!(entries.folders, vault.list_folders().unwrap());
+    assert_eq!(entries.folders, ["empty", "empty/nested", "folder"]);
+}
+
+#[test]
+fn read_note_returns_the_metadata_of_the_same_file() {
+    let (_temp, vault) = fixture();
+    let (content, metadata) = vault.read_note_with_metadata("alpha.md").unwrap();
+
+    assert_eq!(content.text, "alpha");
+    assert_eq!(metadata.len() as usize, content.text.len());
+    assert_eq!(&content.hash, &blake3::hash(content.text.as_bytes()));
+}
+
+#[test]
 fn lists_folders_including_empty_ones() {
     let (_temp, vault) = fixture();
     assert_eq!(vault.list_folders().unwrap(), ["folder"]);

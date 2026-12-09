@@ -26,6 +26,7 @@ impl Shell {
             return;
         }
         self.zoom = zoom;
+        self.rebuild_tree();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);

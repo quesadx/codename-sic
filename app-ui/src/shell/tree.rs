@@ -4,16 +4,15 @@
 use super::*;
 
 /// One visible row of the Notes tree.
-pub(super) enum TreeRow<'a> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum TreeRow {
     Folder {
-        path: &'a str,
-        name: &'a str,
+        path: String,
         depth: usize,
         expanded: bool,
     },
     Note {
-        path: &'a str,
-        name: &'a str,
+        path: String,
         index: usize,
         depth: usize,
     },
@@ -22,21 +21,57 @@ pub(super) enum TreeRow<'a> {
 #[derive(Default)]
 struct Branch<'a> {
     folders: BTreeMap<&'a str, Branch<'a>>,
-    /// Note path, display name and vault index, in list order.
-    notes: Vec<(&'a str, &'a str, usize)>,
+    /// Note path and vault index, in list order.
+    notes: Vec<(&'a str, usize)>,
+}
+
+/// The flattened tree and the row sizes its virtual list renders.
+///
+/// `sizes` holds one entry per row, so the list and the rows cannot disagree.
+#[derive(Default)]
+pub(super) struct TreeRows {
+    rows: Vec<TreeRow>,
+    sizes: Rc<Vec<Size<Pixels>>>,
+}
+
+impl TreeRows {
+    pub(super) fn build(
+        folders: &[String],
+        notes: &[String],
+        collapsed: &BTreeSet<String>,
+        row_height: Pixels,
+    ) -> Self {
+        let rows = tree_rows(folders, notes, collapsed);
+        let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
+        Self { rows, sizes }
+    }
+
+    /// Note indexes in the order the tree shows them.
+    pub(super) fn visible_notes(&self) -> impl Iterator<Item = usize> + '_ {
+        self.rows.iter().filter_map(|row| match row {
+            TreeRow::Note { index, .. } => Some(*index),
+            TreeRow::Folder { .. } => None,
+        })
+    }
+}
+
+/// Height of one tree row in pixels, which the virtual list needs up front.
+pub(super) fn tree_row_height(zoom: f32) -> Pixels {
+    px(BASE_FONT_SIZE * zoom * TREE_ROW_REMS)
 }
 
 /// Flatten the vault into the rows the sidebar shows.
 ///
 /// Folders come before notes at every level, so a folder's notes follow it.
-// shortcut: the tree is rebuilt and every visible row is rendered on each frame,
-// upgrade when a vault is large enough for that to show (then a virtual list and a
-// cached tree keyed by the note list).
-pub(super) fn tree_rows<'a>(
-    folders: &'a [String],
-    notes: &'a [String],
+// Folder order is the point of the tree, so it is built from the vault lists
+// once per change, not once per frame.
+// shortcut: the whole tree is rebuilt on a tree change, upgrade when a vault
+// changes faster than a person folds it.
+pub(super) fn tree_rows(
+    folders: &[String],
+    notes: &[String],
     collapsed: &BTreeSet<String>,
-) -> Vec<TreeRow<'a>> {
+) -> Vec<TreeRow> {
     let mut root = Branch::default();
     for folder in folders {
         let mut branch = &mut root;
@@ -46,9 +81,9 @@ pub(super) fn tree_rows<'a>(
         branch.folders.entry(folder.as_str()).or_default();
     }
     for (index, path) in notes.iter().enumerate() {
-        let (parent, name) = match path.rsplit_once('/') {
-            Some((parent, name)) => (parent, name),
-            None => ("", path.as_str()),
+        let parent = match path.rsplit_once('/') {
+            Some((parent, _)) => parent,
+            None => "",
         };
         let mut branch = &mut root;
         for (end, _) in parent.match_indices('/') {
@@ -57,24 +92,23 @@ pub(super) fn tree_rows<'a>(
         if !parent.is_empty() {
             branch = branch.folders.entry(parent).or_default();
         }
-        branch.notes.push((path, name, index));
+        branch.notes.push((path, index));
     }
     let mut rows = Vec::with_capacity(folders.len() + notes.len());
     push_rows(&root, 0, collapsed, &mut rows);
     rows
 }
 
-fn push_rows<'a>(
-    branch: &Branch<'a>,
+fn push_rows(
+    branch: &Branch<'_>,
     depth: usize,
     collapsed: &BTreeSet<String>,
-    rows: &mut Vec<TreeRow<'a>>,
+    rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
         let expanded = !collapsed.contains(*path);
         rows.push(TreeRow::Folder {
-            path,
-            name: path.rsplit('/').next().unwrap_or(path),
+            path: (*path).to_owned(),
             depth,
             expanded,
         });
@@ -82,10 +116,9 @@ fn push_rows<'a>(
             push_rows(child, depth + 1, collapsed, rows);
         }
     }
-    for (path, name, index) in &branch.notes {
+    for (path, index) in &branch.notes {
         rows.push(TreeRow::Note {
-            path,
-            name,
+            path: (*path).to_owned(),
             index: *index,
             depth,
         });
@@ -110,11 +143,7 @@ impl Shell {
             return Self::notes_empty_state(cx);
         }
 
-        let selected = vault.selected;
-        let mut rows = Vec::with_capacity(vault.notes.len() + vault.folders.len());
-        for row in tree_rows(&vault.folders, &vault.notes, &self.collapsed) {
-            rows.push(Self::tree_row(row, selected, cx));
-        }
+        let sizes = self.tree.sizes.clone();
 
         div()
             .id("notes-body")
@@ -144,12 +173,30 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
                     .context_menu({
                         let shell = cx.entity().downgrade();
                         move |menu, _, _| new_entry_menu(menu, shell.clone(), None)
                     })
-                    .children(rows),
+                    // Only the rows in view are built, so a 5,000-note vault costs
+                    // the same per frame as a 50-note one.
+                    .child(
+                        v_virtual_list(
+                            cx.entity(),
+                            "note-tree",
+                            sizes,
+                            move |shell, range, _, cx| {
+                                let selected =
+                                    shell.vault.as_ref().and_then(|vault| vault.selected);
+                                shell.tree.rows[range]
+                                    .iter()
+                                    .map(|row| Self::tree_row(row, selected, cx))
+                                    .collect()
+                            },
+                        )
+                        .track_scroll(&self.tree_scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    ),
             )
             .into_any_element()
     }
@@ -225,7 +272,7 @@ impl Shell {
             .into_any_element()
     }
 
-    fn tree_row(row: TreeRow<'_>, selected: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(row: &TreeRow, selected: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let foreground = theme.sidebar_foreground;
         let muted = theme.muted_foreground;
@@ -235,10 +282,12 @@ impl Shell {
         match row {
             TreeRow::Folder {
                 path,
-                name,
                 depth,
                 expanded,
             } => {
+                let depth = *depth;
+                let expanded = *expanded;
+                let name = path.rsplit('/').next().unwrap_or(path);
                 let target = path.to_owned();
                 let menu_target = target.clone();
                 div()
@@ -251,7 +300,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(rems(1.625))
+                    .h(rems(TREE_ROW_REMS))
                     .pl(rems(0.5 + depth as f32 * 0.75))
                     .pr_3()
                     .cursor_pointer()
@@ -278,12 +327,10 @@ impl Shell {
                     .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
                     .into_any_element()
             }
-            TreeRow::Note {
-                path,
-                name,
-                index,
-                depth,
-            } => {
+            TreeRow::Note { path, index, depth } => {
+                let index = *index;
+                let depth = *depth;
+                let name = path.rsplit('/').next().unwrap_or(path);
                 let target = path.to_owned();
                 let menu_target = target.clone();
                 div()
@@ -296,7 +343,7 @@ impl Shell {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(rems(1.625))
+                    .h(rems(TREE_ROW_REMS))
                     .pl(rems(1.5 + depth as f32 * 0.75))
                     .pr_3()
                     .cursor_pointer()
@@ -490,6 +537,7 @@ impl Shell {
             self.collapsed.insert(path.to_owned());
         }
         save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        self.rebuild_tree();
         cx.notify();
     }
 
@@ -509,6 +557,7 @@ impl Shell {
         }
         if changed {
             save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+            self.rebuild_tree();
         }
     }
 
@@ -517,16 +566,23 @@ impl Shell {
         let Some(view) = self.vault.as_mut() else {
             return;
         };
-        let Ok(notes) = view.vault.list_notes() else {
+        let Ok(entries) = view.vault.list_entries() else {
             return;
         };
-        let Ok(folders) = view.vault.list_folders() else {
-            return;
-        };
-        view.notes = notes;
-        view.folders = folders;
+        view.notes = entries.notes;
+        view.folders = entries.folders;
         view.selected = view.selected.filter(|&index| index < view.notes.len());
+        self.rebuild_tree();
         self.sync_selection();
+    }
+
+    /// Rebuild the cached tree after the note list, folding or zoom changed.
+    pub(super) fn rebuild_tree(&mut self) {
+        let height = tree_row_height(self.zoom);
+        self.tree = match &self.vault {
+            Some(view) => TreeRows::build(&view.folders, &view.notes, &self.collapsed, height),
+            None => TreeRows::default(),
+        };
     }
 
     /// Move folding state from an old path prefix to its new one.
@@ -542,6 +598,7 @@ impl Shell {
         if remapped != self.collapsed {
             self.collapsed = remapped;
             save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+            self.rebuild_tree();
         }
     }
 

@@ -35,11 +35,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(index) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.notes.iter().position(|note| note == path))
-        else {
+        let Some(index) = self.vault.as_ref().and_then(|vault| {
+            // `notes` is sorted, so this is a binary search.
+            vault
+                .notes
+                .binary_search_by(|note| note.as_str().cmp(path))
+                .ok()
+        }) else {
             return false;
         };
         self.pane = SidebarPane::Notes;
@@ -322,6 +324,7 @@ impl Shell {
                 });
                 self.error = None;
                 // Open tabs keep their buffers; the active note may be gone on disk.
+                self.rebuild_tree();
                 self.sync_selection();
                 if self.calendar.is_some() {
                     self.load_calendar(window, cx);
@@ -351,13 +354,7 @@ impl Shell {
         let Some(vault) = &self.vault else {
             return;
         };
-        let visible: Vec<usize> = tree_rows(&vault.folders, &vault.notes, &self.collapsed)
-            .into_iter()
-            .filter_map(|row| match row {
-                TreeRow::Note { index, .. } => Some(index),
-                TreeRow::Folder { .. } => None,
-            })
-            .collect();
+        let visible: Vec<usize> = self.tree.visible_notes().collect();
         let Some(&last) = visible.last() else {
             return;
         };

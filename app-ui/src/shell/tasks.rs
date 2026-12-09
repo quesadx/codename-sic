@@ -224,6 +224,7 @@ impl Shell {
         }
         match vault.write_note(CAPTURE_NOTE, &text) {
             Ok(hash) => {
+                let mut inserted = false;
                 if let Some(view) = &mut self.vault
                     && !view.notes.iter().any(|note| note == CAPTURE_NOTE)
                 {
@@ -238,6 +239,10 @@ impl Shell {
                         *selected += 1;
                     }
                     view.notes.insert(index, CAPTURE_NOTE.to_owned());
+                    inserted = true;
+                }
+                if inserted {
+                    self.rebuild_tree();
                 }
                 let content = NoteContent { text, hash };
                 self.apply_tab_text(CAPTURE_NOTE, content, window, cx);

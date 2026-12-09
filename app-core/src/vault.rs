@@ -6,7 +6,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use ignore::WalkBuilder;
@@ -16,6 +16,13 @@ use ignore::WalkBuilder;
 pub struct NoteContent {
     pub text: String,
     pub hash: blake3::Hash,
+}
+
+/// The notes and folders of a vault, both sorted, from one directory walk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VaultEntries {
+    pub notes: Vec<String>,
+    pub folders: Vec<String>,
 }
 
 /// Where [`Vault::trash`] moves removed entries, matching Obsidian's vault-local bin.
@@ -71,53 +78,50 @@ impl Vault {
         &self.root
     }
 
-    /// List Markdown notes as sorted, `/`-separated paths relative to the root.
+    /// List notes and folders in one walk, each as sorted, `/`-separated paths.
     ///
     /// `.git`, `.obsidian` and `target` are skipped, as are `.gitignore` matches.
     /// Dotfiles elsewhere are skipped too, matching Obsidian's file browser, and
-    /// symlinked entries are not followed or listed.
+    /// symlinked entries are not followed or listed. An empty folder is listed so
+    /// the sidebar can show it before it holds a note.
+    ///
+    /// The list is sorted, which callers may rely on for binary search.
     // shortcut: non-UTF-8 note names are omitted, upgrade when paths leave `String`.
-    pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
-        let mut notes = Vec::new();
+    pub fn list_entries(&self) -> Result<VaultEntries, VaultError> {
+        let mut entries = VaultEntries::default();
         for entry in self.walk().build() {
             let entry = entry?;
-            if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            let Some(kind) = entry.file_type() else {
                 continue;
-            }
-            if entry.path().extension() != Some(OsStr::new("md")) {
-                continue;
-            }
+            };
             let Ok(relative) = entry.path().strip_prefix(&self.root) else {
                 continue;
             };
-            if let Some(relative) = relative_string(relative) {
-                notes.push(relative);
+            let Some(relative) = relative_string(relative) else {
+                continue;
+            };
+            if kind.is_dir() {
+                // Depth zero is the root itself.
+                if entry.depth() > 0 {
+                    entries.folders.push(relative);
+                }
+            } else if kind.is_file() && entry.path().extension() == Some(OsStr::new("md")) {
+                entries.notes.push(relative);
             }
         }
-        notes.sort();
-        Ok(notes)
+        entries.notes.sort();
+        entries.folders.sort();
+        Ok(entries)
+    }
+
+    /// List Markdown notes as sorted, `/`-separated paths relative to the root.
+    pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
+        self.list_entries().map(|entries| entries.notes)
     }
 
     /// List folders as sorted, `/`-separated paths relative to the root.
-    ///
-    /// The same folders [`Vault::list_notes`] walks; an empty folder is listed so
-    /// the sidebar can show it before it holds a note.
     pub fn list_folders(&self) -> Result<Vec<String>, VaultError> {
-        let mut folders = Vec::new();
-        for entry in self.walk().build() {
-            let entry = entry?;
-            if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
-                continue;
-            }
-            let Ok(relative) = entry.path().strip_prefix(&self.root) else {
-                continue;
-            };
-            if let Some(relative) = relative_string(relative) {
-                folders.push(relative);
-            }
-        }
-        folders.sort();
-        Ok(folders)
+        self.list_entries().map(|entries| entries.folders)
     }
 
     /// One walk policy for notes and folders: vault-local ignore rules only.
@@ -142,15 +146,40 @@ impl Vault {
 
     /// Read a note as UTF-8. The hash covers the exact on-disk bytes.
     pub fn read_note(&self, relative: &str) -> Result<NoteContent, VaultError> {
+        self.read_note_with_metadata(relative)
+            .map(|(content, _)| content)
+    }
+
+    /// Read a note and the metadata of the same open file.
+    ///
+    /// One `open` serves both, so a caller that needs the size or mtime does not
+    /// pay a second path lookup.
+    pub fn read_note_with_metadata(
+        &self,
+        relative: &str,
+    ) -> Result<(NoteContent, fs::Metadata), VaultError> {
         let path = self.resolve(relative)?;
-        let bytes = fs::read(&path).map_err(|source| VaultError::Io {
+        let mut file = File::open(&path).map_err(|source| VaultError::Io {
             action: "read note",
             path: path.clone(),
             source,
         })?;
-        let text = String::from_utf8(bytes).map_err(|_| VaultError::InvalidUtf8(path.clone()))?;
+        let metadata = file.metadata().map_err(|source| VaultError::Io {
+            action: "read note",
+            path: path.clone(),
+            source,
+        })?;
+        let mut bytes = Vec::with_capacity(metadata.len() as usize);
+        file.read_to_end(&mut bytes)
+            .map_err(|source| VaultError::Io {
+                action: "read note",
+                path: path.clone(),
+                source,
+            })?;
+        drop(file);
+        let text = String::from_utf8(bytes).map_err(|_| VaultError::InvalidUtf8(path))?;
         let hash = blake3::hash(text.as_bytes());
-        Ok(NoteContent { text, hash })
+        Ok((NoteContent { text, hash }, metadata))
     }
 
     /// Atomically replace a note and return the hash of the written text.
