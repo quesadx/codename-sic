@@ -432,6 +432,8 @@ pub struct Shell {
     tree_scroll: VirtualListScrollHandle,
     /// The task pane renders only the rows in view, like the tree.
     task_scroll: VirtualListScrollHandle,
+    /// The agenda keeps its own scroll position; it shares only the task data.
+    agenda_scroll: VirtualListScrollHandle,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -948,6 +950,7 @@ impl Shell {
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
             task_scroll: VirtualListScrollHandle::new(),
+            agenda_scroll: VirtualListScrollHandle::new(),
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,

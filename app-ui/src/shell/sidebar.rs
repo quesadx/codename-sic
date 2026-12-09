@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// One fixed-height agenda row: a group header or a task. The virtual list
+/// needs both before it can lay the pane out.
+enum AgendaRow {
+    Group { id: String, label: String },
+    Task(usize),
+}
+
+/// Group header height in rem: `text_xs` line box plus its top and bottom padding.
+const AGENDA_HEADER_REMS: f32 = 1.96875;
+
 impl Shell {
     pub(super) fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
@@ -652,43 +662,82 @@ impl Shell {
                     return empty_state_hint("No tasks", "Write - [ ] in a note.", muted)
                         .into_any_element();
                 }
-                let mut children: Vec<AnyElement> = Vec::new();
+                let header_height = px(BASE_FONT_SIZE * self.zoom * AGENDA_HEADER_REMS);
+                let row_height = tree_row_height(self.zoom);
+                let mut rows = Vec::new();
+                let mut sizes = Vec::new();
                 for group in groups {
-                    children.push(
-                        div()
-                            .id(format!("agenda-group-{}", group.id))
-                            .test_support()
-                            .aria_label(group.label.clone())
-                            .text_xs()
-                            .text_color(muted)
-                            .px_3()
-                            .pt_2()
-                            .pb_1()
-                            .child(group.label)
-                            .into_any_element(),
-                    );
+                    rows.push(AgendaRow::Group {
+                        id: group.id,
+                        label: group.label,
+                    });
+                    sizes.push(size(px(0.), header_height));
                     for index in group.tasks {
-                        children.push(
-                            task_row(
-                                index,
-                                &tasks[index],
-                                self.task_selected == index,
-                                &self.follow_ups,
-                                cx,
-                            )
-                            .into_any_element(),
-                        );
+                        rows.push(AgendaRow::Task(index));
+                        sizes.push(size(px(0.), row_height));
                     }
                 }
-                div()
+                let list = div()
                     .id("agenda-list")
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
-                    .children(children)
-                    .into_any_element()
+                    .child(
+                        v_virtual_list(
+                            cx.entity(),
+                            "agenda-rows",
+                            Rc::new(sizes),
+                            move |shell, range, _, cx| {
+                                let TaskList::Loaded(tasks) = &shell.tasks else {
+                                    return Vec::new();
+                                };
+                                let selected = shell.task_selected;
+                                let mut children = Vec::with_capacity(range.len());
+                                for index in range {
+                                    let Some(row) = rows.get(index) else {
+                                        continue;
+                                    };
+                                    match row {
+                                        AgendaRow::Group { id, label } => {
+                                            children.push(
+                                                div()
+                                                    .id(format!("agenda-group-{id}"))
+                                                    .test_support()
+                                                    .aria_label(label.clone())
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .px_3()
+                                                    .pt_2()
+                                                    .pb_1()
+                                                    .child(label.clone())
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        AgendaRow::Task(index) => {
+                                            if let Some(task) = tasks.get(*index) {
+                                                children.push(
+                                                    task_row(
+                                                        *index,
+                                                        task,
+                                                        selected == *index,
+                                                        &shell.follow_ups,
+                                                        cx,
+                                                    )
+                                                    .into_any_element(),
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                children
+                            },
+                        )
+                        .track_scroll(&self.agenda_scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    );
+                list.into_any_element()
             }
         }
     }
