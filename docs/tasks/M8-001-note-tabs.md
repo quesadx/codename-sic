@@ -175,6 +175,16 @@ keeps a dirty buffer, the tab strip state and the X11 screenshot paths.
   restored with its buffer), `/tmp/opencode/sic-m8-001-quit-refused.png` (any-dirty
   quit refusal). The app stayed responsive; the only log noise was the known fontdb
   metadata warnings.
+- 2026-12-08 audit: hardened the first pass after review. Opening a tab now dismisses
+  a stale replace prompt and a caret aimed at another note; the prompt and tab controls
+  are real Buttons with names, the prompt states both paths and clears the previous
+  inline message, closing a background tab leaves editor focus alone, the strip reveals
+  the active tab and caps width in rem, duplicate labels use `dir/name`, and the note
+  header no longer mimics a second active tab. Search into a background-loaded note
+  keeps its pending caret. 112 `app-ui` tests pass; `./scripts/check.sh` green. UI
+  evidence: `/tmp/opencode/sic-audit-two-tabs.png`,
+  `/tmp/opencode/sic-audit-final-prompt.png`,
+  `/tmp/opencode/sic-audit-final-cancel2.png`.
 
 ## Result
 

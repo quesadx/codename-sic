@@ -16,8 +16,8 @@ Implemented in `app-ui/src/theme.rs`; values are the dark theme.
 | Role | Value | Used for |
 |---|---|---|
 | content | `#24272e` | editor, active tab, content pane |
-| chrome | `#15171b` | status bar, inactive chrome, window frame |
-| sidebar | `#1b1e24` | sidebar, top bar, tab and pane headers |
+| chrome | `#15171b` | status bar, title bar, window frame |
+| sidebar | `#1b1e24` | sidebar, top bar, tab strip, pane headers |
 | popover | `#2e3139` | command palette, modal forms, menus |
 | hairline | `#3d414a` | every border and divider |
 | hover | `#2b2e35` | row and control hover |
@@ -51,11 +51,15 @@ off; surfaces stay solid.
   its keybinding), then a flush 26px-row list. The status bar counts the active pane;
   the toolbar icon marks which one. File rows show the directory muted and the file name
   in text colour, truncated with an ellipsis.
-- Editor: one 34px header row — the note path as a tab (directory muted, file name in
-  text colour, unsaved square dot) with the mode label on the right as a full-height
-  cell cut by a hairline — then the buffer. No second breadcrumb row. Editors use the
-  full width; preview reads in a 760px column centred in the pane so long lines stay
-  readable.
+- Note tabs: a 34px strip above the note header, flush left, with the close control on
+  each tab and an overflow menu at the end. The active tab uses the content fill; the
+  strip shares the sidebar fill. An unsaved tab carries the square dot; duplicate
+  basenames show the last directory and file name.
+- Editor: one 34px header row — the note path (directory muted, file name in text
+  colour, unsaved square dot) at the left and the mode label on the right as a
+  full-height cell cut by a hairline — then the buffer. No second breadcrumb row. Editors
+  use the full width; preview reads in a 760px column centred in the pane so long lines
+  stay readable.
 - Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
   status and source path, a 12px key hint, then the owners, milestones, repositories and
   tasks sections. An empty board is one line, not three empty columns.
