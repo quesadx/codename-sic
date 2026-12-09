@@ -1613,15 +1613,15 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
-    // The default 248px sidebar puts the grab band at 243..248.
+    // A 34px rail then the default 248px sidebar: the grab band is at 277..282.
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(246.),
+                x: px(280.),
                 y: px(120.),
             },
             Point {
-                x: px(360.),
+                x: px(394.),
                 y: px(120.),
             },
             cx,
@@ -1632,7 +1632,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(358.),
+                x: px(392.),
                 y: px(120.),
             },
             Point {
@@ -1641,11 +1641,13 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
             },
             cx,
         );
-        // The tab row shrinks with the panel instead of clipping.
+        // The rail keeps its 34px; only the pane body clamps with the drag.
         let sidebar = window.find("sidebar").bounds();
+        let rail = window.find("sidebar-rail").bounds();
         let links = window.find("tab-links").bounds();
         assert_eq!(sidebar.size.width, px(160.));
-        assert!(links.right() <= sidebar.right());
+        assert_eq!(rail.size.width, px(34.));
+        assert!(links.right() <= rail.right());
     });
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sidebar_width),
@@ -1655,7 +1657,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(158.),
+                x: px(192.),
                 y: px(120.),
             },
             Point {
@@ -1672,17 +1674,54 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_rail_stacks_the_create_actions_above_the_panes(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let rail = window.find("sidebar-rail").bounds();
+        let new_note = window.find("rail-new-note").bounds();
+        let new_folder = window.find("rail-new-folder").bounds();
+        let notes = window.find("tab-notes").bounds();
+        assert_eq!(rail.size.width, px(34.));
+        assert!(rail.left() <= new_note.left() && notes.right() <= rail.right());
+        assert!(new_note.bottom() <= new_folder.top());
+        assert!(new_folder.bottom() <= notes.top());
+
+        window.click("rail-new-note", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewNote)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+
+        window.click("rail-new-folder", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewFolder)
+        );
+    })
+    .expect("rail create actions");
+}
+
+#[gpui_kit::test]
 fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_sidebar_side(cx)));
 
-    // An 800px window with a 248px right sidebar puts its grab band at 552..557.
+    // An 800px window puts the 34px rail at 766..800, the right sidebar at
+    // 518..766 and its grab band at 518..523.
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(554.),
+                x: px(520.),
                 y: px(120.),
             },
             Point {
@@ -1697,7 +1736,7 @@ fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(404.),
+                x: px(368.),
                 y: px(120.),
             },
             Point {

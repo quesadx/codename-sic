@@ -151,7 +151,6 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(Self::notes_toolbar(cx))
             .when_some(self.tree_message.clone(), |body, message| {
                 body.child(
                     div()
@@ -197,43 +196,6 @@ impl Shell {
                         .flex_1()
                         .min_h_0(),
                     ),
-            )
-            .into_any_element()
-    }
-
-    /// The two create actions, visible at the top of the tree.
-    fn notes_toolbar(cx: &mut Context<Self>) -> AnyElement {
-        let border = cx.theme().sidebar_border;
-        div()
-            .id("notes-toolbar")
-            .flex()
-            .items_center()
-            .gap_1()
-            .h(rems(1.625))
-            .px_1()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                Button::new("notes-new-note")
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::Plus))
-                    .accessibility_label("New note")
-                    .tooltip("New note")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
-                    })),
-            )
-            .child(
-                Button::new("notes-new-folder")
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::Folder))
-                    .accessibility_label("New folder")
-                    .tooltip("New folder")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
-                    })),
             )
             .into_any_element()
     }

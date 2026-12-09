@@ -130,9 +130,15 @@ impl Render for Shell {
                 if !self.layout.sidebar {
                     body.child(self.content(window, cx))
                 } else if self.layout.sidebar_side == SidebarSide::Left {
-                    body.child(self.sidebar(cx)).child(self.content(window, cx))
+                    // The rail sits on the window edge; the sidebar keeps the
+                    // resizable edge the View menu can move to the right.
+                    body.child(self.rail(cx))
+                        .child(self.sidebar(cx))
+                        .child(self.content(window, cx))
                 } else {
-                    body.child(self.content(window, cx)).child(self.sidebar(cx))
+                    body.child(self.content(window, cx))
+                        .child(self.sidebar(cx))
+                        .child(self.rail(cx))
                 }
             })
             .when(self.layout.status_bar, |root| {

@@ -27,6 +27,11 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/list-todo.svg"
             ))));
         }
+        if path == "icons/folder-plus.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/folder-plus.svg"
+            ))));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 

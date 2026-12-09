@@ -145,5 +145,9 @@ pub fn init(cx: &mut App, preference: app_runtime::Theme) {
             colors.window_border = rgb(0xd9dbe0).into();
             colors.overlay = gpui_kit::hsla(0., 0., 0., 0.2);
         }
+        // Ghost buttons (the pane rail, menus) hover and select in the palette's
+        // row fills; the kit's neutral defaults leave the gray ramp.
+        theme.tokens.secondary_hover = theme.colors.list_hover.into();
+        theme.tokens.secondary_active = theme.colors.list_active.into();
     });
 }

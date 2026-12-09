@@ -323,7 +323,6 @@ impl Shell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let background = theme.sidebar;
-        let border = theme.sidebar_border;
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
 
@@ -362,12 +361,6 @@ impl Shell {
             empty_state("No vault open", muted).into_any_element()
         };
 
-        let mut pane_tools: Vec<AnyElement> = Vec::with_capacity(SidebarPane::ALL.len());
-        for pane in SidebarPane::ALL {
-            pane_tools
-                .push(pane_tool(pane.tab_id(), pane, self.pane == pane, cx).into_any_element());
-        }
-
         div()
             .id("sidebar")
             .test_support()
@@ -378,20 +371,6 @@ impl Shell {
             .flex_col()
             .bg(background)
             .on_drag_move(cx.listener(Self::resize_sidebar))
-            .when(self.vault.is_some(), |sidebar| {
-                sidebar.child(
-                    div()
-                        .id("sidebar-tabs")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .h(rems(2.125))
-                        .px_1()
-                        .border_b_1()
-                        .border_color(border)
-                        .children(pane_tools),
-                )
-            })
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .when_some(self.follow_ups_message.clone(), |sidebar, message| {
                 sidebar.child(
@@ -422,6 +401,61 @@ impl Shell {
                     }))
                     .on_drag(SidebarResize, |drag, _, _, cx| cx.new(|_| drag.clone())),
             )
+    }
+
+    /// The vertical rail down the window edge: the two create actions, a
+    /// hairline, then the pane options. It sits outside the sidebar, so the
+    /// sidebar's outer edge stays the one the resize handle rides.
+    pub(super) fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+        // No vault: the sidebar shows how to open one; a rail would be dead.
+        if self.vault.is_none() {
+            return div().into_any_element();
+        }
+        let theme = cx.theme();
+        let background = theme.sidebar;
+        let border = theme.sidebar_border;
+        let on_left = self.layout.sidebar_side == SidebarSide::Left;
+
+        let mut cells = Vec::with_capacity(SidebarPane::ALL.len());
+        for pane in SidebarPane::ALL {
+            cells.push(pane_tool(pane.tab_id(), pane, self.pane == pane, cx));
+        }
+
+        div()
+            .id("sidebar-rail")
+            .test_support()
+            .w(rems(2.125))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .when(on_left, |rail| rail.border_r_1().border_color(border))
+            .when(!on_left, |rail| rail.border_l_1().border_color(border))
+            .child(rail_cell(
+                "rail-new-note",
+                "New note",
+                Icon::new(IconName::Plus),
+                "New note".to_owned(),
+                false,
+                cx,
+                |this, window, cx| {
+                    this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                },
+            ))
+            .child(rail_cell(
+                "rail-new-folder",
+                "New folder",
+                Icon::default().path("icons/folder-plus.svg"),
+                "New folder".to_owned(),
+                false,
+                cx,
+                |this, window, cx| {
+                    this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+                },
+            ))
+            .child(div().h(px(1.)).bg(border))
+            .children(cells)
+            .into_any_element()
     }
 
     pub(super) fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -855,29 +889,49 @@ impl Shell {
     }
 }
 
-/// A sidebar pane option in the toolbar row: icon only, with a tooltip that
-/// gives the pane's name and what it holds.
+/// A sidebar pane option in the rail: icon only, with a tooltip that gives the
+/// pane's name and what it holds.
 fn pane_tool(
     id: &'static str,
     pane: SidebarPane,
     active: bool,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + 'static {
+) -> AnyElement {
+    rail_cell(
+        id,
+        pane.label(),
+        pane.icon(),
+        format!("{} · {}", pane.label(), pane.info()),
+        active,
+        cx,
+        move |this, window, cx| this.select_pane(pane, window, cx),
+    )
+}
+
+/// One square cell of the vertical rail: an icon button that fills the rail's
+/// width, tooltipped, with the selected fill marking the pane in front.
+fn rail_cell(
+    id: &'static str,
+    label: &'static str,
+    icon: Icon,
+    tooltip: String,
+    active: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
     let theme = cx.theme();
-    let muted = theme.muted_foreground;
-    let foreground = theme.sidebar_foreground;
-    let color = if active { foreground } else { muted };
-    let label = pane.label();
-    let info = pane.info();
-    let tooltip = format!("{label} · {info}");
+    let color = if active {
+        theme.sidebar_foreground
+    } else {
+        theme.muted_foreground
+    };
     div()
         .id(id)
         .test_support()
         .aria_label(label)
         .aria_selected(active)
-        .flex_1()
-        .min_w_0()
-        .h(rems(1.625))
+        .w_full()
+        .h(rems(2.125))
         .child(
             Button::new(format!("{id}-button"))
                 .ghost()
@@ -886,11 +940,12 @@ fn pane_tool(
                 .tooltip(tooltip)
                 .tooltip_show_delay(Duration::from_millis(350))
                 .w_full()
-                .h(rems(1.625))
+                .h(rems(2.125))
                 .px_0()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.select_pane(pane, window, cx);
+                    on_click(this, window, cx);
                 }))
-                .child(pane.icon().size(rems(0.875)).text_color(color)),
+                .child(icon.size(rems(0.875)).text_color(color)),
         )
+        .into_any_element()
 }

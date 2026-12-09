@@ -48,23 +48,26 @@ off; surfaces stay solid.
   control that opens the quick switcher centred in the window (the side regions take
   equal width so it stays on the window's midline). There is no `sic` wordmark; the
   window title carries the app name.
-- Sidebar 248px by default, resized by dragging its outer edge (clamped to 160–480px,
-  double-click the edge to reset): six icon options in a 34px toolbar (Notes, Tasks,
-  Agenda, Calendar, Projects, Links; active option filled, hover fill plus a tooltip
-  naming the pane and what it holds), then a 26px pane header and a flush 26px-row
-  list. The Notes header carries New note and New folder as icon buttons; Notes is a
-  folder tree, folders before notes at every level, 12px of indent per level, a
-  chevron that folds a folder (the folded set persists in the state directory) and the
-  Markdown suffix hidden. A note row is its name only; folders and notes share one
-  text column so the eye scans one edge. Tasks, Projects and Calendar pin one primary
-  action at the bottom of the list (Capture task, New project, New event). Right-click
-  a note for Open / Open in new tab / Rename / Reveal / Move to trash, a folder for
-  New note / New folder / Rename / Reveal / Move to trash, and the empty list for the
-  two create actions; the File menu repeats them for keyboard users. Moving to trash
-  renames the entry into `.trash/` in the vault and closes its tabs; a dirty buffer
-  refuses it. The View menu can hide the sidebar or move it to the right edge; the
-  choice persists. The status bar counts the active pane; the toolbar icon marks which
-  one.
+- A 34px vertical rail runs down the window edge on the sidebar's outer side (it
+  follows the sidebar when View moves it to the right): New note and New folder at
+  the top, cut by a hairline, then the six pane options (Notes, Tasks, Agenda,
+  Calendar, Projects, Links) as 34px square cells. The active option is filled, the
+  others take a hover fill, and every cell has a tooltip naming the pane and what it
+  holds. The rail shares the sidebar fill and is cut from the pane body by a hairline.
+- Sidebar 248px by default, resized by dragging the edge between pane and content
+  (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
+  list. Notes is a folder tree, folders before notes at every level, 12px of indent
+  per level, a chevron that folds a folder (the folded set persists in the state
+  directory) and the Markdown suffix hidden. A note row is its name only; folders and
+  notes share one text column so the eye scans one edge. Tasks, Projects and Calendar
+  pin one primary action at the bottom of the list (Capture task, New project, New
+  event). Right-click a note for Open / Open in new tab / Rename / Reveal / Move to
+  trash, a folder for New note / New folder / Rename / Reveal / Move to trash, and the
+  empty list for the two create actions; the File menu repeats them for keyboard
+  users. Moving to trash renames the entry into `.trash/` in the vault and closes its
+  tabs; a dirty buffer refuses it. The View menu can hide the sidebar or move it to
+  the right edge; the choice persists. The status bar counts the active pane; the
+  rail's filled cell marks which one.
 - Calendar: a 34px header with previous/title/next, Today, New event, Month/Week and
   close; the grid fills the pane. The sidebar's Calendar pane lists the selected day's
   events (time column, title) with a pinned New event action, so a day selection has a
@@ -112,7 +115,8 @@ off; surfaces stay solid.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own
-  `icons/list-todo.svg`) at 14px; no Unicode glyphs as icons.
+  `icons/list-todo.svg` and `icons/folder-plus.svg`) at 14px; no Unicode glyphs as
+  icons.
 - Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
   from a menu or click path; no surface prints shortcut text or a hint line.
 - A surface header may wrap; it never clips. Narrow panes drop no action.
