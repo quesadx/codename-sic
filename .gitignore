@@ -10,6 +10,9 @@ result-*
 /.worktrees/
 /vaults/
 
+# Generated knowledge graph (rebuildable with /graphify . --update)
+graphify-out/
+
 # Local state
 *.db
 *.db-shm

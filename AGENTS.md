@@ -31,6 +31,14 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 | `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |
 | `app-cli` | `sic` binary (vault, search, secret commands) |
 
+## Knowledge graph
+
+`graphify-out/` (untracked) holds a generated map of the workspace: `graph.json`,
+`GRAPH_REPORT.md`, `graph.html`. It is never a source of truth; files and code win.
+Query it before broad greps (`graphify query "..."`, `graphify def NAME`,
+`graphify callers NAME`). The git hooks rebuild it for code on commit, checkout, merge
+and rebase; run `/graphify . --update` by hand after doc changes.
+
 ## Non-negotiables
 
 - Files are the source of truth; SQLite is a rebuildable index. The database must never
