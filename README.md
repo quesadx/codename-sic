@@ -33,6 +33,15 @@ nix profile install .#     # install `sic` into the current profile
 sic ~/notes
 ```
 
+Or use the installer script, which puts `sic` in `~/.local/bin` (or `$XDG_BIN_HOME`):
+
+```sh
+./scripts/install.sh            # build and install
+./scripts/install.sh update     # rebuild and overwrite the installed copy
+./scripts/install.sh uninstall  # remove it
+sic ~/notes
+```
+
 Without a profile install, build once and run the absolute path:
 
 ```sh
