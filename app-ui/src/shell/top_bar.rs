@@ -44,6 +44,22 @@ impl Shell {
                         cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::Settings, cx)),
                     ),
             )
+            .when(self.vault.is_some(), |bar| {
+                bar.child(div().w(px(1.)).h(rems(1.)).mx_1().bg(border))
+                    .child(
+                        Button::new("top-bar-jump")
+                            .label("Go to note")
+                            .icon(Icon::new(IconName::Search))
+                            .ghost()
+                            .small()
+                            .compact()
+                            .tooltip("Jump to a note in this vault")
+                            .accessibility_label("Go to note")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_palette(PaletteMode::Notes, window, cx);
+                            })),
+                    )
+            })
             .child(div().flex_1())
             .when_some(self.vault.as_ref(), |bar, vault| {
                 bar.child(
@@ -163,14 +179,13 @@ impl Shell {
     }
 
     fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let has_vault = self.vault.is_some();
         let has_note = self.active_tab().is_some();
         let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
         let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
         let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
+        let calendar = self.pane == SidebarPane::Calendar;
         let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
-        let calendar = self.calendar.is_some();
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
         let can_reset_zoom = self.zoom != 1.0;
@@ -199,6 +214,14 @@ impl Shell {
             |this, window, cx| this.show_agenda(window, cx),
         ));
         rows.push(top_menu_item(
+            "menu-view-calendar",
+            "Calendar",
+            self.vault.is_some(),
+            calendar,
+            cx,
+            |this, window, cx| this.show_calendar(window, cx),
+        ));
+        rows.push(top_menu_item(
             "menu-view-projects",
             "Projects",
             true,
@@ -214,14 +237,6 @@ impl Shell {
             preview,
             cx,
             |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
-        ));
-        rows.push(top_menu_item(
-            "menu-view-calendar",
-            "Calendar",
-            has_vault,
-            calendar,
-            cx,
-            |this, window, cx| this.toggle_calendar(&ToggleCalendar, window, cx),
         ));
         rows.push(top_menu_separator(cx));
         rows.push(top_menu_item(

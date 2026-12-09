@@ -43,32 +43,50 @@ off; surfaces stay solid.
 
 ## Structure
 
-- Top bar 34px across the whole window: the File/View/Settings menus and the vault name
-  muted at the right. There is no `sic` wordmark; the window title carries the app name.
+- Top bar 34px across the whole window: the File/View/Settings menus, a hairline, a
+  `Search` + **Go to note** control that opens the quick switcher, and the vault name
+  muted at the right. There is no `sic` wordmark; the window title carries the app
+  name.
 - Sidebar 248px by default, resized by dragging its outer edge (clamped to
-  160–480px, double-click the edge to reset): five icon options in a 34px toolbar
-  (active option filled, hover fill plus a tooltip naming the pane and what it holds),
-  then a flush 26px-row list. The View menu can hide the sidebar or move it to the
-  right edge; the choice persists. The status bar counts the active pane; the toolbar
-  icon marks which one. File rows show the directory muted and the file name in text
-  colour, truncated with an ellipsis.
+  160–480px, double-click the edge to reset): six icon options in a 34px toolbar
+  (Notes, Tasks, Agenda, Calendar, Projects, Links; active option filled, hover fill
+  plus a tooltip naming the pane and what it holds), then a flush 26px-row list. The
+  pane owns the content surface: Calendar opens the month/week grid, Projects with an
+  open dashboard shows it, and every other pane shows the note tabs. Leaving a pane
+  leaves its surface. The View menu can hide the sidebar or move it to the right edge;
+  the choice persists. The status bar counts the active pane; the toolbar icon marks
+  which one. File rows show the directory muted and the file name in text colour,
+  truncated with an ellipsis.
+- Calendar: a 34px header with previous/title/next, Today, New event, Month/Week and
+  close; the grid fills the pane. The sidebar's Calendar pane lists the selected day's
+  events (time column, title) with a pinned New event action, so a day selection has a
+  readable result and a way to add to it. The empty calendar says No events yet and
+  offers New event; saving creates `calendar/`.
 - Note tabs: one 34px strip above the content, flush left, with the close control on
-  each tab, an overflow menu and the Raw/Preview cell at the end. The active tab uses the
-  content fill; the strip shares the sidebar fill. An unsaved tab carries the square
-  dot; duplicate basenames show the last directory and file name, or the full path when
-  those collide. There is no second header row under the tabs.
+  each tab, an overflow menu, a New note `+`, and the Raw/Preview cell at the end. The
+  active tab uses the content fill; the strip shares the sidebar fill. An unsaved tab
+  carries the square dot; duplicate basenames show the last directory and file name, or
+  the full path when those collide. There is no second header row under the tabs.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
   preview reads in a 760px column centred in the pane so long lines stay readable.
-- Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
-  status and source path, then the owners, milestones, repositories and tasks sections.
-  An empty board is one line, not three empty columns.
+- Project dashboard: a 34px header with a back control, the title, status and source
+  path, List/Board/Timeline switches and close; then the owners, milestones,
+  repositories and tasks sections. An empty board is one line, not three empty columns.
+  Escape returns to the note; back returns to the project list.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
   darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character
-  counts, each fact a cell cut by a full-height hairline. The View menu can hide it.
+  counts on the left, and the caret's line/column plus zoom on the right, each fact a
+  cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. List rows, tabs and calendar entries carry a right-click menu with the same
-  actions as their keyboard and click paths.
+  backdrop. The command palette lists notes, search, capture, every pane, New calendar
+  event, ICS and quit; its list clips only at whole rows. List rows, tabs and calendar
+  entries carry a right-click menu with the same actions as their keyboard and click
+  paths.
+- Empty content states carry their next step: no vault points at settings, no note
+  offers New note and Go to note, an empty calendar offers New event.
+- The window has a 640×480 minimum; calendar and project headers wrap to a second row
+  instead of clipping when the content pane is narrow.
 
 ## Rules
 
@@ -80,6 +98,8 @@ off; surfaces stay solid.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
-- Icons come from `gpui-component`'s icon set at 14px; no Unicode glyphs as icons.
+- Icons come from the Lucide set `gpui-component` bundles (plus the app's own
+  `icons/list-todo.svg`) at 14px; no Unicode glyphs as icons.
 - Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
   from a menu or click path; no surface prints shortcut text or a hint line.
+- A surface header may wrap; it never clips. Narrow panes drop no action.

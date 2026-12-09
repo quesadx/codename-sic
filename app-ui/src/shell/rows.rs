@@ -59,6 +59,7 @@ pub(super) fn task_row(
         .gap_2()
         .h(rems(1.625))
         .px_3()
+        .cursor_pointer()
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -277,6 +278,7 @@ pub(super) fn project_card(
         .flex_col()
         .gap_1()
         .p_2()
+        .cursor_pointer()
         .text_color(foreground)
         .when(selected, |card| card.bg(selected_background))
         .when(!selected, |card| {
@@ -411,6 +413,7 @@ pub(super) fn project_row(
         .gap_2()
         .h(rems(1.625))
         .px_3()
+        .cursor_pointer()
         .overflow_hidden()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -440,6 +443,74 @@ pub(super) fn project_row(
         .child(div().flex_none().text_xs().text_color(muted).child(detail))
 }
 
+/// One event in the calendar sidebar's day list, at the shared 26px row height.
+pub(super) fn calendar_event_row(
+    index: usize,
+    item: &crate::calendar_view::CalendarItem,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static {
+    let theme = cx.theme();
+    let foreground = theme.sidebar_foreground;
+    let muted = theme.muted_foreground;
+    let hover_background = theme.list_hover;
+    let label = calendar_view::item_text(item);
+    let name = item.name.clone();
+    let uid = item.uid.clone();
+    let menu_name = item.name.clone();
+    let menu_uid = item.uid.clone();
+    let time = item.time.clone().unwrap_or_else(|| "all-day".to_owned());
+    div()
+        .id(format!("calendar-day-event-{index}"))
+        .role(Role::ListItem)
+        .aria_label(label)
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(rems(1.625))
+        .px_3()
+        .cursor_pointer()
+        .overflow_hidden()
+        .text_color(foreground)
+        .hover(move |row| row.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.edit_calendar_event(&name, uid.clone(), window, cx);
+        }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            move |menu, _, _| {
+                let shell = shell.clone();
+                let name = menu_name.clone();
+                let uid = menu_uid.clone();
+                menu.item(
+                    PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+                        let _ = shell.update(cx, |this, cx| {
+                            this.edit_calendar_event(&name, uid.clone(), window, cx);
+                        });
+                    }),
+                )
+            }
+        })
+        .child(
+            div()
+                .flex_none()
+                .w(rems(3.25))
+                .truncate()
+                .text_xs()
+                .text_color(muted)
+                .child(time),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_sm()
+                .child(item.summary.clone()),
+        )
+}
+
 pub(super) fn backlink_row(
     index: usize,
     path: &str,
@@ -461,6 +532,7 @@ pub(super) fn backlink_row(
         .items_center()
         .h(rems(1.625))
         .px_3()
+        .cursor_pointer()
         .text_sm()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -516,6 +588,7 @@ pub(super) fn note_row(
         .items_center()
         .h(rems(1.625))
         .px_3()
+        .cursor_pointer()
         .overflow_hidden()
         .text_sm()
         .text_color(foreground)

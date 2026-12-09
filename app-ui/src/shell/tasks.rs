@@ -15,6 +15,7 @@ impl Shell {
         match self.pane {
             SidebarPane::Notes
             | SidebarPane::Agenda
+            | SidebarPane::Calendar
             | SidebarPane::Projects
             | SidebarPane::Links => self.show_tasks(window, cx),
             SidebarPane::Tasks => self.show_notes(window, cx),
@@ -35,6 +36,7 @@ impl Shell {
             SidebarPane::Agenda => self.show_notes(window, cx),
             SidebarPane::Notes
             | SidebarPane::Tasks
+            | SidebarPane::Calendar
             | SidebarPane::Projects
             | SidebarPane::Links => self.show_agenda(window, cx),
         }
@@ -325,7 +327,7 @@ impl Shell {
                 self.load_projects(window, cx);
                 self.load_tasks(window, cx);
             }
-            SidebarPane::Notes | SidebarPane::Links => {}
+            SidebarPane::Notes | SidebarPane::Calendar | SidebarPane::Links => {}
         }
     }
 }

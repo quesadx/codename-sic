@@ -388,6 +388,9 @@ impl Shell {
             return;
         }
         self.pane = pane;
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
         self.task_message = None;
         window.focus(&self.focus, cx);
         self.load_tasks(window, cx);
@@ -400,7 +403,8 @@ impl Shell {
         }
         self.pane = SidebarPane::Projects;
         self.calendar = None;
-        self.calendar_editor = None;
+        self.project_open = None;
+        self.clear_repos();
         window.focus(&self.focus, cx);
         self.load_projects(window, cx);
         self.load_tasks(window, cx);
@@ -414,7 +418,29 @@ impl Shell {
         self.pane = SidebarPane::Notes;
         self.calendar = None;
         self.calendar_editor = None;
+        self.project_open = None;
+        self.clear_repos();
         self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// Make the calendar the content surface and its day list the sidebar body.
+    pub(super) fn show_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        if self.vault.is_none() {
+            return;
+        }
+        self.pane = SidebarPane::Calendar;
+        self.project_open = None;
+        self.clear_repos();
+        if self.calendar.is_none() {
+            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+            self.load_calendar(window, cx);
+        }
+        window.focus(&self.focus, cx);
         cx.notify();
     }
 

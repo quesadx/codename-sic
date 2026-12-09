@@ -76,14 +76,20 @@ const SIDEBAR_MAX_WIDTH: f32 = 30.;
 const CAPTURE_NOTE: &str = "Inbox.md";
 
 /// Fixed command set; label and action travel together so reordering is safe.
-const COMMANDS: [(&str, CommandId); 10] = [
-    ("Reload notes", CommandId::ReloadNotes),
-    ("New note", CommandId::NewNote),
-    ("Open in new tab", CommandId::OpenInNewTab),
+/// Navigation comes first: the palette is also how a keyboard user reaches every
+/// pane, not only the ten original note actions.
+const COMMANDS: [(&str, CommandId); 14] = [
+    ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
+    ("New note", CommandId::NewNote),
     ("Capture task", CommandId::CaptureTask),
-    ("Show notes", CommandId::ShowNotes),
-    ("Toggle calendar", CommandId::ToggleCalendar),
+    ("New calendar event", CommandId::NewEvent),
+    ("Go to calendar", CommandId::Calendar),
+    ("Go to tasks", CommandId::Tasks),
+    ("Go to agenda", CommandId::Agenda),
+    ("Go to projects", CommandId::Projects),
+    ("Open in new tab", CommandId::OpenInNewTab),
+    ("Reload notes", CommandId::ReloadNotes),
     ("Import ICS", CommandId::ImportIcs),
     ("Export ICS", CommandId::ExportIcs),
     ("Quit", CommandId::Quit),
@@ -91,13 +97,17 @@ const COMMANDS: [(&str, CommandId); 10] = [
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommandId {
-    ReloadNotes,
-    NewNote,
-    OpenInNewTab,
+    Notes,
+    Tasks,
+    Agenda,
+    Calendar,
+    Projects,
     SearchNotes,
+    NewNote,
     CaptureTask,
-    ShowNotes,
-    ToggleCalendar,
+    NewEvent,
+    OpenInNewTab,
+    ReloadNotes,
     ImportIcs,
     ExportIcs,
     Quit,
@@ -487,29 +497,58 @@ enum SidebarPane {
     Notes,
     Tasks,
     Agenda,
+    Calendar,
     Projects,
     Links,
 }
 
 impl SidebarPane {
+    /// Every pane in toolbar order. One list keeps the buttons, the labels and
+    /// the info lines in step.
+    const ALL: [Self; 6] = [
+        Self::Notes,
+        Self::Tasks,
+        Self::Agenda,
+        Self::Calendar,
+        Self::Projects,
+        Self::Links,
+    ];
+
     fn label(self) -> &'static str {
         match self {
             Self::Notes => "Notes",
             Self::Tasks => "Tasks",
             Self::Agenda => "Agenda",
+            Self::Calendar => "Calendar",
             Self::Projects => "Projects",
             Self::Links => "Links",
         }
     }
 
-    fn icon(self) -> IconName {
+    /// Stable test and accessibility id for the pane's toolbar button.
+    fn tab_id(self) -> &'static str {
         match self {
-            Self::Notes => IconName::FileText,
-            Self::Tasks => IconName::CircleCheck,
-            Self::Agenda => IconName::Calendar,
-            Self::Projects => IconName::Folder,
-            Self::Links => IconName::ExternalLink,
+            Self::Notes => "tab-notes",
+            Self::Tasks => "tab-tasks",
+            Self::Agenda => "tab-agenda",
+            Self::Calendar => "tab-calendar",
+            Self::Projects => "tab-projects",
+            Self::Links => "tab-links",
         }
+    }
+
+    /// The pane icon, from the same Lucide set the kit bundles. Paths are used
+    /// rather than `IconName` so panes can name icons outside the kit's subset.
+    fn icon(self) -> Icon {
+        let path = match self {
+            Self::Notes => "icons/file-text.svg",
+            Self::Tasks => "icons/circle-check.svg",
+            Self::Agenda => "icons/list-todo.svg",
+            Self::Calendar => "icons/calendar.svg",
+            Self::Projects => "icons/folder.svg",
+            Self::Links => "icons/external-link.svg",
+        };
+        Icon::default().path(path)
     }
 
     /// One line for the pane tooltip: what it holds, not what it is called.
@@ -518,6 +557,7 @@ impl SidebarPane {
             Self::Notes => "All notes in the vault",
             Self::Tasks => "Every task in the vault",
             Self::Agenda => "Open tasks by date",
+            Self::Calendar => "Events by day and month",
             Self::Projects => "Milestones, repos and follow-ups",
             Self::Links => "Notes that link to this one",
         }

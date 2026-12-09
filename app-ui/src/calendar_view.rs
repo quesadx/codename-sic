@@ -144,6 +144,24 @@ pub(crate) fn month_label(anchor: Date) -> String {
     anchor.strftime("%B %Y").to_string()
 }
 
+/// The selected day in the sidebar: relative for today and tomorrow, then the
+/// weekday and date so a single row still says which day it holds.
+pub(crate) fn day_label(date: Date, today: Date) -> String {
+    let day = format!(
+        "{} {} {}",
+        date.strftime("%a"),
+        date.day(),
+        date.strftime("%b")
+    );
+    if date == today {
+        format!("Today · {day}")
+    } else if date == today.tomorrow().unwrap_or(today) {
+        format!("Tomorrow · {day}")
+    } else {
+        day
+    }
+}
+
 pub(crate) fn week_label(days: &[Date]) -> String {
     match (days.first(), days.last()) {
         (Some(first), Some(last)) => {
@@ -300,6 +318,18 @@ mod tests {
         assert_eq!(days[6], date(2026, 11, 29));
         assert_eq!(month_label(date(2026, 11, 25)), "November 2026");
         assert_eq!(week_label(&days), "Nov 23 – Nov 29, 2026");
+    }
+
+    #[test]
+    fn day_label_names_today_and_tomorrow() {
+        let today = date(2026, 11, 25);
+
+        assert_eq!(day_label(today, today), "Today · Wed 25 Nov");
+        assert_eq!(
+            day_label(date(2026, 11, 26), today),
+            "Tomorrow · Thu 26 Nov"
+        );
+        assert_eq!(day_label(date(2026, 12, 1), today), "Tue 1 Dec");
     }
 
     #[test]

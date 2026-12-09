@@ -190,10 +190,7 @@ fn shell_renders_its_regions_and_empty_state(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert_eq!(window.find("sidebar-empty").label(), Some("No vault open"));
-        assert_eq!(
-            window.find("content").label(),
-            Some("Open a vault to begin")
-        );
+        assert_eq!(window.find("content").label(), Some("No vault open"));
         assert_eq!(window.find("status-vault").label(), Some("No vault open"));
         assert!(window.find("sidebar").bounds().size.width > px(0.));
     })
@@ -321,10 +318,7 @@ fn missing_vault_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
             "error was {error:?}"
         );
         assert_eq!(window.find("status-vault").label(), Some("No vault open"));
-        assert_eq!(
-            window.find("content").label(),
-            Some("Open a vault to begin")
-        );
+        assert_eq!(window.find("content").label(), Some("No vault open"));
         window.press("down", cx);
     })
     .expect("render missing vault");
@@ -872,6 +866,31 @@ fn any_dirty_tab_refuses_quit_and_background_writes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn closing_the_last_tab_offers_a_new_note(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-editor").is_none());
+        assert!(window.try_find("content-empty").is_some());
+        assert!(window.try_find("new-tab").is_some());
+
+        window.click("content-new-note", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewNote)
+        );
+        window.press("escape", cx);
+    })
+    .expect("empty content offers a new note");
+}
+
+#[gpui_kit::test]
 fn closing_a_tab_under_the_calendar_keeps_focus_out_of_the_hidden_editor(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -1065,6 +1084,30 @@ fn tab_click_leaves_the_project_dashboard(cx: &mut TestAppContext) {
     .expect("tab from dashboard");
     assert!(cx.update(|cx| shell.read(cx).project_open.is_none()));
     assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Notes);
+}
+
+#[gpui_kit::test]
+fn project_dashboard_header_returns_to_the_project_list(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("project-dashboard").is_some());
+        assert!(window.try_find("project-header").is_some());
+        assert_eq!(window.find("project-title").label(), Some("Sic"));
+
+        window.click("project-back", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("project-dashboard").is_none());
+        assert!(window.try_find("project-list").is_some());
+    })
+    .expect("back to projects");
+    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Projects);
+    assert!(cx.update(|cx| shell.read(cx).project_open.is_none()));
 }
 
 #[gpui_kit::test]
@@ -1547,7 +1590,7 @@ fn palette_cancel_returns_focus_to_the_editor_that_opened_it(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn command_palette_reloads_notes(cx: &mut TestAppContext) {
     let temp = palette_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1555,18 +1598,27 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
         assert_eq!(
             command_rows(window),
             [
-                "Reload notes",
-                "New note",
-                "Open in new tab",
+                "Go to note",
                 "Search notes",
+                "New note",
                 "Capture task",
-                "Show notes",
-                "Toggle calendar",
-                "Import ICS",
-                "Export ICS",
-                "Quit"
+                "New calendar event",
+                "Go to calendar",
+                "Go to tasks",
+                "Go to agenda",
+                "Go to projects",
+                "Open in new tab",
+                "Reload notes"
             ]
         );
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("reload", window, cx));
+            }
+        });
+        window.render_frame(cx);
     })
     .expect("command palette");
 
@@ -1617,7 +1669,7 @@ fn command_palette_switches_mode_and_quits(cx: &mut TestAppContext) {
             if let Some(palette) = &shell.palette {
                 palette
                     .state
-                    .update(cx, |state, cx| state.set_query("show notes", window, cx));
+                    .update(cx, |state, cx| state.set_query("go to note", window, cx));
             }
         });
         window.render_frame(cx);
@@ -1793,9 +1845,9 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Notes",
                 "Tasks",
                 "Agenda",
+                "Calendar",
                 "Projects",
                 "Toggle preview",
-                "Calendar",
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",
@@ -2039,7 +2091,7 @@ fn search_empty_query_clears_and_no_matches_is_reported(cx: &mut TestAppContext)
 fn reload_notes_refreshes_the_search_index(cx: &mut TestAppContext) {
     let temp = search_fixture();
     let index = temp.path().join("index.sqlite3");
-    let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
 
     // Build the index once, then leave search.
     cx.update_window(handle, |_, window, cx| {
@@ -2056,6 +2108,13 @@ fn reload_notes_refreshes_the_search_index(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("reload", window, cx));
+            }
+        });
         window.render_frame(cx);
         window.press("enter", cx);
     })
@@ -3010,7 +3069,13 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
 
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("calendar-month-grid").is_some());
-        assert_eq!(window.find("status-vault").label(), Some("4 events"));
+        assert!(window.try_find("calendar-sidebar").is_some());
+        let status = window
+            .find("status-vault")
+            .label()
+            .expect("status")
+            .to_owned();
+        assert!(status.starts_with("4 events"), "{status:?}");
         assert_eq!(window.find("calendar-title").label(), Some(month.as_str()));
         assert_eq!(
             window.find(format!("calendar-day-{today}")).label(),
@@ -3020,8 +3085,10 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
             window.find(format!("calendar-day-{today}")).selected(),
             Some(true)
         );
-        assert_eq!(window.find_all_by_label("Release day").len(), 1);
-        assert!(window.try_find_by_label("09:00 Standup").is_none());
+        // The grid cell and the selected-day list both carry the event.
+        assert_eq!(window.find_all_by_label("Release day").len(), 2);
+        // The sidebar keeps the events the month cell has no room for.
+        assert!(window.try_find_by_label("09:00 Standup").is_some());
         assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
         assert!(window.try_find_by_label("Hidden").is_none());
 
@@ -3056,8 +3123,8 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
             window.find(format!("calendar-day-{today}")).selected(),
             Some(true)
         );
-        assert_eq!(window.find_all_by_label("09:00 Standup").len(), 1);
-        assert_eq!(window.find_all_by_label("15:00 Focus block").len(), 1);
+        assert_eq!(window.find_all_by_label("09:00 Standup").len(), 2);
+        assert_eq!(window.find_all_by_label("15:00 Focus block").len(), 2);
         window.press("m", cx);
         assert!(window.try_find("calendar-month-grid").is_some());
 
@@ -3074,7 +3141,7 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         window.press("w", cx);
         assert!(window.try_find("calendar-week-grid").is_some());
         assert_eq!(window.find("calendar-title").label(), Some(week.as_str()));
-        assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
+        assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 2);
 
         window.press("m", cx);
         assert!(window.try_find("calendar-month-grid").is_some());
@@ -3093,10 +3160,13 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("calendar").is_some());
-        assert_eq!(
-            window.find("status-vault").label(),
-            Some("4 events · unsaved")
-        );
+        let status = window
+            .find("status-vault")
+            .label()
+            .expect("status")
+            .to_owned();
+        assert!(status.contains("4 events"), "{status:?}");
+        assert!(status.contains("unsaved"), "{status:?}");
         window.press("ctrl-shift-c", cx);
     })
     .expect("close calendar");
@@ -3110,6 +3180,150 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert!(editor_value(shell.read(cx), cx).ends_with(" draft"));
     });
+}
+
+#[gpui_kit::test]
+fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
+    let (temp, today, tomorrow) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-calendar", cx);
+    })
+    .expect("open calendar pane");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        // The pane opens the grid and its selected-day companion together.
+        assert!(window.try_find("calendar").is_some());
+        assert!(window.try_find("calendar-sidebar").is_some());
+        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
+        assert_eq!(window.find_all_by_label("Release day").len(), 2);
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("Today"), "{header:?}");
+
+        // Selecting an empty day retargets the list; no event pill eats the click.
+        let empty = tomorrow
+            .checked_add(jiff::Span::new().days(1))
+            .expect("empty day");
+        window.click(format!("calendar-day-{empty}"), cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-day-empty").is_some());
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(
+            header.contains(&calendar_view::day_label(empty, today)),
+            "{header:?}"
+        );
+
+        // The pane's own action starts an event on the selected day.
+        window.click("calendar-sidebar-new", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_some());
+        window.click("calendar-editor-cancel", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_none());
+
+        // The next pane owns the content again.
+        window.click("tab-tasks", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
+        assert!(window.try_find("calendar").is_none());
+        assert!(window.try_find("note-editor").is_some());
+    })
+    .expect("calendar pane from the toolbar");
+}
+
+#[gpui_kit::test]
+fn top_bar_and_tab_strip_open_the_note_prompts(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("top-bar-jump", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("palette").is_some());
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::Notes)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+
+        window.click("new-tab", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewNote)
+        );
+        window.press("escape", cx);
+    })
+    .expect("note prompts");
+}
+
+#[gpui_kit::test]
+fn palette_navigates_to_the_calendar_and_starts_an_event(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    let run = |handle: AnyWindowHandle, query: &str, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query(query, window, cx));
+                }
+            });
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("run palette command");
+        cx.run_until_parked();
+    };
+
+    run(handle, "go to calendar", cx);
+    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Calendar);
+
+    run(handle, "new calendar event", cx);
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.pane, SidebarPane::Calendar);
+        assert!(shell.calendar_editor.is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn status_bar_reports_the_caret_line_and_column(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status-caret").label(),
+            Some("Line 4, column 7")
+        );
+    })
+    .expect("caret status");
 }
 
 #[gpui_kit::test]
@@ -3127,7 +3341,9 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
             .label()
             .expect("empty label")
             .to_owned();
-        assert!(empty.contains("No calendar folder"), "{empty}");
+        assert!(empty.contains("No events yet"), "{empty}");
+        // The empty state offers the first event, not a folder chore.
+        assert!(window.try_find("calendar-empty-new").is_some());
     })
     .expect("missing calendar folder");
 
@@ -3158,12 +3374,13 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
             .expect("warning label")
             .to_owned();
         assert!(warning.contains("bad.ics"), "{warning}");
-        assert_eq!(window.find_all_by_label("Good event").len(), 1);
+        assert_eq!(window.find_all_by_label("Good event").len(), 2);
 
-        // Selecting a note leaves the calendar for that note.
-        window.click("note-0", cx);
+        // Escape leaves the calendar pane for the note behind it.
+        window.press("escape", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar").is_none());
+        assert!(window.try_find("note-editor").is_some());
     })
     .expect("warning and good sibling");
 }
@@ -3203,7 +3420,13 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("New event").len(), 1);
+        assert!(window.try_find("calendar-editor").is_none());
+        assert!(window.try_find("calendar-day-event-0").is_some());
+        assert!(
+            window
+                .try_find(format!("calendar-event-{today}-0"))
+                .is_some()
+        );
 
         // The new all-day event sorts first on today's cell; clicking edits it.
         window.click(format!("calendar-event-{today}-0"), cx);
@@ -3222,7 +3445,7 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
     assert!(!renamed_text.contains("SUMMARY:New event"));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Renamed").len(), 1);
+        assert_eq!(window.find_all_by_label("Renamed").len(), 2);
 
         // The renamed event is now the only row in today's cell.
         window.click(format!("calendar-event-{today}-0"), cx);
@@ -3313,7 +3536,7 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
     assert!(temp.path().join("calendar").is_dir());
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("First event").len(), 1);
+        assert_eq!(window.find_all_by_label("First event").len(), 2);
     })
     .expect("event rendered");
 }
@@ -3365,7 +3588,7 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
     assert!(temp.path().join("calendar/imported.ics").is_file());
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find_all_by_label("Imported event").len(), 1);
+        assert_eq!(window.find_all_by_label("Imported event").len(), 2);
         let notice = window
             .find("calendar-notice")
             .label()
@@ -4850,7 +5073,8 @@ fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         assert!(shell.read(cx).calendar_editor.is_some());
-        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
+        // The calendar owns the draft, so the pane stays on the calendar.
+        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
     })
     .expect("draft kept");
 }

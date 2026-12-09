@@ -4,10 +4,11 @@ use super::*;
 
 impl Shell {
     pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = if self.tabs.is_empty() {
-            None
-        } else {
+        let has_vault = self.vault.is_some();
+        let tabs = if has_vault {
             Some(self.tab_strip(window, cx))
+        } else {
+            None
         };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -17,26 +18,66 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
 
-        let body = if self.calendar.is_some() {
+        let can_open_settings = self.config_dir.as_ref().is_some_and(|dir| dir.is_dir());
+        let body = if self.pane == SidebarPane::Calendar {
             self.calendar_content(cx)
         } else if self.pane == SidebarPane::Projects && self.project_open.is_some() {
             self.project_content(cx)
         } else {
             match (&self.vault, self.active_tab()) {
-                (None, _) => centered_hint_message(
-                    "content",
-                    "Open a vault to begin".to_owned(),
-                    "Pass a vault folder as the first argument.".to_owned(),
-                    muted,
-                )
-                .into_any_element(),
-                (Some(_), None) => centered_hint_message(
-                    "content-empty",
-                    "No note open".to_owned(),
-                    "Choose a note from the sidebar or the tab strip.".to_owned(),
-                    muted,
-                )
-                .into_any_element(),
+                (None, _) => {
+                    let mut actions = Vec::new();
+                    if can_open_settings {
+                        actions.push(
+                            Button::new("content-config-folder")
+                                .label("Open config folder")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if let Some(dir) = &this.config_dir {
+                                        cx.open_url(&file_url(dir));
+                                    }
+                                }))
+                                .into_any_element(),
+                        );
+                    }
+                    centered_hint_message(
+                        "content",
+                        "No vault open".to_owned(),
+                        "Launch sic with a folder, or set \"vault\" in settings.json.".to_owned(),
+                        muted,
+                        actions,
+                    )
+                    .into_any_element()
+                }
+                (Some(_), None) => {
+                    let actions = vec![
+                        Button::new("content-new-note")
+                            .label("New note")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.new_note_prompt(&NewNote, window, cx);
+                            }))
+                            .into_any_element(),
+                        Button::new("content-go-to-note")
+                            .label("Go to note")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_palette(PaletteMode::Notes, window, cx);
+                            }))
+                            .into_any_element(),
+                    ];
+                    centered_hint_message(
+                        "content-empty",
+                        "No note open".to_owned(),
+                        "Choose a note from the sidebar, or start a new one.".to_owned(),
+                        muted,
+                        actions,
+                    )
+                    .into_any_element()
+                }
                 (Some(_), Some(note)) => {
                     let message = note.message.clone();
                     let conflict = note.conflict;

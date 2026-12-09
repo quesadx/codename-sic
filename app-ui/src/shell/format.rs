@@ -181,6 +181,7 @@ pub(super) fn centered_hint_message(
     label: String,
     hint: String,
     color: Hsla,
+    actions: Vec<AnyElement>,
 ) -> impl IntoElement {
     div()
         .id(id)
@@ -195,6 +196,9 @@ pub(super) fn centered_hint_message(
         .p_4()
         .child(div().text_sm().text_color(color).child(label))
         .child(div().text_xs().text_color(color).child(hint))
+        .when(!actions.is_empty(), |state| {
+            state.child(div().flex().items_center().gap_2().pt_3().children(actions))
+        })
 }
 
 pub(super) fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
@@ -226,4 +230,71 @@ pub(super) fn empty_state_hint(
         .p_3()
         .child(div().text_sm().text_color(color).child(label))
         .child(div().text_xs().text_color(color).child(hint))
+}
+
+/// A sidebar load error with the one recovery action it supports.
+pub(super) fn sidebar_error(
+    id: &'static str,
+    message: String,
+    cx: &mut Context<Shell>,
+    retry: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let danger = cx.theme().danger_foreground;
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(message.clone())
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .p_3()
+        .child(div().text_sm().text_color(danger).child(message))
+        .child(
+            Button::new(format!("{id}-retry"))
+                .label("Retry")
+                .small()
+                .ghost()
+                .accessibility_label("Retry")
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    retry(this, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+/// A flat text toggle used in the 34px headers of the calendar and project
+/// surfaces: square, 24px high, with the active fill from a selected row.
+pub(super) fn text_button(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let active_background = theme.list_active;
+    let foreground = theme.foreground;
+    let hover = theme.list_hover;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .test_support()
+        .aria_label(label)
+        .aria_selected(active)
+        .flex()
+        .items_center()
+        .h(rems(1.5))
+        .px_2()
+        .cursor_pointer()
+        .text_sm()
+        .when(active, move |button| {
+            button.bg(active_background).text_color(foreground)
+        })
+        .hover(move |button| button.bg(hover))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
+        .child(label)
+        .into_any_element()
 }

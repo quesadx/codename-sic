@@ -9,6 +9,9 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Links;
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
         window.focus(&self.focus, cx);
         if self.index_path.is_none() {
             self.backlinks =
@@ -285,6 +288,7 @@ impl Shell {
             SidebarPane::Projects => self
                 .project_at(self.project_selected)
                 .map(|record| record.path.clone()),
+            SidebarPane::Calendar => None,
         };
         if let Some(path) = path {
             self.open_note(path, OpenMode::NewTab, window, cx);
@@ -359,6 +363,7 @@ impl Shell {
                 }
                 SidebarPane::Tasks => self.task_body(cx),
                 SidebarPane::Agenda => self.agenda_body(cx),
+                SidebarPane::Calendar => self.calendar_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
             }
@@ -366,15 +371,10 @@ impl Shell {
             empty_state("No vault open", muted).into_any_element()
         };
 
-        let mut pane_tools: Vec<AnyElement> = Vec::with_capacity(5);
-        for (id, pane) in [
-            ("tab-notes", SidebarPane::Notes),
-            ("tab-tasks", SidebarPane::Tasks),
-            ("tab-agenda", SidebarPane::Agenda),
-            ("tab-projects", SidebarPane::Projects),
-            ("tab-links", SidebarPane::Links),
-        ] {
-            pane_tools.push(pane_tool(id, pane, self.pane == pane, cx).into_any_element());
+        let mut pane_tools: Vec<AnyElement> = Vec::with_capacity(SidebarPane::ALL.len());
+        for pane in SidebarPane::ALL {
+            pane_tools
+                .push(pane_tool(pane.tab_id(), pane, self.pane == pane, cx).into_any_element());
         }
 
         div()
@@ -439,15 +439,11 @@ impl Shell {
         let danger = theme.danger_foreground;
         match &self.tasks {
             TaskList::Loading => empty_state("Loading tasks…", muted).into_any_element(),
-            TaskList::Error(error) => div()
-                .id("task-error")
-                .test_support()
-                .aria_label(error.clone())
-                .p_3()
-                .text_sm()
-                .text_color(danger)
-                .child(error.clone())
-                .into_any_element(),
+            TaskList::Error(error) => {
+                sidebar_error("task-error", error.clone(), cx, |this, window, cx| {
+                    this.load_tasks(window, cx);
+                })
+            }
             TaskList::Loaded(tasks) if tasks.is_empty() => {
                 empty_state_hint("No tasks", "Write - [ ] in a note.", muted).into_any_element()
             }
@@ -499,15 +495,11 @@ impl Shell {
         let danger = theme.danger_foreground;
         match &self.projects {
             ProjectState::Loading => empty_state("Loading projects…", muted).into_any_element(),
-            ProjectState::Error(error) => div()
-                .id("project-error")
-                .test_support()
-                .aria_label(error.clone())
-                .p_3()
-                .text_sm()
-                .text_color(danger)
-                .child(error.clone())
-                .into_any_element(),
+            ProjectState::Error(error) => {
+                sidebar_error("project-error", error.clone(), cx, |this, window, cx| {
+                    this.load_projects(window, cx);
+                })
+            }
             ProjectState::Loaded(list) if list.projects.is_empty() && list.errors.is_empty() => {
                 empty_state_hint("No projects", "Add project frontmatter to a note.", muted)
                     .into_any_element()
@@ -552,18 +544,13 @@ impl Shell {
     pub(super) fn link_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         match &self.backlinks {
             BacklinkLoad::Loading => empty_state("Loading links…", muted).into_any_element(),
-            BacklinkLoad::Error(error) => div()
-                .id("links-error")
-                .test_support()
-                .aria_label(error.clone())
-                .p_3()
-                .text_sm()
-                .text_color(danger)
-                .child(error.clone())
-                .into_any_element(),
+            BacklinkLoad::Error(error) => {
+                sidebar_error("links-error", error.clone(), cx, |this, window, cx| {
+                    this.show_links(window, cx);
+                })
+            }
             BacklinkLoad::Loaded(paths) if paths.is_empty() => {
                 empty_state_hint("No backlinks", "No other note links here yet.", muted)
                     .into_any_element()
@@ -595,18 +582,13 @@ impl Shell {
     pub(super) fn agenda_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         match &self.tasks {
             TaskList::Loading => empty_state("Loading agenda…", muted).into_any_element(),
-            TaskList::Error(error) => div()
-                .id("agenda-error")
-                .test_support()
-                .aria_label(error.clone())
-                .p_3()
-                .text_sm()
-                .text_color(danger)
-                .child(error.clone())
-                .into_any_element(),
+            TaskList::Error(error) => {
+                sidebar_error("agenda-error", error.clone(), cx, |this, window, cx| {
+                    this.load_tasks(window, cx);
+                })
+            }
             TaskList::Loaded(tasks) => {
                 let groups = agenda_groups(tasks, jiff::ZonedDateTime::now().date());
                 if groups.is_empty() {
@@ -664,9 +646,126 @@ impl Shell {
             SidebarPane::Notes => self.show_notes(window, cx),
             SidebarPane::Tasks => self.show_tasks(window, cx),
             SidebarPane::Agenda => self.show_agenda(window, cx),
+            SidebarPane::Calendar => self.show_calendar(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
         }
+    }
+
+    /// The sidebar companion to the calendar grid: the selected day's events
+    /// and the one action that makes an empty day useful.
+    pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        let hover = theme.list_hover;
+        let border = theme.sidebar_border;
+        let Some(view) = &self.calendar else {
+            return empty_state("Loading calendar…", muted).into_any_element();
+        };
+        let today = jiff::ZonedDateTime::now().date();
+        let day = view.anchor;
+        let label = calendar_view::day_label(day, today);
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        let mut count = String::new();
+        match &view.data {
+            CalendarLoad::Loading => {
+                body.push(empty_state("Loading calendar…", muted).into_any_element());
+            }
+            CalendarLoad::Error(error) => {
+                body.push(sidebar_error(
+                    "calendar-sidebar-error",
+                    error.clone(),
+                    cx,
+                    |this, window, cx| this.load_calendar(window, cx),
+                ));
+            }
+            CalendarLoad::Loaded(data) => {
+                let items: Vec<_> = data.events_on(day).collect();
+                count = count_label(items.len(), "event");
+                if items.is_empty() {
+                    body.push(
+                        div()
+                            .id("calendar-day-empty")
+                            .test_support()
+                            .p_3()
+                            .text_sm()
+                            .text_color(muted)
+                            .child(if data.missing {
+                                "No events yet. The calendar folder appears with the first one."
+                            } else {
+                                "No events on this day."
+                            })
+                            .into_any_element(),
+                    );
+                }
+                for (index, item) in items.into_iter().enumerate() {
+                    body.push(calendar_event_row(index, item, cx).into_any_element());
+                }
+            }
+        }
+
+        let day_header = div()
+            .id("calendar-day-header")
+            .test_support()
+            .aria_label(format!("{label} · {count}"))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .pt_2()
+            .pb_1()
+            .text_xs()
+            .text_color(muted)
+            .child(label)
+            .child(div().flex_1())
+            .when(!count.is_empty(), |header| {
+                header.child(div().text_color(muted).child(count))
+            });
+
+        let new_event = div()
+            .id("calendar-sidebar-new")
+            .role(Role::Button)
+            .test_support()
+            .aria_label("New event")
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems(1.625))
+            .px_3()
+            .cursor_pointer()
+            .text_sm()
+            .text_color(muted)
+            .border_t_1()
+            .border_color(border)
+            .hover(move |row| row.bg(hover).text_color(foreground))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.new_calendar_event(window, cx);
+            }))
+            .child(Icon::new(IconName::Plus).size(rems(0.75)))
+            .child("New event");
+
+        div()
+            .id("calendar-sidebar")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(day_header)
+            .child(
+                div()
+                    .id("calendar-sidebar-events")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .child(new_event)
+            .into_any_element()
     }
 }
 
@@ -706,6 +805,6 @@ fn pane_tool(
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.select_pane(pane, window, cx);
                 }))
-                .child(Icon::new(pane.icon()).size(rems(0.875)).text_color(color)),
+                .child(pane.icon().size(rems(0.875)).text_color(color)),
         )
 }

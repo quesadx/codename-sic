@@ -220,6 +220,17 @@ impl Shell {
         self.open_vault_note(&path, window, cx);
     }
 
+    /// `‹ Projects` in the dashboard header: back to the project list.
+    pub(super) fn leave_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_open.take().is_none() {
+            return;
+        }
+        self.clear_repos();
+        self.pane = SidebarPane::Projects;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     /// escape in the dashboard: return to the note view.
     pub(super) fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project_open.take().is_none() {
@@ -230,9 +241,10 @@ impl Shell {
     }
 
     pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let foreground = theme.foreground;
+        let muted = cx.theme().muted_foreground;
+        let foreground = cx.theme().foreground;
+        let border = cx.theme().border;
+        let sidebar = cx.theme().sidebar;
 
         let Some(record) = self.open_project_record() else {
             return centered_message("project-missing", "No project open".to_owned(), muted)
@@ -240,63 +252,98 @@ impl Shell {
         };
         let project = &record.project;
         let mut views = div().flex().items_center().gap_1();
-        for (view, label) in [
-            (ProjectView::List, "List"),
-            (ProjectView::Board, "Board"),
-            (ProjectView::Timeline, "Timeline"),
+        for (view, id, label) in [
+            (ProjectView::List, "project-view-list", "List"),
+            (ProjectView::Board, "project-view-board", "Board"),
+            (ProjectView::Timeline, "project-view-timeline", "Timeline"),
         ] {
-            let active = self.project_view == view;
-            views = views.child(
-                div()
-                    .id(format!("project-view-{}", label.to_lowercase()))
-                    .test_support()
-                    .aria_label(label)
-                    .aria_selected(active)
-                    .h(rems(1.5))
-                    .px_2()
-                    .text_sm()
-                    .when(active, |button| button.bg(theme.list_active))
-                    .hover(move |button| button.bg(theme.list_hover))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.project_view = view;
-                        cx.notify();
-                    }))
-                    .child(label),
-            );
+            views = views.child(text_button(
+                id,
+                label,
+                self.project_view == view,
+                cx,
+                move |this, _, cx| {
+                    this.project_view = view;
+                    cx.notify();
+                },
+            ));
         }
-        let mut children: Vec<AnyElement> = vec![
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .id("project-title")
-                                .test_support()
-                                .aria_label(project.title.clone())
-                                .text_sm()
-                                .text_color(foreground)
-                                .child(project.title.clone()),
-                        )
-                        .child(div().flex_1())
-                        .child(views),
-                )
-                .child(
-                    div()
-                        .id("project-status")
-                        .test_support()
-                        .aria_label(project.status.clone())
-                        .text_sm()
-                        .text_color(muted)
-                        .child(format!("{} · {}", project.status, record.path)),
-                )
-                .into_any_element(),
-        ];
+        // The header is the dashboard's address: how to leave, whose project it
+        // is, and the three shapes of the same data.
+        let header = div()
+            .id("project-header")
+            .test_support()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .min_h(rems(2.125))
+            .py_1()
+            .px_2()
+            .bg(sidebar)
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .child(
+                        Button::new("project-back")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::ChevronLeft))
+                            .label("Projects")
+                            .accessibility_label("Back to projects")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.leave_project(window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("project-title")
+                            .test_support()
+                            .aria_label(project.title.clone())
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(foreground)
+                            .child(project.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .id("project-status")
+                            .test_support()
+                            .aria_label(project.status.clone())
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(format!("{} · {}", project.status, record.path)),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_shrink_0()
+                    .child(views)
+                    .child(
+                        Button::new("project-close")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Close))
+                            .accessibility_label("Close project")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_project(window, cx);
+                            })),
+                    ),
+            );
+
+        let mut children: Vec<AnyElement> = Vec::new();
         if !project.owners.is_empty() {
             let owners = project.owners.join(", ");
             children.push(
@@ -333,14 +380,24 @@ impl Shell {
             .id("project-dashboard")
             .test_support()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .gap_2()
-            .px_3()
-            .py_3()
-            .overflow_y_scroll()
-            .children(children)
+            .child(header)
+            .child(
+                div()
+                    .id("project-body")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_3()
+                    .overflow_y_scroll()
+                    .children(children),
+            )
             .into_any_element()
     }
 

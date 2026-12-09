@@ -6,11 +6,19 @@ impl Shell {
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
-        let mut cells = if let Some(view) = &self.calendar {
-            vec![match &view.data {
-                CalendarLoad::Loaded(data) => count_label(data.items.len(), "event"),
-                _ => "Calendar".to_owned(),
-            }]
+        let today = jiff::ZonedDateTime::now().date();
+        let mut cells = if self.pane == SidebarPane::Calendar {
+            let mut cells = Vec::new();
+            match self.calendar.as_ref().map(|view| &view.data) {
+                Some(CalendarLoad::Loaded(data)) => {
+                    cells.push(count_label(data.items.len(), "event"))
+                }
+                _ => cells.push("Calendar".to_owned()),
+            }
+            if let Some(view) = &self.calendar {
+                cells.push(calendar_view::day_label(view.anchor, today));
+            }
+            cells
         } else {
             match &self.vault {
                 Some(vault) => match self.pane {
@@ -41,6 +49,17 @@ impl Shell {
                         }
                         _ => self.pane.label().to_owned(),
                     }],
+                    SidebarPane::Calendar => Vec::new(),
+                    SidebarPane::Projects if self.project_open.is_some() => {
+                        match self.open_project_record() {
+                            Some(record) => vec![
+                                record.project.status.clone(),
+                                count_label(record.project.milestones.len(), "milestone"),
+                                count_label(self.project_task_indices().len(), "task"),
+                            ],
+                            None => vec![self.pane.label().to_owned()],
+                        }
+                    }
                     SidebarPane::Projects => vec![match &self.projects {
                         ProjectState::Loaded(list) => count_label(list.projects.len(), "project"),
                         _ => self.pane.label().to_owned(),
@@ -82,8 +101,28 @@ impl Shell {
                         .child(cell)
                 })),
         );
+        // The caret cell mirrors the editor's own position, like an editor's
+        // status line; it is absent while a dashboard or preview owns the pane.
+        let caret = self.caret_position(cx);
+        let mut right: Vec<AnyElement> = Vec::new();
+        if let Some((line, column)) = caret {
+            right.push(
+                div()
+                    .id("status-caret")
+                    .aria_label(format!("Line {line}, column {column}"))
+                    .test_support()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .border_l_1()
+                    .border_color(border)
+                    .child(format!("Ln {line}, Col {column}"))
+                    .into_any_element(),
+            );
+        }
         if let Some(zoom) = zoom {
-            bar = bar.right(
+            right.push(
                 div()
                     .id("status-zoom")
                     .aria_label(zoom.clone())
@@ -94,13 +133,41 @@ impl Shell {
                     .px_3()
                     .border_l_1()
                     .border_color(border)
-                    .child(zoom),
+                    .child(zoom)
+                    .into_any_element(),
             );
+        }
+        if !right.is_empty() {
+            bar = bar.right(div().flex().h_full().items_center().children(right));
         }
         div()
             .id("status")
             .role(Role::Status)
             .test_support()
             .child(bar)
+    }
+
+    /// One-based line and column at the active editor's caret, when visible.
+    fn caret_position(&self, cx: &App) -> Option<(usize, usize)> {
+        if self.is_dashboard_open() {
+            return None;
+        }
+        let note = self.active_tab()?;
+        if note.preview {
+            return None;
+        }
+        let NoteBody::Loaded { editor, .. } = &note.body else {
+            return None;
+        };
+        let state = editor.read(cx);
+        let text = state.value();
+        let caret = state.cursor().min(text.len());
+        let before = text.get(..caret).unwrap_or(&text);
+        let line = before.matches('\n').count() + 1;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .map_or(1, |line| line.chars().count() + 1);
+        Some((line, column))
     }
 }

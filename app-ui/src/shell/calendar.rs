@@ -19,25 +19,18 @@ impl Shell {
             );
             return;
         }
-        if self.calendar.is_some() {
-            self.close_calendar(window, cx);
+        if self.pane == SidebarPane::Calendar {
+            self.show_notes(window, cx);
             return;
         }
-        if self.vault.is_none() {
-            return;
-        }
-        self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
-        window.focus(&self.focus, cx);
-        self.load_calendar(window, cx);
+        self.show_calendar(window, cx);
     }
 
     pub(super) fn close_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.calendar_editor = None;
-        if self.calendar.take().is_none() {
+        if self.calendar.is_none() {
             return;
         }
-        self.focus_active_note(window, cx);
-        cx.notify();
+        self.show_notes(window, cx);
     }
 
     /// Read every visible `.ics` resource off the UI thread.
@@ -165,10 +158,7 @@ impl Shell {
         if self.vault.is_none() || self.calendar_editor.is_some() {
             return;
         }
-        if self.calendar.is_none() {
-            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
-            self.load_calendar(window, cx);
-        }
+        self.show_calendar(window, cx);
         if let Some(view) = &mut self.calendar {
             view.notice = None;
         }
@@ -275,6 +265,13 @@ impl Shell {
 
     /// `n`: start a new event on the selected day. The folder is created on save.
     pub(super) fn new_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The form is an overlay over the calendar, not the sidebar; a second
+        // click must not silently replace the draft.
+        if let Some(editor) = self.calendar_editor.as_mut() {
+            editor.message = Some("Save or cancel this event first.".to_owned());
+            cx.notify();
+            return;
+        }
         let Some(anchor) = self.calendar.as_ref().map(|view| view.anchor) else {
             return;
         };
@@ -716,77 +713,111 @@ impl Shell {
                 div()
                     .flex()
                     .items_center()
-                    .h(rems(2.125))
+                    .flex_wrap()
                     .gap_2()
+                    .min_h(rems(2.125))
+                    .py_1()
                     .px_3()
                     .child(
                         div()
-                            .id("calendar-prev")
-                            .test_support()
-                            .aria_label("Previous")
                             .flex()
                             .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.step_calendar(false, cx);
-                            }))
-                            .child(Icon::new(IconName::ChevronLeft).size(rems(0.875))),
+                            .gap_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id("calendar-prev")
+                                    .test_support()
+                                    .aria_label("Previous")
+                                    .flex()
+                                    .items_center()
+                                    .h(rems(1.5))
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .hover(move |button| button.bg(hover))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.step_calendar(false, cx);
+                                    }))
+                                    .child(Icon::new(IconName::ChevronLeft).size(rems(0.875))),
+                            )
+                            .child(
+                                div()
+                                    .id("calendar-title")
+                                    .test_support()
+                                    .aria_label(title.clone())
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(foreground)
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .id("calendar-next")
+                                    .test_support()
+                                    .aria_label("Next")
+                                    .flex()
+                                    .items_center()
+                                    .h(rems(1.5))
+                                    .px_2()
+                                    .cursor_pointer()
+                                    .hover(move |button| button.bg(hover))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.step_calendar(true, cx);
+                                    }))
+                                    .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
+                            )
+                            .child(text_button(
+                                "calendar-today",
+                                "Today",
+                                false,
+                                cx,
+                                |this, _, cx| this.calendar_today(cx),
+                            )),
                     )
-                    .child(
-                        div()
-                            .id("calendar-title")
-                            .test_support()
-                            .aria_label(title.clone())
-                            .text_sm()
-                            .text_color(foreground)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id("calendar-next")
-                            .test_support()
-                            .aria_label("Next")
-                            .flex()
-                            .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.step_calendar(true, cx);
-                            }))
-                            .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
-                    )
-                    .child(calendar_text_button(
-                        "calendar-today",
-                        "Today",
-                        false,
-                        cx,
-                        |this, _, cx| this.calendar_today(cx),
-                    ))
                     .child(div().flex_1())
-                    .child(calendar_text_button(
-                        "calendar-month",
-                        "Month",
-                        view.span == CalendarSpan::Month,
-                        cx,
-                        |this, _, cx| this.set_calendar_span(CalendarSpan::Month, cx),
-                    ))
-                    .child(calendar_text_button(
-                        "calendar-week",
-                        "Week",
-                        view.span == CalendarSpan::Week,
-                        cx,
-                        |this, _, cx| this.set_calendar_span(CalendarSpan::Week, cx),
-                    ))
-                    .child(calendar_text_button(
-                        "calendar-close",
-                        "Close",
-                        false,
-                        cx,
-                        |this, window, cx| this.close_calendar(window, cx),
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .flex_shrink_0()
+                            .child(
+                                Button::new("calendar-new")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label("New event")
+                                    .accessibility_label("New event")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.new_calendar_event(window, cx);
+                                    })),
+                            )
+                            .child(text_button(
+                                "calendar-month",
+                                "Month",
+                                view.span == CalendarSpan::Month,
+                                cx,
+                                |this, _, cx| this.set_calendar_span(CalendarSpan::Month, cx),
+                            ))
+                            .child(text_button(
+                                "calendar-week",
+                                "Week",
+                                view.span == CalendarSpan::Week,
+                                cx,
+                                |this, _, cx| this.set_calendar_span(CalendarSpan::Week, cx),
+                            ))
+                            .child(
+                                Button::new("calendar-close")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(Icon::new(IconName::Close))
+                                    .accessibility_label("Close calendar")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.close_calendar(window, cx);
+                                    })),
+                            ),
+                    ),
             )
             .when_some(warning, |header, warning| {
                 header.child(
@@ -833,15 +864,8 @@ impl Shell {
                 centered_message("calendar-loading", "Loading calendar…".to_owned(), muted)
                     .into_any_element()
             }
-            CalendarLoad::Error(error) => {
-                centered_message("calendar-error", error.clone(), danger).into_any_element()
-            }
-            CalendarLoad::Loaded(data) if data.missing => centered_message(
-                "calendar-empty",
-                format!("No calendar folder — create {CALENDAR_DIR}/ in the vault"),
-                muted,
-            )
-            .into_any_element(),
+            CalendarLoad::Error(error) => self.calendar_error_body(error.clone(), cx),
+            CalendarLoad::Loaded(data) if data.missing => self.calendar_empty_body(cx),
             CalendarLoad::Loaded(data) => match view.span {
                 CalendarSpan::Month => self.calendar_month(data, view, today, cx),
                 CalendarSpan::Week => self.calendar_week(data, view, today, cx),
@@ -863,6 +887,73 @@ impl Shell {
             .when(self.calendar_editor.is_some(), |pane| {
                 pane.child(self.calendar_editor_view(cx))
             })
+            .into_any_element()
+    }
+
+    /// A failed calendar load keeps its message and offers one retry.
+    pub(super) fn calendar_error_body(&self, error: String, cx: &mut Context<Self>) -> AnyElement {
+        let danger = cx.theme().danger_foreground;
+        div()
+            .id("calendar-error")
+            .test_support()
+            .aria_label(error.clone())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_4()
+            .child(div().text_sm().text_color(danger).child(error))
+            .child(
+                Button::new("calendar-retry")
+                    .label("Retry")
+                    .small()
+                    .ghost()
+                    .accessibility_label("Retry")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.load_calendar(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    /// The body shown before the first event exists. Saving the first event
+    /// creates the vdir folder, so the empty state offers that step directly.
+    pub(super) fn calendar_empty_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        div()
+            .id("calendar-empty")
+            .test_support()
+            .aria_label("No events yet".to_owned())
+            .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_4()
+            .child(div().text_sm().text_color(foreground).child("No events yet"))
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!(
+                        "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
+                    )),
+            )
+            .child(
+                Button::new("calendar-empty-new")
+                    .small()
+                    .icon(Icon::new(IconName::Plus))
+                    .label("New event")
+                    .accessibility_label("New event")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.new_calendar_event(window, cx);
+                    })),
+            )
             .into_any_element()
     }
 
@@ -949,6 +1040,7 @@ impl Shell {
                     .border_r_1()
                     .border_color(border)
                     .p_2()
+                    .cursor_pointer()
                     .when(selected, |column| column.bg(active))
                     .hover(move |column| column.bg(hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1093,6 +1185,7 @@ impl Shell {
             .py(px(1.))
             .line_height(relative(1.1))
             .overflow_hidden()
+            .cursor_pointer()
             .text_color(foreground)
             .when(selected, |day| day.bg(active))
             .hover(move |day| day.bg(hover))
@@ -1163,11 +1256,9 @@ pub(super) fn calendar_pill(
 ) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(theme);
-    let color = if item.time.is_some() {
-        accent
-    } else {
-        theme.foreground
-    };
+    // Timed and all-day events share one colour: the accent marks state, and
+    // the leading time already says which kind of event this is.
+    let color = theme.foreground;
     let name = item.name.clone();
     let uid = item.uid.clone();
     let menu_name = item.name.clone();
@@ -1181,6 +1272,7 @@ pub(super) fn calendar_pill(
         .text_color(color)
         .w_full()
         .truncate()
+        .cursor_pointer()
         .hover(move |pill| pill.text_color(accent))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(&name, uid.clone(), window, cx);
@@ -1201,37 +1293,5 @@ pub(super) fn calendar_pill(
             }
         })
         .child(calendar_view::item_text(item))
-        .into_any_element()
-}
-
-/// A flat text button in the calendar header, with the active-span fill.
-fn calendar_text_button(
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    cx: &mut Context<Shell>,
-    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
-) -> AnyElement {
-    let theme = cx.theme();
-    let active_background = theme.list_active;
-    let foreground = theme.foreground;
-    let hover = theme.list_hover;
-    div()
-        .id(id)
-        .test_support()
-        .aria_label(label)
-        .flex()
-        .items_center()
-        .h(rems(1.5))
-        .px_2()
-        .text_sm()
-        .when(active, move |button| {
-            button.bg(active_background).text_color(foreground)
-        })
-        .hover(move |button| button.bg(hover))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            on_click(this, window, cx);
-        }))
-        .child(label)
         .into_any_element()
 }

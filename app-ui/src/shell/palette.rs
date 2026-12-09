@@ -236,24 +236,41 @@ impl Shell {
                     return;
                 };
                 match command {
-                    CommandId::ReloadNotes => {
+                    CommandId::Notes => self.open_palette(PaletteMode::Notes, window, cx),
+                    CommandId::Tasks => {
                         self.close_palette(window, cx);
-                        self.reload(window, cx);
+                        self.show_tasks(window, cx);
                     }
-                    CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
-                    CommandId::OpenInNewTab => {
+                    CommandId::Agenda => {
                         self.close_palette(window, cx);
-                        self.open_context_in_new_tab(window, cx);
+                        self.show_agenda(window, cx);
+                    }
+                    CommandId::Calendar => {
+                        self.close_palette(window, cx);
+                        self.show_calendar(window, cx);
+                    }
+                    CommandId::Projects => {
+                        self.close_palette(window, cx);
+                        self.show_projects(window, cx);
                     }
                     CommandId::SearchNotes => {
                         self.close_palette(window, cx);
                         self.open_search(&OpenSearch, window, cx);
                     }
+                    CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
-                    CommandId::ShowNotes => self.open_palette(PaletteMode::Notes, window, cx),
-                    CommandId::ToggleCalendar => {
+                    CommandId::NewEvent => {
                         self.close_palette(window, cx);
-                        self.toggle_calendar(&ToggleCalendar, window, cx);
+                        self.show_calendar(window, cx);
+                        self.new_calendar_event(window, cx);
+                    }
+                    CommandId::OpenInNewTab => {
+                        self.close_palette(window, cx);
+                        self.open_context_in_new_tab(window, cx);
+                    }
+                    CommandId::ReloadNotes => {
+                        self.close_palette(window, cx);
+                        self.reload(window, cx);
                     }
                     CommandId::ImportIcs => {
                         self.open_ics_prompt(PaletteMode::ImportIcs, window, cx);
@@ -435,6 +452,7 @@ impl Shell {
             ),
         };
         let command = command
+            .max_h(rems(20.))
             .on_confirm(move |index, window, cx| {
                 let _ = confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
             })

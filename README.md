@@ -84,8 +84,10 @@ Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. 
 zoom is kept in the app state directory, not in `settings.json`.
 
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
-`.ics` file per event) and opens with `ctrl-shift-c`; see
-[D-0021](docs/decisions/0021-calendar-views.md).
+`.ics` file per event) and lives in the Calendar pane next to Notes, Tasks, Agenda and
+Projects; `ctrl-shift-c` opens or closes it. The pane lists the selected day's events
+beside the month or week grid, and its New event action creates the folder on first
+save; see [D-0021](docs/decisions/0021-calendar-views.md).
 
 ## Docs
 

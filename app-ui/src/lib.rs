@@ -9,9 +9,31 @@ mod theme;
 
 use std::path::PathBuf;
 
+use std::borrow::Cow;
+
 use gpui_kit::{
-    App, AppContext, Bounds, Global, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Bounds, Global, SharedString, TitlebarOptions, WindowBounds, WindowOptions,
+    px, size,
 };
+
+/// The kit's component icon subset plus the Lucide icons sic's own panes use.
+/// Keeping the bundle small matters more than pulling in the full catalogue.
+struct AppAssets;
+
+impl gpui_kit::AssetSource for AppAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if path == "icons/list-todo.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/list-todo.svg"
+            ))));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        gpui_kit::assets::Assets.list(path)
+    }
+}
 
 /// Keeps app-runtime's logging worker alive for the process lifetime.
 struct AppRuntime {
@@ -45,7 +67,7 @@ pub fn run() {
         reminders::start(vault);
     }
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(AppAssets)
         .run(move |cx: &mut App| {
             cx.set_global(AppRuntime { _runtime: runtime });
             gpui_kit::init(cx);
@@ -56,6 +78,9 @@ pub fn run() {
             let opened = gpui_kit::open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    // Below this the calendar and project headers wrap and the
+                    // sidebar can no longer show a readable list.
+                    window_min_size: Some(size(px(640.), px(480.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("sic".into()),
                         ..Default::default()
