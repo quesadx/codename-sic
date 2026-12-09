@@ -144,7 +144,17 @@ const CONFIGURABLE_ACTIONS: [&str; 13] = [
 ];
 
 /// Wait before querying the index, so a fumbled keystroke does not run a search.
-const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(50);
+
+/// Rows the quick switcher hands to its list. The command list measures every
+/// row before its first paint, so handing it a whole 5,000-note vault costs
+/// ~340 ms on open and ~190 ms per keystroke. Ranking still sees every note;
+/// only the displayed slice is capped.
+const PALETTE_ROWS: usize = 100;
+
+/// Hover feedback should read as immediate; the kit's 500 ms default reads as
+/// a stall.
+const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(150);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
@@ -262,6 +272,9 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         );
     }
     cx.bind_keys(bindings);
+    gpui_kit::base::TooltipDefaults::new()
+        .with_show_delay(TOOLTIP_SHOW_DELAY)
+        .install(cx);
 }
 
 fn bind_action<A: Action>(

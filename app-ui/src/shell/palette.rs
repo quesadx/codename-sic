@@ -19,7 +19,9 @@ impl Shell {
             _ => {}
         }
         let ranked = match (mode, &self.vault) {
-            (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
+            (PaletteMode::Notes, Some(vault)) => {
+                vault.notes.iter().take(PALETTE_ROWS).cloned().collect()
+            }
             _ => Vec::new(),
         };
         // Opening another palette mode from a command in the palette keeps the
@@ -207,7 +209,8 @@ impl Shell {
         let Some(vault) = &self.vault else {
             return;
         };
-        let ranked = rank_paths(&vault.notes, query);
+        let mut ranked = rank_paths(&vault.notes, query);
+        ranked.truncate(PALETTE_ROWS);
         if let Some(palette) = &mut self.palette {
             palette.ranked = ranked;
         }

@@ -2,7 +2,7 @@
 
 Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish in
 progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008, M8-009, M8-010,
-M8-011, M8-012 and M8-013 done, M8-002 todo, gate not met); M9 Live Preview is planned post-v1 and
+M8-011, M8-012, M8-013 and M8-014 done, M8-002 todo, gate not met); M9 Live Preview is planned post-v1 and
 spike-gated (not started); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4
 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
@@ -219,7 +219,7 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 ## M8 — Tabs (post-v1)
 
 Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008,
-M8-009, M8-010, M8-011, M8-012 and M8-013 done, M8-002 todo).** Several notes open in tabs, replace and
+M8-009, M8-010, M8-011, M8-012, M8-013 and M8-014 done, M8-002 todo).** Several notes open in tabs, replace and
 new-tab flows, dirty replace/close prompts, and a safe quit; `./scripts/check.sh` green.
 No tab persistence, drag-reorder or splits.
 
@@ -238,6 +238,7 @@ No tab persistence, drag-reorder or splits.
 | [M8-011](tasks/M8-011-vault-picker.md) | Vault folder picker |
 | [M8-012](tasks/M8-012-first-run-layout.md) | First-run layout |
 | [M8-013](tasks/M8-013-theme-toggle.md) | Theme toggle |
+| [M8-014](tasks/M8-014-snappy-interactions.md) | Snappy interactions |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;

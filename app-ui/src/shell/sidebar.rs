@@ -940,7 +940,6 @@ fn rail_cell(
                 .selected(active)
                 .accessibility_label(label)
                 .tooltip(tooltip)
-                .tooltip_show_delay(Duration::from_millis(350))
                 .w_full()
                 .h(rems(2.125))
                 .px_0()

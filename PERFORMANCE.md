@@ -159,6 +159,20 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
   Tests assert both undo and backspace return a typed word to clean.
 - **Commit:** `dfe431f`, `1315164`.
 
+### PERF-007 — bound the quick switcher's rows
+
+- **Run:** 3. **Area:** quick switcher and prompts.
+- **What:** the Notes palette ranks the whole vault but hands the command list only the
+  first 100 paths (`PALETTE_ROWS`). The command list keeps ranking the full list on every
+  query, so a searched note beyond the slice is still found.
+- **Why it works:** `CommandState::measure_rows` lays out every row before the first
+  paint (5,000 rows here). A bounded slice makes the first frame and every query frame
+  cheap again, with no library change.
+- **Files:** `app-ui/src/shell/mod.rs`, `app-ui/src/shell/palette.rs`.
+- **Measured (release, `/tmp/sic-bench/vault`, 5,000 notes):** palette open first frame
+  337.9 ms → 10.0 ms; frame after ranking `"n"` 185.9 ms → 6.4 ms.
+- **Commit:** M8-014.
+
 ## Tried and rejected
 
 | Idea | Run | Why not |
@@ -238,3 +252,19 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
   The next measured win is load-time index work (about 20–30 ms per pane open); it
   needs the watcher/ready-state coordination described in the backlog. The remaining
   ideas are small or need a product decision, so this run stops here.
+
+### Run 3 — 2026-12-09
+
+- **Starting state:** `main` at `9704c3d` plus the user's uncommitted top-bar and tab
+  polish.
+- **Baseline measured:** quick switcher first release frame 337.9 ms and 185.9 ms after
+  one ranked query on the 5,000-note fixture; tooltip delay 500 ms default / 350 ms rail;
+  search debounce 120 ms.
+- **Applied:** PERF-007; global 150 ms tooltip show delay; 50 ms search debounce.
+- **Skipped:** context-menu construction (the pinned kit builds the menu one frame later;
+  no app-side delay), animations (the request excludes them).
+- **Verification:** `cargo test -p app-ui` 152 passed; `scripts/check.sh` green; X11 run
+  against the 5,000-note vault.
+- **Why stop:** the measured stall (palette row layout) and the two artificial waits are
+  gone. Remaining context-menu latency is one frame of kit-owned deferral.
+

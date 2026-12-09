@@ -1833,6 +1833,46 @@ fn palette_ranks_hme_and_enter_selects_the_note(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn quick_switcher_caps_its_rows_without_stopping_search(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("vault");
+    for ix in 0..120 {
+        write(&temp.path().join(format!("note-{ix:03}.md")), "body");
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_palette(PaletteMode::Notes, window, cx)
+        });
+    })
+    .expect("open palette");
+    let ranked = cx.update(|cx| {
+        shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .expect("palette")
+            .ranked
+            .clone()
+    });
+    assert_eq!(ranked.len(), PALETTE_ROWS, "open shows a bounded slice");
+
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.rank_notes("119", cx)));
+    let ranked = cx.update(|cx| {
+        shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .expect("palette")
+            .ranked
+            .clone()
+    });
+    assert_eq!(ranked, ["note-119.md"], "ranking still sees every note");
+}
+
+#[gpui_kit::test]
 fn keymap_override_replaces_the_default_and_dispatches(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let keymap = Keymap {
