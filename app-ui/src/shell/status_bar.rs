@@ -70,7 +70,7 @@ impl Shell {
                 .aria_label(cells.join(" · "))
                 .test_support()
                 .flex()
-                .h_full()
+                .h(rems(1.625))
                 .items_center()
                 .children(cells.into_iter().enumerate().map(|(index, cell)| {
                     div()
@@ -88,7 +88,7 @@ impl Shell {
                     .id("status-zoom")
                     .aria_label(zoom.clone())
                     .test_support()
-                    .h_full()
+                    .h(rems(1.625))
                     .flex()
                     .items_center()
                     .px_3()

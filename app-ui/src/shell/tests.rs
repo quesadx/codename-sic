@@ -201,6 +201,31 @@ fn shell_renders_its_regions_and_empty_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-0", cx);
+        window.render_frame(cx);
+
+        let strip = window.find("tab-strip").bounds();
+        let mode = window.find("note-mode").bounds();
+        assert_eq!(mode.right(), strip.right(), "the tab bar fills the strip");
+
+        let status = window.find("status").bounds();
+        let vault = window.find("status-vault").bounds();
+        assert_eq!(
+            vault.size.height, status.size.height,
+            "the status cells fill the bar"
+        );
+    })
+    .expect("render chrome");
+}
+
+#[gpui_kit::test]
 fn lists_a_temp_vault_sorted(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
