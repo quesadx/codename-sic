@@ -411,6 +411,8 @@ impl Shell {
             bar = bar.suffix(mode);
         }
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
+        // shortcut: one menu for the strip, acting on the active tab; the kit
+        // TabBar only accepts Tab children, upgrade when per-tab menus matter.
         div()
             .id("tab-strip")
             .w_full()
