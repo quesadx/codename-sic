@@ -124,15 +124,19 @@ impl Render for Shell {
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .child(self.top_bar(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.sidebar(cx))
-                    .child(self.content(window, cx)),
-            )
-            .child(self.status_bar(cx))
+            .child({
+                let body = div().flex_1().min_h_0().flex();
+                if !self.layout.sidebar {
+                    body.child(self.content(window, cx))
+                } else if self.layout.sidebar_side == SidebarSide::Left {
+                    body.child(self.sidebar(cx)).child(self.content(window, cx))
+                } else {
+                    body.child(self.content(window, cx)).child(self.sidebar(cx))
+                }
+            })
+            .when(self.layout.status_bar, |root| {
+                root.child(self.status_bar(cx))
+            })
             .when_some(self.open_menu, |root, menu| {
                 root.child(self.top_menu_panel(menu, cx))
             })

@@ -45,30 +45,30 @@ off; surfaces stay solid.
 
 - Top bar 34px across the whole window: the File/View/Settings menus and the vault name
   muted at the right. There is no `sic` wordmark; the window title carries the app name.
-- Sidebar 248px by default, resized by dragging its right edge (clamped to
+- Sidebar 248px by default, resized by dragging its outer edge (clamped to
   160–480px, double-click the edge to reset): five icon options in a 34px toolbar
-  (active option filled, hover fill plus a tooltip naming the pane, what it holds and
-  its keybinding), then a flush 26px-row list. The status bar counts the active pane;
-  the toolbar icon marks which one. File rows show the directory muted and the file name
-  in text colour, truncated with an ellipsis.
-- Note tabs: a 34px strip above the note header, flush left, with the close control on
-  each tab and an overflow menu at the end. The active tab uses the content fill; the
-  strip shares the sidebar fill. An unsaved tab carries the square dot; duplicate
-  basenames show the last directory and file name, or the full path when those collide.
-- Editor: one 34px header row — the note path (directory muted, file name in text
-  colour, unsaved square dot) at the left and the mode label on the right as a
-  full-height cell cut by a hairline — then the buffer. No second breadcrumb row. Editors
-  use the full width; preview reads in a 760px column centred in the pane so long lines
-  stay readable.
+  (active option filled, hover fill plus a tooltip naming the pane and what it holds),
+  then a flush 26px-row list. The View menu can hide the sidebar or move it to the
+  right edge; the choice persists. The status bar counts the active pane; the toolbar
+  icon marks which one. File rows show the directory muted and the file name in text
+  colour, truncated with an ellipsis.
+- Note tabs: one 34px strip above the content, flush left, with the close control on
+  each tab, an overflow menu and the Raw/Preview cell at the end. The active tab uses the
+  content fill; the strip shares the sidebar fill. An unsaved tab carries the square
+  dot; duplicate basenames show the last directory and file name, or the full path when
+  those collide. There is no second header row under the tabs.
+- Editor: the buffer starts directly under the tab strip and uses the full width;
+  preview reads in a 760px column centred in the pane so long lines stay readable.
 - Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
   status and source path, a 12px key hint, then the owners, milestones, repositories and
   tasks sections. An empty board is one line, not three empty columns.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
   darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character
-  counts, each fact a cell cut by a full-height hairline.
+  counts, each fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop.
+  backdrop. List rows, tabs and calendar entries carry a right-click menu with the same
+  actions as their keyboard and click paths.
 
 ## Rules
 
@@ -81,4 +81,5 @@ off; surfaces stay solid.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from `gpui-component`'s icon set at 14px; no Unicode glyphs as icons.
-- Keyboard first: every surface keeps its key path visible as a muted hint line.
+- Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
+  from a menu or click path; no surface prints shortcut text or a hint line.

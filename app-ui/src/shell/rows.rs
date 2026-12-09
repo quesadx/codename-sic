@@ -61,6 +61,23 @@ pub(super) fn task_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            move |menu, _, _| {
+                let open = shell.clone();
+                let toggle = shell.clone();
+                menu.item(
+                    PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
+                        let _ = toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
+                    }),
+                )
+            }
+        })
         .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
         .when(!details.is_empty(), |row| {
             row.child(
@@ -263,6 +280,23 @@ pub(super) fn project_card(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            move |menu, _, _| {
+                let open = shell.clone();
+                let toggle = shell.clone();
+                menu.item(
+                    PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
+                        let _ = toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
+                    }),
+                )
+            }
+        })
         .child(
             div()
                 .text_sm()
@@ -379,6 +413,17 @@ pub(super) fn project_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_project(index, window, cx);
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            move |menu, _, _| {
+                let open = shell.clone();
+                menu.item(
+                    PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |this, cx| this.open_project(index, window, cx));
+                    }),
+                )
+            }
+        })
         .child(
             div()
                 .flex_1()
@@ -418,6 +463,25 @@ pub(super) fn backlink_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_backlink(index, window, cx);
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            let target = path.to_owned();
+            move |menu, _, _| {
+                let open = shell.clone();
+                let new_tab = shell.clone();
+                let target_new = target.clone();
+                menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+                    let _ = open.update(cx, |this, cx| this.open_backlink(index, window, cx));
+                }))
+                .item(
+                    PopupMenuItem::new("Open in new tab").on_click(move |_, window, cx| {
+                        let _ = new_tab.update(cx, |this, cx| {
+                            this.open_note(target_new.clone(), OpenMode::NewTab, window, cx);
+                        });
+                    }),
+                )
+            }
+        })
         .child(div().flex_1().min_w_0().truncate().child(path.to_owned()))
 }
 
@@ -466,6 +530,27 @@ pub(super) fn note_row(
             }
             cx.notify();
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            let target = path.to_owned();
+            move |menu, _, _| {
+                let open = shell.clone();
+                let new_tab = shell.clone();
+                let target_new = target.clone();
+                menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+                    let _ = open.update(cx, |this, cx| {
+                        this.select(index, window, cx);
+                    });
+                }))
+                .item(
+                    PopupMenuItem::new("Open in new tab").on_click(move |_, window, cx| {
+                        let _ = new_tab.update(cx, |this, cx| {
+                            this.open_note(target_new.clone(), OpenMode::NewTab, window, cx);
+                        });
+                    }),
+                )
+            }
+        })
         .when_some(dir, |row, dir| {
             row.child(
                 div()

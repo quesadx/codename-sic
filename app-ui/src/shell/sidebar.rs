@@ -446,29 +446,15 @@ impl Shell {
                         .child(message),
                 )
             })
-            .when(self.vault.is_some() && self.calendar.is_none(), |sidebar| {
-                sidebar.child(
-                    div()
-                        .id("pane-hint")
-                        .test_support()
-                        .aria_label(self.pane.hint())
-                        .border_t_1()
-                        .border_color(border)
-                        .px_3()
-                        .py_1()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(self.pane.hint()),
-                )
-            })
-            // Hugging the trailing edge keeps the whole grab band inside the
-            // panel; its hairline takes the place of the right border.
+            // Hugging the outer edge keeps the whole grab band inside the panel.
             // shortcut: pointer-only resize, add arrow keys on a focused
             // splitter when keyboard resizing is required.
             .child(
                 resize_handle("sidebar-resize", Axis::Horizontal)
-                    .inside(HandleEdge::Trailing)
+                    .inside(match self.layout.sidebar_side {
+                        SidebarSide::Left => HandleEdge::Trailing,
+                        SidebarSide::Right => HandleEdge::Leading,
+                    })
                     .role(Role::Splitter)
                     .aria_label("Resize sidebar")
                     .on_double_click(cx.listener(|this, _, _, cx| {
@@ -494,8 +480,7 @@ impl Shell {
                 .child(error.clone())
                 .into_any_element(),
             TaskList::Loaded(tasks) if tasks.is_empty() => {
-                empty_state_hint("No tasks", "Write - [ ] in a note or press ctrl-n.", muted)
-                    .into_any_element()
+                empty_state_hint("No tasks", "Write - [ ] in a note.", muted).into_any_element()
             }
             TaskList::Loaded(tasks) => {
                 let mut rows = Vec::with_capacity(tasks.len());
@@ -656,12 +641,8 @@ impl Shell {
             TaskList::Loaded(tasks) => {
                 let groups = agenda_groups(tasks, jiff::ZonedDateTime::now().date());
                 if groups.is_empty() {
-                    return empty_state_hint(
-                        "No tasks",
-                        "Write - [ ] in a note or press ctrl-n.",
-                        muted,
-                    )
-                    .into_any_element();
+                    return empty_state_hint("No tasks", "Write - [ ] in a note.", muted)
+                        .into_any_element();
                 }
                 let mut children: Vec<AnyElement> = Vec::new();
                 for group in groups {
@@ -734,10 +715,7 @@ fn pane_tool(
     let color = if active { foreground } else { muted };
     let label = pane.label();
     let info = pane.info();
-    let tooltip = match pane.shortcut() {
-        Some(shortcut) => format!("{label} · {info} · {shortcut}"),
-        None => format!("{label} · {info}"),
-    };
+    let tooltip = format!("{label} · {info}");
     div()
         .id(id)
         .test_support()

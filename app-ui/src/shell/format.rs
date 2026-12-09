@@ -84,6 +84,7 @@ pub(super) fn file_url(path: &Path) -> String {
 }
 
 pub(super) fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
+    // Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
     let query = query.trim();
     if query.is_empty() {
         return notes.to_vec();

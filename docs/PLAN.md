@@ -217,7 +217,7 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 
 ## M8 — Tabs (post-v1)
 
-Gate: **in progress (M8-001 and M8-003 done, M8-002 todo).** Several notes open in tabs, replace
+Gate: **in progress (M8-001, M8-003 and M8-004 done, M8-002 todo).** Several notes open in tabs, replace
 and new-tab flows, dirty replace/close prompts, and a safe quit; `./scripts/check.sh`
 green. No tab persistence, drag-reorder or splits.
 
@@ -226,6 +226,7 @@ green. No tab persistence, drag-reorder or splits.
 | [M8-001](tasks/M8-001-note-tabs.md) | Note tabs and replace flow |
 | [M8-002](tasks/M8-002-tab-safety.md) | Tab close, quit and reload safety |
 | [M8-003](tasks/M8-003-ui-polish.md) | UI polish pass |
+| [M8-004](tasks/M8-004-ui-modules.md) | Modular shell and chrome polish |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;
@@ -235,8 +236,10 @@ editor, undo, caret, dirty state and reading mode. M8-001 also ships the safety 
 quit refuses while any tab is dirty, and background task/capture writes refuse the tab
 for that path. M8-002 adds the full close/quit/reload UX and tests. M8-003 completed an
 orthogonal polish pass over `app-ui`; it did not change tab ownership or the M8 gate.
-M9 can start in parallel only as the explicitly marked spike; the editor swap depends on
-M8's tab model.
+M8-004 split the shell into region modules and added the hideable/movable chrome panels,
+removed the on-screen shortcut hints and the note header, and added right-click menus;
+it also did not change tab ownership. M9 can start in parallel only as the explicitly
+marked spike; the editor swap depends on M8's tab model.
 
 ## M9 — Live Preview (post-v1, spike-gated)
 

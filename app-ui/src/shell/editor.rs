@@ -64,11 +64,6 @@ impl Shell {
         }
     }
 
-    /// The active tab's live buffer differs from the bytes we loaded or last wrote.
-    pub(super) fn is_dirty(&self, cx: &App) -> bool {
-        self.active_tab().is_some_and(|tab| tab.is_dirty(cx))
-    }
-
     /// Whether the active raw editor owns keyboard focus.
     pub(super) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
         self.active_tab().is_some_and(|note| {

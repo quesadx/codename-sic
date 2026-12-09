@@ -320,16 +320,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// Build a throwaway index off the UI thread and query every task.
-    ///
-    /// The shared on-disk index is a CLI concern for now; the view only needs a
-    /// consistent read of the current vault.
-    // shortcut: full in-memory rebuild per pane open, upgrade when a vault read is
-    // slow enough to notice or live task updates are needed; then share the persistent
-
     pub(super) fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let accent = crate::theme::accent(theme);
+        let hover = theme.list_hover;
+        let foreground = theme.foreground;
+        let muted = theme.muted_foreground;
+        let border = theme.border;
         let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
         let labels = tab_labels(&paths);
         let selected = (!self.is_dashboard_open()).then_some(self.active).flatten();
@@ -374,6 +371,32 @@ impl Shell {
                     })),
             )
         });
+        let mode = self
+            .active_tab()
+            .filter(|_| !self.is_dashboard_open())
+            .map(|tab| {
+                let mode = if tab.preview { PREVIEW_MODE } else { RAW_MODE };
+                div()
+                    .id("note-mode")
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label(mode)
+                    .flex()
+                    .items_center()
+                    .h(rems(2.125))
+                    .px_3()
+                    .border_l_1()
+                    .border_color(border)
+                    .text_xs()
+                    .text_color(muted)
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(hover).text_color(foreground))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.toggle_preview(&TogglePreview, window, cx);
+                    }))
+                    .child(mode)
+                    .into_any_element()
+            });
         let mut bar = TabBar::new("note-tabs")
             .menu(true)
             .max_width(rems(15.).to_pixels(window.rem_size()))
@@ -384,7 +407,50 @@ impl Shell {
         if let Some(selected) = selected {
             bar = bar.selected_index(selected);
         }
-        bar.into_any_element()
+        if let Some(mode) = mode {
+            bar = bar.suffix(mode);
+        }
+        let preview = self.active_tab().is_some_and(|tab| tab.preview);
+        div()
+            .id("tab-strip")
+            .w_full()
+            .flex()
+            .items_center()
+            .child(bar)
+            .context_menu({
+                let shell = cx.entity().downgrade();
+                move |menu, _, _| {
+                    let Some(index) = selected else {
+                        return menu;
+                    };
+                    let save = shell.clone();
+                    let close = shell.clone();
+                    let preview_shell = shell.clone();
+                    menu.item(PopupMenuItem::new("Save").on_click(move |_, window, cx| {
+                        let _ = save.update(cx, |this, cx| {
+                            this.try_save_tab(index, window, cx);
+                        });
+                    }))
+                    .item(
+                        PopupMenuItem::new("Close tab").on_click(move |_, window, cx| {
+                            let _ = close.update(cx, |this, cx| {
+                                this.close_tab(index, window, cx);
+                            });
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Preview").checked(preview).on_click(
+                            move |_, window, cx| {
+                                let _ = preview_shell.update(cx, |this, cx| {
+                                    this.toggle_preview(&TogglePreview, window, cx);
+                                });
+                            },
+                        ),
+                    )
+                }
+            })
+            .into_any_element()
     }
 
     pub(super) fn pending_replace_prompt(&self, cx: &mut Context<Self>) -> AnyElement {

@@ -20,8 +20,6 @@ impl Shell {
         }
     }
 
-    /// ctrl-shift-c: swap the content pane to the read-only calendar and back.
-
     pub(super) fn project_count(&self) -> usize {
         match &self.projects {
             ProjectState::Loaded(list) => list.projects.len(),
@@ -285,12 +283,6 @@ impl Shell {
                     .child(label),
             );
         }
-        let hint = match self.project_view {
-            ProjectView::Timeline => {
-                "e edit note · r refresh repos · v view · enter open task · ←→ months · esc close"
-            }
-            _ => "e edit note · r refresh repos · v view · enter open task · esc close",
-        };
         let mut children: Vec<AnyElement> = vec![
             div()
                 .flex()
@@ -321,16 +313,6 @@ impl Shell {
                         .text_sm()
                         .text_color(muted)
                         .child(format!("{} · {}", project.status, record.path)),
-                )
-                .child(
-                    div()
-                        .id("project-hint")
-                        .test_support()
-                        .aria_label(hint)
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(hint),
                 )
                 .into_any_element(),
         ];

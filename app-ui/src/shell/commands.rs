@@ -3,6 +3,7 @@
 use super::*;
 
 impl Shell {
+    /// ctrl-n: open the one-line capture prompt.
     pub(super) fn quick_capture(
         &mut self,
         _: &QuickCapture,

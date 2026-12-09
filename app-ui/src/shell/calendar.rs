@@ -668,24 +668,13 @@ impl Shell {
                         div()
                             .flex()
                             .items_center()
-                            .justify_between()
+                            .justify_end()
                             .gap_2()
-                            .child(
-                                div()
-                                    .id("calendar-editor-hint")
-                                    .test_support()
-                                    .aria_label("enter save · esc cancel")
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child("enter save · esc cancel"),
-                            )
                             .child(div().flex().gap_2().children(buttons)),
                     ),
             )
             .into_any_element()
     }
-
-    /// ctrl-n: open the one-line capture prompt.
 
     pub(super) fn calendar_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -706,9 +695,6 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        // The header buttons are pointer targets; repeat their keys here so the
-        // whole calendar key path stays visible.
-        let hint = "←→ day · ↑↓ week · m/w view · t today · n new · enter edit · i/e ics · r reload · esc close";
         let warning = match &view.data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
@@ -844,18 +830,6 @@ impl Shell {
                             }))
                             .child("Close"),
                     ),
-            )
-            .child(
-                div()
-                    .id("calendar-hint")
-                    .test_support()
-                    .aria_label(hint)
-                    .truncate()
-                    .text_xs()
-                    .text_color(muted)
-                    .px_3()
-                    .pb_1()
-                    .child(hint),
             )
             .when_some(warning, |header, warning| {
                 header.child(
@@ -1023,6 +997,20 @@ impl Shell {
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.select_calendar_day(date, cx);
                     }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| {
+                            let new_event = shell.clone();
+                            menu.item(PopupMenuItem::new("New event").on_click(
+                                move |_, window, cx| {
+                                    let _ = new_event.update(cx, |this, cx| {
+                                        this.select_calendar_day(date, cx);
+                                        this.new_calendar_event(window, cx);
+                                    });
+                                },
+                            ))
+                        }
+                    })
                     .child(
                         div()
                             .flex()
@@ -1154,6 +1142,20 @@ impl Shell {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.select_calendar_day(date, cx);
             }))
+            .context_menu({
+                let shell = cx.entity().downgrade();
+                move |menu, _, _| {
+                    let new_event = shell.clone();
+                    menu.item(
+                        PopupMenuItem::new("New event").on_click(move |_, window, cx| {
+                            let _ = new_event.update(cx, |this, cx| {
+                                this.select_calendar_day(date, cx);
+                                this.new_calendar_event(window, cx);
+                            });
+                        }),
+                    )
+                }
+            })
             .children(children)
             .into_any_element()
     }
@@ -1211,6 +1213,8 @@ pub(super) fn calendar_pill(
     };
     let name = item.name.clone();
     let uid = item.uid.clone();
+    let menu_name = item.name.clone();
+    let menu_uid = item.uid.clone();
     div()
         .id(id)
         .test_support()
@@ -1224,6 +1228,21 @@ pub(super) fn calendar_pill(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
         }))
+        .context_menu({
+            let shell = cx.entity().downgrade();
+            move |menu, _, _| {
+                let edit = shell.clone();
+                let name = menu_name.clone();
+                let uid = menu_uid.clone();
+                menu.item(
+                    PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+                        let _ = edit.update(cx, |this, cx| {
+                            this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
+                        });
+                    }),
+                )
+            }
+        })
         .child(calendar_view::item_text(item))
         .into_any_element()
 }

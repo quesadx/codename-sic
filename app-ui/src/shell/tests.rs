@@ -331,6 +331,10 @@ fn active_path(shell: &Shell) -> Option<String> {
     shell.active_tab().map(|tab| tab.path.clone())
 }
 
+fn tab_dirty(window: &Window, shell: &Shell, _cx: &App) -> bool {
+    active_path(shell).is_some_and(|path| window.try_find(format!("tab-dirty:{path}")).is_some())
+}
+
 fn loaded_note(shell: &Shell) -> (String, NoteContent) {
     let note = active_note(shell);
     match &note.body {
@@ -363,7 +367,7 @@ fn selecting_a_note_loads_text_hash_and_counts(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-editor").is_some());
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
@@ -396,7 +400,10 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
         assert!(window.try_find("note-editor").is_some());
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
@@ -488,7 +495,7 @@ fn ctrl_click_opens_a_tab_and_keeps_a_dirty_background_buffer(cx: &mut TestAppCo
         window.click("note-1", cx);
         window.render_frame(cx);
         assert!(window.try_find("tab-dirty:folder/beta.md").is_some());
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         assert!(editor_value(shell.read(cx), cx).ends_with('!'));
     })
     .expect("return to the dirty tab");
@@ -651,7 +658,7 @@ fn dirty_replace_save_conflict_keeps_the_buffer(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("replace-prompt").is_none());
         assert!(window.try_find("note-conflict").is_some());
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(editor_value(shell.read(cx), cx).ends_with('!'));
     })
     .expect("conflicted replace save");
@@ -686,7 +693,7 @@ fn tab_switch_preserves_dirty_text_caret_and_mode(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         let editor = active_editor(shell.read(cx));
         assert_eq!(editor.read(cx).selected_range(), 8..8);
         assert!(editor.read(cx).value().ends_with('!'));
@@ -773,7 +780,7 @@ fn closing_tabs_selects_the_right_neighbour_and_refuses_a_dirty_close(cx: &mut T
         window.render_frame(cx);
         window.click("tab-close:Home.md", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("Home.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("Home.md"));
         assert!(window.try_find("note-message").is_some());
     })
     .expect("dirty close refused");
@@ -809,7 +816,7 @@ fn any_dirty_tab_refuses_quit_and_background_writes(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-q", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-message").is_some());
     })
     .expect("quit refused");
@@ -890,7 +897,7 @@ fn quit_refusal_leaves_the_calendar_to_show_the_dirty_tab(cx: &mut TestAppContex
         window.press("ctrl-q", cx);
         window.render_frame(cx);
         assert!(shell.read(cx).calendar.is_none());
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-message").is_some());
     })
     .expect("quit refusal from the calendar");
@@ -1058,7 +1065,7 @@ fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
         let error = window.find("note-error");
         let error = error.label().expect("error label");
         assert!(error.contains("read note"), "error was {error:?}");
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("sidebar").is_some());
 
         // The app still responds; opening the next note recovers.
@@ -1071,7 +1078,10 @@ fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert!(window.try_find("note-error").is_none());
-        assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
         assert!(window.try_find("note-editor").is_some());
         let (_, content) = loaded_note(shell.read(cx));
         assert_eq!(content.text, "Beta body\n");
@@ -1236,6 +1246,49 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sidebar_width),
         SIDEBAR_MAX_WIDTH
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_sidebar_side(cx)));
+
+    // An 800px window with a 248px right sidebar puts its grab band at 552..557.
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(554.),
+                y: px(120.),
+            },
+            Point {
+                x: px(400.),
+                y: px(120.),
+            },
+            cx,
+        );
+    });
+    assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 25.0);
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(404.),
+                y: px(120.),
+            },
+            Point {
+                x: px(780.),
+                y: px(120.),
+            },
+            cx,
+        );
+        assert_eq!(window.find("sidebar").bounds().size.width, px(160.));
+    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sidebar_width),
+        SIDEBAR_MIN_WIDTH
     );
 }
 
@@ -1585,7 +1638,7 @@ fn new_note_creates_opens_and_refuses_dot_names(cx: &mut TestAppContext) {
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("4 notes"), "status was {status:?}");
-        assert!(window.find("note-path").label().is_some());
+        assert!(active_path(shell.read(cx)).is_some());
         assert_eq!(shell.read(cx).tabs.len(), 2);
     })
     .expect("new note open");
@@ -1710,6 +1763,9 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Projects",
                 "Toggle preview",
                 "Calendar",
+                "Sidebar",
+                "Status bar",
+                "Sidebar on the right",
                 "Zoom in",
                 "Zoom out",
                 "Reset zoom"
@@ -1726,6 +1782,35 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
         assert!(menu_rows(window).is_empty());
     })
     .expect("view menu");
+}
+
+#[gpui_kit::test]
+fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(None, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar").is_none());
+        assert!(!shell.read(cx).layout.sidebar);
+
+        window.click("menu-view", cx);
+        window.click("menu-view-status", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("status").is_none());
+        assert!(!shell.read(cx).layout.status_bar);
+
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar", cx);
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar-right", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).layout.sidebar_side, SidebarSide::Right);
+        assert!(window.try_find("sidebar").is_some());
+    })
+    .expect("layout menu");
 }
 
 #[gpui_kit::test]
@@ -2362,7 +2447,7 @@ fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("clean start");
 
@@ -2370,11 +2455,11 @@ fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("unsaved"), "status was {status:?}");
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         window.press("ctrl-s", cx);
     })
     .expect("save note");
@@ -2386,7 +2471,7 @@ fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
     );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(!status.contains("unsaved"), "status was {status:?}");
@@ -2421,7 +2506,7 @@ fn external_change_refuses_save_and_reload_takes_the_disk_version(cx: &mut TestA
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_some());
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             editor_value(shell.read(cx), cx),
             "# Alpha\n\n- one\n- two!",
@@ -2437,7 +2522,7 @@ fn external_change_refuses_save_and_reload_takes_the_disk_version(cx: &mut TestA
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_none());
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "changed elsewhere\n");
     })
     .expect("disk version loaded");
@@ -2465,7 +2550,7 @@ fn explicit_overwrite_replaces_the_newer_disk_version(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_none());
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
     })
     .expect("conflict resolved");
@@ -2487,7 +2572,7 @@ fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("replace-prompt").is_some());
         assert_eq!(
             window.find("replace-prompt").label(),
@@ -2505,7 +2590,10 @@ fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
     );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
         assert!(window.try_find("replace-prompt").is_none());
         assert_eq!(window.find("note-1").selected(), Some(true));
         assert_eq!(shell.read(cx).tabs.len(), 1);
@@ -2537,7 +2625,7 @@ fn failed_save_keeps_the_buffer_and_dirty_state(cx: &mut TestAppContext) {
         let message = window.find("note-message");
         let message = message.label().expect("save error");
         assert!(message.contains("write note"), "message was {message:?}");
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
     })
     .expect("save error shown");
@@ -2553,7 +2641,7 @@ fn failed_save_keeps_the_buffer_and_dirty_state(cx: &mut TestAppContext) {
     );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         assert!(window.try_find("note-message").is_none());
     })
     .expect("clean after retry");
@@ -2576,7 +2664,7 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
         assert!(window.try_find("note-preview").is_some());
         assert!(window.try_find("note-editor").is_none());
         assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
 
         window.press("f5", cx);
@@ -2584,7 +2672,7 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
         assert!(window.try_find("note-editor").is_some());
         assert!(window.try_find("note-preview").is_none());
         assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
     })
     .expect("toggle modes");
@@ -2676,7 +2764,7 @@ fn saving_from_preview_writes_the_buffer_and_still_refuses_external_changes(
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-preview").is_some());
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("clean preview after save");
 
@@ -2699,7 +2787,7 @@ fn saving_from_preview_writes_the_buffer_and_still_refuses_external_changes(
         window.render_frame(cx);
         assert!(window.try_find("note-preview").is_some());
         assert!(window.try_find("note-conflict").is_some());
-        assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
+        assert!(tab_dirty(window, shell.read(cx), cx));
         window.click("note-reload", cx);
     })
     .expect("reload from preview");
@@ -2708,7 +2796,7 @@ fn saving_from_preview_writes_the_buffer_and_still_refuses_external_changes(
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_none());
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "changed elsewhere\n");
         let texts = painted_text(window);
         assert!(
@@ -2724,8 +2812,8 @@ fn task_fixture() -> TempDir {
     write(
         &temp.path().join("alpha.md"),
         "# Alpha\n\n- [ ] alpha task 📅 2026-11-20 project: app\n\
-         - [x] done task 📅 2026-11-19\n\
-         - [ ] later task ⏫\n",
+             - [x] done task 📅 2026-11-19\n\
+             - [ ] later task ⏫\n",
     );
     write(
         &temp.path().join("folder/beta.md"),
@@ -2754,17 +2842,17 @@ fn agenda_fixture() -> (TempDir, String, String, String) {
         &temp.path().join("alpha.md"),
         &format!(
             "- [ ] overdue task 📅 {yesterday}\n\
-             - [x] done task 📅 {yesterday}\n\
-             - [ ] today task 📅 {today} project: app\n"
+                 - [x] done task 📅 {yesterday}\n\
+                 - [ ] today task 📅 {today} project: app\n"
         ),
     );
     write(
         &temp.path().join("folder/beta.md"),
         &format!(
             "- [ ] tomorrow task 📅 {tomorrow}\n\
-             - [ ] later task 📅 {later}\n\
-             - [ ] no due task\n\
-             - [-] cancelled task 📅 {today}\n"
+                 - [ ] later task 📅 {later}\n\
+                 - [ ] no due task\n\
+                 - [-] cancelled task 📅 {today}\n"
         ),
     );
     (
@@ -2809,10 +2897,10 @@ owners: [alice, bob]
 repos: [repo, missing]
 milestones:
   - name: Model
-due: 2026-12-01
+    due: 2026-12-01
   - name: Ship
-due: 2027-01-15
-done: true
+    due: 2027-01-15
+    done: true
   - name: Later
 ---
 # Sic
@@ -2847,18 +2935,18 @@ fn calendar_fixture() -> (TempDir, jiff::civil::Date, jiff::civil::Date) {
         &temp.path().join("calendar/one.ics"),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
-             BEGIN:VEVENT\r\nUID:all-day\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Release day\r\nEND:VEVENT\r\n\
-             BEGIN:VEVENT\r\nUID:timed\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART:{today}T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
-             BEGIN:VEVENT\r\nUID:focus\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART:{today}T150000\r\nSUMMARY:Focus block\r\nEND:VEVENT\r\n\
-             BEGIN:VEVENT\r\nUID:cancelled\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART:{today}T100000\r\nSTATUS:CANCELLED\r\nSUMMARY:Hidden\r\n\
-             END:VEVENT\r\n\
-             BEGIN:VEVENT\r\nUID:recurring\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART:{tomorrow}T120000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\n\
-             END:VEVENT\r\nEND:VCALENDAR\r\n",
+                 BEGIN:VEVENT\r\nUID:all-day\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Release day\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:timed\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:focus\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T150000\r\nSUMMARY:Focus block\r\nEND:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:cancelled\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{today}T100000\r\nSTATUS:CANCELLED\r\nSUMMARY:Hidden\r\n\
+                 END:VEVENT\r\n\
+                 BEGIN:VEVENT\r\nUID:recurring\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:{tomorrow}T120000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Weekly\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n",
             today = today.strftime("%Y%m%d"),
             tomorrow = tomorrow.strftime("%Y%m%d"),
         ),
@@ -2983,7 +3071,7 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("calendar").is_none());
-        assert!(window.try_find("note-dirty").is_some());
+        assert!(tab_dirty(window, shell.read(cx), cx));
     })
     .expect("note content restored");
     cx.update(|cx| {
@@ -3017,9 +3105,9 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
         &temp.path().join("calendar/good.ics"),
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
-             BEGIN:VEVENT\r\nUID:good\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Good event\r\n\
-             END:VEVENT\r\nEND:VCALENDAR\r\n"
+                 BEGIN:VEVENT\r\nUID:good\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Good event\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n"
         ),
     );
     cx.update_window(handle, |_, window, cx| {
@@ -3062,10 +3150,6 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         window.press("n", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
-        assert_eq!(
-            window.find("calendar-editor-hint").label(),
-            Some("enter save · esc cancel")
-        );
         assert!(window.try_find("calendar-editor-delete").is_none());
         window.input("New event", cx);
         window.press("enter", cx);
@@ -3210,9 +3294,9 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
         &source,
         &format!(
             "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
-             BEGIN:VEVENT\r\nUID:imported\r\nDTSTAMP:20260101T000000Z\r\n\
-             DTSTART;VALUE=DATE:{}\r\nSUMMARY:Imported event\r\nEND:VEVENT\r\n\
-             END:VCALENDAR\r\n",
+                 BEGIN:VEVENT\r\nUID:imported\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART;VALUE=DATE:{}\r\nSUMMARY:Imported event\r\nEND:VEVENT\r\n\
+                 END:VCALENDAR\r\n",
             today.strftime("%Y%m%d")
         ),
     );
@@ -3321,7 +3405,7 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
 #[gpui_kit::test]
 fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
     let (temp, today, tomorrow, later) = agenda_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_agenda_pane(handle, cx);
 
@@ -3386,7 +3470,10 @@ fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("opened agenda note");
@@ -3507,7 +3594,7 @@ fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn sidebar_hint_names_the_pane_keys_and_escape_returns_to_notes(cx: &mut TestAppContext) {
+fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -3515,19 +3602,13 @@ fn sidebar_hint_names_the_pane_keys_and_escape_returns_to_notes(cx: &mut TestApp
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("pane-hint").label(),
-            Some("space toggle · enter open")
-        );
+        assert!(window.try_find("pane-hint").is_none());
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(window.find("tab-notes").selected(), Some(true));
-        assert_eq!(
-            window.find("pane-hint").label(),
-            Some("enter open · ctrl-p switcher")
-        );
+        assert!(window.try_find("pane-hint").is_none());
     })
-    .expect("hint and escape");
+    .expect("escape from tasks");
 }
 
 #[gpui_kit::test]
@@ -3566,7 +3647,7 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
     let temp = task_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_task_pane(handle, cx);
 
@@ -3585,7 +3666,10 @@ fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("folder/beta.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
         assert_eq!(window.find("note-1").selected(), Some(true));
         assert_eq!(window.find("tab-notes").selected(), Some(true));
         assert!(window.try_find("task-list").is_none());
@@ -3598,7 +3682,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let beta = temp.path().join("folder/beta.md");
     let original = fs::read_to_string(&beta).expect("beta fixture");
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_task_pane(handle, cx);
 
@@ -3619,7 +3703,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         // The open alpha note is untouched and stays clean.
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             window.find("task-3").label(),
             Some("[x] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
@@ -3656,8 +3740,8 @@ fn toggling_the_open_note_updates_the_editor_without_dirtying_it(cx: &mut TestAp
     cx.run_until_parked();
 
     let expected = "# Alpha\n\n- [x] alpha task 📅 2026-11-20 project: app\n\
-                    - [x] done task 📅 2026-11-19\n\
-                    - [ ] later task ⏫\n";
+                        - [x] done task 📅 2026-11-19\n\
+                        - [ ] later task ⏫\n";
     assert_eq!(
         fs::read_to_string(temp.path().join("alpha.md")).expect("toggled alpha"),
         expected
@@ -3665,7 +3749,7 @@ fn toggling_the_open_note_updates_the_editor_without_dirtying_it(cx: &mut TestAp
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(editor_value(shell.read(cx), cx), expected);
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("clean editor");
     let (_, content) = cx.update(|cx| loaded_note(shell.read(cx)));
@@ -3903,7 +3987,7 @@ fn quick_capture_refuses_a_dirty_inbox_and_updates_a_clean_one(cx: &mut TestAppC
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(editor_value(shell.read(cx), cx), saved);
-        assert!(window.try_find("note-dirty").is_none());
+        assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("clean open inbox");
 }
@@ -3911,7 +3995,7 @@ fn quick_capture_refuses_a_dirty_inbox_and_updates_a_clean_one(cx: &mut TestAppC
 #[gpui_kit::test]
 fn opening_a_task_with_an_unsaved_buffer_prompts(cx: &mut TestAppContext) {
     let temp = task_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     append_to_editor(handle, "!", cx);
     open_task_pane(handle, cx);
@@ -3927,7 +4011,7 @@ fn opening_a_task_with_an_unsaved_buffer_prompts(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("replace-prompt").is_some());
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
@@ -4188,7 +4272,7 @@ fn completion_rewrites_only_checkbox_spaces() {
 #[gpui_kit::test]
 fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
     let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_project_pane(handle, cx);
 
@@ -4271,7 +4355,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("opened task note");
@@ -4408,7 +4492,7 @@ fn project_board_and_timeline_views(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn project_board_enter_opens_the_selected_task(cx: &mut TestAppContext) {
     let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_project_pane(handle, cx);
 
@@ -4424,7 +4508,7 @@ fn project_board_enter_opens_the_selected_task(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("task note");
@@ -4504,7 +4588,7 @@ fn timeline_months_cross_the_year_and_milestones_sort_by_due() {
 #[gpui_kit::test]
 fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) {
     let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_project_pane(handle, cx);
 
@@ -4519,7 +4603,10 @@ fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) 
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("Projects/Sic.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("Projects/Sic.md")
+        );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("project note open");
@@ -4539,7 +4626,10 @@ fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("project-dashboard").is_none());
-        assert_eq!(window.find("note-path").label(), Some("Projects/Sic.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("Projects/Sic.md")
+        );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("returned to note");
@@ -4588,7 +4678,7 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "plain\n");
     fs::write(temp.path().join("bad.md"), [0xff, 0xfe]).expect("invalid note");
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_task_pane(handle, cx);
 
@@ -4609,7 +4699,7 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
 
         window.press("ctrl-g", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-editor").is_some());
     })
     .expect("agenda error");
@@ -4683,11 +4773,11 @@ fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
     write(
         &temp.path().join("calendar/recurring.ics"),
         "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
-         BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
-         DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
-         BEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID:20261202T100000\r\n\
-         DTSTAMP:20260101T000000Z\r\nDTSTART:20261202T120000\r\n\
-         SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+             BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:series\r\nRECURRENCE-ID:20261202T100000\r\n\
+             DTSTAMP:20260101T000000Z\r\nDTSTART:20261202T120000\r\n\
+             SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
     );
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();

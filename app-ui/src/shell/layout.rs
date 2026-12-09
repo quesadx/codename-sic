@@ -40,7 +40,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Follow the pointer's window x; the sidebar starts at the left edge.
+    /// Follow the pointer's window x; the handle sits on the sidebar's outer edge.
     pub(super) fn resize_sidebar(
         &mut self,
         event: &DragMoveEvent<SidebarResize>,
@@ -51,7 +51,14 @@ impl Shell {
         if rem <= 0. {
             return;
         }
-        let x = f32::from(event.event.position.x) - f32::from(event.bounds.origin.x);
+        let x = match self.layout.sidebar_side {
+            SidebarSide::Left => {
+                f32::from(event.event.position.x) - f32::from(event.bounds.origin.x)
+            }
+            SidebarSide::Right => {
+                f32::from(window.viewport_size().width) - f32::from(event.event.position.x)
+            }
+        };
         self.set_sidebar_width(x / rem, cx);
     }
 
@@ -100,4 +107,120 @@ pub(super) fn load_sidebar_width(path: &Path) -> f32 {
         .and_then(|raw| raw.trim().parse::<f32>().ok())
         .map(clamp_sidebar_width)
         .unwrap_or(SIDEBAR_WIDTH)
+}
+
+/// Which edge the sidebar occupies. The content keeps the other side.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SidebarSide {
+    #[default]
+    Left,
+    Right,
+}
+
+/// Chrome the user can arrange: the VS Code model of regions that can be
+/// hidden or moved without touching the content pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Layout {
+    pub(super) sidebar: bool,
+    pub(super) sidebar_side: SidebarSide,
+    pub(super) status_bar: bool,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            sidebar: true,
+            sidebar_side: SidebarSide::Left,
+            status_bar: true,
+        }
+    }
+}
+
+impl Layout {
+    pub(super) fn load(path: &Path) -> Self {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|raw| Self::parse(&raw))
+            .unwrap_or_default()
+    }
+
+    fn parse(raw: &str) -> Self {
+        let mut layout = Self::default();
+        for line in raw.lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            match (key.trim(), value.trim()) {
+                ("sidebar", value) => layout.sidebar = value != "0",
+                ("status_bar", value) => layout.status_bar = value != "0",
+                ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
+                ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
+                _ => {}
+            }
+        }
+        layout
+    }
+
+    fn encode(self) -> String {
+        let side = match self.sidebar_side {
+            SidebarSide::Left => "left",
+            SidebarSide::Right => "right",
+        };
+        format!(
+            "sidebar={}\nstatus_bar={}\nsidebar_side={side}\n",
+            u8::from(self.sidebar),
+            u8::from(self.status_bar),
+        )
+    }
+
+    fn save(self, path: Option<&Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        if let Err(error) = std::fs::write(path, self.encode()) {
+            tracing::warn!(%error, path = %path.display(), "could not save layout");
+        }
+    }
+}
+
+impl Shell {
+    /// Show or hide the sidebar from the View menu.
+    pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.layout.sidebar = !self.layout.sidebar;
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
+
+    /// Show or hide the status bar from the View menu.
+    pub(super) fn toggle_status_bar(&mut self, cx: &mut Context<Self>) {
+        self.layout.status_bar = !self.layout.status_bar;
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
+
+    /// Move the sidebar between the left and right edges.
+    pub(super) fn toggle_sidebar_side(&mut self, cx: &mut Context<Self>) {
+        self.layout.sidebar_side = match self.layout.sidebar_side {
+            SidebarSide::Left => SidebarSide::Right,
+            SidebarSide::Right => SidebarSide::Left,
+        };
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_round_trips_and_ignores_unknown_lines() {
+        let layout = Layout {
+            sidebar: false,
+            sidebar_side: SidebarSide::Right,
+            status_bar: false,
+        };
+        assert_eq!(Layout::parse(&layout.encode()), layout);
+        assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
+    }
 }

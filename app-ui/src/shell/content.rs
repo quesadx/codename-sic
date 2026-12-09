@@ -14,10 +14,8 @@ impl Shell {
         let danger = theme.danger_foreground;
         let border = theme.border;
         let background = theme.background;
-        let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
-        let dirty = self.is_dirty(cx);
 
         let body = if self.calendar.is_some() {
             self.calendar_content(cx)
@@ -35,15 +33,13 @@ impl Shell {
                 (Some(_), None) => centered_hint_message(
                     "content-empty",
                     "No note open".to_owned(),
-                    "ctrl-p switcher · ctrl-shift-f search".to_owned(),
+                    "Choose a note from the sidebar or the tab strip.".to_owned(),
                     muted,
                 )
                 .into_any_element(),
                 (Some(_), Some(note)) => {
-                    let path = note.path.clone();
                     let message = note.message.clone();
                     let conflict = note.conflict;
-                    let mode = if note.preview { PREVIEW_MODE } else { RAW_MODE };
                     let body = match &note.body {
                         NoteBody::Loading => {
                             centered_message("note-loading", "Loading note…".to_owned(), muted)
@@ -88,159 +84,70 @@ impl Shell {
                             )
                             .into_any_element(),
                     };
-                    let (dir, file) = match path.rsplit_once('/') {
-                        Some((dir, file)) => (Some(dir.to_owned()), file.to_owned()),
-                        None => (None, path.clone()),
-                    };
-                    let header = div()
-                        .flex()
-                        .flex_col()
-                        .child(
+                    let mut pane = div().flex().flex_col().flex_1().min_h_0();
+                    if let Some(message) = message {
+                        pane = pane.child(
                             div()
-                                .flex()
-                                .items_center()
-                                .h(rems(2.125))
-                                .bg(theme.sidebar)
+                                .id("note-message")
+                                .test_support()
+                                .aria_label(message.clone())
+                                .px_3()
+                                .py_1()
                                 .border_b_1()
                                 .border_color(border)
+                                .text_xs()
+                                .text_color(danger)
+                                .child(message),
+                        );
+                    }
+                    if self
+                        .pending_replace
+                        .as_ref()
+                        .is_some_and(|pending| Some(pending.tab) == self.active)
+                    {
+                        pane = pane.child(self.pending_replace_prompt(cx));
+                    }
+                    if conflict {
+                        pane = pane.child(
+                            div()
+                                .id("note-conflict")
+                                .test_support()
+                                .aria_label("File changed on disk")
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .px_3()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(border)
+                                .text_xs()
+                                .text_color(danger)
+                                .child("File changed on disk")
                                 .child(
                                     div()
-                                        .h_full()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .pl_3()
-                                        .pr_4()
-                                        .child(
-                                            div()
-                                                .id("note-path")
-                                                .test_support()
-                                                .aria_label(path)
-                                                .flex()
-                                                .items_center()
-                                                .max_w(rems(26.25))
-                                                .truncate()
-                                                .text_sm()
-                                                .when_some(dir, |label, dir| {
-                                                    label.child(
-                                                        div()
-                                                            .text_color(muted)
-                                                            .child(format!("{dir}/")),
-                                                    )
-                                                })
-                                                .child(
-                                                    div()
-                                                        .text_color(foreground)
-                                                        .child(file.clone()),
-                                                ),
-                                        )
-                                        .when(dirty, |tab| {
-                                            tab.child(
-                                                div()
-                                                    .id("note-dirty")
-                                                    .test_support()
-                                                    .aria_label("unsaved")
-                                                    .size(rems(0.375))
-                                                    .bg(accent),
-                                            )
-                                        }),
-                                )
-                                .child(div().flex_1())
-                                .child(
-                                    div()
-                                        .id("note-mode")
-                                        .role(Role::Button)
+                                        .id("note-reload")
                                         .test_support()
-                                        .aria_label(mode)
-                                        .flex()
-                                        .items_center()
-                                        .h_full()
-                                        .px_3()
-                                        .border_l_1()
-                                        .border_color(border)
-                                        .text_xs()
-                                        .text_color(muted)
-                                        .cursor_pointer()
-                                        .hover(move |button| {
-                                            button.bg(hover).text_color(foreground)
-                                        })
-                                        .on_click(cx.listener(
-                                            |this, _: &ClickEvent, window, cx| {
-                                                this.toggle_preview(&TogglePreview, window, cx);
-                                            },
-                                        ))
-                                        .child(mode),
+                                        .aria_label("Reload")
+                                        .px_2()
+                                        .text_color(accent)
+                                        .hover(move |button| button.bg(hover))
+                                        .on_click(cx.listener(Self::reload_note))
+                                        .child("Reload"),
+                                )
+                                .child(
+                                    div()
+                                        .id("note-overwrite")
+                                        .test_support()
+                                        .aria_label("Overwrite")
+                                        .px_2()
+                                        .text_color(accent)
+                                        .hover(move |button| button.bg(hover))
+                                        .on_click(cx.listener(Self::overwrite_note))
+                                        .child("Overwrite"),
                                 ),
-                        )
-                        .when_some(message, |this, message| {
-                            this.child(
-                                div()
-                                    .id("note-message")
-                                    .test_support()
-                                    .aria_label(message.clone())
-                                    .px_3()
-                                    .py_1()
-                                    .border_b_1()
-                                    .border_color(border)
-                                    .text_xs()
-                                    .text_color(danger)
-                                    .child(message),
-                            )
-                        })
-                        .when(
-                            self.pending_replace
-                                .as_ref()
-                                .is_some_and(|pending| Some(pending.tab) == self.active),
-                            |this| this.child(self.pending_replace_prompt(cx)),
-                        )
-                        .when(conflict, |this| {
-                            this.child(
-                                div()
-                                    .id("note-conflict")
-                                    .test_support()
-                                    .aria_label("File changed on disk")
-                                    .flex()
-                                    .items_center()
-                                    .gap_1()
-                                    .px_3()
-                                    .py_1()
-                                    .border_b_1()
-                                    .border_color(border)
-                                    .text_xs()
-                                    .text_color(danger)
-                                    .child("File changed on disk")
-                                    .child(
-                                        div()
-                                            .id("note-reload")
-                                            .test_support()
-                                            .aria_label("Reload")
-                                            .px_2()
-                                            .text_color(accent)
-                                            .hover(move |button| button.bg(hover))
-                                            .on_click(cx.listener(Self::reload_note))
-                                            .child("Reload"),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("note-overwrite")
-                                            .test_support()
-                                            .aria_label("Overwrite")
-                                            .px_2()
-                                            .text_color(accent)
-                                            .hover(move |button| button.bg(hover))
-                                            .on_click(cx.listener(Self::overwrite_note))
-                                            .child("Overwrite"),
-                                    ),
-                            )
-                        });
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_h_0()
-                        .child(header)
-                        .child(body)
-                        .into_any_element()
+                        );
+                    }
+                    pane.child(body).into_any_element()
                 }
             }
         };

@@ -3,6 +3,13 @@
 use super::*;
 
 impl Shell {
+    /// Build a throwaway index off the UI thread and query every task.
+    ///
+    /// The shared on-disk index is a CLI concern for now; the view only needs a
+    /// consistent read of the current vault.
+    // shortcut: full in-memory rebuild per pane open, upgrade when a vault read is
+    // slow enough to notice or live task updates are needed; then share the persistent
+    // index and watcher with app-runtime.
     pub(super) fn load_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.task_load_id = self.task_load_id.wrapping_add(1);
         let load_id = self.task_load_id;

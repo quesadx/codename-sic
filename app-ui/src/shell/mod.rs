@@ -27,6 +27,7 @@ use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
@@ -60,8 +61,8 @@ const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
-const RAW_MODE: &str = "RAW · f5 preview";
-const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
+const RAW_MODE: &str = "Raw";
+const PREVIEW_MODE: &str = "Preview";
 /// Base sizes the zoom level multiplies; keep in step with `theme::init`.
 const BASE_FONT_SIZE: f32 = 16.;
 const BASE_MONO_SIZE: f32 = 14.;
@@ -378,6 +379,10 @@ pub struct Shell {
     sidebar_width: f32,
     /// Where the sidebar width is kept; None in tests.
     sidebar_width_path: Option<PathBuf>,
+    /// Which chrome panels are shown and which side the sidebar sits on.
+    layout: Layout,
+    /// Where the layout is kept; None in tests.
+    layout_path: Option<PathBuf>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -500,26 +505,6 @@ impl SidebarPane {
             Self::Agenda => "Open tasks by date",
             Self::Projects => "Milestones, repos and follow-ups",
             Self::Links => "Notes that link to this one",
-        }
-    }
-
-    /// The binding that opens this pane, when one exists.
-    fn shortcut(self) -> Option<&'static str> {
-        match self {
-            Self::Notes | Self::Links => None,
-            Self::Tasks => Some("ctrl-t"),
-            Self::Agenda => Some("ctrl-g"),
-            Self::Projects => Some("ctrl-shift-b"),
-        }
-    }
-
-    /// One muted line naming the keys the pane itself owns.
-    fn hint(self) -> &'static str {
-        match self {
-            Self::Notes => "enter open · ctrl-p switcher",
-            Self::Tasks | Self::Agenda => "space toggle · enter open",
-            Self::Projects => "enter open · esc notes",
-            Self::Links => "enter open · esc notes",
         }
     }
 }
@@ -768,6 +753,8 @@ impl Shell {
             .as_deref()
             .map(load_sidebar_width)
             .unwrap_or(SIDEBAR_WIDTH);
+        let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
+        let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
@@ -837,6 +824,8 @@ impl Shell {
             zoom_path,
             sidebar_width,
             sidebar_width_path,
+            layout,
+            layout_path,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,

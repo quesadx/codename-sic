@@ -81,7 +81,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-new-note",
                     "New note",
-                    "ctrl-shift-n",
                     has_vault,
                     false,
                     cx,
@@ -90,7 +89,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-save",
                     "Save",
-                    "ctrl-s",
                     has_note,
                     false,
                     cx,
@@ -100,7 +98,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-open",
                     "Go to note",
-                    "ctrl-p",
                     has_vault,
                     false,
                     cx,
@@ -109,7 +106,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-search",
                     "Search notes",
-                    "ctrl-shift-f",
                     has_vault,
                     false,
                     cx,
@@ -118,7 +114,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-reload",
                     "Reload notes",
-                    "",
                     has_vault,
                     false,
                     cx,
@@ -128,7 +123,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-file-quit",
                     "Quit",
-                    "ctrl-q",
                     true,
                     false,
                     cx,
@@ -150,7 +144,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-notes",
                     "Notes",
-                    "",
                     true,
                     notes,
                     cx,
@@ -159,7 +152,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-tasks",
                     "Tasks",
-                    "ctrl-t",
                     true,
                     tasks,
                     cx,
@@ -168,7 +160,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-agenda",
                     "Agenda",
-                    "ctrl-g",
                     true,
                     agenda,
                     cx,
@@ -177,7 +168,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-projects",
                     "Projects",
-                    "ctrl-shift-b",
                     true,
                     projects,
                     cx,
@@ -187,7 +177,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-preview",
                     "Toggle preview",
-                    "f5",
                     has_note,
                     preview,
                     cx,
@@ -196,7 +185,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-calendar",
                     "Calendar",
-                    "ctrl-shift-c",
                     has_vault,
                     calendar,
                     cx,
@@ -204,9 +192,33 @@ impl Shell {
                 ));
                 rows.push(top_menu_separator(cx));
                 rows.push(top_menu_item(
+                    "menu-view-sidebar",
+                    "Sidebar",
+                    true,
+                    self.layout.sidebar,
+                    cx,
+                    |this, _, cx| this.toggle_sidebar(cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-status",
+                    "Status bar",
+                    true,
+                    self.layout.status_bar,
+                    cx,
+                    |this, _, cx| this.toggle_status_bar(cx),
+                ));
+                rows.push(top_menu_item(
+                    "menu-view-sidebar-right",
+                    "Sidebar on the right",
+                    self.layout.sidebar,
+                    self.layout.sidebar_side == SidebarSide::Right,
+                    cx,
+                    |this, _, cx| this.toggle_sidebar_side(cx),
+                ));
+                rows.push(top_menu_separator(cx));
+                rows.push(top_menu_item(
                     "menu-view-zoom-in",
                     "Zoom in",
-                    "ctrl-+",
                     can_zoom_in,
                     false,
                     cx,
@@ -215,7 +227,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-zoom-out",
                     "Zoom out",
-                    "ctrl--",
                     can_zoom_out,
                     false,
                     cx,
@@ -224,7 +235,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-view-zoom-reset",
                     "Reset zoom",
-                    "ctrl-0",
                     can_reset_zoom,
                     self.zoom == 1.0,
                     cx,
@@ -248,7 +258,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-settings-folder",
                     "Open config folder",
-                    "",
                     enabled,
                     false,
                     cx,
@@ -262,7 +271,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-settings-settings",
                     "Open settings.json",
-                    "",
                     enabled,
                     false,
                     cx,
@@ -276,7 +284,6 @@ impl Shell {
                 rows.push(top_menu_item(
                     "menu-settings-keymap",
                     "Open keymap.json",
-                    "",
                     enabled,
                     false,
                     cx,
@@ -318,11 +325,9 @@ impl Shell {
     }
 }
 
-/// Fuzzy ranks vault-relative paths, best first; an empty query keeps vault order.
 pub(super) fn top_menu_item(
     id: &'static str,
     label: &'static str,
-    shortcut: &'static str,
     enabled: bool,
     checked: bool,
     cx: &mut Context<Shell>,
@@ -338,7 +343,6 @@ pub(super) fn top_menu_item(
         .aria_label(label)
         .flex()
         .items_center()
-        .justify_between()
         .gap_4()
         .h(rems(1.75))
         .px_3()
@@ -373,7 +377,6 @@ pub(super) fn top_menu_item(
                         .child(label),
                 ),
         )
-        .child(div().text_xs().text_color(muted).child(shortcut))
         .into_any_element()
 }
 

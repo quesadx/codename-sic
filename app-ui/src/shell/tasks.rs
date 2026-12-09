@@ -40,8 +40,6 @@ impl Shell {
         }
     }
 
-    /// ctrl-shift-b: toggle the Projects pane and its dashboard.
-
     pub(super) fn move_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
         let visible = self.visible_task_indices();
         let Some(&last) = visible.last() else {
