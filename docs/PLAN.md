@@ -225,6 +225,7 @@ green. No tab persistence, drag-reorder or splits.
 |---|---|
 | [M8-001](tasks/M8-001-note-tabs.md) | Note tabs and replace flow |
 | [M8-002](tasks/M8-002-tab-safety.md) | Tab close, quit and reload safety |
+| [M8-003](tasks/M8-003-ui-polish.md) | UI polish pass |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;
@@ -232,8 +233,10 @@ a dirty replace asks Save / Discard / Cancel. Ctrl-click on a note row or
 `ctrl-shift-enter` opens a new tab; a new note always opens one. Each tab keeps its own
 editor, undo, caret, dirty state and reading mode. M8-001 also ships the safety floor:
 quit refuses while any tab is dirty, and background task/capture writes refuse the tab
-for that path. M8-002 adds the full close/quit/reload UX and tests. M9 can start in
-parallel only as the explicitly marked spike; the editor swap depends on M8's tab model.
+for that path. M8-002 adds the full close/quit/reload UX and tests. M8-003 is an
+orthogonal polish pass over `app-ui`; it does not change tab ownership or the M8 gate.
+M9 can start in parallel only as the explicitly marked spike; the editor swap depends on
+M8's tab model.
 
 ## M9 — Live Preview (post-v1, spike-gated)
 
