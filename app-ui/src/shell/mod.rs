@@ -820,11 +820,12 @@ impl NoteView {
                 });
                 let events = vec![
                     cx.subscribe(&editor, |shell, editor, event: &InputEditsEvent, cx| {
-                        shell.note_edited(&editor, event);
+                        shell.note_edited(&editor, event, cx);
                         cx.notify();
                     }),
-                    cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+                    cx.subscribe(&editor, |shell, editor, event: &InputEvent, cx| {
                         if matches!(event, InputEvent::Change) {
+                            shell.note_changed(&editor);
                             cx.notify();
                         }
                     }),
@@ -856,17 +857,27 @@ impl NoteView {
 
     fn is_dirty(&self, cx: &App) -> bool {
         if self.pending_change {
-            self.compute_dirty(cx)
-        } else {
-            self.dirty
+            return self.compute_dirty(cx);
+        }
+        if !self.dirty {
+            return false;
+        }
+        match &self.body {
+            // A different length is dirty without a buffer pass; deleting back to
+            // the saved length needs the compare.
+            NoteBody::Loaded { content, editor } => {
+                let text = editor.read(cx).text();
+                text.len() != content.text.len() || text != content.text.as_str()
+            }
+            _ => false,
         }
     }
 
     fn compute_dirty(&self, cx: &App) -> bool {
         match &self.body {
             NoteBody::Loaded { content, editor } => {
-                // Compare the rope in place: `value()` materializes the whole buffer.
-                editor.read(cx).text() != content.text.as_str()
+                let text = editor.read(cx).text();
+                text.len() != content.text.len() || text != content.text.as_str()
             }
             _ => false,
         }
@@ -1073,14 +1084,29 @@ impl Shell {
         })
     }
 
-    /// Apply one edit batch to the tab's word count.
-    fn note_edited(&mut self, editor: &Entity<EditorState>, edits: &InputEditsEvent) {
+    /// Apply one edit batch to the tab's word count and dirty state.
+    fn note_edited(&mut self, editor: &Entity<EditorState>, edits: &InputEditsEvent, cx: &App) {
         let Some(note) = self.tab_for_editor(editor) else {
             return;
         };
         note.words.apply(edits);
         note.edits_applied = true;
-        note.dirty = true;
+        // A different length is dirty without a buffer pass; an edit back to the
+        // saved length needs the compare so deleting what was typed clears it.
+        note.dirty = match &note.body {
+            NoteBody::Loaded { content, editor } => {
+                let text = editor.read(cx).text();
+                text.len() != content.text.len() || text != content.text.as_str()
+            }
+            _ => false,
+        };
+    }
+
+    /// Some changes (deletes, undo, redo) arrive without an edit batch.
+    fn note_changed(&mut self, editor: &Entity<EditorState>) {
+        if let Some(note) = self.tab_for_editor(editor) {
+            note.pending_change = true;
+        }
     }
 
     /// Undo and redo change the buffer without an edit batch; recount next frame.
@@ -1096,17 +1122,26 @@ impl Shell {
     /// already applied its delta.
     fn refresh_word_counts(&mut self, cx: &App) {
         for note in &mut self.tabs {
-            if !note.pending_change {
-                continue;
+            if note.pending_change {
+                note.pending_change = false;
+                if !note.edits_applied
+                    && let NoteBody::Loaded { editor, .. } = &note.body
+                {
+                    note.words = WordCount::new(editor.read(cx).text());
+                }
+                note.dirty = note.compute_dirty(cx);
+                note.edits_applied = false;
             }
-            note.pending_change = false;
-            if !note.edits_applied
-                && let NoteBody::Loaded { editor, .. } = &note.body
+            // A delete can return a dirty buffer to the saved length without an
+            // edit batch; the compare is one pass only in that same-length case.
+            if note.dirty
+                && let NoteBody::Loaded { content, editor } = &note.body
             {
-                note.words = WordCount::new(editor.read(cx).text());
+                let text = editor.read(cx).text();
+                if text.len() == content.text.len() {
+                    note.dirty = text != content.text.as_str();
+                }
             }
-            note.dirty = note.compute_dirty(cx);
-            note.edits_applied = false;
         }
     }
 

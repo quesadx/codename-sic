@@ -719,6 +719,27 @@ fn word_count_follows_edits_and_undo(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn deleting_typed_text_clears_the_dirty_state(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    append_to_editor(handle, "x", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(tab_dirty(window, shell.read(cx), cx));
+
+        window.press("backspace", cx);
+        window.render_frame(cx);
+        assert!(!tab_dirty(window, shell.read(cx), cx));
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("6 words"), "status was {status:?}");
+    })
+    .expect("type and delete");
+}
+
+#[gpui_kit::test]
 fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
