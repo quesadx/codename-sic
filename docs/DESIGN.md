@@ -49,11 +49,12 @@ off; surfaces stay solid.
   equal width so it stays on the window's midline). There is no `sic` wordmark; the
   window title carries the app name.
 - A 34px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): New note and New folder at
-  the top, cut by a hairline, then the six pane options (Notes, Tasks, Agenda,
-  Calendar, Projects, Links) as 34px square cells. The active option is filled, the
-  others take a hover fill, and every cell has a tooltip naming the pane and what it
-  holds. The rail shares the sidebar fill and is cut from the pane body by a hairline.
+  follows the sidebar when View moves it to the right): the six pane options (Notes,
+  Tasks, Agenda, Calendar, Projects, Links) as 34px square cells at the top, then a
+  hairline and New note and New folder pinned to the bottom. The active option is
+  filled, the others take a hover fill, and every cell has a tooltip naming the pane
+  and what it holds. The rail shares the sidebar fill and is cut from the pane body by
+  a hairline.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent

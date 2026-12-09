@@ -1702,7 +1702,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_rail_stacks_the_create_actions_above_the_panes(cx: &mut TestAppContext) {
+fn the_rail_pins_the_create_actions_below_the_panes(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1715,8 +1715,10 @@ fn the_rail_stacks_the_create_actions_above_the_panes(cx: &mut TestAppContext) {
         let notes = window.find("tab-notes").bounds();
         assert_eq!(rail.size.width, px(34.));
         assert!(rail.left() <= new_note.left() && notes.right() <= rail.right());
+        assert!(notes.bottom() <= new_note.top());
         assert!(new_note.bottom() <= new_folder.top());
-        assert!(new_folder.bottom() <= notes.top());
+        assert!(new_folder.bottom() <= rail.bottom());
+        assert!(rail.bottom() - new_folder.bottom() <= px(1.));
 
         window.click("rail-new-note", cx);
         window.render_frame(cx);

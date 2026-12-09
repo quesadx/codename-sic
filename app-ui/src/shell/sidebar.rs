@@ -403,9 +403,10 @@ impl Shell {
             )
     }
 
-    /// The vertical rail down the window edge: the two create actions, a
-    /// hairline, then the pane options. It sits outside the sidebar, so the
-    /// sidebar's outer edge stays the one the resize handle rides.
+    /// The vertical rail down the window edge: the pane options, then a
+    /// hairline and the two create actions pinned to the bottom. It sits
+    /// outside the sidebar, so the sidebar's outer edge stays the one the
+    /// resize handle rides.
     pub(super) fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
         // No vault: the sidebar shows how to open one; a rail would be dead.
         if self.vault.is_none() {
@@ -431,6 +432,9 @@ impl Shell {
             .bg(background)
             .when(on_left, |rail| rail.border_r_1().border_color(border))
             .when(!on_left, |rail| rail.border_l_1().border_color(border))
+            .children(cells)
+            .child(div().flex_1())
+            .child(div().h(px(1.)).bg(border))
             .child(rail_cell(
                 "rail-new-note",
                 "New note",
@@ -453,8 +457,6 @@ impl Shell {
                     this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
                 },
             ))
-            .child(div().h(px(1.)).bg(border))
-            .children(cells)
             .into_any_element()
     }
 
