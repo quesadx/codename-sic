@@ -1,7 +1,8 @@
 # sic — performance log
 
-Append-only record of measured performance work. This is Run 1. Each run starts by
-re-measuring, verifies ideas against the current code, and never deletes an entry.
+Append-only record of measured performance work. This is Run 2 (2026-12-09); Run 1
+entries are kept below. Each run starts by re-measuring, verifies ideas against the
+current code, and never deletes an entry.
 
 ## Environment
 
@@ -11,7 +12,9 @@ re-measuring, verifies ideas against the current code, and never deletes an entr
 - Data benchmarks: release, warm page cache, medians of 5, fixture
   `/tmp/sic-bench/vault` from M8-008 (5,000 notes, 50 folders, 20 MB, 10,000 tasks).
 - UI frame benchmarks: the headless `#[gpui_kit::test]` harness (test profile), medians
-  of 100 frames over 400 notes with 25 tasks each (10,000 task rows).
+  of 100 frames over 400 notes with 25 tasks each (10,000 task rows). Run 2 also used
+  one-off probes: the same harness for the agenda, and a release full-frame probe over
+  a 1 MB note. One-off probes are not kept in the tree.
 
 ## Essential parts
 
@@ -20,9 +23,9 @@ re-measuring, verifies ideas against the current code, and never deletes an entr
 2. **Render loop** — `Shell::render`: top bar, sidebar pane (Notes tree, Tasks,
    Agenda, Calendar, Projects, Links), content (editor, reading preview, dashboard),
    status bar and palette. Any `cx.notify()` rebuilds the visible surface.
-3. **Typing and saving** — `EditorState` change events notify the shell; the status
-   bar counts words/chars and the tab strip checks dirty state each frame; save
-   re-reads the file, writes atomically, and refreshes any open task/link index.
+3. **Typing and saving** — `EditorState` edit batches update the tab's word count and
+   dirty flag; the status bar and tab strip read those caches each frame; save re-reads
+   the file, writes atomically, and refreshes any open task/link index.
 4. **Opening notes** — background `Vault::read_note`, a Markdown `EditorState`, and a
    `TextView` preview only when the tab is in reading mode.
 5. **Pane data** — Tasks/Agenda/Projects query the SQLite index in the background;
@@ -39,10 +42,16 @@ re-measuring, verifies ideas against the current code, and never deletes an entr
 | Active-note status/dirty work, 100 KB (release microbench) | 133.4 µs/frame | — | 118.3 µs/frame | −11% |
 | Active-note status/dirty work, 1 MB (release microbench) | 2216.3 µs/frame | — | 1251.0 µs/frame | −44% |
 | Task rows built per frame, 10,000 tasks | 10,000 | — | ~18 visible | −99.8% |
+| Agenda frame, 10,000 tasks (test profile) | — | 2272.70 ms (Run 2 start) | 17.32 ms | −99.2% (131×) |
+| Active-note frame, 1 MB (release, full UI frame) | — | 2.982 ms (Run 2 start) | 1.572 ms | −47.3% |
+| Active-note frame, 1 MB (test profile, full UI frame) | — | 49.93 ms (Run 2 start) | 15.09 ms | −69.8% |
+| Word passes per idle 1 MB frame | 1 | 1 | 0 | −100% |
 
-The 100 KB/1 MB rows model the per-frame work for one active tab: the status bar word
-and char counts, the caret line/column, and the status-bar plus tab-strip dirty
-checks. Each additional open tab removes one more full-buffer pass.
+Run 2 re-baselined the new metrics before changing code; for those rows the "Previous
+run" column holds the Run 2 starting measurement. The 100 KB/1 MB Run 1 rows model the
+per-frame work for one active tab: the status bar word and char counts, the caret
+line/column, and the status-bar plus tab-strip dirty checks. Each additional open tab
+removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(1).
 
 ## Optimizations applied
 
@@ -94,23 +103,81 @@ checks. Each additional open tab removes one more full-buffer pass.
   100 frames). Rows built per frame: 10,000 → about 18.
 - **Commit:** `bd72421`.
 
+### PERF-004 — virtualize the agenda pane
+
+- **Run:** 2. **Area:** Agenda rendering.
+- **What:** flatten each group header and its open tasks into one `AgendaRow` list and
+  render it with `v_virtual_list`, using a per-row size vector (headers keep their
+  31.5 px height, tasks 26 px). The agenda gets its own scroll handle.
+- **Why it works:** the group-by-group layout built every open task row and every group
+  header per frame, including listeners and context menus. A large vault paid the full
+  task count on every keystroke. Only the rows in view are built now.
+- **Files:** `app-ui/src/shell/sidebar.rs`, `app-ui/src/shell/mod.rs`,
+  `app-ui/src/shell/tests.rs`.
+- **Measured:** 2272.70 ms → 17.32 ms per frame at 10,000 tasks (test profile, 7 frames,
+  400 notes with 25 tasks each). Row heights stayed 31.5 px headers / 26 px tasks.
+- **Commit:** `7cbe439`.
+
+### PERF-005 — count words from editor edit batches
+
+- **Run:** 2. **Area:** typing frame, status bar.
+- **What:** each tab keeps a `WordCount` (count plus the `Rope` snapshot it was counted
+  from). `InputEditsEvent` applies a delta by recounting only the words around the
+  edited range, including the words on both sides so deleting a space merges two words
+  correctly. Loads and external writes count once; undo/redo are captured on the note
+  editor wrapper and recount from the current rope. A queued edit whose ranges no
+  longer fit the cached text falls back to the batch's final text, so delayed undo
+  events cannot apply a stale delta.
+- **Why it works:** the old status bar materialized the whole rope to a `String` and
+  ran `split_whitespace` on every frame. The new path is O(edited words) while typing
+  and O(1) per idle frame.
+- **Files:** `app-ui/src/shell/mod.rs`, `app-ui/src/shell/format.rs`,
+  `app-ui/src/shell/status_bar.rs`, `app-ui/src/shell/content.rs`,
+  `app-ui/src/shell/render.rs`, `app-ui/src/shell/tabs.rs`,
+  `app-ui/src/shell/tests.rs`.
+- **Measured:** release full UI frame over a 1 MB note 2.982 ms → 1.714 ms;
+  test profile 49.93 ms → 15.09 ms. The unit tests cover split/merge, multi-byte text,
+  a typed word and undo back to clean.
+- **Commit:** `5acc66c`.
+
+### PERF-006 — cache the dirty state from edit and undo signals
+
+- **Run:** 2. **Area:** tab strip and status bar, per open tab.
+- **What:** an edit batch sets the tab dirty; undo/redo are captured on the note editor
+  wrapper and recompute the flag from the rope next frame; save, overwrite and external
+  writes clear it. `is_dirty` falls back to the rope compare while a recompute is
+  pending.
+- **Why it works:** the tab strip and the status bar each compared the full rope against
+  the saved text for every open tab, every frame. Both reads are now one cached bool.
+  Run 1 rejected a latch fed only by `Change`; this version is safe because undo/redo
+  have an explicit capture signal and recompute instead of latching.
+- **Files:** `app-ui/src/shell/mod.rs`, `app-ui/src/shell/tabs.rs`,
+  `app-ui/src/shell/editor.rs`.
+- **Measured:** release 1 MB full UI frame 1.714 ms → 1.572 ms (−8.3%, above noise).
+  The typed-word/undo test also asserts the tab returns to clean.
+- **Commit:** `dfe431f`.
+
 ## Tried and rejected
 
 | Idea | Run | Why not |
 |---|---:|---|
 | Count words by walking `Rope::chars()` or chunks | 1 | Chunk/char walking measured 1180 µs vs 1003 µs for `to_string().split_whitespace()` on 1 MB; the rope traversal is slower. |
 | Cache word/char counts keyed by text length | 1 | A same-length edit keeps the key and returns a stale count; correctness over a few microseconds. |
-| Dirty flag fed by `InputEvent::Change` | 1 | Changes undo-to-clean semantics; M8-008 assigned that coordination to M8-002. The allocation-free rope compare keeps today's semantics. |
+| Dirty flag fed by `InputEvent::Change` | 1 | Changes undo-to-clean semantics; M8-008 assigned that coordination to M8-002. The allocation-free rope compare keeps today's semantics. Run 2 revisited this as PERF-006 with an explicit undo/redo capture; the plain Change latch is still rejected. |
 | Cache the task list's `Rc<Vec<Size>>` between frames | 1 | Building 10,000 sizes per frame stayed inside the 11.8 ms total; extra state is not justified yet. |
 | Parallelize the parse phase of `Index::rebuild` | prior (M8-008) | The parse phase was 308 ms of a 2,212 ms rebuild; the ceiling is too low for the complexity. |
 
 ## Backlog
 
-- **Incremental word count** from `InputEditsEvent` (the editor already emits the
-  changed byte ranges). Expected to remove most of the remaining ~1 ms/frame on a
-  1 MB note; medium risk because counts must stay exact across multi-edit events.
-- **Virtualize the Agenda pane.** It still builds every open task row and group
-  header per frame; needs a flattened row model like the Notes tree.
+- **Load tasks and projects in one background pass.** `show_projects` currently runs
+  `load_projects` and `load_tasks`, so the index is opened and fully rescanned twice.
+  Measured 67.2 ms for the project pane versus 40.6 ms for the task pane alone on the
+  5,000-note fixture (release, warm index). Sharing one `Index` and one `rescan` should
+  save about 20 ms per project open.
+- **Start `app_runtime::VaultWatcher` at startup and treat the index as live.** That
+  would remove the per-pane 5,000-file stat rescan (~30 ms) and keep tasks/search fresh
+  after external edits. Medium risk: the pane path needs a readiness/fallback rule for
+  when watching fails.
 - **Seed or refresh the persistent index once at startup** so the first Tasks/Projects
   open does not pay the cold rebuild. Move it to a background task after the window
   is visible.
@@ -122,6 +189,9 @@ checks. Each additional open tab removes one more full-buffer pass.
   10,000-element `Vec<usize>` per arrow key). Tens of microseconds today.
 - **Cache tab labels** per tab-list change; `tab_labels` rebuilds two maps per frame
   and only matters with many tabs.
+- **Cache the task pane's row-size vector** once per task load instead of rebuilding
+  10,000 `Size` values per frame; Run 1 left it inside the 11.8 ms total, but the
+  agenda now shows the same pattern is worth revisiting if the task pane gets busier.
 
 ## Run log
 
@@ -142,3 +212,26 @@ checks. Each additional open tab removes one more full-buffer pass.
 - **Why stop:** the three largest measured costs are addressed. The remaining items
   are below ~2% for a typical vault or change behavior (incremental word count,
   dirty flag), so they belong in the backlog with a fresh measurement next run.
+
+### Run 2 — 2026-12-09
+
+- **Starting state:** `main` at `4980488` (Run 1 log), clean tree.
+- **Baseline measured:** agenda 2272.70 ms/frame at 10,000 tasks (test profile); a 1 MB
+  note's release full frame 2.982 ms (test profile 49.93 ms); opening the 5,000-note
+  vault 4.28 ms; reopening the task pane 40.6 ms and opening the project pane 67.2 ms
+  (release, warm index).
+- **Applied:** PERF-004 (agenda virtualization), PERF-005 (word count from edit
+  batches), PERF-006 (cached dirty state).
+- **Skipped as already applied:** Notes tree and task pane virtualization, persistent
+  index rescan, in-place rope dirty compare, O(1) char/caret reads (Run 1); a single
+  vault walk already feeds both lists; the first note is read from the same entry.
+- **Verification:** `nix develop -c ./scripts/check.sh` green; `cargo test -p app-ui
+  --lib` 148 passed. New tests: agenda renders only visible rows, word windows count
+  splits/merges/multi-byte text, typed word and undo-to-clean word count. The task pane
+  reopen and project pane open were measured but their duplicate rescan is left in the
+  backlog because it is a load-time, not per-frame, cost.
+- **Why stop:** the two largest per-frame costs left by Run 1 (agenda rows and the
+  word split) are gone, and the dirty cache removes the remaining per-tab rope pass.
+  The next measured win is load-time index work (about 20–30 ms per pane open); it
+  needs the watcher/ready-state coordination described in the backlog. The remaining
+  ideas are small or need a product decision, so this run stops here.
