@@ -69,7 +69,7 @@ keybinding names, remote sync, tab safety (M8-002).
 ## Verification
 
 ```
-nix develop -c cargo nextest run -p app-ui        # 131 passed
+nix develop -c cargo nextest run -p app-ui        # 132 passed
 nix develop -c ./scripts/check.sh
 XDG_STATE_HOME=/tmp/sic-m8-006-state SIC_CONFIG_DIR=/tmp/sic-m8-006-config \
   env -u WAYLAND_DISPLAY ./target/debug/app-ui /tmp/sic-polish-vault
@@ -95,9 +95,12 @@ row), `/tmp/sic-006-tasks.png` (Agenda now has its own icon).
 - 2026-12-08: rebuilt the project dashboard header and moved its title out of the body;
   gave both surface headers a wrapping layout, set a 640×480 window minimum, and
   removed the accent from timed events (one accent = state).
-- 2026-12-08: tests: 131 in `app-ui` (new coverage for the calendar pane, palette
+- 2026-12-08: tests: 132 in `app-ui` (new coverage for the calendar pane, palette
   navigation, top-bar/tab prompts, project back and the status caret). `check.sh`
   green.
+- 2026-12-08: rebased onto `origin/main` (the M8-005 status-bar cell heights); kept
+  the explicit 26px cells and gained the upstream tab-strip/status-bar bounds test.
+  132 tests and the full check green.
 
 ## Result
 
@@ -107,7 +110,7 @@ empty state. Every pane switch now leaves exactly that pane's surface, the dashb
 has a real header and back control, the palette reaches all six panes plus New event,
 and the top bar and tab strip expose the quick switcher and a new note. Error states
 retry; the status bar reports caret and calendar/dashboard facts; the calendar no longer
-uses the accent for timed events. Verified with `cargo nextest run -p app-ui` (131
+uses the accent for timed events. Verified with `cargo nextest run -p app-ui` (132
 passed), `./scripts/check.sh`, and X11 screenshots at default and 150% zoom with a
 30rem sidebar.
 

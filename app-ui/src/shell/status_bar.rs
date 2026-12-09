@@ -111,7 +111,7 @@ impl Shell {
                     .id("status-caret")
                     .aria_label(format!("Line {line}, column {column}"))
                     .test_support()
-                    .h_full()
+                    .h(rems(1.625))
                     .flex()
                     .items_center()
                     .px_3()
@@ -138,7 +138,7 @@ impl Shell {
             );
         }
         if !right.is_empty() {
-            bar = bar.right(div().flex().h_full().items_center().children(right));
+            bar = bar.right(div().flex().h(rems(1.625)).items_center().children(right));
         }
         div()
             .id("status")
