@@ -855,6 +855,12 @@ impl Shell {
         self.tabs.iter().position(|tab| tab.path == path)
     }
 
+    /// A dashboard replaces the note content while a tab stays active.
+    fn is_dashboard_open(&self) -> bool {
+        self.calendar.is_some()
+            || (self.pane == SidebarPane::Projects && self.project_open.is_some())
+    }
+
     /// Point the sidebar highlight at the active tab, when its note is listed.
     fn sync_selection(&mut self) {
         let Some(path) = self.active_tab().map(|tab| tab.path.clone()) else {
@@ -972,7 +978,8 @@ impl Shell {
 
     /// Open a note in the active tab or a new one, never duplicating a path.
     ///
-    /// Returns false when a dirty active tab needs the replace prompt first.
+    /// Returns false when a dirty active tab needs the replace prompt first, or when
+    /// the calendar event editor owns the window.
     fn open_note(
         &mut self,
         path: String,
@@ -1047,17 +1054,20 @@ impl Shell {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
+        let path = tab.path.clone();
         if tab.is_dirty(cx) {
-            // Make the refusal visible even from a dashboard or a background tab.
-            self.activate_tab(index, window, cx);
-            if let Some(tab) = self.tabs.get_mut(index) {
-                tab.message = Some("Unsaved changes: save before closing.".to_owned());
-            }
-            cx.notify();
+            self.show_tab_message(index, "Unsaved changes: save before closing.", window, cx);
             return;
         }
         let closed_active = self.active == Some(index);
         self.pending_replace = None;
+        if self
+            .pending_caret
+            .as_ref()
+            .is_some_and(|(pending, _)| pending == &path)
+        {
+            self.pending_caret = None;
+        }
         self.tabs.remove(index);
         if let Some(active) = self.active {
             self.active = if index < active {
@@ -1076,6 +1086,23 @@ impl Shell {
         self.sync_selection();
         if closed_active {
             self.focus_active_note(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reveal a tab and put a message in its inline banner, leaving any dashboard.
+    fn show_tab_message(
+        &mut self,
+        index: usize,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_tab(index, window, cx);
+        self.pending_replace = None;
+        self.pending_caret = None;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.message = Some(message.to_owned());
         }
         cx.notify();
     }
@@ -1111,16 +1138,14 @@ impl Shell {
             .position(|tab| tab.path == path && tab.is_dirty(cx))
     }
 
-    fn any_dirty(&self, cx: &App) -> bool {
-        self.tabs.iter().any(|tab| tab.is_dirty(cx))
-    }
-
     fn save_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_replace.take() else {
             return;
         };
         self.active = Some(pending.tab);
         if !self.try_save_active(window, cx) {
+            // The target never opened, so a search caret for it is stale.
+            self.pending_caret = None;
             self.focus_active_note(window, cx);
             cx.notify();
             return;
@@ -1148,6 +1173,7 @@ impl Shell {
 
     fn cancel_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_replace = None;
+        self.pending_caret = None;
         self.sync_selection();
         self.focus_active_note(window, cx);
         cx.notify();
@@ -1880,6 +1906,8 @@ impl Shell {
                         self.pending_caret = Some((hit.path.clone(), query));
                         if self.open_note(hit.path, OpenMode::NewTab, window, cx) {
                             self.apply_pending_caret(window, cx);
+                        } else {
+                            self.pending_caret = None;
                         }
                     }
                 }
@@ -2844,7 +2872,6 @@ impl Shell {
         self.clear_repos();
         self.pane = SidebarPane::Notes;
         self.select(note_index, window, cx);
-        self.focus_editor(window, cx);
         cx.notify();
     }
 
@@ -3191,11 +3218,7 @@ impl Shell {
         if let Some(vault) = &mut self.vault {
             vault.selected = Some(index);
         }
-        let opened = self.open_note(path, OpenMode::Replace, window, cx);
-        if opened {
-            self.focus_editor(window, cx);
-        }
-        opened
+        self.open_note(path, OpenMode::Replace, window, cx)
     }
 
     fn refuse_editor_switch(&mut self, cx: &mut Context<Self>) {
@@ -3209,19 +3232,10 @@ impl Shell {
     ///
     /// Returns false after showing the reason, so both the Quit action and the window
     /// close button use the same rule.
-    pub(crate) fn can_quit(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let mut allowed = true;
-        if self.any_dirty(cx)
-            && let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx))
-        {
-            self.active = Some(index);
-            self.pending_replace = None;
-            self.pending_caret = None;
-            self.tab_scroll.scroll_to_item(index);
-            self.sync_selection();
-            if let Some(note) = self.tabs.get_mut(index) {
-                note.message = Some(UNSAVED_QUIT.to_owned());
-            }
+        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
+            self.show_tab_message(index, UNSAVED_QUIT, window, cx);
             allowed = false;
         }
         if let Some(editor) = self.calendar_editor.as_mut() {
@@ -3229,13 +3243,18 @@ impl Shell {
             allowed = false;
         }
         if !allowed {
+            // Do not leave the reason behind the command palette.
+            self.palette = None;
+            if self.calendar_editor.is_none() {
+                self.focus_active_note(window, cx);
+            }
             cx.notify();
         }
         allowed
     }
 
-    fn quit(&mut self, cx: &mut Context<Self>) {
-        if self.can_quit(cx) {
+    fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_quit(window, cx) {
             cx.quit();
         }
     }
@@ -3245,9 +3264,9 @@ impl Shell {
         self.active_tab().is_some_and(|tab| tab.is_dirty(cx))
     }
 
-    /// Hand keyboard focus to the active tab's editor.
+    /// Hand keyboard focus to the active tab's editor when its buffer is visible.
     fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
             return;
         }
         if let Some(note) = self.active_tab()
@@ -3258,9 +3277,14 @@ impl Shell {
         }
     }
 
-    /// Focus the visible buffer, or the shell when the note is in preview or absent.
+    /// Focus the visible buffer, or the shell for a preview, dashboard or empty pane.
     fn focus_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.active_tab().is_some_and(|tab| !tab.preview) {
+        if self.palette.is_some() || self.calendar_editor.is_some() {
+            return;
+        }
+        let editor_visible =
+            !self.is_dashboard_open() && self.active_tab().is_some_and(|tab| !tab.preview);
+        if editor_visible {
             self.focus_editor(window, cx);
         } else {
             window.focus(&self.focus, cx);
@@ -3272,7 +3296,7 @@ impl Shell {
     /// Focus leaves the hidden editor for the shell in preview mode, so typing
     /// cannot silently change a buffer nobody can see.
     fn toggle_preview(&mut self, _: &TogglePreview, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.palette.is_some() || self.is_dashboard_open() {
             return;
         }
         let Some(index) = self.active else {
@@ -3644,7 +3668,7 @@ impl Shell {
                 8 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
                 _ => {
                     self.close_palette(window, cx);
-                    self.quit(cx);
+                    self.quit(window, cx);
                 }
             },
             PaletteMode::Search => {
@@ -3657,7 +3681,8 @@ impl Shell {
                 self.pending_caret = Some((hit.path.clone(), query));
                 if self.open_note(hit.path, OpenMode::Replace, window, cx) {
                     self.apply_pending_caret(window, cx);
-                } else {
+                } else if self.pending_replace.is_none() {
+                    // A dirty replace keeps the caret for when Save or Discard opens it.
                     self.pending_caret = None;
                 }
             }
@@ -3682,15 +3707,7 @@ impl Shell {
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
-            self.active = Some(index);
-            self.pending_replace = None;
-            self.pending_caret = None;
-            self.tab_scroll.scroll_to_item(index);
-            self.sync_selection();
-            if let Some(note) = self.tabs.get_mut(index) {
-                note.message = Some("Unsaved changes: save before reloading.".to_owned());
-            }
-            cx.notify();
+            self.show_tab_message(index, "Unsaved changes: save before reloading.", window, cx);
             return;
         }
         let Some(root) = self
@@ -3879,7 +3896,7 @@ impl Shell {
                     true,
                     false,
                     cx,
-                    |this, _, cx| this.quit(cx),
+                    |this, window, cx| this.quit(window, cx),
                 ));
             }
             TopMenu::View => {
@@ -5680,19 +5697,12 @@ impl Shell {
     fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let accent = crate::theme::accent(theme);
-        let mut basenames = BTreeMap::new();
-        for tab in &self.tabs {
-            *basenames
-                .entry(tab.path.rsplit('/').next().unwrap_or(&tab.path))
-                .or_insert(0usize) += 1;
-        }
-        let dashboard = self.calendar.is_some()
-            || (self.pane == SidebarPane::Projects && self.project_open.is_some());
-        let selected = (!dashboard).then_some(self.active).flatten();
+        let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
+        let labels = tab_labels(&paths);
+        let selected = (!self.is_dashboard_open()).then_some(self.active).flatten();
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let dirty = tab.is_dirty(cx);
-            let name = tab.path.rsplit('/').next().unwrap_or(&tab.path);
-            let label = tab_label(&tab.path, basenames.get(name).copied().unwrap_or(0) > 1);
+            let label = labels[index].clone();
             let mut item = Tab::new()
                 .label(label)
                 .aria_label(format!(
@@ -5707,7 +5717,7 @@ impl Shell {
             if dirty {
                 item = item.prefix(
                     div()
-                        .id(format!("tab-dirty-{index}"))
+                        .id(format!("tab-dirty:{}", tab.path))
                         .test_support()
                         .aria_label("unsaved")
                         .size(rems(0.375))
@@ -5716,7 +5726,7 @@ impl Shell {
                 );
             }
             item.suffix(
-                Button::new(format!("tab-close-{index}"))
+                Button::new(format!("tab-close:{}", tab.path))
                     .ghost()
                     .xsmall()
                     .icon(Icon::new(IconName::Close))
@@ -6232,7 +6242,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::refresh_follow_ups))
             .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::quick_capture))
-            .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit(cx)))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .child(self.top_bar(cx))
             .child(
                 div()
@@ -6250,14 +6260,42 @@ impl Render for Shell {
     }
 }
 
-/// Tabs show the file name, or the last directory and name for duplicate basenames.
-fn tab_label(path: &str, duplicated: bool) -> String {
+/// Tabs show the file name, then the last directory/name, then the full path.
+fn tab_labels(paths: &[&str]) -> Vec<String> {
+    let mut basenames = BTreeMap::new();
+    for path in paths {
+        *basenames
+            .entry(path.rsplit('/').next().unwrap_or(path))
+            .or_insert(0usize) += 1;
+    }
+    let mut labels: Vec<String> = paths
+        .iter()
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if basenames.get(name).copied().unwrap_or(0) > 1 {
+                tab_label(path)
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect();
+    let mut counts = BTreeMap::new();
+    for label in &labels {
+        *counts.entry(label.clone()).or_insert(0usize) += 1;
+    }
+    for (label, path) in labels.iter_mut().zip(paths) {
+        if counts.get(label).copied().unwrap_or(0) > 1 {
+            *label = (*path).to_owned();
+        }
+    }
+    labels
+}
+
+/// The last directory and name, used when two tabs share a file name.
+fn tab_label(path: &str) -> String {
     let Some((parent, name)) = path.rsplit_once('/') else {
         return path.to_owned();
     };
-    if !duplicated {
-        return name.to_owned();
-    }
     match parent.rsplit_once('/') {
         Some((_, dir)) => format!("{dir}/{name}"),
         None => path.to_owned(),
@@ -7591,7 +7629,7 @@ mod tests {
             window.render_frame(cx);
             window.click("note-1", cx);
             window.render_frame(cx);
-            assert!(window.try_find("tab-dirty-1").is_some());
+            assert!(window.try_find("tab-dirty:folder/beta.md").is_some());
             assert_eq!(window.find("note-dirty").label(), Some("unsaved"));
             assert!(editor_value(shell.read(cx), cx).ends_with('!'));
         })
@@ -7805,11 +7843,20 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_basenames_use_the_last_directory_and_name_as_the_tab_label() {
-        assert_eq!(tab_label("a/note.md", true), "a/note.md");
-        assert_eq!(tab_label("a/deep/note.md", true), "deep/note.md");
-        assert_eq!(tab_label("unique.md", false), "unique.md");
-        assert_eq!(tab_label("folder/unique.md", false), "unique.md");
+    fn tab_labels_use_the_shortest_unique_name() {
+        assert_eq!(
+            tab_labels(&["unique.md", "folder/other.md"]),
+            ["unique.md", "other.md"]
+        );
+        assert_eq!(
+            tab_labels(&["a/note.md", "b/note.md"]),
+            ["a/note.md", "b/note.md"]
+        );
+        // The last directory alone can still collide; fall back to the full path.
+        assert_eq!(
+            tab_labels(&["a/deep/note.md", "b/deep/note.md"]),
+            ["a/deep/note.md", "b/deep/note.md"]
+        );
     }
 
     #[gpui_kit::test]
@@ -7836,7 +7883,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click("tab-close-1", cx);
+            window.click("tab-close:ahme.md", cx);
             assert!(
                 active_editor(shell.read(cx))
                     .read(cx)
@@ -7854,7 +7901,7 @@ mod tests {
 
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click("tab-close-1", cx);
+            window.click("tab-close:zeta.md", cx);
         })
         .expect("close active tab");
         assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
@@ -7866,7 +7913,7 @@ mod tests {
         append_to_editor(handle, "!", cx);
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click("tab-close-0", cx);
+            window.click("tab-close:Home.md", cx);
             window.render_frame(cx);
             assert_eq!(window.find("note-path").label(), Some("Home.md"));
             assert!(window.try_find("note-message").is_some());
@@ -7935,6 +7982,97 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn closing_a_tab_under_the_calendar_keeps_focus_out_of_the_hidden_editor(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click_with_modifiers(
+                "note-1",
+                Modifiers {
+                    control: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        })
+        .expect("open beta in a tab");
+        cx.run_until_parked();
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("tab-close:folder/beta.md", cx);
+            window.render_frame(cx);
+            assert!(shell.read(cx).calendar.is_some(), "the dashboard stays");
+            assert!(
+                !active_editor(shell.read(cx))
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window),
+                "the hidden note must not take focus"
+            );
+            assert!(shell.read(cx).focus.is_focused(window));
+        })
+        .expect("close under the calendar");
+    }
+
+    #[gpui_kit::test]
+    fn quit_refusal_leaves_the_calendar_to_show_the_dirty_tab(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+        open_calendar(handle, cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-q", cx);
+            window.render_frame(cx);
+            assert!(shell.read(cx).calendar.is_none());
+            assert_eq!(window.find("note-path").label(), Some("alpha.md"));
+            assert!(window.try_find("note-message").is_some());
+        })
+        .expect("quit refusal from the calendar");
+        assert_eq!(cx.update(|cx| shell.read(cx).active), Some(0));
+    }
+
+    #[gpui_kit::test]
+    fn quit_refusal_closes_the_palette_to_show_the_message(cx: &mut TestAppContext) {
+        let temp = note_fixture();
+        let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+        cx.run_until_parked();
+        append_to_editor(handle, "!", cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-p", cx);
+            window.render_frame(cx);
+            assert!(window.try_find("palette").is_some());
+            window.press("ctrl-q", cx);
+        })
+        .expect("quit from the palette");
+        cx.run_until_parked();
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(shell.read(cx).palette.is_none());
+            assert!(window.try_find("note-message").is_some());
+            assert!(
+                active_editor(shell.read(cx))
+                    .read(cx)
+                    .focus_handle(cx)
+                    .is_focused(window)
+            );
+        })
+        .expect("refusal visible");
+    }
+
+    #[gpui_kit::test]
     fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
         let temp = search_fixture();
         let index = temp.path().join("index.sqlite3");
@@ -7992,6 +8130,8 @@ mod tests {
         open_calendar(handle, cx);
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
+            window.press("f5", cx);
+            assert!(!shell.read(cx).active_tab().expect("note").preview);
             window.click(0usize, cx);
             window.render_frame(cx);
         })
@@ -8049,7 +8189,7 @@ mod tests {
         // Closing the tab and opening the stale row reports the missing file.
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click("tab-close-0", cx);
+            window.click("tab-close:alpha.md", cx);
             window.render_frame(cx);
             window.click("note-0", cx);
         })
@@ -8971,6 +9111,23 @@ mod tests {
             assert!(shell.palette.is_none());
         });
         assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("replace-discard", cx);
+        })
+        .expect("discard and open the hit");
+        cx.run_until_parked();
+
+        let (path, text, selected) = cx.update(|cx| {
+            let shell = shell.read(cx);
+            let (path, content) = loaded_note(shell);
+            let editor = active_editor(shell);
+            (path, content.text, editor.read(cx).selected_range())
+        });
+        assert_eq!(path, "folder/beta.md");
+        let expected = text.find("another").expect("another offset");
+        assert_eq!(selected, expected..expected);
     }
 
     fn link_fixture() -> TempDir {

@@ -76,8 +76,8 @@ pub fn run() {
                         )
                     });
                     let weak = shell.downgrade();
-                    window.on_window_should_close(cx, move |_window, cx| {
-                        weak.update(cx, |shell, cx| shell.can_quit(cx))
+                    window.on_window_should_close(cx, move |window, cx| {
+                        weak.update(cx, |shell, cx| shell.can_quit(window, cx))
                             .unwrap_or(true)
                     });
                     shell

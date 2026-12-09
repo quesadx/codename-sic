@@ -54,7 +54,7 @@ off; surfaces stay solid.
 - Note tabs: a 34px strip above the note header, flush left, with the close control on
   each tab and an overflow menu at the end. The active tab uses the content fill; the
   strip shares the sidebar fill. An unsaved tab carries the square dot; duplicate
-  basenames show the last directory and file name.
+  basenames show the last directory and file name, or the full path when those collide.
 - Editor: one 34px header row — the note path (directory muted, file name in text
   colour, unsaved square dot) at the left and the mode label on the right as a
   full-height cell cut by a hairline — then the buffer. No second breadcrumb row. Editors

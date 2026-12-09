@@ -185,6 +185,16 @@ keeps a dirty buffer, the tab strip state and the X11 screenshot paths.
   evidence: `/tmp/opencode/sic-audit-two-tabs.png`,
   `/tmp/opencode/sic-audit-final-prompt.png`,
   `/tmp/opencode/sic-audit-final-cancel2.png`.
+- 2026-12-08 audit: second hardening pass. Tab close/dirty controls now use path-based
+  IDs, labels fall back to the full path when two `dir/name` labels still collide, and a
+  search caret survives the dirty replace prompt (cleared on cancel or save failure,
+  including when the target tab closes). Focus no longer moves into a hidden editor
+  behind a dashboard or out of the palette or calendar editor; quit and reload reveal
+  the dirty tab from a dashboard, and a refused quit closes the palette first. 115
+  `app-ui` tests pass; `./scripts/check.sh` green. X11 evidence:
+  `/tmp/opencode/sic-audit2-start.png`, `/tmp/opencode/sic-audit2-two-tabs.png`,
+  `/tmp/opencode/sic-audit2-quit.png` (dirty quit refusal),
+  `/tmp/opencode/sic-audit2-quit-from-palette.png` (palette closes, refusal shows).
 
 ## Result
 
