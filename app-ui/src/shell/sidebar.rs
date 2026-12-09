@@ -444,9 +444,24 @@ impl Shell {
                     this.load_tasks(window, cx);
                 })
             }
-            TaskList::Loaded(tasks) if tasks.is_empty() => {
-                empty_state_hint("No tasks", "Write - [ ] in a note.", muted).into_any_element()
-            }
+            TaskList::Loaded(tasks) if tasks.is_empty() => div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(empty_state_hint(
+                    "No tasks",
+                    "Write - [ ] in a note.",
+                    muted,
+                ))
+                .child(div().flex_1())
+                .child(pane_action(
+                    "task-capture",
+                    "Capture task",
+                    cx,
+                    |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
+                ))
+                .into_any_element(),
             TaskList::Loaded(tasks) => {
                 let mut rows = Vec::with_capacity(tasks.len());
                 for (index, task) in tasks.iter().enumerate() {
@@ -484,6 +499,12 @@ impl Shell {
                     .flex_col()
                     .when_some(message, |body, message| body.child(message))
                     .child(list)
+                    .child(pane_action(
+                        "task-capture",
+                        "Capture task",
+                        cx,
+                        |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
+                    ))
                     .into_any_element()
             }
         }
@@ -657,9 +678,6 @@ impl Shell {
     pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let foreground = theme.foreground;
-        let hover = theme.list_hover;
-        let border = theme.sidebar_border;
         let Some(view) = &self.calendar else {
             return empty_state("Loading calendar…", muted).into_any_element();
         };
@@ -724,28 +742,6 @@ impl Shell {
                 header.child(div().text_color(muted).child(count))
             });
 
-        let new_event = div()
-            .id("calendar-sidebar-new")
-            .role(Role::Button)
-            .test_support()
-            .aria_label("New event")
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(rems(1.625))
-            .px_3()
-            .cursor_pointer()
-            .text_sm()
-            .text_color(muted)
-            .border_t_1()
-            .border_color(border)
-            .hover(move |row| row.bg(hover).text_color(foreground))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.new_calendar_event(window, cx);
-            }))
-            .child(Icon::new(IconName::Plus).size(rems(0.75)))
-            .child("New event");
-
         div()
             .id("calendar-sidebar")
             .test_support()
@@ -764,7 +760,12 @@ impl Shell {
                     .overflow_y_scroll()
                     .children(body),
             )
-            .child(new_event)
+            .child(pane_action(
+                "calendar-sidebar-new",
+                "New event",
+                cx,
+                |this, window, cx| this.new_calendar_event(window, cx),
+            ))
             .into_any_element()
     }
 }

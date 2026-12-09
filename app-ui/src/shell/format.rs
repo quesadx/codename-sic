@@ -263,6 +263,42 @@ pub(super) fn sidebar_error(
         .into_any_element()
 }
 
+/// A pinned 26px action at the bottom of a sidebar pane, cut by a hairline.
+pub(super) fn pane_action(
+    id: &'static str,
+    label: &'static str,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let foreground = theme.foreground;
+    let hover = theme.list_hover;
+    let border = theme.sidebar_border;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .test_support()
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(rems(1.625))
+        .px_3()
+        .cursor_pointer()
+        .text_sm()
+        .text_color(muted)
+        .border_t_1()
+        .border_color(border)
+        .hover(move |row| row.bg(hover).text_color(foreground))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
+        .child(Icon::new(IconName::Plus).size(rems(0.75)))
+        .child(label)
+        .into_any_element()
+}
+
 /// A flat text toggle used in the 34px headers of the calendar and project
 /// surfaces: square, 24px high, with the active fill from a selected row.
 pub(super) fn text_button(

@@ -3659,6 +3659,27 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn task_pane_capture_action_opens_the_prompt(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("task-capture").is_some());
+        window.click("task-capture", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::Capture)
+        );
+        window.press("escape", cx);
+    })
+    .expect("capture from the task pane");
+}
+
+#[gpui_kit::test]
 fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
     let (temp, today, tomorrow, later) = agenda_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

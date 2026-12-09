@@ -57,7 +57,7 @@ keybinding names, remote sync, tab safety (M8-002).
 - [x] Palette lists notes, search, tasks, agenda, calendar, projects, new event and the
       existing commands; the top bar exposes the quick switcher.
 - [x] No-note and no-vault content states offer their next step.
-- [x] Tab strip carries a new-note control.
+- [x] Tab strip carries a new-note control; the Tasks pane pins Capture task.
 - [x] Project dashboard has a 34px header with back, title/status, view switches and
       close; Escape still returns to the note.
 - [x] Status bar reports caret line/column and calendar/dashboard context.
@@ -69,7 +69,7 @@ keybinding names, remote sync, tab safety (M8-002).
 ## Verification
 
 ```
-nix develop -c cargo nextest run -p app-ui        # 130 passed
+nix develop -c cargo nextest run -p app-ui        # 131 passed
 nix develop -c ./scripts/check.sh
 XDG_STATE_HOME=/tmp/sic-m8-006-state SIC_CONFIG_DIR=/tmp/sic-m8-006-config \
   env -u WAYLAND_DISPLAY ./target/debug/app-ui /tmp/sic-polish-vault
@@ -78,7 +78,8 @@ XDG_STATE_HOME=/tmp/sic-m8-006-state SIC_CONFIG_DIR=/tmp/sic-m8-006-config \
 X11 evidence (captured with ImageMagick `import`): `/tmp/sic-006-cal5.png` (calendar
 pane and day list), `/tmp/sic-006-zoom-cal.png` (150% zoom, 30rem sidebar: wrapped
 calendar header and day list), `/tmp/sic-006-zoom-proj2.png` (project dashboard header
-at the same stress size), `/tmp/sic-006-tasks.png` (Agenda now has its own icon).
+at the same stress size), `/tmp/sic-006-pal4.png` (the full command list ends on a whole
+row), `/tmp/sic-006-tasks.png` (Agenda now has its own icon).
 
 ## Log
 
@@ -94,7 +95,7 @@ at the same stress size), `/tmp/sic-006-tasks.png` (Agenda now has its own icon)
 - 2026-12-08: rebuilt the project dashboard header and moved its title out of the body;
   gave both surface headers a wrapping layout, set a 640×480 window minimum, and
   removed the accent from timed events (one accent = state).
-- 2026-12-08: tests: 130 in `app-ui` (new coverage for the calendar pane, palette
+- 2026-12-08: tests: 131 in `app-ui` (new coverage for the calendar pane, palette
   navigation, top-bar/tab prompts, project back and the status caret). `check.sh`
   green.
 
@@ -106,7 +107,7 @@ empty state. Every pane switch now leaves exactly that pane's surface, the dashb
 has a real header and back control, the palette reaches all six panes plus New event,
 and the top bar and tab strip expose the quick switcher and a new note. Error states
 retry; the status bar reports caret and calendar/dashboard facts; the calendar no longer
-uses the accent for timed events. Verified with `cargo nextest run -p app-ui` (130
+uses the accent for timed events. Verified with `cargo nextest run -p app-ui` (131
 passed), `./scripts/check.sh`, and X11 screenshots at default and 150% zoom with a
 30rem sidebar.
 
