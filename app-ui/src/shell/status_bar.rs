@@ -29,9 +29,14 @@ impl Shell {
                             ..
                         }) = self.active_tab()
                         {
-                            let text = editor.read(cx).value();
-                            cells.push(count_label(text.split_whitespace().count(), "word"));
-                            cells.push(count_label(text.chars().count(), "char"));
+                            // The rope holds the text without materializing it; chars is
+                            // O(1) and only the word split needs a contiguous string.
+                            let text = editor.read(cx).text();
+                            cells.push(count_label(
+                                text.to_string().split_whitespace().count(),
+                                "word",
+                            ));
+                            cells.push(count_label(text.len_chars(), "char"));
                         }
                         cells
                     }
@@ -160,14 +165,8 @@ impl Shell {
             return None;
         };
         let state = editor.read(cx);
-        let text = state.value();
-        let caret = state.cursor().min(text.len());
-        let before = text.get(..caret).unwrap_or(&text);
-        let line = before.matches('\n').count() + 1;
-        let column = before
-            .rsplit('\n')
-            .next()
-            .map_or(1, |line| line.chars().count() + 1);
-        Some((line, column))
+        let position = state.cursor_position();
+        // `cursor_position` counts chars in the line, matching the old prefix scan.
+        Some((position.line as usize + 1, position.character as usize + 1))
     }
 }

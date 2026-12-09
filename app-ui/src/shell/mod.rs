@@ -777,7 +777,9 @@ impl NoteView {
     fn is_dirty(&self, cx: &App) -> bool {
         match &self.body {
             NoteBody::Loaded { content, editor } => {
-                editor.read(cx).value().as_str() != content.text
+                // Compare the rope in place: `value()` materializes the whole buffer,
+                // and the status bar and tab strip ask per open tab per frame.
+                editor.read(cx).text() != content.text.as_str()
             }
             _ => false,
         }
