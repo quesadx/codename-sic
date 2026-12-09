@@ -2,7 +2,74 @@
 
 use super::*;
 
+/// Where new project notes go; created on demand.
+const PROJECTS_DIR: &str = "Projects";
+
+/// A double-quoted YAML scalar.
+fn yaml_quote(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
 impl Shell {
+    /// Create a project note under `Projects/` and open it.
+    pub(super) fn create_project(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.trim();
+        if !valid_entry_name(name) {
+            self.entry_message =
+                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let file = markdown_file_name(name);
+        let title = file.strip_suffix(".md").unwrap_or(&file);
+        let relative = join_path(Some(PROJECTS_DIR), &file);
+        let body = format!(
+            "---\ntype: project\ntitle: \"{}\"\nstatus: active\n---\n\n# {title}\n",
+            yaml_quote(title)
+        );
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            match view.vault.create_folder(PROJECTS_DIR) {
+                Ok(()) | Err(VaultError::AlreadyExists(_)) => {
+                    match view.vault.create_note(&relative, &body) {
+                        Ok(_) => Ok(()),
+                        Err(VaultError::AlreadyExists(_)) => {
+                            Err(format!("{relative} already exists."))
+                        }
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                self.open_note(relative, OpenMode::NewTab, window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn toggle_projects(
         &mut self,
         _: &ToggleProjects,
@@ -12,7 +79,7 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        if self.pane == SidebarPane::Projects {
+        if self.showing_view && self.project_open.is_some() {
             self.project_open = None;
             self.show_notes(window, cx);
         } else {
@@ -140,6 +207,8 @@ impl Shell {
             .unwrap_or(0);
         self.project_selected = index;
         self.project_open = Some(path);
+        self.calendar = None;
+        self.showing_view = true;
         self.project_milestone_selected = selected;
         self.timeline_anchor = anchor;
         self.clamp_project_task_selection();
@@ -200,8 +269,6 @@ impl Shell {
         let Some(path) = self.open_project_record().map(|record| record.path.clone()) else {
             return;
         };
-        self.project_open = None;
-        self.clear_repos();
         self.open_vault_note(&path, window, cx);
     }
 
@@ -215,8 +282,6 @@ impl Shell {
         }) else {
             return;
         };
-        self.project_open = None;
-        self.clear_repos();
         self.open_vault_note(&path, window, cx);
     }
 
@@ -225,6 +290,7 @@ impl Shell {
         if self.project_open.take().is_none() {
             return;
         }
+        self.showing_view = false;
         self.clear_repos();
         self.pane = SidebarPane::Projects;
         window.focus(&self.focus, cx);
@@ -236,6 +302,7 @@ impl Shell {
         if self.project_open.take().is_none() {
             return;
         }
+        self.showing_view = false;
         self.clear_repos();
         self.show_notes(window, cx);
     }

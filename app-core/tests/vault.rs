@@ -90,6 +90,91 @@ fn a_parent_ignore_file_does_not_hide_vault_notes() {
 }
 
 #[test]
+fn lists_folders_including_empty_ones() {
+    let (_temp, vault) = fixture();
+    assert_eq!(vault.list_folders().unwrap(), ["folder"]);
+
+    vault.create_folder("empty").unwrap();
+    vault.create_folder("empty/nested").unwrap();
+    assert_eq!(
+        vault.list_folders().unwrap(),
+        ["empty", "empty/nested", "folder"]
+    );
+
+    // `.gitignore`, hidden and generated folders stay out of the tree.
+    for hidden in [".obsidian", ".git", "target", "scratch"] {
+        assert!(
+            !vault
+                .list_folders()
+                .unwrap()
+                .iter()
+                .any(|path| path == hidden)
+        );
+    }
+}
+
+#[test]
+fn create_folder_refuses_existing_and_outside_paths() {
+    let (_temp, vault) = fixture();
+    vault.create_folder("folder").unwrap_err();
+    assert!(matches!(
+        vault.create_folder("folder"),
+        Err(VaultError::AlreadyExists(path)) if path == "folder"
+    ));
+    assert!(matches!(
+        vault.create_folder("../outside"),
+        Err(VaultError::InvalidPath(_))
+    ));
+    assert!(matches!(
+        vault.create_folder("missing/child"),
+        Err(VaultError::Io { .. })
+    ));
+}
+
+#[test]
+fn rename_moves_notes_and_folders() {
+    let (_temp, vault) = fixture();
+
+    vault.rename("folder/beta.md", "folder/gamma.md").unwrap();
+    assert_eq!(vault.read_note("folder/gamma.md").unwrap().text, "beta");
+    assert!(matches!(
+        vault.rename("alpha.md", "folder/gamma.md"),
+        Err(VaultError::AlreadyExists(path)) if path == "folder/gamma.md"
+    ));
+    assert!(matches!(
+        vault.rename("alpha.md", "../escape.md"),
+        Err(VaultError::InvalidPath(_))
+    ));
+
+    vault.rename("folder", "renamed").unwrap();
+    assert_eq!(
+        vault.list_notes().unwrap(),
+        ["alpha.md", "renamed/gamma.md"]
+    );
+    assert_eq!(vault.list_folders().unwrap(), ["renamed"]);
+}
+
+#[test]
+fn trash_moves_an_entry_into_a_vault_local_bin() {
+    let (_temp, vault) = fixture();
+    assert_eq!(vault.trash("alpha.md").unwrap(), ".trash/alpha.md");
+    assert!(!vault.root().join("alpha.md").exists());
+    assert_eq!(
+        fs::read_to_string(vault.root().join(".trash/alpha.md")).unwrap(),
+        "alpha"
+    );
+
+    // A second entry with the same name keeps both.
+    vault.create_note("alpha.md", "again").unwrap();
+    assert_eq!(vault.trash("alpha.md").unwrap(), ".trash/alpha 2.md");
+
+    // Folders move whole, and the bin stays out of the note list.
+    assert_eq!(vault.trash("folder").unwrap(), ".trash/folder");
+    assert!(vault.list_notes().unwrap().is_empty());
+    assert!(vault.root().join(".trash/folder/beta.md").is_file());
+}
+
+#[test]
 fn round_trip_is_byte_exact() {
     let (_temp, vault) = fixture();
     let text = "first\r\nsecond\nno trailing newline 🦀";

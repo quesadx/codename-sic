@@ -124,7 +124,8 @@ impl Shell {
 
     fn file_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let has_vault = self.vault.is_some();
-        let has_note = self.active_tab().is_some();
+        let note = self.active_tab().map(|tab| tab.path.clone());
+        let has_note = note.is_some();
         let mut rows: Vec<AnyElement> = vec![top_menu_item(
             "menu-file-new-note",
             "New note",
@@ -134,12 +135,57 @@ impl Shell {
             |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
         )];
         rows.push(top_menu_item(
+            "menu-file-new-folder",
+            "New folder",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| {
+                this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+            },
+        ));
+        rows.push(top_menu_item(
+            "menu-file-new-project",
+            "New project",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| {
+                this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
+            },
+        ));
+        rows.push(top_menu_item(
             "menu-file-save",
             "Save",
             has_note,
             false,
             cx,
             |this, window, cx| this.save_note(&SaveNote, window, cx),
+        ));
+        let rename_target = note.clone();
+        rows.push(top_menu_item(
+            "menu-file-rename",
+            "Rename note",
+            has_note,
+            false,
+            cx,
+            move |this, window, cx| {
+                if let Some(path) = &rename_target {
+                    this.rename_prompt(path, window, cx);
+                }
+            },
+        ));
+        rows.push(top_menu_item(
+            "menu-file-trash",
+            "Move note to trash",
+            has_note,
+            false,
+            cx,
+            move |this, window, cx| {
+                if let Some(path) = &note {
+                    this.trash_entry(path, window, cx);
+                }
+            },
         ));
         rows.push(top_menu_separator(cx));
         rows.push(top_menu_item(

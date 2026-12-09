@@ -19,7 +19,7 @@ impl Shell {
             );
             return;
         }
-        if self.pane == SidebarPane::Calendar {
+        if self.is_dashboard_open() && self.calendar.is_some() {
             self.show_notes(window, cx);
             return;
         }
@@ -30,6 +30,12 @@ impl Shell {
         if self.calendar.is_none() {
             return;
         }
+        if self.calendar_editor.is_some() {
+            self.set_calendar_message("Save or cancel the event first.".to_owned(), cx);
+            return;
+        }
+        self.calendar = None;
+        self.showing_view = false;
         self.show_notes(window, cx);
     }
 

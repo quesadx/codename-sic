@@ -4,7 +4,7 @@
 //! file never blocks the UI thread. Full-text search reads the persistent SQLite
 //! index in the background; the notes themselves remain the source of truth.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,16 +26,16 @@ use app_sync::secrets::{self, SecretKind};
 use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::menu::{ContextMenuExt, PopupMenuItem};
+use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
     FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
-    Render, Role, ScrollHandle, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
-    relative, rems,
+    Render, Role, ScrollHandle, SharedString, Styled, Subscription, TestSupportExt, WeakEntity,
+    Window, div, prelude::*, px, relative, rems,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -78,10 +78,12 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 14] = [
+const COMMANDS: [(&str, CommandId); 16] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
+    ("New folder", CommandId::NewFolder),
+    ("New project", CommandId::NewProject),
     ("Capture task", CommandId::CaptureTask),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
@@ -104,6 +106,8 @@ enum CommandId {
     Projects,
     SearchNotes,
     NewNote,
+    NewFolder,
+    NewProject,
     CaptureTask,
     NewEvent,
     OpenInNewTab,
@@ -370,12 +374,16 @@ pub struct Shell {
     task_load_id: u64,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
-    /// New-note prompt error, shown under the prompt until the next attempt.
-    new_note_message: Option<String>,
+    /// Create, rename and trash results or refusals shown in the Notes pane.
+    tree_message: Option<String>,
+    /// New-note, new-folder and rename prompt error, shown under the prompt.
+    entry_message: Option<String>,
     /// Import/export prompt error, shown under the prompt until the next attempt.
     ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
+    /// The open calendar or project holds the content surface instead of the note.
+    showing_view: bool,
     /// Like `load_id`, but for the calendar reload.
     calendar_load_id: u64,
     /// Event form over the calendar; None when closed.
@@ -409,6 +417,10 @@ pub struct Shell {
     layout: Layout,
     /// Where the layout is kept; None in tests.
     layout_path: Option<PathBuf>,
+    /// Vault folders the Notes tree keeps folded, by vault-relative path.
+    collapsed: BTreeSet<String>,
+    /// Where the folded folders are kept; None in tests.
+    collapsed_path: Option<PathBuf>,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -649,6 +661,8 @@ struct VaultView {
     vault: Vault,
     name: String,
     notes: Vec<String>,
+    /// Folders listed even while empty, so a new one shows before its first note.
+    folders: Vec<String>,
     selected: Option<usize>,
 }
 
@@ -723,8 +737,14 @@ impl NoteView {
         let (body, editor_events) = match result {
             Ok(content) => {
                 let text = content.text.clone();
-                let editor =
-                    cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()));
+                let editor = cx.new(|cx| {
+                    EditorState::new(window, cx)
+                        // syntect: Markdown headings, emphasis, code and links.
+                        .language("markdown")
+                        .line_number(false)
+                        .folding(false)
+                        .default_value(text.clone())
+                });
                 let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
                         cx.notify();
@@ -763,7 +783,7 @@ enum NoteBody {
     Loading,
     Loaded {
         content: NoteContent,
-        editor: Entity<TextareaState>,
+        editor: Entity<EditorState>,
     },
     Error(String),
 }
@@ -779,6 +799,8 @@ struct Palette {
     status: Option<String>,
     /// Give focus back to the editor when this palette closes; the shell when false.
     return_to_editor: bool,
+    /// Folder a new entry goes in, or the note a rename starts from.
+    target: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -787,6 +809,9 @@ enum PaletteMode {
     Commands,
     Search,
     NewNote,
+    NewFolder,
+    NewProject,
+    RenameNote,
     Capture,
     ImportIcs,
     ExportIcs,
@@ -809,6 +834,13 @@ impl Shell {
             .map_or(SIDEBAR_WIDTH, load_sidebar_width);
         let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
         let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
+        let collapsed_path = sidebar_width_path
+            .as_ref()
+            .map(|path| path.with_file_name("collapsed"));
+        let collapsed = collapsed_path
+            .as_deref()
+            .map(load_collapsed)
+            .unwrap_or_default();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
@@ -817,13 +849,14 @@ impl Shell {
 
         let (vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
-            Some(Ok((vault, name, notes))) => {
-                let selected = (!notes.is_empty()).then_some(0);
+            Some(Ok(opened)) => {
+                let selected = (!opened.notes.is_empty()).then_some(0);
                 (
                     Some(VaultView {
-                        vault,
-                        name,
-                        notes,
+                        vault: opened.vault,
+                        name: opened.name,
+                        notes: opened.notes,
+                        folders: opened.folders,
                         selected,
                     }),
                     None,
@@ -859,9 +892,11 @@ impl Shell {
             task_message: None,
             task_load_id: 0,
             capture_message: None,
-            new_note_message: None,
+            tree_message: None,
+            entry_message: None,
             ics_message: None,
             calendar: None,
+            showing_view: false,
             calendar_load_id: 0,
             calendar_editor: None,
             index_path,
@@ -881,6 +916,8 @@ impl Shell {
             sidebar_width_path,
             layout,
             layout_path,
+            collapsed,
+            collapsed_path,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_open: None,
@@ -912,8 +949,7 @@ impl Shell {
 
     /// A dashboard replaces the note content while a tab stays active.
     fn is_dashboard_open(&self) -> bool {
-        self.calendar.is_some()
-            || (self.pane == SidebarPane::Projects && self.project_open.is_some())
+        self.showing_view && (self.calendar.is_some() || self.project_open.is_some())
     }
 
     /// Point the sidebar highlight at the active tab, when its note is listed.
@@ -927,7 +963,7 @@ impl Shell {
     }
 }
 
-pub(super) fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
+pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
     let vault = Vault::open(path).map_err(|error| error.to_string())?;
     let name = vault
         .root()
@@ -935,7 +971,21 @@ pub(super) fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), St
         .and_then(|name| name.to_str())
         .map_or_else(|| vault.root().display().to_string(), str::to_owned);
     let notes = vault.list_notes().map_err(|error| error.to_string())?;
-    Ok((vault, name, notes))
+    let folders = vault.list_folders().map_err(|error| error.to_string())?;
+    Ok(OpenedVault {
+        vault,
+        name,
+        notes,
+        folders,
+    })
+}
+
+/// A freshly read vault: the handle plus the two lists the tree renders.
+pub(super) struct OpenedVault {
+    vault: Vault,
+    name: String,
+    notes: Vec<String>,
+    folders: Vec<String>,
 }
 
 mod calendar;
@@ -956,7 +1006,9 @@ mod tasks;
 #[cfg(test)]
 mod tests;
 mod top_bar;
+mod tree;
 
 use format::*;
 use layout::*;
 use rows::*;
+use tree::*;

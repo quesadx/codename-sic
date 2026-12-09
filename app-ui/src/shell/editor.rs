@@ -312,11 +312,12 @@ impl Shell {
             return;
         };
         match open_vault(&root) {
-            Ok((vault, name, notes)) => {
+            Ok(opened) => {
                 self.vault = Some(VaultView {
-                    vault,
-                    name,
-                    notes,
+                    vault: opened.vault,
+                    name: opened.name,
+                    notes: opened.notes,
+                    folders: opened.folders,
                     selected: None,
                 });
                 self.error = None;
@@ -344,23 +345,40 @@ impl Shell {
         }
     }
 
-    /// Move the Notes highlight only; Enter opens the selected note.
+    /// Move the Notes highlight through the visible tree; Enter opens it.
     pub(super) fn move_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(vault) = &mut self.vault else {
+        // Rows, not vault order: folders put their notes before the root's own.
+        let Some(vault) = &self.vault else {
             return;
         };
-        let Some(last) = vault.notes.len().checked_sub(1) else {
+        let visible: Vec<usize> = tree_rows(&vault.folders, &vault.notes, &self.collapsed)
+            .into_iter()
+            .filter_map(|row| match row {
+                TreeRow::Note { index, .. } => Some(index),
+                TreeRow::Folder { .. } => None,
+            })
+            .collect();
+        let Some(&last) = visible.last() else {
             return;
         };
-        let current = vault.selected.unwrap_or(0);
+        let current = vault
+            .selected
+            .and_then(|selected| visible.iter().position(|&index| index == selected));
         let next = match key {
-            "up" => current.saturating_sub(1),
-            "down" => (current + 1).min(last),
-            "home" => 0,
+            "up" => current.map_or(last, |position| visible[position.saturating_sub(1)]),
+            "down" => current.map_or(visible[0], |position| {
+                visible[(position + 1).min(visible.len() - 1)]
+            }),
+            "home" => visible[0],
             "end" => last,
             _ => return,
         };
+        let path = vault.notes[next].clone();
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
         vault.selected = Some(next);
+        self.expand_to(&path);
         cx.notify();
     }
 }

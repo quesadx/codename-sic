@@ -108,9 +108,7 @@ impl Shell {
             self.pending_caret = None;
         }
         self.tab_scroll.scroll_to_item(index);
-        self.calendar = None;
-        self.project_open = None;
-        self.clear_repos();
+        self.showing_view = false;
         self.pane = SidebarPane::Notes;
         self.sync_selection();
         self.focus_active_note(window, cx);
@@ -146,9 +144,7 @@ impl Shell {
             self.activate_tab(index, window, cx);
             return true;
         }
-        self.calendar = None;
-        self.project_open = None;
-        self.clear_repos();
+        self.showing_view = false;
         self.pane = SidebarPane::Notes;
         let index = match mode {
             OpenMode::Replace => match self.active {
@@ -320,6 +316,36 @@ impl Shell {
         cx.notify();
     }
 
+    /// The tab that stands for the open calendar or project surface.
+    fn view_tab_label(&self) -> Option<(String, bool)> {
+        if self.calendar.is_some() {
+            return Some(("Calendar".to_owned(), true));
+        }
+        let path = self.project_open.as_deref()?;
+        let title = self
+            .open_project_record()
+            .map(|record| record.project.title.clone())
+            .or_else(|| {
+                Path::new(path)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| path.to_owned());
+        Some((title, false))
+    }
+
+    /// Bring the open project dashboard back to the content surface.
+    pub(super) fn show_project_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_open.is_none() || self.calendar_editor.is_some() {
+            return;
+        }
+        self.pane = SidebarPane::Projects;
+        self.showing_view = true;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
     pub(super) fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let accent = crate::theme::accent(theme);
@@ -329,8 +355,14 @@ impl Shell {
         let border = theme.border;
         let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
         let labels = tab_labels(&paths);
-        let selected = (!self.is_dashboard_open()).then_some(self.active).flatten();
-        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
+        let view = self.view_tab_label();
+        let selected = if self.is_dashboard_open() {
+            Some(self.tabs.len())
+        } else {
+            self.active
+        };
+        let mut tabs: Vec<Tab> = Vec::with_capacity(self.tabs.len() + 1);
+        for (index, tab) in self.tabs.iter().enumerate() {
             let dirty = tab.is_dirty(cx);
             let label = labels[index].clone();
             let mut item = Tab::new()
@@ -355,7 +387,7 @@ impl Shell {
                         .bg(accent),
                 );
             }
-            item.suffix(
+            let closing = item.suffix(
                 Button::new(format!("tab-close:{}", tab.path))
                     .ghost()
                     .xsmall()
@@ -369,8 +401,41 @@ impl Shell {
                         cx.stop_propagation();
                         this.close_tab(index, window, cx);
                     })),
-            )
-        });
+            );
+            tabs.push(closing);
+        }
+        if let Some((label, is_calendar)) = &view {
+            let target_is_calendar = *is_calendar;
+            let view_index = self.tabs.len();
+            let mut item = Tab::new()
+                .label(label.clone())
+                .aria_label(label.clone())
+                .selected(selected == Some(view_index))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if target_is_calendar {
+                        this.show_calendar(window, cx);
+                    } else {
+                        this.show_project_view(window, cx);
+                    }
+                }));
+            let close_label = format!("Close {label}");
+            item = item.suffix(
+                Button::new("tab-close:view")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Close))
+                    .accessibility_label(close_label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        if target_is_calendar {
+                            this.close_calendar(window, cx);
+                        } else {
+                            this.close_project(window, cx);
+                        }
+                    })),
+            );
+            tabs.push(item);
+        }
         let mode = self
             .active_tab()
             .filter(|_| !self.is_dashboard_open())

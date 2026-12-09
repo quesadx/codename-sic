@@ -338,29 +338,9 @@ impl Shell {
                         .child("Pass a vault folder as the first argument."),
                 )
                 .into_any_element()
-        } else if let Some(vault) = &self.vault {
+        } else if self.vault.is_some() {
             match self.pane {
-                SidebarPane::Notes if vault.notes.is_empty() => empty_state_hint(
-                    "No notes yet",
-                    "Drop a Markdown file into the vault.",
-                    muted,
-                )
-                .into_any_element(),
-                SidebarPane::Notes => {
-                    let mut rows = Vec::with_capacity(vault.notes.len());
-                    for (index, path) in vault.notes.iter().enumerate() {
-                        rows.push(note_row(index, path, vault.selected == Some(index), cx));
-                    }
-                    div()
-                        .id("note-list")
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .flex_col()
-                        .overflow_y_scroll()
-                        .children(rows)
-                        .into_any_element()
-                }
+                SidebarPane::Notes => self.notes_body(cx),
                 SidebarPane::Tasks => self.task_body(cx),
                 SidebarPane::Agenda => self.agenda_body(cx),
                 SidebarPane::Calendar => self.calendar_body(cx),
@@ -522,7 +502,25 @@ impl Shell {
                 })
             }
             ProjectState::Loaded(list) if list.projects.is_empty() && list.errors.is_empty() => {
-                empty_state_hint("No projects", "Add project frontmatter to a note.", muted)
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(empty_state_hint(
+                        "No projects",
+                        "Create one to track milestones and tasks.",
+                        muted,
+                    ))
+                    .child(div().flex_1())
+                    .child(pane_action(
+                        "project-new",
+                        "New project",
+                        cx,
+                        |this, window, cx| {
+                            this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
+                        },
+                    ))
                     .into_any_element()
             }
             ProjectState::Loaded(list) => {
@@ -555,8 +553,24 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
-                    .children(rows)
+                    .child(
+                        div()
+                            .id("project-list-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .overflow_y_scroll()
+                            .children(rows),
+                    )
+                    .child(pane_action(
+                        "project-new",
+                        "New project",
+                        cx,
+                        |this, window, cx| {
+                            this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
+                        },
+                    ))
                     .into_any_element()
             }
         }

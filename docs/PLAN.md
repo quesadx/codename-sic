@@ -1,10 +1,10 @@
 # sic — development plan
 
 Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish in
-progress (M8-001, M8-003, M8-004, M8-005 and M8-006 done, M8-002 todo, gate not met);
-M9 Live Preview is planned post-v1 and spike-gated (not started); M6 done (M6-001–M6-006,
-gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4 done
-(M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
+progress (M8-001, M8-003, M8-004, M8-005, M8-006 and M8-007 done, M8-002 todo, gate not
+met); M9 Live Preview is planned post-v1 and spike-gated (not started); M6 done
+(M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4
+done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
 views and GitHub follow-up resolution shipped in M5. Remote sync (WebDAV/Nextcloud,
 Google Drive and CalDAV) is disabled in the app and deferred post-v1 (D-0034); its code
 stays dormant in the workspace. Product: [PRODUCT.md](PRODUCT.md).
@@ -217,9 +217,10 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 
 ## M8 — Tabs (post-v1)
 
-Gate: **in progress (M8-001, M8-003, M8-004, M8-005 and M8-006 done, M8-002 todo).**
-Several notes open in tabs, replace and new-tab flows, dirty replace/close prompts, and a
-safe quit; `./scripts/check.sh` green. No tab persistence, drag-reorder or splits.
+Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006 and M8-007 done, M8-002
+todo).** Several notes open in tabs, replace and new-tab flows, dirty replace/close
+prompts, and a safe quit; `./scripts/check.sh` green. No tab persistence, drag-reorder or
+splits.
 
 | Task | Title |
 |---|---|
@@ -229,6 +230,7 @@ safe quit; `./scripts/check.sh` green. No tab persistence, drag-reorder or split
 | [M8-004](tasks/M8-004-ui-modules.md) | Modular shell and chrome polish |
 | [M8-005](tasks/M8-005-ui-hardening.md) | Hardening pass over the recent UI changes |
 | [M8-006](tasks/M8-006-ui-flow.md) | UI flow completion |
+| [M8-007](tasks/M8-007-vault-flow.md) | Vault tree, syntax highlighting and view tabs |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;
@@ -244,7 +246,9 @@ it also did not change tab ownership. M8-005 hardened those changes without touc
 look: shared dispatch/render paths, stale-result guards and small correctness fixes.
 M8-006 made every view reachable and complete: the calendar is a sixth pane with a
 day list and a New event path, pane switches own the content surface, the palette covers
-all panes, and errors retry. M9 can start in parallel only as the explicitly marked
+all panes, and errors retry. M8-007 makes the vault a folder tree with create, rename
+and trash actions, highlights Markdown in the editor, and keeps the calendar and project
+surfaces as tabs beside notes. M9 can start in parallel only as the explicitly marked
 spike; the editor swap depends on M8's tab model.
 
 ## M9 — Live Preview (post-v1, spike-gated)

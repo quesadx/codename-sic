@@ -1,0 +1,850 @@
+//! The vault tree: folder expansion, the folded-folder preference and the
+//! create, rename, trash and reveal actions behind its menus.
+
+use super::*;
+
+/// One visible row of the Notes tree.
+pub(super) enum TreeRow<'a> {
+    Folder {
+        path: &'a str,
+        name: &'a str,
+        depth: usize,
+        expanded: bool,
+    },
+    Note {
+        path: &'a str,
+        name: &'a str,
+        index: usize,
+        depth: usize,
+    },
+}
+
+#[derive(Default)]
+struct Branch<'a> {
+    folders: BTreeMap<&'a str, Branch<'a>>,
+    /// Note path, display name and vault index, in list order.
+    notes: Vec<(&'a str, &'a str, usize)>,
+}
+
+/// Flatten the vault into the rows the sidebar shows.
+///
+/// Folders come before notes at every level, so a folder's notes follow it.
+// shortcut: the tree is rebuilt and every visible row is rendered on each frame,
+// upgrade when a vault is large enough for that to show (then a virtual list and a
+// cached tree keyed by the note list).
+pub(super) fn tree_rows<'a>(
+    folders: &'a [String],
+    notes: &'a [String],
+    collapsed: &BTreeSet<String>,
+) -> Vec<TreeRow<'a>> {
+    let mut root = Branch::default();
+    for folder in folders {
+        let mut branch = &mut root;
+        for (end, _) in folder.match_indices('/') {
+            branch = branch.folders.entry(&folder[..end]).or_default();
+        }
+        branch.folders.entry(folder.as_str()).or_default();
+    }
+    for (index, path) in notes.iter().enumerate() {
+        let (parent, name) = match path.rsplit_once('/') {
+            Some((parent, name)) => (parent, name),
+            None => ("", path.as_str()),
+        };
+        let mut branch = &mut root;
+        for (end, _) in parent.match_indices('/') {
+            branch = branch.folders.entry(&parent[..end]).or_default();
+        }
+        if !parent.is_empty() {
+            branch = branch.folders.entry(parent).or_default();
+        }
+        branch.notes.push((path, name, index));
+    }
+    let mut rows = Vec::with_capacity(folders.len() + notes.len());
+    push_rows(&root, 0, collapsed, &mut rows);
+    rows
+}
+
+fn push_rows<'a>(
+    branch: &Branch<'a>,
+    depth: usize,
+    collapsed: &BTreeSet<String>,
+    rows: &mut Vec<TreeRow<'a>>,
+) {
+    for (path, child) in &branch.folders {
+        let expanded = !collapsed.contains(*path);
+        rows.push(TreeRow::Folder {
+            path,
+            name: path.rsplit('/').next().unwrap_or(path),
+            depth,
+            expanded,
+        });
+        if expanded {
+            push_rows(child, depth + 1, collapsed, rows);
+        }
+    }
+    for (path, name, index) in &branch.notes {
+        rows.push(TreeRow::Note {
+            path,
+            name,
+            index: *index,
+            depth,
+        });
+    }
+}
+
+/// The note name as the tree shows it: without the Markdown suffix.
+pub(super) fn display_name(name: &str) -> &str {
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+impl Shell {
+    /// The Notes pane: its create controls, then every visible row.
+    pub(super) fn notes_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let Some(vault) = &self.vault else {
+            return empty_state("No vault open", muted).into_any_element();
+        };
+        if vault.notes.is_empty() && vault.folders.is_empty() {
+            return Self::notes_empty_state(cx);
+        }
+
+        let selected = vault.selected;
+        let mut rows = Vec::with_capacity(vault.notes.len() + vault.folders.len());
+        for row in tree_rows(&vault.folders, &vault.notes, &self.collapsed) {
+            rows.push(Self::tree_row(row, selected, cx));
+        }
+
+        div()
+            .id("notes-body")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(Self::notes_toolbar(cx))
+            .when_some(self.tree_message.clone(), |body, message| {
+                body.child(
+                    div()
+                        .id("tree-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .px_3()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(danger)
+                        .child(message),
+                )
+            })
+            .child(
+                div()
+                    .id("note-list")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| new_entry_menu(menu, shell.clone(), None)
+                    })
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    /// The two create actions, visible at the top of the tree.
+    fn notes_toolbar(cx: &mut Context<Self>) -> AnyElement {
+        let border = cx.theme().sidebar_border;
+        div()
+            .id("notes-toolbar")
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems(1.625))
+            .px_1()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                Button::new("notes-new-note")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Plus))
+                    .accessibility_label("New note")
+                    .tooltip("New note")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("notes-new-folder")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Folder))
+                    .accessibility_label("New folder")
+                    .tooltip("New folder")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn notes_empty_state(cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        div()
+            .id("sidebar-empty")
+            .test_support()
+            .aria_label("No notes yet")
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_2()
+            .p_3()
+            .child(div().text_sm().text_color(muted).child("No notes yet"))
+            .child(
+                Button::new("empty-new-note")
+                    .label("New note")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("empty-new-folder")
+                    .label("New folder")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
+    fn tree_row(row: TreeRow<'_>, selected: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let foreground = theme.sidebar_foreground;
+        let muted = theme.muted_foreground;
+        let active_background = theme.list_active;
+        let hover_background = theme.list_hover;
+
+        match row {
+            TreeRow::Folder {
+                path,
+                name,
+                depth,
+                expanded,
+            } => {
+                let target = path.to_owned();
+                let menu_target = target.clone();
+                div()
+                    .id(format!("folder-{path}"))
+                    .role(Role::Button)
+                    .aria_expanded(expanded)
+                    .aria_label(format!("{name}, folder"))
+                    .test_support()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(rems(1.625))
+                    .pl(rems(0.5 + depth as f32 * 0.75))
+                    .pr_3()
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .text_sm()
+                    .text_color(foreground)
+                    .hover(move |row| row.bg(hover_background))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.toggle_folder(&target, cx);
+                    }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| folder_menu(menu, shell.clone(), menu_target.clone())
+                    })
+                    .child(
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(rems(0.75))
+                        .text_color(muted),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
+                    .into_any_element()
+            }
+            TreeRow::Note {
+                path,
+                name,
+                index,
+                depth,
+            } => {
+                let target = path.to_owned();
+                let menu_target = target.clone();
+                div()
+                    .id(format!("note-{index}"))
+                    .role(Role::ListItem)
+                    .aria_selected(selected == Some(index))
+                    .aria_label(path.to_owned())
+                    .test_support()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(rems(1.625))
+                    .pl(rems(1.5 + depth as f32 * 0.75))
+                    .pr_3()
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .text_sm()
+                    .text_color(foreground)
+                    .when(selected == Some(index), |row| row.bg(active_background))
+                    .when(selected != Some(index), |row| {
+                        row.hover(move |row| row.bg(hover_background))
+                    })
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.modifiers().secondary(cx) {
+                            if let Some(path) = this
+                                .vault
+                                .as_ref()
+                                .and_then(|vault| vault.notes.get(index).cloned())
+                            {
+                                this.open_note(path, OpenMode::NewTab, window, cx);
+                            }
+                        } else {
+                            this.select(index, window, cx);
+                        }
+                    }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| note_menu(menu, shell.clone(), menu_target.clone(), index)
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(display_name(name).to_owned()),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+}
+
+/// Commands on a note row: open, rename, remove and reveal in place.
+fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String, index: usize) -> PopupMenu {
+    let open = shell.clone();
+    let new_tab = shell.clone();
+    let rename = shell.clone();
+    let trash = shell.clone();
+    let reveal = shell.clone();
+    let rename_path = path.clone();
+    let trash_path = path.clone();
+    let reveal_path = path.clone();
+    menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+        let _ = open.update(cx, |this, cx| {
+            this.select(index, window, cx);
+        });
+    }))
+    .item(
+        PopupMenuItem::new("Open in new tab").on_click(move |_, window, cx| {
+            let path = new_tab
+                .upgrade()
+                .and_then(|shell| shell.read(cx).vault.as_ref())
+                .and_then(|view| view.notes.get(index).cloned());
+            if let Some(path) = path {
+                let _ = new_tab.update(cx, |this, cx| {
+                    this.open_note(path, OpenMode::NewTab, window, cx);
+                });
+            }
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+            let _ = rename.update(cx, |this, cx| this.rename_prompt(&rename_path, window, cx));
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
+            let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Move to trash").on_click(move |_, window, cx| {
+            let _ = trash.update(cx, |this, cx| this.trash_entry(&trash_path, window, cx));
+        }),
+    )
+}
+
+/// Commands on a folder row: create inside it, rename it, remove it.
+fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String) -> PopupMenu {
+    let new_note = shell.clone();
+    let new_folder = shell.clone();
+    let rename = shell.clone();
+    let trash = shell.clone();
+    let reveal = shell.clone();
+    let rename_path = path.clone();
+    let trash_path = path.clone();
+    let reveal_path = path.clone();
+    let note_folder = path.clone();
+    let folder_parent = path.clone();
+    menu.item(
+        PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
+            let folder = note_folder.clone();
+            let _ = new_note.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::NewNote, Some(folder), None, window, cx);
+            });
+        }),
+    )
+    .item(
+        PopupMenuItem::new("New folder…").on_click(move |_, window, cx| {
+            let folder = folder_parent.clone();
+            let _ = new_folder.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::NewFolder, Some(folder), None, window, cx);
+            });
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+            let _ = rename.update(cx, |this, cx| this.rename_prompt(&rename_path, window, cx));
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
+            let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Move to trash").on_click(move |_, window, cx| {
+            let _ = trash.update(cx, |this, cx| this.trash_entry(&trash_path, window, cx));
+        }),
+    )
+}
+
+/// The empty area of the tree: create at the vault root.
+fn new_entry_menu(menu: PopupMenu, shell: WeakEntity<Shell>, folder: Option<String>) -> PopupMenu {
+    let note = shell.clone();
+    let new_folder = shell.clone();
+    let note_folder = folder.clone();
+    menu.item(
+        PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
+            let folder = note_folder.clone();
+            let _ = note.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::NewNote, folder, None, window, cx);
+            });
+        }),
+    )
+    .item(
+        PopupMenuItem::new("New folder…").on_click(move |_, window, cx| {
+            let folder = folder.clone();
+            let _ = new_folder.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::NewFolder, folder, None, window, cx);
+            });
+        }),
+    )
+}
+
+impl Shell {
+    /// Open a prompt with the folder it creates in, or the note it renames.
+    pub(super) fn open_entry_prompt(
+        &mut self,
+        mode: PaletteMode,
+        target: Option<String>,
+        prefill: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
+            if self.calendar_editor.is_some() {
+                self.tree_message = Some("Save or cancel the event first.".to_owned());
+                cx.notify();
+            }
+            return;
+        }
+        self.entry_message = None;
+        self.tree_message = None;
+        self.open_palette(mode, window, cx);
+        let Some(palette) = self.palette.as_mut() else {
+            return;
+        };
+        palette.target = target;
+        if let Some(prefill) = prefill {
+            palette
+                .state
+                .update(cx, |state, cx| state.set_query(prefill, window, cx));
+        }
+    }
+
+    pub(super) fn toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_owned());
+        }
+        save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        cx.notify();
+    }
+
+    /// Unfold every folder above `path`, so a keyboard move always lands on a row.
+    pub(super) fn expand_to(&mut self, path: &str) {
+        let Some((parent, _)) = path.rsplit_once('/') else {
+            return;
+        };
+        let mut prefix = String::new();
+        let mut changed = false;
+        for part in parent.split('/') {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            changed |= self.collapsed.remove(&prefix);
+        }
+        if changed {
+            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        }
+    }
+
+    /// Re-list notes and folders after a change on disk.
+    pub(super) fn reload_tree(&mut self) {
+        let Some(view) = self.vault.as_mut() else {
+            return;
+        };
+        let Ok(notes) = view.vault.list_notes() else {
+            return;
+        };
+        let Ok(folders) = view.vault.list_folders() else {
+            return;
+        };
+        view.notes = notes;
+        view.folders = folders;
+        view.selected = view.selected.filter(|&index| index < view.notes.len());
+        self.sync_selection();
+    }
+
+    /// Move folding state from an old path prefix to its new one.
+    fn remap_collapsed(&mut self, from: &str, to: &str) {
+        let remapped: BTreeSet<String> = self
+            .collapsed
+            .iter()
+            .map(|folder| match folder.strip_prefix(from) {
+                Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{to}{rest}"),
+                _ => folder.clone(),
+            })
+            .collect();
+        if remapped != self.collapsed {
+            self.collapsed = remapped;
+            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        }
+    }
+
+    /// Whether any open tab holds unsaved text for `path` or inside it.
+    fn dirty_tree_entry(&self, path: &str, cx: &App) -> bool {
+        self.tabs
+            .iter()
+            .any(|tab| in_entry(&tab.path, path) && tab.is_dirty(cx))
+    }
+
+    /// Create a note at the prompt's folder and open it in a new tab.
+    pub(super) fn create_note(
+        &mut self,
+        title: &str,
+        folder: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.trim();
+        if !valid_entry_name(title) {
+            self.entry_message =
+                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        let relative = join_path(folder, &markdown_file_name(title));
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            match view.vault.create_note(&relative, "") {
+                Ok(_) => Ok(()),
+                // Existing notes are opened, never overwritten.
+                Err(VaultError::AlreadyExists(_)) => Ok(()),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                self.open_note(relative, OpenMode::NewTab, window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Create a folder at the prompt's parent; it opens folded.
+    pub(super) fn create_folder(
+        &mut self,
+        name: &str,
+        parent: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.trim().trim_end_matches('/');
+        if !valid_entry_name(name) {
+            self.entry_message =
+                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let relative = join_path(parent, name);
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            match view.vault.create_folder(&relative) {
+                Ok(()) => Ok(()),
+                Err(VaultError::AlreadyExists(_)) => Err(format!("{relative} already exists.")),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        match result {
+            Ok(()) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                self.tree_message = None;
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Prompt for a new name for a note or folder, prefilled with the old one.
+    pub(super) fn rename_prompt(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = &self.vault else {
+            return;
+        };
+        let is_folder = view.folders.iter().any(|folder| folder == path);
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let prefill = if is_folder {
+            name.to_owned()
+        } else {
+            display_name(name).to_owned()
+        };
+        self.open_entry_prompt(
+            PaletteMode::RenameNote,
+            Some(path.to_owned()),
+            Some(prefill),
+            window,
+            cx,
+        );
+    }
+
+    /// Rename the prompt's target within its own folder and re-point open tabs.
+    pub(super) fn rename_entry(
+        &mut self,
+        from: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.trim();
+        if !valid_entry_name(title) {
+            self.entry_message =
+                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let Some(view) = &self.vault else {
+            return;
+        };
+        let parent = from.rsplit_once('/').map(|(parent, _)| parent);
+        let is_folder = view.folders.iter().any(|folder| folder == from);
+        let name = if is_folder {
+            title.to_owned()
+        } else {
+            markdown_file_name(title)
+        };
+        let to = join_path(parent, &name);
+        if to == from {
+            self.close_palette(window, cx);
+            return;
+        }
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            view.vault
+                .rename(from, &to)
+                .map_err(|error| error.to_string())
+        };
+        match result {
+            Ok(()) => {
+                for tab in &mut self.tabs {
+                    if let Some(rest) = tab.path.strip_prefix(from)
+                        && (rest.is_empty() || rest.starts_with('/'))
+                    {
+                        tab.path = format!("{to}{rest}");
+                    }
+                }
+                self.remap_collapsed(from, &to);
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                self.tree_message = Some(format!("Renamed {from} to {to}."));
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Move an entry to `.trash/`; unsaved buffers block it, open tabs close.
+    pub(super) fn trash_entry(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.tree_message = Some("Save or cancel the event first.".to_owned());
+            cx.notify();
+            return;
+        }
+        if self.dirty_tree_entry(path, cx) {
+            self.tree_message = Some(format!("Unsaved changes: save before removing {path}."));
+            cx.notify();
+            return;
+        }
+        let Some(view) = &self.vault else {
+            return;
+        };
+        let result = view.vault.trash(path);
+        match result {
+            Ok(moved) => {
+                let victims: Vec<usize> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, tab)| in_entry(&tab.path, path))
+                    .map(|(index, _)| index)
+                    .rev()
+                    .collect();
+                for index in victims {
+                    self.close_tab(index, window, cx);
+                }
+                self.reload_tree();
+                self.tree_message = Some(format!("Moved {path} to {moved}."));
+            }
+            Err(error) => self.tree_message = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reveal_entry(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(view) = &self.vault else {
+            return;
+        };
+        let full = view.vault.root().join(path);
+        let target = if full.is_dir() {
+            full
+        } else {
+            full.parent().map(Path::to_path_buf).unwrap_or(full)
+        };
+        cx.open_url(&file_url(&target));
+    }
+
+    /// Why a write action must wait, if it must.
+    pub(super) fn prompt_guard(&self) -> Option<String> {
+        if self.calendar_editor.is_some() {
+            return Some("Save or cancel the event first.".to_owned());
+        }
+        None
+    }
+}
+
+/// Whether `path` is `entry` or inside it.
+pub(super) fn in_entry(path: &str, entry: &str) -> bool {
+    path == entry
+        || path
+            .strip_prefix(entry)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// A name the vault accepts: no empty segments and no dot-prefixed ones.
+pub(super) fn valid_entry_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name
+            .split(['/', '\\'])
+            .any(|part| part.is_empty() || part.starts_with('.'))
+}
+
+/// Join a vault-relative parent and a child name.
+pub(super) fn join_path(parent: Option<&str>, name: &str) -> String {
+    match parent.filter(|parent| !parent.is_empty()) {
+        Some(parent) => format!("{parent}/{name}"),
+        None => name.to_owned(),
+    }
+}
+
+pub(super) fn load_collapsed(path: &Path) -> BTreeSet<String> {
+    std::fs::read_to_string(path)
+        .map(|raw| {
+            raw.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn save_collapsed(path: Option<&Path>, collapsed: &BTreeSet<String>) {
+    let Some(path) = path else {
+        return;
+    };
+    let mut raw = String::new();
+    for folder in collapsed {
+        raw.push_str(folder);
+        raw.push('\n');
+    }
+    if let Err(error) = std::fs::write(path, raw) {
+        tracing::warn!(%error, path = %path.display(), "could not save folded folders");
+    }
+}

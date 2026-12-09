@@ -33,12 +33,12 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if this.calendar.is_some() {
+                if this.is_dashboard_open() && this.pane == SidebarPane::Calendar {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     return;
                 }
                 if this.pane == SidebarPane::Projects {
-                    if this.project_open.is_some() {
+                    if this.showing_view && this.project_open.is_some() {
                         match event.keystroke.key.as_str() {
                             "escape" => this.close_project(window, cx),
                             "e" => this.open_project_note(window, cx),

@@ -11,7 +11,10 @@ impl Shell {
     ) {
         match mode {
             PaletteMode::Capture => self.capture_message = None,
-            PaletteMode::NewNote => self.new_note_message = None,
+            PaletteMode::NewNote
+            | PaletteMode::NewFolder
+            | PaletteMode::NewProject
+            | PaletteMode::RenameNote => self.entry_message = None,
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
             _ => {}
         }
@@ -34,6 +37,7 @@ impl Shell {
             hits: Vec::new(),
             status: None,
             return_to_editor,
+            target: None,
         });
         cx.notify();
     }
@@ -221,6 +225,7 @@ impl Shell {
         };
         let mode = palette.mode;
         let state = palette.state.clone();
+        let target = palette.target.clone();
         let path = palette.ranked.get(index.row).cloned();
         let hit = palette.hits.get(index.row).cloned();
         match mode {
@@ -258,6 +263,12 @@ impl Shell {
                         self.open_search(&OpenSearch, window, cx);
                     }
                     CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
+                    CommandId::NewFolder => {
+                        self.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx)
+                    }
+                    CommandId::NewProject => {
+                        self.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx)
+                    }
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
@@ -301,7 +312,23 @@ impl Shell {
             }
             PaletteMode::NewNote => {
                 let title = state.read(cx).query(cx).to_string();
-                self.new_note(&title, window, cx);
+                self.create_note(&title, target.as_deref(), window, cx);
+            }
+            PaletteMode::NewFolder => {
+                let name = state.read(cx).query(cx).to_string();
+                self.create_folder(&name, target.as_deref(), window, cx);
+            }
+            PaletteMode::NewProject => {
+                let name = state.read(cx).query(cx).to_string();
+                self.create_project(&name, window, cx);
+            }
+            PaletteMode::RenameNote => {
+                let name = state.read(cx).query(cx).to_string();
+                let Some(from) = target else {
+                    self.close_palette(window, cx);
+                    return;
+                };
+                self.rename_entry(&from, &name, window, cx);
             }
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
@@ -434,7 +461,30 @@ impl Shell {
                         .iter()
                         .map(|(label, _)| CommandItem::new().label(*label)),
                 ),
-            PaletteMode::NewNote => prompt_command(&palette.state, "New note name", "Create note"),
+            PaletteMode::NewNote => {
+                let placeholder = match &palette.target {
+                    Some(folder) => format!("New note in {folder}"),
+                    None => "New note at the vault root".to_owned(),
+                };
+                prompt_command(&palette.state, placeholder, "Create note")
+            }
+            PaletteMode::NewFolder => {
+                let placeholder = match &palette.target {
+                    Some(folder) => format!("New folder in {folder}"),
+                    None => "New folder at the vault root".to_owned(),
+                };
+                prompt_command(&palette.state, placeholder, "Create folder")
+            }
+            PaletteMode::NewProject => {
+                prompt_command(&palette.state, "New project name", "Create project")
+            }
+            PaletteMode::RenameNote => {
+                let placeholder = match &palette.target {
+                    Some(path) => format!("New name for {path}"),
+                    None => "New name".to_owned(),
+                };
+                prompt_command(&palette.state, placeholder, "Rename")
+            }
             PaletteMode::Capture => prompt_command(
                 &palette.state,
                 "Capture a task in Inbox.md",
@@ -460,8 +510,11 @@ impl Shell {
                 let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
             });
         let footer = match palette.mode {
-            PaletteMode::NewNote => self
-                .new_note_message
+            PaletteMode::NewNote
+            | PaletteMode::NewFolder
+            | PaletteMode::NewProject
+            | PaletteMode::RenameNote => self
+                .entry_message
                 .clone()
                 .map(|message| ("new-note-message", message, true)),
             PaletteMode::Capture => self
@@ -527,7 +580,7 @@ impl Shell {
 /// A palette that confirms one typed value: new note, capture or an ICS path.
 fn prompt_command(
     state: &Entity<CommandState>,
-    placeholder: &'static str,
+    placeholder: impl Into<SharedString>,
     label: &'static str,
 ) -> Command {
     Command::new(state)

@@ -47,17 +47,23 @@ off; surfaces stay solid.
   vault is open, a hairline and a `Search` + **Go to note** control that opens the quick
   switcher, and the vault name muted at the right. There is no `sic` wordmark; the
   window title carries the app name.
-- Sidebar 248px by default, resized by dragging its outer edge (clamped to
-  160–480px, double-click the edge to reset): six icon options in a 34px toolbar
-  (Notes, Tasks, Agenda, Calendar, Projects, Links; active option filled, hover fill
-  plus a tooltip naming the pane and what it holds), then a flush 26px-row list. The
-  pane owns the content surface: Calendar opens the month/week grid, Projects with an
-  open dashboard shows it, and every other pane shows the note tabs. Leaving a pane
-  leaves its surface. Tasks and Calendar pin one primary action at the bottom of the
-  list (Capture task, New event). The View menu can hide the sidebar or move it to the
-  right edge; the choice persists. The status bar counts the active pane; the toolbar
-  icon marks which one. File rows show the directory muted and the file name in text
-  colour, truncated with an ellipsis.
+- Sidebar 248px by default, resized by dragging its outer edge (clamped to 160–480px,
+  double-click the edge to reset): six icon options in a 34px toolbar (Notes, Tasks,
+  Agenda, Calendar, Projects, Links; active option filled, hover fill plus a tooltip
+  naming the pane and what it holds), then a 26px pane header and a flush 26px-row
+  list. The Notes header carries New note and New folder as icon buttons; Notes is a
+  folder tree, folders before notes at every level, 12px of indent per level, a
+  chevron that folds a folder (the folded set persists in the state directory) and the
+  Markdown suffix hidden. A note row is its name only; folders and notes share one
+  text column so the eye scans one edge. Tasks, Projects and Calendar pin one primary
+  action at the bottom of the list (Capture task, New project, New event). Right-click
+  a note for Open / Open in new tab / Rename / Reveal / Move to trash, a folder for
+  New note / New folder / Rename / Reveal / Move to trash, and the empty list for the
+  two create actions; the File menu repeats them for keyboard users. Moving to trash
+  renames the entry into `.trash/` in the vault and closes its tabs; a dirty buffer
+  refuses it. The View menu can hide the sidebar or move it to the right edge; the
+  choice persists. The status bar counts the active pane; the toolbar icon marks which
+  one.
 - Calendar: a 34px header with previous/title/next, Today, New event, Month/Week and
   close; the grid fills the pane. The sidebar's Calendar pane lists the selected day's
   events (time column, title) with a pinned New event action, so a day selection has a
@@ -67,9 +73,15 @@ off; surfaces stay solid.
   each tab, an overflow menu, a New note `+`, and the Raw/Preview cell at the end. The
   active tab uses the content fill; the strip shares the sidebar fill. An unsaved tab
   carries the square dot; duplicate basenames show the last directory and file name, or
-  the full path when those collide. There is no second header row under the tabs.
+  the full path when those collide. There is no second header row under the tabs. The
+  open calendar or project is the last tab, named Calendar or the project title: it
+  stays in the strip while a note is active, clicking it returns to that surface, and
+  its close control closes the view. Agenda opens the calendar surface beside the task
+  agenda, since both are read by date.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
   preview reads in a 760px column centred in the pane so long lines stay readable.
+  The buffer is highlighted with syntect: headings, emphasis, code, links and lists
+  take the theme's syntax colours, while the caret and selection keep the one accent.
 - Project dashboard: a 34px header with a back control, the title, status and source
   path, List/Board/Timeline switches and close; then the owners, milestones,
   repositories and tasks sections. An empty board is one line, not three empty columns.

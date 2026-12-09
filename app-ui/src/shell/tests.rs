@@ -152,6 +152,259 @@ fn agenda_groups_open_tasks_by_due_date() {
     );
 }
 
+#[test]
+fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
+    let folders = vec!["a".to_owned(), "a/b".to_owned(), "z".to_owned()];
+    let notes = vec![
+        "a/b/one.md".to_owned(),
+        "a/two.md".to_owned(),
+        "root.md".to_owned(),
+        "z/three.md".to_owned(),
+    ];
+    let mut collapsed = BTreeSet::new();
+
+    let rows = tree_rows(&folders, &notes, &collapsed);
+    let shape: Vec<String> = rows
+        .iter()
+        .map(|row| match row {
+            TreeRow::Folder { path, depth, .. } | TreeRow::Note { path, depth, .. } => {
+                format!("{}{path}", "  ".repeat(*depth))
+            }
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "a",
+            "  a/b",
+            "    a/b/one.md",
+            "  a/two.md",
+            "z",
+            "  z/three.md",
+            "root.md"
+        ]
+    );
+
+    collapsed.insert("a".to_owned());
+    let rows = tree_rows(&folders, &notes, &collapsed);
+    let visible: Vec<usize> = rows
+        .iter()
+        .filter_map(|row| match row {
+            TreeRow::Note { index, .. } => Some(*index),
+            TreeRow::Folder { .. } => None,
+        })
+        .collect();
+    // Folders first at the root, so `z/three.md` comes before `root.md`.
+    assert_eq!(visible, [3, 2]);
+}
+
+#[gpui_kit::test]
+fn new_note_prompt_creates_the_note_in_the_chosen_folder(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_entry_prompt(
+                PaletteMode::NewNote,
+                Some("folder".to_owned()),
+                None,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        window.input("gamma", cx);
+        window.press("enter", cx);
+    })
+    .expect("create a note in a folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("folder/gamma.md").is_file());
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("folder/gamma.md".to_owned())
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("note-2").label(), Some("folder/gamma.md"));
+    })
+    .expect("tree lists the new note");
+}
+
+#[gpui_kit::test]
+fn new_folder_prompt_creates_an_empty_folder_row(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+        });
+        window.render_frame(cx);
+        window.input("ideas", cx);
+        window.press("enter", cx);
+    })
+    .expect("create a folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("ideas").is_dir());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("folder-ideas").is_some());
+    })
+    .expect("tree lists the empty folder");
+}
+
+#[gpui_kit::test]
+fn rename_repoints_the_open_tab_and_the_file(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("alpha.md", "renamed", window, cx)
+        });
+    })
+    .expect("rename the note");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("renamed.md").is_file());
+    assert!(!temp.path().join("alpha.md").exists());
+    assert_eq!(cx.update(|cx| tab_paths(shell.read(cx))), ["renamed.md"]);
+}
+
+#[gpui_kit::test]
+fn trash_moves_the_note_into_the_bin_and_closes_its_tab(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.trash_entry("alpha.md", window, cx));
+    })
+    .expect("trash the note");
+    cx.run_until_parked();
+
+    assert!(!temp.path().join("alpha.md").exists());
+    assert!(temp.path().join(".trash/alpha.md").is_file());
+    assert!(cx.update(|cx| tab_paths(shell.read(cx)).is_empty()));
+    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.contains("Moved alpha.md")),
+        "{message:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn trash_refuses_a_note_with_unsaved_changes(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.trash_entry("alpha.md", window, cx));
+    })
+    .expect("refuse to trash a dirty note");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("alpha.md").is_file());
+    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.contains("Unsaved")),
+        "{message:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn new_project_prompt_creates_a_project_note(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
+        });
+        window.render_frame(cx);
+        window.input("Atlas", cx);
+        window.press("enter", cx);
+    })
+    .expect("create a project");
+    cx.run_until_parked();
+
+    let path = temp.path().join("Projects/Atlas.md");
+    let text = fs::read_to_string(&path).expect("project note");
+    let project = app_projects::parse("Projects/Atlas.md", &text)
+        .expect("parse project")
+        .expect("is a project");
+    assert_eq!(project.title, "Atlas");
+    assert_eq!(project.status, "active");
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("Projects/Atlas.md".to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn the_calendar_is_a_tab_that_survives_note_switches(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-title").is_some());
+        assert!(window.try_find("tab-close:view").is_some());
+        // The note tab hides the calendar; its own tab stays in the strip.
+        window.click(0usize, cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-title").is_none());
+        assert!(window.try_find("tab-close:view").is_some());
+        // Clicking the calendar tab brings it back.
+        window.click(1usize, cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-title").is_some());
+    })
+    .expect("switch between note and calendar tabs");
+
+    assert!(cx.update(|cx| shell.read(cx).calendar.is_some()));
+    assert!(cx.update(|cx| shell.read(cx).showing_view));
+}
+
+#[gpui_kit::test]
+fn the_agenda_shows_the_calendar_surface(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.show_agenda(window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-title").is_some());
+    })
+    .expect("agenda shows the calendar");
+
+    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Agenda);
+    assert!(cx.update(|cx| shell.read(cx).showing_view));
+}
+
 #[gpui_kit::test]
 fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -263,7 +516,7 @@ fn selection_moves_with_keys_and_clicks(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        window.press("down", cx);
+        window.press("up", cx);
         assert_eq!(window.find("note-1").selected(), Some(true));
         assert_eq!(window.find("note-0").selected(), Some(false));
 
@@ -274,13 +527,13 @@ fn selection_moves_with_keys_and_clicks(cx: &mut TestAppContext) {
         assert_eq!(window.find("note-2").selected(), Some(true));
 
         window.press("home", cx);
-        assert_eq!(window.find("note-0").selected(), Some(true));
+        assert_eq!(window.find("note-1").selected(), Some(true));
 
         window.press("up", cx);
-        assert_eq!(window.find("note-0").selected(), Some(true));
-
-        window.click("note-1", cx);
         assert_eq!(window.find("note-1").selected(), Some(true));
+
+        window.click("note-0", cx);
+        assert_eq!(window.find("note-0").selected(), Some(true));
     })
     .expect("move selection");
 }
@@ -335,7 +588,7 @@ fn active_note(shell: &Shell) -> &NoteView {
     shell.active_tab().expect("note view")
 }
 
-fn active_editor(shell: &Shell) -> Entity<TextareaState> {
+fn active_editor(shell: &Shell) -> Entity<EditorState> {
     match &active_note(shell).body {
         NoteBody::Loaded { editor, .. } => editor.clone(),
         other => panic!("note is not loaded: {other:?}"),
@@ -405,7 +658,7 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
+        window.press("up", cx);
         window.press("enter", cx);
     })
     .expect("open selected note");
@@ -528,7 +781,7 @@ fn ctrl_shift_enter_opens_the_selected_note_in_a_new_tab(cx: &mut TestAppContext
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
+        window.press("home", cx);
         window.press("ctrl-shift-enter", cx);
     })
     .expect("new tab from sidebar");
@@ -940,7 +1193,8 @@ fn quit_refusal_leaves_the_calendar_to_show_the_dirty_tab(cx: &mut TestAppContex
         window.render_frame(cx);
         window.press("ctrl-q", cx);
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar.is_none());
+        assert!(shell.read(cx).calendar.is_some());
+        assert!(!shell.read(cx).showing_view);
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-message").is_some());
     })
@@ -1030,7 +1284,7 @@ fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn tab_clicks_leave_calendar_and_project_dashboards(cx: &mut TestAppContext) {
+fn tab_clicks_hide_calendar_and_project_dashboards(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1043,7 +1297,8 @@ fn tab_clicks_leave_calendar_and_project_dashboards(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("tab from calendar");
-    assert!(cx.update(|cx| shell.read(cx).calendar.is_none()));
+    assert!(cx.update(|cx| shell.read(cx).calendar.is_some()));
+    assert!(cx.update(|cx| !shell.read(cx).showing_view));
 
     open_calendar(handle, cx);
     cx.update_window(handle, |_, window, cx| {
@@ -1065,7 +1320,7 @@ fn tab_clicks_leave_calendar_and_project_dashboards(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn tab_click_leaves_the_project_dashboard(cx: &mut TestAppContext) {
+fn tab_click_hides_the_project_dashboard(cx: &mut TestAppContext) {
     let temp = project_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1082,7 +1337,8 @@ fn tab_click_leaves_the_project_dashboard(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("tab from dashboard");
-    assert!(cx.update(|cx| shell.read(cx).project_open.is_none()));
+    assert!(cx.update(|cx| shell.read(cx).project_open.is_some()));
+    assert!(cx.update(|cx| !shell.read(cx).showing_view));
     assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Notes);
 }
 
@@ -1601,14 +1857,14 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "Go to note",
                 "Search notes",
                 "New note",
+                "New folder",
+                "New project",
                 "Capture task",
                 "New calendar event",
                 "Go to calendar",
                 "Go to tasks",
                 "Go to agenda",
-                "Go to projects",
-                "Open in new tab",
-                "Reload notes"
+                "Go to projects"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -1806,7 +2062,11 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
             menu_rows(window),
             [
                 "New note",
+                "New folder",
+                "New project",
                 "Save",
+                "Rename note",
+                "Move note to trash",
                 "Go to note",
                 "Search notes",
                 "Reload notes",
@@ -1952,7 +2212,7 @@ fn search_finds_body_hits_and_rebuilds_a_missing_index(cx: &mut TestAppContext) 
         // Escape closes the overlay and returns focus to the shell.
         window.press("escape", cx);
         assert!(window.try_find("palette").is_none());
-        window.press("down", cx);
+        window.press("up", cx);
         assert_eq!(window.find("note-1").selected(), Some(true));
 
         // A title-only match is found too.

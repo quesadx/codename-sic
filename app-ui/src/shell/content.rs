@@ -19,10 +19,12 @@ impl Shell {
         let hover = theme.list_hover;
 
         let can_open_settings = self.config_dir.as_ref().is_some_and(|dir| dir.is_dir());
-        let body = if self.pane == SidebarPane::Calendar {
-            self.calendar_content(cx)
-        } else if self.pane == SidebarPane::Projects && self.project_open.is_some() {
-            self.project_content(cx)
+        let body = if self.is_dashboard_open() {
+            if self.calendar.is_some() {
+                self.calendar_content(cx)
+            } else {
+                self.project_content(cx)
+            }
         } else {
             match (&self.vault, self.active_tab()) {
                 (None, _) => {
@@ -116,7 +118,7 @@ impl Shell {
                             .px_3()
                             .py_2()
                             .child(
-                                Textarea::new(editor)
+                                Editor::new(editor)
                                     .appearance(false)
                                     .bordered(false)
                                     .font_family(theme.mono_font_family.clone())

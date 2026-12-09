@@ -378,7 +378,12 @@ impl Shell {
     }
 
     pub(super) fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let blocked = self.calendar_editor.is_some();
         self.show_task_pane(SidebarPane::Agenda, window, cx);
+        // The agenda is the calendar read by due date: keep the grid beside it.
+        if !blocked {
+            self.show_calendar_view(window, cx);
+        }
     }
 
     /// The task and agenda panes share their load and focus rules.
@@ -388,9 +393,7 @@ impl Shell {
             return;
         }
         self.pane = pane;
-        self.calendar = None;
-        self.project_open = None;
-        self.clear_repos();
+        self.showing_view = false;
         self.task_message = None;
         window.focus(&self.focus, cx);
         self.load_tasks(window, cx);
@@ -402,9 +405,7 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Projects;
-        self.calendar = None;
-        self.project_open = None;
-        self.clear_repos();
+        self.showing_view = false;
         window.focus(&self.focus, cx);
         self.load_projects(window, cx);
         self.load_tasks(window, cx);
@@ -416,10 +417,7 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Notes;
-        self.calendar = None;
-        self.calendar_editor = None;
-        self.project_open = None;
-        self.clear_repos();
+        self.showing_view = false;
         self.focus_editor(window, cx);
         cx.notify();
     }
@@ -434,14 +432,20 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Calendar;
-        self.project_open = None;
-        self.clear_repos();
+        self.show_calendar_view(window, cx);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Show the calendar in the content pane without moving the sidebar pane.
+    pub(super) fn show_calendar_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar.is_none() {
             self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
             self.load_calendar(window, cx);
         }
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.project_open = None;
+        self.clear_repos();
+        self.showing_view = true;
     }
 
     pub(super) fn show_notes_action(

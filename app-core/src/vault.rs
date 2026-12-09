@@ -18,6 +18,9 @@ pub struct NoteContent {
     pub hash: blake3::Hash,
 }
 
+/// Where [`Vault::trash`] moves removed entries, matching Obsidian's vault-local bin.
+const TRASH_DIR: &str = ".trash";
+
 /// An opened vault. The root is canonicalized, so all operations compare real paths.
 #[derive(Clone, Debug)]
 pub struct Vault {
@@ -76,23 +79,7 @@ impl Vault {
     // shortcut: non-UTF-8 note names are omitted, upgrade when paths leave `String`.
     pub fn list_notes(&self) -> Result<Vec<String>, VaultError> {
         let mut notes = Vec::new();
-        let mut builder = WalkBuilder::new(&self.root);
-        builder
-            .require_git(false)
-            .git_global(false)
-            .git_exclude(false)
-            // Only ignore files inside the vault: a parent repository's rules must not
-            // hide notes, because sync treats unlisted notes as local deletions.
-            .parents(false)
-            .filter_entry(|entry| {
-                entry.depth() == 0
-                    || !matches!(
-                        entry.file_name().to_str(),
-                        Some(".git" | ".obsidian" | "target")
-                    )
-            });
-
-        for entry in builder.build() {
+        for entry in self.walk().build() {
             let entry = entry?;
             if !entry.file_type().is_some_and(|kind| kind.is_file()) {
                 continue;
@@ -109,6 +96,48 @@ impl Vault {
         }
         notes.sort();
         Ok(notes)
+    }
+
+    /// List folders as sorted, `/`-separated paths relative to the root.
+    ///
+    /// The same folders [`Vault::list_notes`] walks; an empty folder is listed so
+    /// the sidebar can show it before it holds a note.
+    pub fn list_folders(&self) -> Result<Vec<String>, VaultError> {
+        let mut folders = Vec::new();
+        for entry in self.walk().build() {
+            let entry = entry?;
+            if entry.depth() == 0 || !entry.file_type().is_some_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let Ok(relative) = entry.path().strip_prefix(&self.root) else {
+                continue;
+            };
+            if let Some(relative) = relative_string(relative) {
+                folders.push(relative);
+            }
+        }
+        folders.sort();
+        Ok(folders)
+    }
+
+    /// One walk policy for notes and folders: vault-local ignore rules only.
+    fn walk(&self) -> WalkBuilder {
+        let mut builder = WalkBuilder::new(&self.root);
+        builder
+            .require_git(false)
+            .git_global(false)
+            .git_exclude(false)
+            // Only ignore files inside the vault: a parent repository's rules must not
+            // hide notes, because sync treats unlisted notes as local deletions.
+            .parents(false)
+            .filter_entry(|entry| {
+                entry.depth() == 0
+                    || !matches!(
+                        entry.file_name().to_str(),
+                        Some(".git" | ".obsidian" | "target")
+                    )
+            });
+        builder
     }
 
     /// Read a note as UTF-8. The hash covers the exact on-disk bytes.
@@ -166,6 +195,60 @@ impl Vault {
         Ok(blake3::hash(bytes))
     }
 
+    /// Create a folder inside the vault; its parent must already exist.
+    pub fn create_folder(&self, relative: &str) -> Result<(), VaultError> {
+        let path = self.resolve(relative)?;
+        fs::create_dir(&path).map_err(|source| match source.kind() {
+            io::ErrorKind::AlreadyExists => VaultError::AlreadyExists(relative.to_owned()),
+            _ => VaultError::Io {
+                action: "create folder",
+                path,
+                source,
+            },
+        })
+    }
+
+    /// Rename a note or folder inside the vault; the target must not exist yet.
+    pub fn rename(&self, from: &str, to: &str) -> Result<(), VaultError> {
+        let source = self.resolve(from)?;
+        let target = self.resolve(to)?;
+        if fs::symlink_metadata(&target).is_ok() {
+            return Err(VaultError::AlreadyExists(to.to_owned()));
+        }
+        fs::rename(&source, &target).map_err(|source_error| VaultError::Io {
+            action: "rename",
+            path: source,
+            source: source_error,
+        })
+    }
+
+    /// Move a note or folder into `.trash/` in the vault and return its new path.
+    ///
+    /// Nothing is deleted: the entry keeps its name, with a counter when the bin
+    /// already holds that name.
+    pub fn trash(&self, relative: &str) -> Result<String, VaultError> {
+        let source = self.resolve(relative)?;
+        let name = source
+            .file_name()
+            .ok_or_else(|| VaultError::InvalidPath(relative.to_owned()))?;
+        let bin = self.root.join(TRASH_DIR);
+        fs::create_dir_all(&bin).map_err(|source| VaultError::Io {
+            action: "create trash folder",
+            path: bin.clone(),
+            source,
+        })?;
+        let target = free_name(&bin, Path::new(name));
+        fs::rename(&source, &target).map_err(|source_error| VaultError::Io {
+            action: "move to trash",
+            path: source,
+            source: source_error,
+        })?;
+        Ok(
+            relative_string(target.strip_prefix(&self.root).unwrap_or(&target))
+                .unwrap_or_else(|| relative.to_owned()),
+        )
+    }
+
     /// Resolve an untrusted relative path, rejecting traversal and symlink escapes.
     fn resolve(&self, relative: &str) -> Result<PathBuf, VaultError> {
         let requested = Path::new(relative);
@@ -220,6 +303,31 @@ impl Vault {
             Err(VaultError::OutsideVault(relative.to_owned()))
         }
     }
+}
+
+/// The first free name in `dir` for `name`, then `name 2`, `name 3`, …
+fn free_name(dir: &Path, name: &Path) -> PathBuf {
+    let candidate = dir.join(name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let stem = name
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("file");
+    let extension = name.extension().and_then(|extension| extension.to_str());
+    for counter in 2..1000 {
+        let mut file_name = format!("{stem} {counter}");
+        if let Some(extension) = extension {
+            file_name.push('.');
+            file_name.push_str(extension);
+        }
+        let candidate = dir.join(file_name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    dir.join(name)
 }
 
 fn relative_string(relative: &Path) -> Option<String> {
