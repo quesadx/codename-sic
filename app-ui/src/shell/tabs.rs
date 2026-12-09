@@ -369,8 +369,10 @@ impl Shell {
         for (index, tab) in self.tabs.iter().enumerate() {
             let dirty = tab.is_dirty(cx);
             let label = labels[index].clone();
+            let group = format!("tab-hover:{}", tab.path);
             let mut item = Tab::new()
                 .label(label)
+                .group(group.clone())
                 .aria_label(format!(
                     "{}{}",
                     tab.path,
@@ -387,24 +389,31 @@ impl Shell {
                         .test_support()
                         .aria_label("unsaved")
                         .size(rems(0.375))
+                        .flex_shrink_0()
+                        .rounded_full()
                         .mr_1()
                         .bg(accent),
                 );
             }
             let closing = item.suffix(
-                Button::new(format!("tab-close:{}", tab.path))
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::Close))
-                    .accessibility_label(format!(
-                        "Close {}{}",
-                        tab.path,
-                        if dirty { " (unsaved)" } else { "" }
-                    ))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.close_tab(index, window, cx);
-                    })),
+                div()
+                    .opacity(0.)
+                    .group_hover(group, |this| this.opacity(1.))
+                    .child(
+                        Button::new(format!("tab-close:{}", tab.path))
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Close))
+                            .accessibility_label(format!(
+                                "Close {}{}",
+                                tab.path,
+                                if dirty { " (unsaved)" } else { "" }
+                            ))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(index, window, cx);
+                            })),
+                    ),
             );
             tabs.push(closing);
         }
@@ -413,6 +422,7 @@ impl Shell {
             let view_index = self.tabs.len();
             let mut item = Tab::new()
                 .label(label.clone())
+                .group("tab-hover:view")
                 .aria_label(label.clone())
                 .selected(selected == Some(view_index))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -424,19 +434,24 @@ impl Shell {
                 }));
             let close_label = format!("Close {label}");
             item = item.suffix(
-                Button::new("tab-close:view")
-                    .ghost()
-                    .xsmall()
-                    .icon(Icon::new(IconName::Close))
-                    .accessibility_label(close_label)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        if target_is_calendar {
-                            this.close_calendar(window, cx);
-                        } else {
-                            this.close_project(window, cx);
-                        }
-                    })),
+                div()
+                    .opacity(0.)
+                    .group_hover("tab-hover:view", |this| this.opacity(1.))
+                    .child(
+                        Button::new("tab-close:view")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Close))
+                            .accessibility_label(close_label)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                if target_is_calendar {
+                                    this.close_calendar(window, cx);
+                                } else {
+                                    this.close_project(window, cx);
+                                }
+                            })),
+                    ),
             );
             tabs.push(item);
         }

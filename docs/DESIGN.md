@@ -74,15 +74,15 @@ off; surfaces stay solid.
   events (time column, title) with a pinned New event action, so a day selection has a
   readable result and a way to add to it. The empty calendar says No events yet and
   offers New event; saving creates `calendar/`.
-- Note tabs: one 34px strip above the content, flush left, with the close control on
-  each tab, an overflow menu, a New note `+`, and the Raw/Preview cell at the end. The
-  active tab uses the content fill; the strip shares the sidebar fill. An unsaved tab
-  carries the square dot; duplicate basenames show the last directory and file name, or
-  the full path when those collide. There is no second header row under the tabs. The
-  open calendar or project is the last tab, named Calendar or the project title: it
-  stays in the strip while a note is active, clicking it returns to that surface, and
-  its close control closes the view. Agenda opens the calendar surface beside the task
-  agenda, since both are read by date.
+- Note tabs: one 34px strip above the content, flush left, with the close control
+  revealed when a tab is hovered, an overflow menu, a New note `+`, and the Raw/Preview
+  cell at the end. The active tab uses the content fill; the strip shares the sidebar
+  fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
+  directory and file name, or the full path when those collide. There is no second
+  header row under the tabs. The open calendar or project is the last tab, named
+  Calendar or the project title: it stays in the strip while a note is active, clicking
+  it returns to that surface, and its close control closes the view. Agenda opens the
+  calendar surface beside the task agenda, since both are read by date.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
   preview reads in a 760px column centred in the pane so long lines stay readable.
   The buffer is highlighted with syntect: headings, emphasis, code, links and lists
