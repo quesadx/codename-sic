@@ -37,7 +37,8 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 `GRAPH_REPORT.md`, `graph.html`. It is never a source of truth; files and code win.
 Query it before broad greps (`graphify query "..."`, `graphify def NAME`,
 `graphify callers NAME`). The git hooks rebuild it for code on commit, checkout, merge
-and rebase; run `/graphify . --update` by hand after doc changes.
+and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` or
+`stack_revision_2.md` runs `/graphify . --update` before writing its Result.
 
 ## Non-negotiables
 

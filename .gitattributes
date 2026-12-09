@@ -1,0 +1,3 @@
+# Union-merge driver for the generated graph, registered by `graphify hook install`.
+# graph.json is untracked (see .gitignore), so this only matters if it is ever committed.
+graphify-out/graph.json merge=graphify
