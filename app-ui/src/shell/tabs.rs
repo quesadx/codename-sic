@@ -1,0 +1,445 @@
+//! Note tabs: lifecycle, save prompts and the tab strip.
+
+use super::*;
+
+impl Shell {
+    /// Read a tab's file without blocking the UI thread; a stale result is ignored.
+    pub(super) fn start_load(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let load_id = self.load_seq;
+        let tab = &mut self.tabs[index];
+        tab.load_id = load_id;
+        tab.body = NoteBody::Loading;
+        tab.conflict = false;
+        tab.message = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let read_path = path.clone();
+            let result = cx
+                .background_spawn(async move { vault.read_note(&read_path) })
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                let Some(tab) = shell.tabs.get_mut(index) else {
+                    return;
+                };
+                if tab.load_id != load_id || tab.path != path {
+                    return;
+                }
+                tab.set_loaded(result, window, cx);
+                if shell.active == Some(index) {
+                    shell.focus_active_note(window, cx);
+                }
+                shell.apply_pending_caret(window, cx);
+                shell.refresh_links_if_visible(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Put a pending search caret in the active tab once its note is loaded.
+    pub(super) fn apply_pending_caret(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((path, query)) = self.pending_caret.clone() else {
+            return false;
+        };
+        let offset = {
+            let Some(tab) = self.active_tab() else {
+                self.pending_caret = None;
+                return false;
+            };
+            if tab.path != path {
+                return false;
+            }
+            match &tab.body {
+                NoteBody::Loaded { content, .. } => match_offset(&content.text, &query),
+                // The caret waits for this note's background read to finish.
+                NoteBody::Loading => return false,
+                NoteBody::Error(_) => None,
+            }
+        };
+        let Some(offset) = offset else {
+            self.pending_caret = None;
+            return false;
+        };
+        let Some(NoteView {
+            body: NoteBody::Loaded { editor, .. },
+            ..
+        }) = self.active_tab()
+        else {
+            return false;
+        };
+        editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+        self.pending_caret = None;
+        self.focus_active_note(window, cx);
+        true
+    }
+
+    /// Activate a tab and leave the calendar or project dashboard.
+    pub(super) fn activate_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        if self.tabs.get(index).is_none() {
+            return;
+        }
+        self.active = Some(index);
+        self.pending_replace = None;
+        let stale_caret = self
+            .pending_caret
+            .as_ref()
+            .is_some_and(|(pending, _)| pending != &self.tabs[index].path);
+        if stale_caret {
+            self.pending_caret = None;
+        }
+        self.tab_scroll.scroll_to_item(index);
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
+        self.pane = SidebarPane::Notes;
+        self.sync_selection();
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    /// Open a note in the active tab or a new one, never duplicating a path.
+    ///
+    /// Returns false when a dirty active tab needs the replace prompt first, or when
+    /// the calendar event editor owns the window.
+    pub(super) fn open_note(
+        &mut self,
+        path: String,
+        mode: OpenMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return false;
+        }
+        // A prompt for a previous target is stale; a caret for another note would
+        // land in whatever opens next.
+        self.pending_replace = None;
+        if self
+            .pending_caret
+            .as_ref()
+            .is_some_and(|(pending, _)| pending != &path)
+        {
+            self.pending_caret = None;
+        }
+        if let Some(index) = self.tab_index(&path) {
+            self.activate_tab(index, window, cx);
+            return true;
+        }
+        self.calendar = None;
+        self.project_open = None;
+        self.clear_repos();
+        self.pane = SidebarPane::Notes;
+        let index = match mode {
+            OpenMode::Replace => match self.active {
+                Some(index) if self.tabs.get(index).is_some_and(|tab| tab.is_dirty(cx)) => {
+                    if let Some(tab) = self.tabs.get_mut(index) {
+                        tab.message = None;
+                    }
+                    self.pending_replace = Some(PendingReplace {
+                        tab: index,
+                        target: path,
+                    });
+                    cx.notify();
+                    return false;
+                }
+                Some(index) => {
+                    if let Some(tab) = self.tabs.get_mut(index) {
+                        tab.path = path;
+                    }
+                    index
+                }
+                None => {
+                    self.tabs.push(NoteView::loading(path, cx));
+                    self.tabs.len() - 1
+                }
+            },
+            OpenMode::NewTab => {
+                self.tabs.push(NoteView::loading(path, cx));
+                self.tabs.len() - 1
+            }
+        };
+        self.active = Some(index);
+        self.tab_scroll.scroll_to_item(index);
+        self.sync_selection();
+        self.start_load(index, window, cx);
+        true
+    }
+
+    /// Close a tab; a dirty tab is refused until M8-002 adds the close prompt.
+    pub(super) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let path = tab.path.clone();
+        if tab.is_dirty(cx) {
+            self.show_tab_message(index, "Unsaved changes: save before closing.", window, cx);
+            return;
+        }
+        let closed_active = self.active == Some(index);
+        self.pending_replace = None;
+        if self
+            .pending_caret
+            .as_ref()
+            .is_some_and(|(pending, _)| pending == &path)
+        {
+            self.pending_caret = None;
+        }
+        self.tabs.remove(index);
+        if let Some(active) = self.active {
+            self.active = if index < active {
+                Some(active - 1)
+            } else if index == active {
+                (index < self.tabs.len())
+                    .then_some(index)
+                    .or_else(|| index.checked_sub(1))
+            } else {
+                Some(active)
+            };
+        }
+        if let Some(active) = self.active {
+            self.tab_scroll.scroll_to_item(active);
+        }
+        self.sync_selection();
+        if closed_active {
+            self.focus_active_note(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Reveal a tab and put a message in its inline banner, leaving any dashboard.
+    pub(super) fn show_tab_message(
+        &mut self,
+        index: usize,
+        message: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate_tab(index, window, cx);
+        self.pending_replace = None;
+        self.pending_caret = None;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.message = Some(message.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// Sync a tab with bytes written outside its editor, without dirtying it.
+    pub(super) fn apply_tab_text(
+        &mut self,
+        path: &str,
+        content: NoteContent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = content.text.clone();
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == path) else {
+            return;
+        };
+        if let NoteBody::Loaded {
+            content: loaded,
+            editor,
+        } = &mut tab.body
+        {
+            editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
+            loaded.text.clone_from(&content.text);
+            loaded.hash = content.hash;
+        }
+        tab.sync_preview(&text, cx);
+    }
+
+    /// Index of a tab with unsaved text for `path`, active or not.
+    pub(super) fn dirty_tab(&self, path: &str, cx: &App) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| tab.path == path && tab.is_dirty(cx))
+    }
+
+    pub(super) fn save_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_replace.take() else {
+            return;
+        };
+        self.active = Some(pending.tab);
+        if !self.try_save_active(window, cx) {
+            // The target never opened, so a search caret for it is stale.
+            self.pending_caret = None;
+            self.focus_active_note(window, cx);
+            cx.notify();
+            return;
+        }
+        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+            tab.path = pending.target;
+        }
+        self.sync_selection();
+        self.start_load(pending.tab, window, cx);
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
+    }
+
+    pub(super) fn discard_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.pending_replace.take() else {
+            return;
+        };
+        self.active = Some(pending.tab);
+        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+            tab.path = pending.target;
+        }
+        self.sync_selection();
+        self.start_load(pending.tab, window, cx);
+    }
+
+    pub(super) fn cancel_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pending_replace = None;
+        self.pending_caret = None;
+        self.sync_selection();
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    /// Build a throwaway index off the UI thread and query every task.
+    ///
+    /// The shared on-disk index is a CLI concern for now; the view only needs a
+    /// consistent read of the current vault.
+    // shortcut: full in-memory rebuild per pane open, upgrade when a vault read is
+    // slow enough to notice or live task updates are needed; then share the persistent
+
+    pub(super) fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let accent = crate::theme::accent(theme);
+        let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
+        let labels = tab_labels(&paths);
+        let selected = (!self.is_dashboard_open()).then_some(self.active).flatten();
+        let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
+            let dirty = tab.is_dirty(cx);
+            let label = labels[index].clone();
+            let mut item = Tab::new()
+                .label(label)
+                .aria_label(format!(
+                    "{}{}",
+                    tab.path,
+                    if dirty { " (unsaved)" } else { "" }
+                ))
+                .selected(Some(index) == selected)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.activate_tab(index, window, cx);
+                }));
+            if dirty {
+                item = item.prefix(
+                    div()
+                        .id(format!("tab-dirty:{}", tab.path))
+                        .test_support()
+                        .aria_label("unsaved")
+                        .size(rems(0.375))
+                        .mr_1()
+                        .bg(accent),
+                );
+            }
+            item.suffix(
+                Button::new(format!("tab-close:{}", tab.path))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Close))
+                    .accessibility_label(format!(
+                        "Close {}{}",
+                        tab.path,
+                        if dirty { " (unsaved)" } else { "" }
+                    ))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.close_tab(index, window, cx);
+                    })),
+            )
+        });
+        let mut bar = TabBar::new("note-tabs")
+            .menu(true)
+            .max_width(rems(15.).to_pixels(window.rem_size()))
+            .track_scroll(&self.tab_scroll)
+            .h(rems(2.125))
+            .bg(theme.sidebar)
+            .children(tabs);
+        if let Some(selected) = selected {
+            bar = bar.selected_index(selected);
+        }
+        bar.into_any_element()
+    }
+
+    pub(super) fn pending_replace_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(pending) = &self.pending_replace else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let question = format!(
+            "Save changes to {} before opening {}?",
+            self.tabs
+                .get(pending.tab)
+                .map_or("the active note", |tab| tab.path.as_str()),
+            pending.target
+        );
+        div()
+            .id("replace-prompt")
+            .test_support()
+            .aria_label(question.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.foreground)
+            .child(div().flex_1().min_w_0().child(question))
+            .child(
+                Button::new("replace-save")
+                    .label("Save")
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save_dirty_prompt(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("replace-discard")
+                    .label("Discard")
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.discard_dirty_prompt(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("replace-cancel")
+                    .label("Cancel")
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.cancel_dirty_prompt(window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+}

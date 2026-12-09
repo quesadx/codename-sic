@@ -1,0 +1,355 @@
+//! Note selection, saving, reload/overwrite and editor focus.
+
+use super::*;
+
+impl Shell {
+    pub(super) fn select(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return false;
+        }
+        let Some(path) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.get(index).cloned())
+        else {
+            return false;
+        };
+        if let Some(vault) = &mut self.vault {
+            vault.selected = Some(index);
+        }
+        self.open_note(path, OpenMode::Replace, window, cx)
+    }
+
+    pub(super) fn refuse_editor_switch(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.calendar_editor.as_mut() {
+            editor.message = Some("Save or cancel the event first.".to_owned());
+        }
+        cx.notify();
+    }
+
+    /// Whether the app may exit without losing an unsaved buffer or event draft.
+    ///
+    /// Returns false after showing the reason, so both the Quit action and the window
+    /// close button use the same rule.
+    pub(crate) fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let mut allowed = true;
+        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
+            self.show_tab_message(index, UNSAVED_QUIT, window, cx);
+            allowed = false;
+        }
+        if let Some(editor) = self.calendar_editor.as_mut() {
+            editor.message = Some("Unsaved event: save or cancel before quitting.".to_owned());
+            allowed = false;
+        }
+        if !allowed {
+            // Do not leave the reason behind the command palette.
+            self.palette = None;
+            if self.calendar_editor.is_none() {
+                self.focus_active_note(window, cx);
+            }
+            cx.notify();
+        }
+        allowed
+    }
+
+    pub(super) fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.can_quit(window, cx) {
+            cx.quit();
+        }
+    }
+
+    /// The active tab's live buffer differs from the bytes we loaded or last wrote.
+    pub(super) fn is_dirty(&self, cx: &App) -> bool {
+        self.active_tab().is_some_and(|tab| tab.is_dirty(cx))
+    }
+
+    /// Whether the active raw editor owns keyboard focus.
+    pub(super) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
+        self.active_tab().is_some_and(|note| {
+            !note.preview
+                && match &note.body {
+                    NoteBody::Loaded { editor, .. } => {
+                        editor.read(cx).focus_handle(cx).is_focused(window)
+                    }
+                    _ => false,
+                }
+        })
+    }
+
+    /// Hand keyboard focus to the active tab's editor when its buffer is visible.
+    pub(super) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
+            return;
+        }
+        if let Some(note) = self.active_tab()
+            && !note.preview
+            && let NoteBody::Loaded { editor, .. } = &note.body
+        {
+            editor.update(cx, |state, cx| state.focus(window, cx));
+        }
+    }
+
+    /// Focus the visible buffer, or the shell for a preview, dashboard or empty pane.
+    pub(super) fn focus_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.calendar_editor.is_some() {
+            return;
+        }
+        let editor_visible =
+            !self.is_dashboard_open() && self.active_tab().is_some_and(|tab| !tab.preview);
+        if editor_visible {
+            self.focus_editor(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// f5: swap the active tab between the raw editor and a preview of its buffer.
+    ///
+    /// Focus leaves the hidden editor for the shell in preview mode, so typing
+    /// cannot silently change a buffer nobody can see.
+    pub(super) fn toggle_preview(
+        &mut self,
+        _: &TogglePreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || self.is_dashboard_open() {
+            return;
+        }
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.preview = !tab.preview;
+        if tab.preview {
+            if let NoteBody::Loaded { editor, .. } = &tab.body {
+                let text = editor.read(cx).value().to_string();
+                tab.sync_preview(&text, cx);
+            }
+            window.focus(&self.focus, cx);
+        } else {
+            self.focus_editor(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// ctrl-s: re-read the file, then write only if nobody changed it under us.
+    // shortcut: the guard read and the save run on the UI thread; move them to the
+    // background executor when notes grow large.
+    pub(super) fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            return;
+        }
+        if self.active.is_none() {
+            return;
+        }
+        self.try_save_active(window, cx);
+        cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
+    }
+
+    /// Save one tab, re-reading the file first; returns whether the buffer is now safe.
+    pub(super) fn try_save_tab(
+        &mut self,
+        index: usize,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return false;
+        };
+        let Some(note) = self.tabs.get_mut(index) else {
+            return false;
+        };
+        // A detected conflict stays until the user reloads or overwrites.
+        if note.conflict {
+            return false;
+        }
+        let (loaded_hash, editor, text) = match &note.body {
+            NoteBody::Loaded { content, editor } => (
+                content.hash,
+                editor.clone(),
+                editor.read(cx).value().to_string(),
+            ),
+            _ => return false,
+        };
+        match vault.read_note(&note.path) {
+            Ok(disk) if disk.hash == loaded_hash => {}
+            _ => {
+                note.conflict = true;
+                note.message = None;
+                cx.notify();
+                return false;
+            }
+        }
+        match vault.write_note(&note.path, &text) {
+            Ok(hash) => {
+                note.body = NoteBody::Loaded {
+                    content: NoteContent { text, hash },
+                    editor,
+                };
+                note.message = None;
+                true
+            }
+            Err(error) => {
+                note.message = Some(error.to_string());
+                false
+            }
+        }
+    }
+
+    pub(super) fn try_save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.active else {
+            return false;
+        };
+        self.try_save_tab(index, window, cx)
+    }
+
+    /// Take the on-disk version, dropping the buffer.
+    pub(super) fn reload_note(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
+        match vault.read_note(&path) {
+            Ok(content) => {
+                if let Some(note) = self.tabs.get_mut(index) {
+                    note.set_loaded(Ok(content), window, cx);
+                }
+            }
+            Err(error) => {
+                if let Some(note) = self.tabs.get_mut(index) {
+                    note.message = Some(error.to_string());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Explicitly write the buffer over a newer on-disk version.
+    pub(super) fn overwrite_note(
+        &mut self,
+        _: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(note) = self.tabs.get_mut(index) else {
+            return;
+        };
+        let (editor, text) = match &note.body {
+            NoteBody::Loaded { editor, .. } => {
+                (editor.clone(), editor.read(cx).value().to_string())
+            }
+            _ => return,
+        };
+        match vault.write_note(&note.path, &text) {
+            Ok(hash) => {
+                note.body = NoteBody::Loaded {
+                    content: NoteContent { text, hash },
+                    editor,
+                };
+                note.conflict = false;
+                note.message = None;
+                let text = match &note.body {
+                    NoteBody::Loaded { content, .. } => content.text.clone(),
+                    _ => String::new(),
+                };
+                note.sync_preview(&text, cx);
+            }
+            Err(error) => note.message = Some(error.to_string()),
+        }
+        cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
+    }
+
+    pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
+            self.show_tab_message(index, "Unsaved changes: save before reloading.", window, cx);
+            return;
+        }
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|vault| vault.vault.root().to_path_buf())
+        else {
+            return;
+        };
+        match open_vault(&root) {
+            Ok((vault, name, notes)) => {
+                self.vault = Some(VaultView {
+                    vault,
+                    name,
+                    notes,
+                    selected: None,
+                });
+                self.error = None;
+                // Open tabs keep their buffers; the active note may be gone on disk.
+                self.sync_selection();
+                if self.calendar.is_some() {
+                    self.load_calendar(window, cx);
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+        cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
+        self.rescan_index(window, cx);
+    }
+
+    pub(super) fn reload_notes(
+        &mut self,
+        _: &ReloadNotes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_none() {
+            self.reload(window, cx);
+        }
+    }
+
+    /// Move the Notes highlight only; Enter opens the selected note.
+    pub(super) fn move_selection(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(vault) = &mut self.vault else {
+            return;
+        };
+        let Some(last) = vault.notes.len().checked_sub(1) else {
+            return;
+        };
+        let current = vault.selected.unwrap_or(0);
+        let next = match key {
+            "up" => current.saturating_sub(1),
+            "down" => (current + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        vault.selected = Some(next);
+        cx.notify();
+    }
+}

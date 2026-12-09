@@ -1,0 +1,141 @@
+//! The shell render root that assembles the regions.
+
+use super::*;
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let background = cx.theme().background;
+        let foreground = cx.theme().foreground;
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .text_color(foreground)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.palette.is_some() || !this.focus.is_focused(window) {
+                    return;
+                }
+                if this.open_menu.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.open_menu = None;
+                        cx.notify();
+                    }
+                    return;
+                }
+                // The event form is modal: only Escape closes it; everything else is
+                // for its inputs (or ignored when the shell holds focus).
+                if this.calendar_editor.is_some() {
+                    if event.keystroke.key == "escape" {
+                        this.close_calendar_editor(window, cx);
+                    }
+                    return;
+                }
+                if this.calendar.is_some() {
+                    this.calendar_key(&event.keystroke.key, window, cx);
+                    return;
+                }
+                if this.pane == SidebarPane::Projects {
+                    if this.project_open.is_some() {
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.close_project(window, cx),
+                            "e" => this.open_project_note(window, cx),
+                            "enter" => this.open_project_task(window, cx),
+                            "r" => this.load_repos(window, cx),
+                            "v" => this.cycle_project_view(cx),
+                            "left" | "[" => this.shift_timeline(-1, cx),
+                            "right" | "]" => this.shift_timeline(1, cx),
+                            key @ ("up" | "down" | "home" | "end")
+                                if this.project_view == ProjectView::Timeline =>
+                            {
+                                this.move_milestone_selection(key, cx)
+                            }
+                            key => this.move_project_task_selection(key, cx),
+                        }
+                    } else {
+                        match event.keystroke.key.as_str() {
+                            "escape" => this.show_notes(window, cx),
+                            "enter" => {
+                                let index = this.project_selected;
+                                this.open_project(index, window, cx);
+                            }
+                            key => this.move_project_selection(key, cx),
+                        }
+                    }
+                    return;
+                }
+                if this.pane == SidebarPane::Links {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.show_notes(window, cx),
+                        "enter" => this.open_backlink(this.backlink_selected, window, cx),
+                        key => this.move_backlink_selection(key, cx),
+                    }
+                    return;
+                }
+                if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
+                    if event.keystroke.key == "escape" {
+                        this.show_notes(window, cx);
+                    } else if event.keystroke.key == "space" {
+                        this.toggle_task(this.task_selected, window, cx);
+                    } else if event.keystroke.key == "enter" {
+                        this.open_task(this.task_selected, window, cx);
+                    } else {
+                        this.move_task_selection(&event.keystroke.key, cx);
+                    }
+                    return;
+                }
+                // Enter opens the selected note; while typing, the editor's own
+                // bindings handle Enter as a newline.
+                if event.keystroke.key == "enter" {
+                    match this.vault.as_ref().and_then(|vault| vault.selected) {
+                        Some(index) => {
+                            this.select(index, window, cx);
+                        }
+                        None => this.focus_editor(window, cx),
+                    }
+                    return;
+                }
+                this.move_selection(&event.keystroke.key, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
+                this.open_palette(PaletteMode::Notes, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &OpenCommands, window, cx| {
+                this.open_palette(PaletteMode::Commands, window, cx)
+            }))
+            .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::reload_notes))
+            .on_action(cx.listener(Self::show_notes_action))
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
+            .on_action(cx.listener(Self::new_note_prompt))
+            .on_action(cx.listener(Self::save_note))
+            .on_action(cx.listener(Self::open_link))
+            .on_action(cx.listener(Self::open_in_new_tab))
+            .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_tasks))
+            .on_action(cx.listener(Self::toggle_agenda))
+            .on_action(cx.listener(Self::toggle_projects))
+            .on_action(cx.listener(Self::refresh_follow_ups))
+            .on_action(cx.listener(Self::toggle_calendar))
+            .on_action(cx.listener(Self::quick_capture))
+            .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
+            .child(self.top_bar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.sidebar(cx))
+                    .child(self.content(window, cx)),
+            )
+            .child(self.status_bar(cx))
+            .when_some(self.open_menu, |root, menu| {
+                root.child(self.top_menu_panel(menu, cx))
+            })
+            .child(self.palette(cx))
+    }
+}

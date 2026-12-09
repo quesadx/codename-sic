@@ -1,0 +1,1229 @@
+//! Calendar views, event editor and ICS import/export.
+
+use super::*;
+
+impl Shell {
+    pub(super) fn toggle_calendar(
+        &mut self,
+        _: &ToggleCalendar,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() {
+            return;
+        }
+        if self.calendar_editor.is_some() {
+            self.set_calendar_message(
+                "Save or cancel the event before leaving the calendar.".to_owned(),
+                cx,
+            );
+            return;
+        }
+        if self.calendar.is_some() {
+            self.close_calendar(window, cx);
+            return;
+        }
+        if self.vault.is_none() {
+            return;
+        }
+        self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+        window.focus(&self.focus, cx);
+        self.load_calendar(window, cx);
+    }
+
+    pub(super) fn close_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.calendar_editor = None;
+        if self.calendar.take().is_none() {
+            return;
+        }
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    /// Read every visible `.ics` resource off the UI thread.
+    pub(super) fn load_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            return;
+        };
+        let Some(view) = self.calendar.as_mut() else {
+            return;
+        };
+        view.load_id = view.load_id.wrapping_add(1);
+        let load_id = view.load_id;
+        view.data = CalendarLoad::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { calendar_view::load(&root) })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                let Some(view) = shell.calendar.as_mut() else {
+                    return;
+                };
+                if view.load_id != load_id {
+                    return;
+                }
+                view.data = match result {
+                    Ok(data) => {
+                        view.message = None;
+                        CalendarLoad::Loaded(data)
+                    }
+                    Err(error) => CalendarLoad::Error(error),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn select_calendar_day(&mut self, date: jiff::civil::Date, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.anchor = date;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn move_calendar_day(&mut self, days: i64, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.anchor = view
+                .anchor
+                .checked_add(jiff::Span::new().days(days))
+                .unwrap_or(view.anchor);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn step_calendar(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            let amount = if forward { 1 } else { -1 };
+            let span = match view.span {
+                CalendarSpan::Month => jiff::Span::new().months(amount),
+                CalendarSpan::Week => jiff::Span::new().weeks(amount),
+            };
+            view.anchor = view.anchor.checked_add(span).unwrap_or(view.anchor);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn calendar_today(&mut self, cx: &mut Context<Self>) {
+        self.select_calendar_day(jiff::ZonedDateTime::now().date(), cx);
+    }
+
+    pub(super) fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.span = span;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn calendar_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match key {
+            "escape" => self.close_calendar(window, cx),
+            "left" => self.move_calendar_day(-1, cx),
+            "right" => self.move_calendar_day(1, cx),
+            "up" => self.move_calendar_day(-7, cx),
+            "down" => self.move_calendar_day(7, cx),
+            "pageup" => self.step_calendar(false, cx),
+            "pagedown" => self.step_calendar(true, cx),
+            "t" => self.calendar_today(cx),
+            "m" => self.set_calendar_span(CalendarSpan::Month, cx),
+            "w" => self.set_calendar_span(CalendarSpan::Week, cx),
+            "r" => self.load_calendar(window, cx),
+            "n" => self.new_calendar_event(window, cx),
+            "enter" => self.edit_selected_calendar_event(window, cx),
+            "i" => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+            "e" => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+            _ => {}
+        }
+    }
+
+    pub(super) fn set_calendar_message(&mut self, message: String, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.message = Some(message);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_calendar_notice(&mut self, notice: String, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.calendar {
+            view.notice = Some(notice);
+            cx.notify();
+        }
+    }
+
+    /// `i`/`e` and the palette commands: type a path in the one-line prompt.
+    pub(super) fn open_ics_prompt(
+        &mut self,
+        mode: PaletteMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.vault.is_none() || self.calendar_editor.is_some() {
+            return;
+        }
+        if self.calendar.is_none() {
+            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
+            self.load_calendar(window, cx);
+        }
+        if let Some(view) = &mut self.calendar {
+            view.notice = None;
+        }
+        self.open_palette(mode, window, cx);
+    }
+
+    pub(super) fn import_ics(&mut self, input: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = input.trim();
+        if input.is_empty() {
+            self.ics_message = Some("Enter a path to an .ics file.".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            self.ics_message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
+        };
+        let path = PathBuf::from(input);
+        let result = CalendarStore::create(root)
+            .map_err(|error| error.to_string())
+            .and_then(|store| import_file(&store, &path).map_err(|error| error.to_string()));
+        match result {
+            Ok(report) => {
+                self.close_palette(window, cx);
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+                    .to_string();
+                let mut notice = format!(
+                    "Imported {} from {name}",
+                    count_label(report.components, "item")
+                );
+                if !report.skipped.is_empty() {
+                    notice.push_str(&format!(" · {} skipped", report.skipped.len()));
+                }
+                if !report.warnings.is_empty() {
+                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                }
+                self.set_calendar_notice(notice, cx);
+                self.load_calendar(window, cx);
+            }
+            Err(message) => {
+                self.ics_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn export_ics(&mut self, input: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let input = input.trim();
+        if input.is_empty() {
+            self.ics_message = Some("Enter a path for the .ics file.".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            self.ics_message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
+        };
+        let path = PathBuf::from(input);
+        let store = match CalendarStore::open(root) {
+            Ok(store) => store,
+            Err(StoreError::FolderNotFound(_)) => {
+                self.ics_message = Some("No calendar folder to export.".to_owned());
+                cx.notify();
+                return;
+            }
+            Err(error) => {
+                self.ics_message = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        match export_file(&store, &path) {
+            Ok(report) => {
+                self.close_palette(window, cx);
+                let mut notice = format!(
+                    "Exported {} to {}",
+                    count_label(report.components, "item"),
+                    path.display()
+                );
+                if !report.warnings.is_empty() {
+                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                }
+                self.set_calendar_notice(notice, cx);
+            }
+            Err(error) => {
+                self.ics_message = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// `n`: start a new event on the selected day. The folder is created on save.
+    pub(super) fn new_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(anchor) = self.calendar.as_ref().map(|view| view.anchor) else {
+            return;
+        };
+        // A timestamp + pid is unique enough for one local writer; the UID is the name.
+        let uid = format!(
+            "{}-{}@sic",
+            jiff::Timestamp::now().as_nanosecond(),
+            std::process::id()
+        );
+        self.calendar_editor = Some(new_calendar_editor(
+            window,
+            cx,
+            None,
+            uid,
+            String::new(),
+            anchor,
+            String::new(),
+        ));
+        cx.notify();
+    }
+
+    /// `enter`: edit the first event on the selected day.
+    pub(super) fn edit_selected_calendar_event(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = match &self.calendar {
+            Some(view) => match &view.data {
+                CalendarLoad::Loaded(data) => data
+                    .events_on(view.anchor)
+                    .next()
+                    .map(|item| (item.name.clone(), item.uid.clone())),
+                _ => None,
+            },
+            None => None,
+        };
+        if let Some((name, uid)) = target {
+            self.edit_calendar_event(name, uid, window, cx);
+        }
+    }
+
+    /// Re-read the resource and edit one VEVENT in place, keeping its other properties.
+    pub(super) fn edit_calendar_event(
+        &mut self,
+        name: String,
+        uid: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+        else {
+            return;
+        };
+        let store = match CalendarStore::open(root) {
+            Ok(store) => store,
+            Err(error) => {
+                self.set_calendar_message(error.to_string(), cx);
+                return;
+            }
+        };
+        let source = match store.read_calendar(&name) {
+            Ok(source) => source,
+            Err(error) => {
+                self.set_calendar_message(error.to_string(), cx);
+                return;
+            }
+        };
+        let event = {
+            let mut matching = source
+                .calendar
+                .events()
+                .filter_map(Result::ok)
+                .filter(|event| event.uid == uid);
+            let Some(event) = matching.next() else {
+                self.set_calendar_message(format!("{uid} is no longer in {name}"), cx);
+                return;
+            };
+            if matching.next().is_some() {
+                self.set_calendar_message(
+                    "This event has recurrence exceptions; editing them is not supported yet."
+                        .to_owned(),
+                    cx,
+                );
+                return;
+            }
+            event
+        };
+        let (date, time) = match &event.start {
+            EventTime::Date(date) => (*date, String::new()),
+            EventTime::DateTime { local, .. } => {
+                (local.date(), local.strftime("%H:%M").to_string())
+            }
+        };
+        self.calendar_editor = Some(new_calendar_editor(
+            window,
+            cx,
+            Some(source),
+            uid,
+            event.summary.clone(),
+            date,
+            time,
+        ));
+        cx.notify();
+    }
+
+    /// Enter or Save: write the form, or keep it open with the error.
+    pub(super) fn save_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut editor) = self.calendar_editor.take() else {
+            return;
+        };
+        match self.write_calendar_event(&mut editor, cx) {
+            Ok(()) => {
+                window.focus(&self.focus, cx);
+                self.load_calendar(window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                editor.message = Some(message);
+                self.calendar_editor = Some(editor);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn write_calendar_event(
+        &self,
+        editor: &mut CalendarEditor,
+        cx: &App,
+    ) -> Result<(), String> {
+        let summary = editor.title.read(cx).value().trim().to_string();
+        if summary.is_empty() {
+            return Err("An event needs a title.".to_string());
+        }
+        let date = editor
+            .date
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<jiff::civil::Date>()
+            .map_err(|_| "Date must be YYYY-MM-DD.".to_string())?;
+        let time_text = editor.time.read(cx).value().trim().to_string();
+        let time = if time_text.is_empty() {
+            None
+        } else {
+            Some(
+                time_text
+                    .parse::<jiff::civil::Time>()
+                    .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
+            )
+        };
+        let fields = EventFields {
+            summary,
+            date,
+            time,
+        };
+        let root = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+            .ok_or_else(|| "No vault is open.".to_string())?;
+        match &mut editor.source {
+            Some(source) => {
+                let store = CalendarStore::open(root).map_err(|error| error.to_string())?;
+                source
+                    .calendar
+                    .update_event(&editor.uid, &fields)
+                    .map_err(|error| error.to_string())?;
+                store
+                    .update_calendar(&source.name, &source.calendar, &source.hash)
+                    .map_err(|error| match error {
+                        StoreError::Conflict { .. } => {
+                            "Event changed on disk; reload the calendar and try again.".to_string()
+                        }
+                        other => other.to_string(),
+                    })?;
+            }
+            None => {
+                let calendar = CalendarFile::from_event(&editor.uid, &fields)
+                    .map_err(|error| error.to_string())?;
+                let store = CalendarStore::create(root).map_err(|error| error.to_string())?;
+                store
+                    .create_calendar(&format!("{}.ics", editor.uid), &calendar)
+                    .map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Delete the edited event's resource after the store's hash check.
+    pub(super) fn delete_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut editor) = self.calendar_editor.take() else {
+            return;
+        };
+        let Some(source) = &editor.source else {
+            self.calendar_editor = Some(editor);
+            return;
+        };
+        if source.calendar.component_count() != 1 {
+            editor.message = Some(
+                "This .ics file holds several events; deleting it would remove them all. \
+                 Edit the file directly."
+                    .to_owned(),
+            );
+            self.calendar_editor = Some(editor);
+            cx.notify();
+            return;
+        }
+        let result = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+            .ok_or_else(|| "No vault is open.".to_string())
+            .and_then(|root| CalendarStore::open(root).map_err(|error| error.to_string()))
+            .and_then(|store| {
+                store
+                    .delete_calendar(&source.name, &source.hash)
+                    .map_err(|error| error.to_string())
+            });
+        match result {
+            Ok(()) => {
+                window.focus(&self.focus, cx);
+                self.load_calendar(window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                editor.message = Some(message);
+                self.calendar_editor = Some(editor);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(super) fn close_calendar_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.take().is_none() {
+            return;
+        }
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    pub(super) fn calendar_editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(editor) = &self.calendar_editor else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let border = theme.border;
+        let foreground = theme.foreground;
+        let accent = crate::theme::accent(theme);
+        let hover = theme.list_hover;
+        let overlay = theme.overlay;
+
+        let label = |text: &'static str| {
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child(text)
+                .into_any_element()
+        };
+
+        let mut buttons = vec![
+            div()
+                .id("calendar-editor-save")
+                .test_support()
+                .aria_label("Save")
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(accent)
+                .hover(move |button| button.bg(hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.save_calendar_event(window, cx);
+                }))
+                .child("Save")
+                .into_any_element(),
+        ];
+        if editor.source.is_some() {
+            buttons.push(
+                div()
+                    .id("calendar-editor-delete")
+                    .test_support()
+                    .aria_label("Delete")
+                    .px_3()
+                    .py_1()
+                    .text_sm()
+                    .text_color(danger)
+                    .hover(move |button| button.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.delete_calendar_event(window, cx);
+                    }))
+                    .child("Delete")
+                    .into_any_element(),
+            );
+        }
+        buttons.push(
+            div()
+                .id("calendar-editor-cancel")
+                .test_support()
+                .aria_label("Cancel")
+                .px_3()
+                .py_1()
+                .text_sm()
+                .text_color(foreground)
+                .hover(move |button| button.bg(hover))
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.close_calendar_editor(window, cx);
+                }))
+                .child("Cancel")
+                .into_any_element(),
+        );
+
+        div()
+            .id("calendar-editor-overlay")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(rems(4.5))
+            .bg(overlay)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    this.close_calendar_editor(window, cx);
+                    // Keep the same Escape from also closing the calendar now that
+                    // the editor is gone.
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .id("calendar-editor")
+                    .test_support()
+                    .w(rems(28.75))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_4()
+                    .border_1()
+                    .border_color(border)
+                    .bg(theme.popover)
+                    .text_color(foreground)
+                    .child(div().id("calendar-editor-heading").text_sm().child(
+                        if editor.source.is_some() {
+                            "Edit event"
+                        } else {
+                            "New event"
+                        },
+                    ))
+                    .child(label("Title"))
+                    .child(
+                        div().id("calendar-editor-title").test_support().child(
+                            Input::new(&editor.title)
+                                .aria_label("Event title")
+                                .text_sm(),
+                        ),
+                    )
+                    .child(label("Date (YYYY-MM-DD)"))
+                    .child(
+                        div()
+                            .id("calendar-editor-date")
+                            .test_support()
+                            .child(Input::new(&editor.date).aria_label("Event date").text_sm()),
+                    )
+                    .child(label("Time (HH:MM, empty means all day)"))
+                    .child(
+                        div()
+                            .id("calendar-editor-time")
+                            .test_support()
+                            .child(Input::new(&editor.time).aria_label("Event time").text_sm()),
+                    )
+                    .when_some(editor.message.clone(), |form, message| {
+                        form.child(
+                            div()
+                                .id("calendar-editor-message")
+                                .test_support()
+                                .aria_label(message.clone())
+                                .text_xs()
+                                .text_color(danger)
+                                .child(message),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .id("calendar-editor-hint")
+                                    .test_support()
+                                    .aria_label("enter save · esc cancel")
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("enter save · esc cancel"),
+                            )
+                            .child(div().flex().gap_2().children(buttons)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// ctrl-n: open the one-line capture prompt.
+
+    pub(super) fn calendar_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let foreground = theme.foreground;
+        let accent = crate::theme::accent(theme);
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+
+        let Some(view) = &self.calendar else {
+            return div().into_any_element();
+        };
+        let today = jiff::ZonedDateTime::now().date();
+        let title = match view.span {
+            CalendarSpan::Month => calendar_view::month_label(view.anchor),
+            CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
+        };
+        // The header buttons are pointer targets; repeat their keys here so the
+        // whole calendar key path stays visible.
+        let hint = "←→ day · ↑↓ week · m/w view · t today · n new · enter edit · i/e ics · r reload · esc close";
+        let warning = match &view.data {
+            CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
+                let first = &data.warnings[0];
+                Some(if data.warnings.len() == 1 {
+                    first.clone()
+                } else {
+                    format!("{first} (+{} more)", data.warnings.len() - 1)
+                })
+            }
+            _ => None,
+        };
+
+        let header = div()
+            .flex()
+            .flex_col()
+            .bg(theme.sidebar)
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h(rems(2.125))
+                    .gap_2()
+                    .px_3()
+                    .child(
+                        div()
+                            .id("calendar-prev")
+                            .test_support()
+                            .aria_label("Previous")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.step_calendar(false, cx);
+                            }))
+                            .child(Icon::new(IconName::ChevronLeft).size(rems(0.875))),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-title")
+                            .test_support()
+                            .aria_label(title.clone())
+                            .text_sm()
+                            .text_color(foreground)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-next")
+                            .test_support()
+                            .aria_label("Next")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.step_calendar(true, cx);
+                            }))
+                            .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-today")
+                            .test_support()
+                            .aria_label("Today")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .text_sm()
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.calendar_today(cx);
+                            }))
+                            .child("Today"),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("calendar-month")
+                            .test_support()
+                            .aria_label("Month")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .text_sm()
+                            .when(view.span == CalendarSpan::Month, move |button| {
+                                button.bg(active).text_color(foreground)
+                            })
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.set_calendar_span(CalendarSpan::Month, cx);
+                            }))
+                            .child("Month"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-week")
+                            .test_support()
+                            .aria_label("Week")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .text_sm()
+                            .when(view.span == CalendarSpan::Week, move |button| {
+                                button.bg(active).text_color(foreground)
+                            })
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.set_calendar_span(CalendarSpan::Week, cx);
+                            }))
+                            .child("Week"),
+                    )
+                    .child(
+                        div()
+                            .id("calendar-close")
+                            .test_support()
+                            .aria_label("Close calendar")
+                            .flex()
+                            .items_center()
+                            .h(rems(1.5))
+                            .px_2()
+                            .text_sm()
+                            .hover(move |button| button.bg(hover))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.close_calendar(window, cx);
+                            }))
+                            .child("Close"),
+                    ),
+            )
+            .child(
+                div()
+                    .id("calendar-hint")
+                    .test_support()
+                    .aria_label(hint)
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .px_3()
+                    .pb_1()
+                    .child(hint),
+            )
+            .when_some(warning, |header, warning| {
+                header.child(
+                    div()
+                        .id("calendar-warning")
+                        .test_support()
+                        .aria_label(warning.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .px_3()
+                        .pb_1()
+                        .child(warning),
+                )
+            })
+            .when_some(view.message.clone(), |header, message| {
+                header.child(
+                    div()
+                        .id("calendar-message")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .px_3()
+                        .pb_1()
+                        .child(message),
+                )
+            })
+            .when_some(view.notice.clone(), |header, notice| {
+                header.child(
+                    div()
+                        .id("calendar-notice")
+                        .test_support()
+                        .aria_label(notice.clone())
+                        .text_xs()
+                        .text_color(accent)
+                        .px_3()
+                        .pb_1()
+                        .child(notice),
+                )
+            });
+
+        let body = match &view.data {
+            CalendarLoad::Loading => {
+                centered_message("calendar-loading", "Loading calendar…".to_owned(), muted)
+                    .into_any_element()
+            }
+            CalendarLoad::Error(error) => {
+                centered_message("calendar-error", error.clone(), danger).into_any_element()
+            }
+            CalendarLoad::Loaded(data) if data.missing => centered_message(
+                "calendar-empty",
+                format!("No calendar folder — create {CALENDAR_DIR}/ in the vault"),
+                muted,
+            )
+            .into_any_element(),
+            CalendarLoad::Loaded(data) => match view.span {
+                CalendarSpan::Month => self.calendar_month(data, view, today, cx),
+                CalendarSpan::Week => self.calendar_week(data, view, today, cx),
+            },
+        };
+
+        div()
+            .id("calendar")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .relative()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .child(header)
+            .child(body)
+            .when(self.calendar_editor.is_some(), |pane| {
+                pane.child(self.calendar_editor_view(cx))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn calendar_month(
+        &self,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mut weekday_header = Vec::with_capacity(7);
+        for label in calendar_view::WEEKDAYS {
+            weekday_header.push(
+                div()
+                    .flex_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .text_center()
+                    .child(label),
+            );
+        }
+        let days = calendar_view::month_days(view.anchor);
+        let mut weeks = Vec::with_capacity(6);
+        for week in days.chunks(7) {
+            let mut cells = Vec::with_capacity(7);
+            for date in week {
+                cells.push(self.calendar_day(*date, data, view, today, cx));
+            }
+            weeks.push(div().flex_1().min_h_0().flex().children(cells));
+        }
+        div()
+            .id("calendar-month-grid")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(div().flex().py_1().children(weekday_header))
+            .children(weeks)
+            .into_any_element()
+    }
+
+    pub(super) fn calendar_week(
+        &self,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+        let accent = crate::theme::accent(theme);
+        let days = calendar_view::week_days(view.anchor);
+        let mut columns = Vec::with_capacity(7);
+        for (index, day) in days.iter().enumerate() {
+            let date = *day;
+            let selected = date == view.anchor;
+            let is_today = date == today;
+            let mut children: Vec<AnyElement> = Vec::new();
+            for (item_index, item) in data.events_on(date).enumerate() {
+                children.push(calendar_pill(
+                    format!("calendar-event-{date}-{index}-{item_index}"),
+                    item,
+                    cx,
+                ));
+            }
+            columns.push(
+                div()
+                    .id(format!("calendar-day-{date}"))
+                    .test_support()
+                    .aria_label(date.to_string())
+                    .aria_selected(selected)
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .border_r_1()
+                    .border_color(border)
+                    .p_2()
+                    .when(selected, |column| column.bg(active))
+                    .hover(move |column| column.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.select_calendar_day(date, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(calendar_view::WEEKDAYS[index]),
+                            )
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .when(is_today, move |label| label.text_color(accent))
+                                    .child(date.day().to_string()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(format!("calendar-week-events-{date}"))
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .children(children),
+                    ),
+            );
+        }
+        div()
+            .id("calendar-week-grid")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .children(columns)
+            .into_any_element()
+    }
+
+    pub(super) fn calendar_day(
+        &self,
+        date: jiff::civil::Date,
+        data: &CalendarData,
+        view: &CalendarView,
+        today: jiff::civil::Date,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let active = theme.list_active;
+        let hover = theme.list_hover;
+        let accent = crate::theme::accent(theme);
+        let foreground = theme.foreground;
+        let selected = date == view.anchor;
+        let is_today = date == today;
+        let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
+        let items = data.events_on(date).collect::<Vec<_>>();
+
+        let mut children: Vec<AnyElement> = Vec::new();
+        children.push(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .justify_end()
+                .child(
+                    div()
+                        .text_xs()
+                        .when(!in_month, |number| number.text_color(muted))
+                        .when(is_today, move |number| number.text_color(accent))
+                        .child(date.day().to_string()),
+                )
+                .into_any_element(),
+        );
+        // A month cell has room for two event lines plus the day number; when
+        // more events exist, one line stays and the rest get a week link.
+        let shown = if items.len() > 2 { 1 } else { items.len() };
+        for (index, item) in items.iter().take(shown).enumerate() {
+            children.push(calendar_pill(
+                format!("calendar-event-{date}-{index}"),
+                item,
+                cx,
+            ));
+        }
+        if items.len() > shown {
+            let extra = items.len() - shown;
+            children.push(
+                div()
+                    .id(format!("calendar-more-{date}"))
+                    .test_support()
+                    .role(Role::Button)
+                    .aria_label(format!("+{extra} more"))
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(accent)
+                    .hover(move |more| more.text_color(foreground))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        this.select_calendar_day(date, cx);
+                        this.set_calendar_span(CalendarSpan::Week, cx);
+                    }))
+                    .child(format!("+{extra} more"))
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id(format!("calendar-day-{date}"))
+            .test_support()
+            .aria_label(date.to_string())
+            .aria_selected(selected)
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .border_1()
+            .border_color(border)
+            .px_1()
+            .py(px(1.))
+            .line_height(relative(1.1))
+            .overflow_hidden()
+            .text_color(foreground)
+            .when(selected, |day| day.bg(active))
+            .hover(move |day| day.bg(hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.select_calendar_day(date, cx);
+            }))
+            .children(children)
+            .into_any_element()
+    }
+}
+
+pub(super) fn new_calendar_editor(
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+    source: Option<StoredCalendar>,
+    uid: String,
+    summary: String,
+    date: jiff::civil::Date,
+    time: String,
+) -> CalendarEditor {
+    let title = cx.new(|cx| InputState::new(window, cx).default_value(summary));
+    let date = cx.new(|cx| InputState::new(window, cx).default_value(date.to_string()));
+    let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
+    let mut events = Vec::with_capacity(3);
+    for input in [&title, &date, &time] {
+        events.push(
+            cx.subscribe_in(
+                input,
+                window,
+                |shell, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter { .. } => shell.save_calendar_event(window, cx),
+                    _ => {}
+                },
+            ),
+        );
+    }
+    title.update(cx, |state, cx| state.focus(window, cx));
+    CalendarEditor {
+        source,
+        uid,
+        title,
+        date,
+        time,
+        message: None,
+        _events: events,
+    }
+}
+
+pub(super) fn calendar_pill(
+    id: String,
+    item: &crate::calendar_view::CalendarItem,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let theme = cx.theme();
+    let accent = crate::theme::accent(theme);
+    let color = if item.time.is_some() {
+        accent
+    } else {
+        theme.foreground
+    };
+    let name = item.name.clone();
+    let uid = item.uid.clone();
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(calendar_view::item_text(item))
+        .flex_shrink_0()
+        .text_xs()
+        .text_color(color)
+        .w_full()
+        .truncate()
+        .hover(move |pill| pill.text_color(accent))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
+        }))
+        .child(calendar_view::item_text(item))
+        .into_any_element()
+}

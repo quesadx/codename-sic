@@ -1,0 +1,917 @@
+//! The application shell: sidebar, note list, content pane and status bar.
+//!
+//! Note bodies are read from the filesystem in the background so a large or slow
+//! file never blocks the UI thread. Full-text search reads the persistent SQLite
+//! index in the background; the notes themselves remain the source of truth.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
+use app_calendar::{
+    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
+    import_file,
+};
+use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
+use app_core::task::TaskStatus;
+use app_core::vault::{NoteContent, Vault, VaultError};
+use app_git::{
+    FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
+};
+use app_projects::{self, Project, ProjectList, ProjectRecord};
+use app_runtime::Keymap;
+use app_sync::secrets::{self, SecretKind};
+use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
+use gpui_kit::{
+    Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
+    FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
+    Render, Role, ScrollHandle, Styled, Subscription, TestSupportExt, Window, div, prelude::*, px,
+    relative, rems,
+};
+use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
+use nucleo_matcher::{Config, Matcher, Utf32Str};
+
+gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
+gpui_kit::actions!(search, [OpenSearch]);
+gpui_kit::actions!(vault, [ReloadNotes]);
+gpui_kit::actions!(view, [ShowNotes, ZoomIn, ZoomOut, ZoomReset]);
+gpui_kit::actions!(
+    note,
+    [NewNote, SaveNote, TogglePreview, OpenLink, OpenInNewTab]
+);
+gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
+gpui_kit::actions!(projects, [ToggleProjects]);
+gpui_kit::actions!(followups, [RefreshFollowUps]);
+gpui_kit::actions!(calendar, [ToggleCalendar]);
+
+/// Shown when a task toggle would race an unsaved buffer in its note.
+const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
+/// Shown when capture would race an unsaved buffer in the capture note.
+const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
+/// Shown when quitting would lose an unsaved buffer or event draft.
+const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
+const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
+const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
+const RAW_MODE: &str = "RAW · f5 preview";
+const PREVIEW_MODE: &str = "PREVIEW · f5 edit";
+/// Base sizes the zoom level multiplies; keep in step with `theme::init`.
+const BASE_FONT_SIZE: f32 = 16.;
+const BASE_MONO_SIZE: f32 = 14.;
+/// Sidebar width in rem at first launch, and the bounds a drag clamps to.
+const SIDEBAR_WIDTH: f32 = 15.5;
+const SIDEBAR_MIN_WIDTH: f32 = 10.;
+const SIDEBAR_MAX_WIDTH: f32 = 30.;
+
+/// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
+/// configurable capture target or daily notes.
+const CAPTURE_NOTE: &str = "Inbox.md";
+
+/// Fixed command set; command registration is outside M2-008's scope.
+const COMMANDS: [&str; 10] = [
+    "Reload notes",
+    "New note",
+    "Open in new tab",
+    "Search notes",
+    "Capture task",
+    "Show notes",
+    "Toggle calendar",
+    "Import ICS",
+    "Export ICS",
+    "Quit",
+];
+
+const CONFIGURABLE_ACTIONS: [&str; 13] = [
+    "palette::OpenNotes",
+    "palette::OpenCommands",
+    "search::OpenSearch",
+    "note::NewNote",
+    "note::SaveNote",
+    "note::OpenInNewTab",
+    "tasks::ToggleTasks",
+    "tasks::ToggleAgenda",
+    "tasks::QuickCapture",
+    "projects::ToggleProjects",
+    "followups::RefreshFollowUps",
+    "calendar::ToggleCalendar",
+    "palette::Quit",
+];
+
+/// Wait before querying the index, so a fumbled keystroke does not run a search.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(120);
+
+pub fn init(cx: &mut App, keymap: &Keymap) {
+    let mut bindings = vec![
+        KeyBinding::new("f5", TogglePreview, None),
+        KeyBinding::new("ctrl-enter", OpenLink, None),
+        KeyBinding::new("ctrl-shift-enter", OpenInNewTab, None),
+        // Keyboard layouts put "+" behind shift on the same key as "="; keep
+        // both spellings so the usual ctrl-+ works without a custom keymap.
+        KeyBinding::new("ctrl-=", ZoomIn, None),
+        KeyBinding::new("ctrl-+", ZoomIn, None),
+        KeyBinding::new("ctrl-shift-=", ZoomIn, None),
+        KeyBinding::new("ctrl--", ZoomOut, None),
+        KeyBinding::new("ctrl-0", ZoomReset, None),
+        // gpui-component clears a palette query before cancelling. Binding the
+        // same context later makes Escape close our overlay on the first press.
+        KeyBinding::new("escape", DismissPalette, Some("Command")),
+    ];
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "palette::OpenNotes",
+        "ctrl-p",
+        OpenNotes,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "palette::OpenCommands",
+        "ctrl-shift-p",
+        OpenCommands,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "search::OpenSearch",
+        "ctrl-shift-f",
+        OpenSearch,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::NewNote",
+        "ctrl-shift-n",
+        NewNote,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::SaveNote",
+        "ctrl-s",
+        SaveNote,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::OpenInNewTab",
+        "ctrl-shift-enter",
+        OpenInNewTab,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::ToggleTasks",
+        "ctrl-t",
+        ToggleTasks,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::ToggleAgenda",
+        "ctrl-g",
+        ToggleAgenda,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "tasks::QuickCapture",
+        "ctrl-n",
+        QuickCapture,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "projects::ToggleProjects",
+        "ctrl-shift-b",
+        ToggleProjects,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "followups::RefreshFollowUps",
+        "ctrl-shift-r",
+        RefreshFollowUps,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "calendar::ToggleCalendar",
+        "ctrl-shift-c",
+        ToggleCalendar,
+    ));
+    bindings.extend(bind_action(cx, keymap, "palette::Quit", "ctrl-q", Quit));
+
+    let unknown = keymap
+        .bindings
+        .keys()
+        .filter(|action| !CONFIGURABLE_ACTIONS.contains(&action.as_str()))
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        tracing::warn!(
+            actions = %unknown.join(", "),
+            "ignoring unknown keymap actions; configurable actions: {}",
+            CONFIGURABLE_ACTIONS.join(", ")
+        );
+    }
+    cx.bind_keys(bindings);
+}
+
+fn bind_action<A: Action>(
+    cx: &App,
+    keymap: &Keymap,
+    action_id: &str,
+    default: &'static str,
+    action: A,
+) -> Vec<KeyBinding> {
+    let Some(keys) = keymap.bindings.get(action_id) else {
+        return vec![KeyBinding::new(default, action, None)];
+    };
+    if keys.is_empty() {
+        return Vec::new();
+    }
+
+    let mut bindings = Vec::new();
+    for key in keys {
+        let key = key.trim();
+        // Chords are deliberately outside M2-008's scope.
+        if key.split_whitespace().count() != 1 {
+            tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring keymap entry; expected one keystroke, not a chord"
+            );
+            continue;
+        }
+        let known = Keystroke::parse_with_os(key, cx.platform_info().os)
+            .is_ok_and(|stroke| is_known_key(&stroke.key));
+        if !known {
+            tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring unknown keymap key; use modifiers such as ctrl-shift followed by a character or named key"
+            );
+            continue;
+        }
+        match KeyBinding::load(key, action.boxed_clone(), None, false, None, cx) {
+            Ok(binding) => bindings.push(binding),
+            Err(error) => tracing::warn!(
+                action = action_id,
+                keystroke = %key,
+                "ignoring unknown keymap key: {error}"
+            ),
+        }
+    }
+    if bindings.is_empty() {
+        vec![KeyBinding::new(default, action, None)]
+    } else {
+        bindings
+    }
+}
+
+// shortcut: standard named keys only, upgrade when platform-specific XKB keys are needed.
+fn is_known_key(key: &str) -> bool {
+    if key.chars().count() == 1 {
+        return true;
+    }
+    if matches!(
+        key,
+        "enter"
+            | "escape"
+            | "tab"
+            | "space"
+            | "backspace"
+            | "delete"
+            | "left"
+            | "right"
+            | "up"
+            | "down"
+            | "pageup"
+            | "pagedown"
+            | "insert"
+            | "home"
+            | "end"
+            | "back"
+            | "forward"
+            | "cut"
+            | "copy"
+            | "paste"
+            | "new"
+            | "open"
+            | "save"
+            | "shift"
+            | "control"
+            | "alt"
+            | "platform"
+            | "function"
+    ) {
+        return true;
+    }
+    key.strip_prefix('f')
+        .and_then(|number| number.parse::<u8>().ok())
+        .filter(|number| (1..=35).contains(number))
+        .is_some_and(|number| key == format!("f{number}"))
+}
+
+pub struct Shell {
+    focus: FocusHandle,
+    vault: Option<VaultView>,
+    error: Option<String>,
+    /// File, View or Settings menu open under the top bar.
+    open_menu: Option<TopMenu>,
+    /// Open note tabs in strip order; each keeps its own editor and mode.
+    tabs: Vec<NoteView>,
+    active: Option<usize>,
+    /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
+    pending_replace: Option<PendingReplace>,
+    tab_scroll: ScrollHandle,
+    /// Monotonic tab-read generation; a late result can never match a new tab.
+    load_seq: u64,
+    palette: Option<Palette>,
+    pane: SidebarPane,
+    tasks: TaskList,
+    task_selected: usize,
+    /// Inline task-pane error or refusal, cleared on the next successful toggle.
+    task_message: Option<String>,
+    /// Like `load_id`, but for the task query.
+    task_load_id: u64,
+    /// Capture error or refusal, shown under the prompt until the next attempt.
+    capture_message: Option<String>,
+    /// New-note prompt error, shown under the prompt until the next attempt.
+    new_note_message: Option<String>,
+    /// Import/export prompt error, shown under the prompt until the next attempt.
+    ics_message: Option<String>,
+    /// Calendar replaces the note content while open; the note view stays loaded.
+    calendar: Option<CalendarView>,
+    /// Event form over the calendar; None when closed.
+    calendar_editor: Option<CalendarEditor>,
+    /// Persistent index shared by search and backlinks.
+    index_path: Option<PathBuf>,
+    /// The index has been opened and rescanned for the current vault.
+    index_ready: bool,
+    /// A rescan is in flight; another request is ignored.
+    index_rescanning: bool,
+    /// Incremented per search query so a stale result cannot win.
+    search_load_id: u64,
+    /// Note path and query whose first match should get the caret after loading.
+    pending_caret: Option<(String, String)>,
+    /// Backlinks for the open note, shown in the Links pane.
+    backlinks: BacklinkLoad,
+    backlink_selected: usize,
+    /// Like `load_id`, but for the backlink query.
+    backlink_load_id: u64,
+    /// Config directory, for the Settings menu's file links.
+    config_dir: Option<PathBuf>,
+    /// UI scale; every layout size and text size is relative to the rem size.
+    zoom: f32,
+    /// Where the zoom preference is kept; None in tests.
+    zoom_path: Option<PathBuf>,
+    /// Sidebar width in rem, changed by the edge handle.
+    sidebar_width: f32,
+    /// Where the sidebar width is kept; None in tests.
+    sidebar_width_path: Option<PathBuf>,
+    /// Project notes and load state for the Projects pane.
+    projects: ProjectState,
+    project_selected: usize,
+    /// Path of the project whose dashboard is open; None shows the project list.
+    project_open: Option<String>,
+    /// Index into `tasks` for the dashboard's task selection.
+    project_task_selected: usize,
+    /// Like `load_id`, but for the project query.
+    project_load_id: u64,
+    /// Git snapshots for the open project's `repos:` entries.
+    repo_load: RepoLoad,
+    /// Project path the snapshots belong to.
+    repo_project: Option<String>,
+    /// List, board or timeline for the open project.
+    project_view: ProjectView,
+    /// Index into the project's milestones for the timeline selection.
+    project_milestone_selected: usize,
+    /// First month shown on the timeline.
+    timeline_anchor: jiff::civil::Date,
+    /// Resolved states for task `follow-up:` links, keyed by the raw URL.
+    follow_ups: FollowUpLoad,
+    /// Last refresh result or error, shown in the sidebar.
+    follow_ups_message: Option<String>,
+    /// Injectable forge for tests and future providers; GitHub when None.
+    forge: Option<Arc<dyn Forge>>,
+}
+
+struct CalendarView {
+    span: CalendarSpan,
+    anchor: jiff::civil::Date,
+    data: CalendarLoad,
+    /// Editor-open or reload error, shown under the header until the next load.
+    message: Option<String>,
+    /// Last import/export result, kept across the reload that follows it.
+    notice: Option<String>,
+    /// Like `load_id`, but for the calendar reload.
+    load_id: u64,
+}
+
+struct CalendarEditor {
+    /// Existing resource; None while creating a new event.
+    source: Option<StoredCalendar>,
+    uid: String,
+    title: Entity<InputState>,
+    date: Entity<InputState>,
+    time: Entity<InputState>,
+    message: Option<String>,
+    /// Kept so replacing the editor removes the input observers.
+    _events: Vec<Subscription>,
+}
+
+impl CalendarView {
+    fn new(anchor: jiff::civil::Date) -> Self {
+        Self {
+            span: CalendarSpan::Month,
+            anchor,
+            data: CalendarLoad::Loading,
+            message: None,
+            notice: None,
+            load_id: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CalendarSpan {
+    Month,
+    Week,
+}
+
+#[derive(Debug)]
+enum CalendarLoad {
+    Loading,
+    Loaded(CalendarData),
+    Error(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TopMenu {
+    File,
+    View,
+    Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SidebarPane {
+    Notes,
+    Tasks,
+    Agenda,
+    Projects,
+    Links,
+}
+
+impl SidebarPane {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Notes => "Notes",
+            Self::Tasks => "Tasks",
+            Self::Agenda => "Agenda",
+            Self::Projects => "Projects",
+            Self::Links => "Links",
+        }
+    }
+
+    fn icon(self) -> IconName {
+        match self {
+            Self::Notes => IconName::FileText,
+            Self::Tasks => IconName::CircleCheck,
+            Self::Agenda => IconName::Calendar,
+            Self::Projects => IconName::Folder,
+            Self::Links => IconName::ExternalLink,
+        }
+    }
+
+    /// One line for the pane tooltip: what it holds, not what it is called.
+    fn info(self) -> &'static str {
+        match self {
+            Self::Notes => "All notes in the vault",
+            Self::Tasks => "Every task in the vault",
+            Self::Agenda => "Open tasks by date",
+            Self::Projects => "Milestones, repos and follow-ups",
+            Self::Links => "Notes that link to this one",
+        }
+    }
+
+    /// The binding that opens this pane, when one exists.
+    fn shortcut(self) -> Option<&'static str> {
+        match self {
+            Self::Notes | Self::Links => None,
+            Self::Tasks => Some("ctrl-t"),
+            Self::Agenda => Some("ctrl-g"),
+            Self::Projects => Some("ctrl-shift-b"),
+        }
+    }
+
+    /// One muted line naming the keys the pane itself owns.
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Notes => "enter open · ctrl-p switcher",
+            Self::Tasks | Self::Agenda => "space toggle · enter open",
+            Self::Projects => "enter open · esc notes",
+            Self::Links => "enter open · esc notes",
+        }
+    }
+}
+
+/// Drag payload for the sidebar edge; only carried, never painted.
+#[derive(Clone)]
+struct SidebarResize;
+
+impl Render for SidebarResize {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+#[derive(Debug)]
+enum BacklinkLoad {
+    Loading,
+    Loaded(Vec<String>),
+    Error(String),
+}
+
+#[derive(Debug)]
+enum ProjectState {
+    Loading,
+    Loaded(ProjectList),
+    Error(String),
+}
+
+#[derive(Debug)]
+enum RepoLoad {
+    Idle,
+    Loading,
+    Loaded(Vec<RepoView>),
+}
+
+#[derive(Clone, Debug)]
+struct RepoView {
+    /// Entry as written in the project note.
+    declared: String,
+    path: String,
+    result: Result<RepoSnapshot, String>,
+}
+
+#[derive(Debug, Default)]
+enum FollowUpLoad {
+    #[default]
+    Idle,
+    Loading,
+    Loaded(BTreeMap<String, FollowUpView>),
+}
+
+#[derive(Clone, Debug)]
+struct FollowUpView {
+    result: Result<FollowUpState, String>,
+}
+
+impl FollowUpLoad {
+    /// Short label appended to a task row, when a state is known for `raw`.
+    fn state(&self, raw: Option<&str>) -> Option<String> {
+        let raw = raw?;
+        let FollowUpLoad::Loaded(states) = self else {
+            return None;
+        };
+        Some(match &states.get(raw)?.result {
+            Ok(state) => format!("follow-up {}", state.state.as_str()),
+            Err(_) => "follow-up error".to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ProjectView {
+    #[default]
+    List,
+    Board,
+    Timeline,
+}
+
+#[derive(Debug)]
+enum TaskList {
+    Loading,
+    Loaded(Vec<TaskRecord>),
+    Error(String),
+}
+
+struct VaultView {
+    vault: Vault,
+    name: String,
+    notes: Vec<String>,
+    selected: Option<usize>,
+}
+
+impl VaultView {
+    fn selected_path(&self) -> Option<&str> {
+        self.notes.get(self.selected?).map(String::as_str)
+    }
+}
+
+#[derive(Debug)]
+struct NoteView {
+    path: String,
+    body: NoteBody,
+    /// Kept so replacing the view removes the change observer.
+    _editor_events: Option<Subscription>,
+    /// Set when the on-disk bytes changed under us; save asks the user to choose.
+    conflict: bool,
+    /// Inline save/switch error, cleared on the next successful action.
+    message: Option<String>,
+    /// Raw editor or rendered Markdown, per tab.
+    preview: bool,
+    /// Keeps the reading scroll across mode and tab switches.
+    preview_state: Entity<TextViewState>,
+    /// Incremented per read so a stale result cannot populate this tab.
+    load_id: u64,
+}
+
+/// The active tab a dirty replace would overwrite, and the note to open.
+struct PendingReplace {
+    tab: usize,
+    target: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenMode {
+    Replace,
+    NewTab,
+}
+
+impl NoteView {
+    fn loading(path: String, cx: &mut Context<Shell>) -> Self {
+        Self {
+            path,
+            body: NoteBody::Loading,
+            _editor_events: None,
+            conflict: false,
+            message: None,
+            preview: false,
+            preview_state: cx.new(|cx| TextViewState::markdown("", cx)),
+            load_id: 0,
+        }
+    }
+
+    fn new(
+        path: String,
+        result: Result<NoteContent, VaultError>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) -> Self {
+        let mut view = Self::loading(path, cx);
+        view.set_loaded(result, window, cx);
+        view
+    }
+
+    /// Replace the body with a freshly read note, clearing the previous state.
+    fn set_loaded(
+        &mut self,
+        result: Result<NoteContent, VaultError>,
+        window: &mut Window,
+        cx: &mut Context<Shell>,
+    ) {
+        let (body, editor_events) = match result {
+            Ok(content) => {
+                let text = content.text.clone();
+                let editor =
+                    cx.new(|cx| TextareaState::new(window, cx).default_value(text.clone()));
+                let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                });
+                self.preview_state
+                    .update(cx, |state, cx| state.set_text(&text, cx));
+                (NoteBody::Loaded { content, editor }, Some(events))
+            }
+            Err(error) => (NoteBody::Error(error.to_string()), None),
+        };
+        self.body = body;
+        self._editor_events = editor_events;
+        self.conflict = false;
+        self.message = None;
+    }
+
+    fn is_dirty(&self, cx: &App) -> bool {
+        match &self.body {
+            NoteBody::Loaded { content, editor } => {
+                editor.read(cx).value().as_str() != content.text
+            }
+            _ => false,
+        }
+    }
+
+    /// Refresh the reading view from a newly loaded or externally written body.
+    fn sync_preview(&self, text: &str, cx: &mut Context<Shell>) {
+        self.preview_state
+            .update(cx, |state, cx| state.set_text(preview_body(text), cx));
+    }
+}
+
+#[derive(Clone, Debug)]
+enum NoteBody {
+    Loading,
+    Loaded {
+        content: NoteContent,
+        editor: Entity<TextareaState>,
+    },
+    Error(String),
+}
+
+struct Palette {
+    state: Entity<CommandState>,
+    mode: PaletteMode,
+    /// Note paths in the order the component shows them.
+    ranked: Vec<String>,
+    /// Full-text hits for `Search`, in the order the component shows them.
+    hits: Vec<SearchHit>,
+    /// Search hit count, indexing notice, or a search error.
+    status: Option<String>,
+    /// Give focus back to the editor when this palette closes; the shell when false.
+    return_to_editor: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PaletteMode {
+    Notes,
+    Commands,
+    Search,
+    NewNote,
+    Capture,
+    ImportIcs,
+    ExportIcs,
+}
+
+impl Shell {
+    pub fn new(
+        vault: Option<PathBuf>,
+        index_path: Option<PathBuf>,
+        zoom_path: Option<PathBuf>,
+        sidebar_width_path: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        let zoom = zoom_path.as_deref().map(load_zoom).unwrap_or(1.0);
+        let sidebar_width = sidebar_width_path
+            .as_deref()
+            .map(load_sidebar_width)
+            .unwrap_or(SIDEBAR_WIDTH);
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_size = px(BASE_FONT_SIZE * zoom);
+            theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
+        });
+        window.set_rem_size(px(BASE_FONT_SIZE * zoom));
+
+        let (vault, error) = match vault.map(|path| open_vault(&path)) {
+            None => (None, None),
+            Some(Ok((vault, name, notes))) => {
+                let selected = (!notes.is_empty()).then_some(0);
+                (
+                    Some(VaultView {
+                        vault,
+                        name,
+                        notes,
+                        selected,
+                    }),
+                    None,
+                )
+            }
+            Some(Err(error)) => (None, Some(error)),
+        };
+        let tab = vault.as_ref().and_then(|view| {
+            let path = view.selected_path()?.to_owned();
+            Some(NoteView::new(
+                path.clone(),
+                view.vault.read_note(&path),
+                window,
+                cx,
+            ))
+        });
+        let active = tab.is_some().then_some(0);
+        let tabs = tab.into_iter().collect();
+        Self {
+            focus,
+            vault,
+            error,
+            open_menu: None,
+            tabs,
+            active,
+            pending_replace: None,
+            tab_scroll: ScrollHandle::new(),
+            load_seq: 0,
+            palette: None,
+            pane: SidebarPane::Notes,
+            tasks: TaskList::Loading,
+            task_selected: 0,
+            task_message: None,
+            task_load_id: 0,
+            capture_message: None,
+            new_note_message: None,
+            ics_message: None,
+            calendar: None,
+            calendar_editor: None,
+            index_path,
+            index_ready: false,
+            index_rescanning: false,
+            search_load_id: 0,
+            pending_caret: None,
+            backlinks: BacklinkLoad::Loaded(Vec::new()),
+            backlink_selected: 0,
+            backlink_load_id: 0,
+            config_dir: app_runtime::AppPaths::resolve()
+                .ok()
+                .map(|paths| paths.config_dir().to_path_buf()),
+            zoom,
+            zoom_path,
+            sidebar_width,
+            sidebar_width_path,
+            projects: ProjectState::Loading,
+            project_selected: 0,
+            project_open: None,
+            project_task_selected: 0,
+            project_load_id: 0,
+            repo_load: RepoLoad::Idle,
+            repo_project: None,
+            project_view: ProjectView::List,
+            project_milestone_selected: 0,
+            timeline_anchor: jiff::ZonedDateTime::now().date().first_of_month(),
+            follow_ups: FollowUpLoad::Idle,
+            follow_ups_message: None,
+            forge: None,
+        }
+    }
+
+    fn active_tab(&self) -> Option<&NoteView> {
+        self.tabs.get(self.active?)
+    }
+
+    fn active_tab_mut(&mut self) -> Option<&mut NoteView> {
+        self.tabs.get_mut(self.active?)
+    }
+
+    fn tab_index(&self, path: &str) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab.path == path)
+    }
+
+    /// A dashboard replaces the note content while a tab stays active.
+    fn is_dashboard_open(&self) -> bool {
+        self.calendar.is_some()
+            || (self.pane == SidebarPane::Projects && self.project_open.is_some())
+    }
+
+    /// Point the sidebar highlight at the active tab, when its note is listed.
+    fn sync_selection(&mut self) {
+        let Some(path) = self.active_tab().map(|tab| tab.path.clone()) else {
+            return;
+        };
+        if let Some(vault) = &mut self.vault {
+            vault.selected = vault.notes.iter().position(|note| note == &path);
+        }
+    }
+}
+
+pub(super) fn open_vault(path: &Path) -> Result<(Vault, String, Vec<String>), String> {
+    let vault = Vault::open(path).map_err(|error| error.to_string())?;
+    let name = vault
+        .root()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| vault.root().display().to_string(), str::to_owned);
+    let notes = vault.list_notes().map_err(|error| error.to_string())?;
+    Ok((vault, name, notes))
+}
+
+mod calendar;
+mod commands;
+mod content;
+mod editor;
+mod format;
+mod layout;
+mod palette;
+mod panes;
+mod projects;
+mod render;
+mod rows;
+mod sidebar;
+mod status_bar;
+mod tabs;
+mod tasks;
+#[cfg(test)]
+mod tests;
+mod top_bar;
+
+use format::*;
+use layout::*;
+use rows::*;

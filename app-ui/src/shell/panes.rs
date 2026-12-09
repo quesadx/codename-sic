@@ -1,0 +1,436 @@
+//! Loading the task, project, repo and follow-up data behind the panes.
+
+use super::*;
+
+impl Shell {
+    pub(super) fn load_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.task_load_id = self.task_load_id.wrapping_add(1);
+        let load_id = self.task_load_id;
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.tasks = TaskList::Loaded(Vec::new());
+            cx.notify();
+            return;
+        };
+        self.tasks = TaskList::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory()?;
+                    index.rebuild(&vault)?;
+                    index.tasks(&TaskQuery::default())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.task_load_id != load_id {
+                    return;
+                }
+                shell.tasks = match result {
+                    Ok(mut tasks) => {
+                        sort_tasks(&mut tasks);
+                        TaskList::Loaded(tasks)
+                    }
+                    Err(error) => TaskList::Error(error.to_string()),
+                };
+                shell.clamp_task_selection();
+                shell.clamp_project_task_selection();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Build the index off the UI thread and load project notes.
+    ///
+    /// The dashboard reuses the task list from `load_tasks`, so both are requested
+    /// together when the pane opens.
+    pub(super) fn load_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project_load_id = self.project_load_id.wrapping_add(1);
+        let load_id = self.project_load_id;
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            self.projects = ProjectState::Loaded(ProjectList::default());
+            cx.notify();
+            return;
+        };
+        self.projects = ProjectState::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory().map_err(|error| error.to_string())?;
+                    index.rebuild(&vault).map_err(|error| error.to_string())?;
+                    app_projects::load(&vault, &index).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.project_load_id != load_id {
+                    return;
+                }
+                shell.projects = match result {
+                    Ok(mut list) => {
+                        sort_projects(&mut list.projects);
+                        ProjectState::Loaded(list)
+                    }
+                    Err(error) => ProjectState::Error(error),
+                };
+                shell.clamp_project_state();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Read git facts for the open project's `repos:` entries off the UI thread.
+    pub(super) fn load_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.open_project_record() else {
+            self.repo_load = RepoLoad::Idle;
+            self.repo_project = None;
+            return;
+        };
+        let project_path = project.path.clone();
+        let declared = project.project.repos.clone();
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            self.repo_load = RepoLoad::Idle;
+            self.repo_project = None;
+            return;
+        };
+
+        self.repo_project = Some(project_path.clone());
+        self.repo_load = RepoLoad::Loading;
+        cx.spawn_in(window, async move |this, cx| {
+            let views = cx
+                .background_spawn(async move {
+                    declared
+                        .into_iter()
+                        .filter_map(|declared| {
+                            let path = app_projects::repo_path(&root, &declared)?;
+                            let result =
+                                app_git::snapshot(&path, 5).map_err(|error| error.to_string());
+                            Some(RepoView {
+                                declared,
+                                path: path.to_string_lossy().into_owned(),
+                                result,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.repo_project.as_deref() != Some(project_path.as_str()) {
+                    return;
+                }
+                shell.repo_load = RepoLoad::Loaded(views);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn clear_repos(&mut self) {
+        self.repo_load = RepoLoad::Idle;
+        self.repo_project = None;
+    }
+
+    /// ctrl-shift-r: resolve every `follow-up:` link, show states and complete closed
+    /// tasks in their notes.
+    pub(super) fn refresh_follow_ups(
+        &mut self,
+        _: &RefreshFollowUps,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || matches!(self.follow_ups, FollowUpLoad::Loading) {
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let forge = match self.forge.clone() {
+            Some(forge) => forge,
+            None => {
+                let token = match secrets::resolve(SecretKind::GitHub) {
+                    Ok(token) => token,
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.follow_ups = FollowUpLoad::Idle;
+                        self.follow_ups_message = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                };
+                match GitHubForge::new(token.as_ref().map(|secret| secret.expose())) {
+                    Ok(forge) => Arc::new(forge),
+                    Err(error) => {
+                        let message = error.to_string();
+                        self.follow_ups = FollowUpLoad::Idle;
+                        self.follow_ups_message = Some(message);
+                        cx.notify();
+                        return;
+                    }
+                }
+            }
+        };
+
+        self.follow_ups = FollowUpLoad::Loading;
+        self.follow_ups_message = None;
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = cx
+                .background_spawn(async move {
+                    let mut index = Index::open_in_memory()?;
+                    index.rebuild(&vault)?;
+                    let mut tasks = index.tasks(&TaskQuery::default())?;
+                    sort_tasks(&mut tasks);
+
+                    let mut links: Vec<FollowUp> = Vec::new();
+                    let mut skipped = 0usize;
+                    for task in &tasks {
+                        let Some(raw) = task.follow_up.as_deref() else {
+                            continue;
+                        };
+                        match parse_follow_up(raw) {
+                            Ok(link) => {
+                                if !links.contains(&link) {
+                                    links.push(link);
+                                }
+                            }
+                            Err(_) => skipped += 1,
+                        }
+                    }
+
+                    let mut results: BTreeMap<FollowUp, Result<FollowUpState, String>> =
+                        BTreeMap::new();
+                    for link in &links {
+                        results.insert(
+                            link.clone(),
+                            forge.resolve(link).map_err(|error| error.to_string()),
+                        );
+                    }
+
+                    let mut states = BTreeMap::new();
+                    for task in &tasks {
+                        let Some(raw) = task.follow_up.as_deref() else {
+                            continue;
+                        };
+                        if let Ok(link) = parse_follow_up(raw)
+                            && let Some(result) = results.get(&link)
+                        {
+                            states.insert(
+                                raw.to_owned(),
+                                FollowUpView {
+                                    result: result.clone(),
+                                },
+                            );
+                        }
+                    }
+                    Ok::<_, app_core::index::IndexError>((tasks, states, skipped))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |shell, window, cx| {
+                match outcome {
+                    Ok((tasks, states, skipped)) => {
+                        let resolved = states.values().filter(|view| view.result.is_ok()).count();
+                        let failed = states.values().filter(|view| view.result.is_err()).count();
+                        let first_error = states
+                            .values()
+                            .find_map(|view| view.result.as_ref().err().cloned());
+                        shell.follow_ups = FollowUpLoad::Loaded(states);
+                        shell.tasks = TaskList::Loaded(tasks);
+                        shell.clamp_task_selection();
+                        let (completed, failures) = shell.complete_follow_ups(window, cx);
+                        let mut message = format!(
+                            "{} resolved · {} completed",
+                            count_label(resolved, "follow-up"),
+                            count_label(completed, "task")
+                        );
+                        if skipped > 0 {
+                            message.push_str(&format!(
+                                " · {} unsupported",
+                                count_label(skipped, "link")
+                            ));
+                        }
+                        if failed > 0 {
+                            message.push_str(&format!(" · {} failed", count_label(failed, "link")));
+                        }
+                        if let Some(error) = first_error.or_else(|| failures.first().cloned()) {
+                            message.push_str(&format!(" · {error}"));
+                        }
+                        shell.follow_ups_message = Some(message);
+                        match shell.pane {
+                            SidebarPane::Tasks | SidebarPane::Agenda => {
+                                shell.load_tasks(window, cx)
+                            }
+                            SidebarPane::Projects => {
+                                shell.load_tasks(window, cx);
+                                shell.load_projects(window, cx);
+                            }
+                            SidebarPane::Notes | SidebarPane::Links => {}
+                        }
+                    }
+                    Err(error) => {
+                        let message = error.to_string();
+                        shell.follow_ups = FollowUpLoad::Idle;
+                        shell.follow_ups_message = Some(message);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Complete `todo` tasks whose follow-up is closed or merged.
+    ///
+    /// Each note is re-read, matching tasks by start offset and title; only the state
+    /// byte changes and each note is written at most once.
+    pub(super) fn complete_follow_ups(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (usize, Vec<String>) {
+        let FollowUpLoad::Loaded(states) = &self.follow_ups else {
+            return (0, Vec::new());
+        };
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return (0, Vec::new());
+        };
+        let mut plan: BTreeMap<String, Vec<TaskRecord>> = BTreeMap::new();
+        for task in tasks {
+            if task.status != TaskStatus::Todo.as_str() {
+                continue;
+            }
+            let Some(raw) = task.follow_up.as_deref() else {
+                continue;
+            };
+            let Some(view) = states.get(raw) else {
+                continue;
+            };
+            let Ok(state) = &view.result else {
+                continue;
+            };
+            if !matches!(state.state, LinkState::Closed | LinkState::Merged) {
+                continue;
+            }
+            plan.entry(task.path.clone())
+                .or_default()
+                .push(task.clone());
+        }
+        if plan.is_empty() {
+            return (0, Vec::new());
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return (0, Vec::new());
+        };
+        let mut completed = 0;
+        let mut failures = Vec::new();
+        for (path, targets) in plan {
+            if self.dirty_tab(&path, cx).is_some() {
+                failures.push(format!("{path}: unsaved changes"));
+                continue;
+            }
+            let disk = match vault.read_note(&path) {
+                Ok(content) => content,
+                Err(error) => {
+                    failures.push(format!("{path}: {error}"));
+                    continue;
+                }
+            };
+            let parsed = app_core::task::parse(&disk.text);
+            let mut positions: Vec<usize> = targets
+                .iter()
+                .filter_map(|target| {
+                    parsed
+                        .iter()
+                        .find(|task| {
+                            task.range.start == target.start
+                                && task.title == target.title
+                                && task.status == TaskStatus::Todo
+                        })
+                        .map(|task| task.state_range.start)
+                })
+                .collect();
+            positions.sort_unstable();
+            positions.dedup();
+            if positions.is_empty() {
+                continue;
+            }
+            let Some(text) = apply_task_completions(&disk.text, &positions) else {
+                failures.push(format!("{path}: task lines changed on disk"));
+                continue;
+            };
+            match vault.write_note(&path, &text) {
+                Ok(hash) => {
+                    completed += positions.len();
+                    let content = NoteContent { text, hash };
+                    self.apply_tab_text(&path, content, window, cx);
+                }
+                Err(error) => failures.push(format!("{path}: {error}")),
+            }
+        }
+        (completed, failures)
+    }
+
+    pub(super) fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Tasks;
+        self.task_message = None;
+        window.focus(&self.focus, cx);
+        self.load_tasks(window, cx);
+    }
+
+    pub(super) fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Agenda;
+        self.task_message = None;
+        window.focus(&self.focus, cx);
+        self.load_tasks(window, cx);
+    }
+
+    pub(super) fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Projects;
+        self.calendar = None;
+        self.calendar_editor = None;
+        window.focus(&self.focus, cx);
+        self.load_projects(window, cx);
+        self.load_tasks(window, cx);
+    }
+
+    pub(super) fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Notes;
+        self.calendar = None;
+        self.calendar_editor = None;
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn show_notes_action(
+        &mut self,
+        _: &ShowNotes,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_none() {
+            self.show_notes(window, cx);
+        }
+    }
+}

@@ -1,0 +1,540 @@
+//! Quick switcher, search, capture and command palettes.
+
+use super::*;
+
+impl Shell {
+    pub(super) fn open_palette(
+        &mut self,
+        mode: PaletteMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match mode {
+            PaletteMode::Capture => self.capture_message = None,
+            PaletteMode::NewNote => self.new_note_message = None,
+            PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
+            _ => {}
+        }
+        let ranked = match (mode, &self.vault) {
+            (PaletteMode::Notes, Some(vault)) => vault.notes.clone(),
+            _ => Vec::new(),
+        };
+        // Opening another palette mode from a command in the palette keeps the
+        // original focus target.
+        let return_to_editor = self.palette.as_ref().map_or_else(
+            || self.editor_focused(window, cx),
+            |palette| palette.return_to_editor,
+        );
+        let state = cx.new(|cx| CommandState::new(window, cx));
+        state.update(cx, |state, cx| state.focus(window, cx));
+        self.palette = Some(Palette {
+            state,
+            mode,
+            ranked,
+            hits: Vec::new(),
+            status: None,
+            return_to_editor,
+        });
+        cx.notify();
+    }
+
+    /// ctrl-shift-f and the palette command: search the persistent vault index.
+    pub(super) fn open_search(
+        &mut self,
+        _: &OpenSearch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || self.vault.is_none() {
+            return;
+        }
+        self.open_palette(PaletteMode::Search, window, cx);
+        self.rescan_index(window, cx);
+    }
+
+    /// Rebuild or refresh the persistent index without blocking the UI thread.
+    pub(super) fn rescan_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.index_rescanning {
+            return;
+        }
+        let Some((vault, index_path)) = self
+            .vault
+            .as_ref()
+            .and_then(|view| Some((view.vault.clone(), self.index_path.clone()?)))
+        else {
+            if let Some(palette) = &mut self.palette {
+                palette.status = Some("Search is unavailable: no index path.".to_owned());
+            }
+            cx.notify();
+            return;
+        };
+
+        self.index_rescanning = true;
+        self.index_ready = false;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    app_runtime::rescan(&vault, &index_path).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, window, cx| {
+                shell.index_rescanning = false;
+                // Keep whatever index exists usable even if the refresh failed.
+                shell.index_ready = true;
+                if let Err(error) = result {
+                    tracing::warn!(%error, "search index rescan failed");
+                }
+                if shell.pane == SidebarPane::Links {
+                    shell.load_backlinks(window, cx);
+                }
+                // A query typed while the index was building runs now.
+                let query = shell
+                    .palette
+                    .as_ref()
+                    .filter(|palette| palette.mode == PaletteMode::Search)
+                    .map(|palette| palette.state.read(cx).query(cx).to_string());
+                if let Some(query) = query.filter(|query| !query.trim().is_empty()) {
+                    shell.run_search(&query, window, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Search the index in the background; the newest query wins.
+    pub(super) fn run_search(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_load_id = self.search_load_id.wrapping_add(1);
+        let load_id = self.search_load_id;
+        let query = query.trim().to_owned();
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        if palette.mode != PaletteMode::Search {
+            return;
+        }
+        if query.is_empty() {
+            palette.hits.clear();
+            palette.status = None;
+            cx.notify();
+            return;
+        }
+        if !self.index_ready {
+            palette.status = Some("Indexing…".to_owned());
+            cx.notify();
+            return;
+        }
+        let Some(index_path) = self.index_path.clone() else {
+            palette.status = Some("Search is unavailable: no index path.".to_owned());
+            cx.notify();
+            return;
+        };
+
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            let result = cx
+                .background_spawn(async move {
+                    Index::open(&index_path)
+                        .and_then(|index| index.search(&query, 50))
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| shell.apply_search(load_id, result, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Apply one background search result, unless a newer query superseded it.
+    pub(super) fn apply_search(
+        &mut self,
+        load_id: u64,
+        result: Result<Vec<SearchHit>, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_load_id != load_id {
+            return;
+        }
+        let Some(palette) = &mut self.palette else {
+            return;
+        };
+        if palette.mode != PaletteMode::Search {
+            return;
+        }
+        match result {
+            Ok(hits) => {
+                // The empty state already says "No results found."; the count is
+                // only worth a line when there are rows to count.
+                palette.status = (!hits.is_empty()).then(|| count_label(hits.len(), "match"));
+                palette.hits = hits;
+            }
+            Err(error) => {
+                palette.hits.clear();
+                palette.status = Some(error);
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let return_to_editor = self
+            .palette
+            .take()
+            .is_some_and(|palette| palette.return_to_editor);
+        if return_to_editor {
+            self.focus_active_note(window, cx);
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_palette(
+        &mut self,
+        _: &DismissPalette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(window, cx);
+    }
+
+    pub(super) fn rank_notes(&mut self, query: &str, cx: &mut Context<Self>) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        let ranked = rank_paths(&vault.notes, query);
+        if let Some(palette) = &mut self.palette {
+            palette.ranked = ranked;
+        }
+        cx.notify();
+    }
+
+    pub(super) fn confirm_palette(
+        &mut self,
+        index: IndexPath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(palette) = &self.palette else {
+            return;
+        };
+        let mode = palette.mode;
+        let state = palette.state.clone();
+        let path = palette.ranked.get(index.row).cloned();
+        let hit = palette.hits.get(index.row).cloned();
+        match mode {
+            PaletteMode::Notes => {
+                self.close_palette(window, cx);
+                if let Some(path) = path {
+                    self.pane = SidebarPane::Notes;
+                    self.open_note(path, OpenMode::Replace, window, cx);
+                }
+            }
+            PaletteMode::Commands => match index.row {
+                0 => {
+                    self.close_palette(window, cx);
+                    self.reload(window, cx);
+                }
+                1 => self.open_palette(PaletteMode::NewNote, window, cx),
+                2 => {
+                    self.close_palette(window, cx);
+                    self.open_context_in_new_tab(window, cx);
+                }
+                3 => {
+                    self.close_palette(window, cx);
+                    self.open_search(&OpenSearch, window, cx);
+                }
+                4 => self.open_palette(PaletteMode::Capture, window, cx),
+                5 => self.open_palette(PaletteMode::Notes, window, cx),
+                6 => {
+                    self.close_palette(window, cx);
+                    self.toggle_calendar(&ToggleCalendar, window, cx);
+                }
+                7 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
+                8 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
+                _ => {
+                    self.close_palette(window, cx);
+                    self.quit(window, cx);
+                }
+            },
+            PaletteMode::Search => {
+                let query = state.read(cx).query(cx).to_string();
+                self.close_palette(window, cx);
+                let Some(hit) = hit else {
+                    return;
+                };
+                self.pane = SidebarPane::Notes;
+                self.pending_caret = Some((hit.path.clone(), query));
+                if self.open_note(hit.path, OpenMode::Replace, window, cx) {
+                    self.apply_pending_caret(window, cx);
+                } else if self.pending_replace.is_none() {
+                    // A dirty replace keeps the caret for when Save or Discard opens it.
+                    self.pending_caret = None;
+                }
+            }
+            PaletteMode::NewNote => {
+                let title = state.read(cx).query(cx).to_string();
+                self.new_note(&title, window, cx);
+            }
+            PaletteMode::Capture => {
+                let title = state.read(cx).query(cx).to_string();
+                self.capture_task(&title, window, cx);
+            }
+            PaletteMode::ImportIcs => {
+                let path = state.read(cx).query(cx).to_string();
+                self.import_ics(&path, window, cx);
+            }
+            PaletteMode::ExportIcs => {
+                let path = state.read(cx).query(cx).to_string();
+                self.export_ics(&path, window, cx);
+            }
+        }
+    }
+
+    pub(super) fn palette(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(palette) = &self.palette else {
+            return div().into_any_element();
+        };
+        let overlay = cx.theme().overlay;
+        let confirm = cx.entity().downgrade();
+        let on_query = confirm.clone();
+        let cancel = confirm.clone();
+        let empty_status = palette.status.clone();
+
+        let command = match palette.mode {
+            PaletteMode::Notes => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Go to a note")
+                .items(palette.ranked.iter().map(|path| {
+                    let path = path.clone();
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                    let dir = path
+                        .strip_suffix(&name)
+                        .filter(|dir| !dir.is_empty())
+                        .map(str::to_owned);
+                    CommandItem::new().label(path).child(move |_, cx| {
+                        let mut row = div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .overflow_hidden()
+                            .whitespace_nowrap();
+                        if let Some(dir) = &dir {
+                            row = row.child(
+                                div()
+                                    .flex_none()
+                                    .max_w(relative(0.6))
+                                    .truncate()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(dir.clone()),
+                            );
+                        }
+                        row.child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(cx.theme().foreground)
+                                .child(name.clone()),
+                        )
+                        .into_any_element()
+                    })
+                }))
+                .on_query(move |query, _, cx| {
+                    let query = query.to_owned();
+                    let _ = on_query.update(cx, |shell, cx| shell.rank_notes(&query, cx));
+                })
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::Search => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Search notes")
+                .items(palette.hits.iter().enumerate().map(|(row, hit)| {
+                    let title = hit.title.clone();
+                    let path = hit.path.clone();
+                    // FTS snippets keep source newlines; one line keeps the row compact.
+                    let snippet = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let id = format!("search-hit-{row}");
+                    CommandItem::new().label(title.clone()).child(move |_, cx| {
+                        div()
+                            .id(id.clone())
+                            .test_support()
+                            .aria_label(format!("{title} · {path} · {snippet}"))
+                            .flex()
+                            .flex_col()
+                            .child(div().text_sm().child(title.clone()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(path.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(snippet.clone()),
+                            )
+                            .into_any_element()
+                    })
+                }))
+                .on_query(move |query, window, cx| {
+                    let query = query.to_owned();
+                    let _ = on_query.update(cx, |shell, cx| shell.run_search(&query, window, cx));
+                })
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                })
+                .empty(move |state, _, cx| {
+                    let message = if let Some(status) = &empty_status {
+                        status.clone()
+                    } else if state.query(cx).is_empty() {
+                        "Type to search notes".to_owned()
+                    } else {
+                        "No results found.".to_owned()
+                    };
+                    div()
+                        .id("search-empty")
+                        .test_support()
+                        .aria_label(message.clone())
+                        .py_6()
+                        .w_full()
+                        .text_center()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(message)
+                }),
+            PaletteMode::Commands => Command::new(&palette.state)
+                .placeholder("Run a command")
+                .items(
+                    COMMANDS
+                        .iter()
+                        .map(|label| CommandItem::new().label(*label)),
+                )
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::NewNote => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("New note name")
+                .items([CommandItem::new().label("Create note")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::Capture => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Capture a task in Inbox.md")
+                .items([CommandItem::new().label("Add to Inbox.md")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::ImportIcs => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Path to an .ics file to import")
+                .items([CommandItem::new().label("Import file")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+            PaletteMode::ExportIcs => Command::new(&palette.state)
+                .filterable(false)
+                .placeholder("Path for the exported .ics file")
+                .items([CommandItem::new().label("Export calendar")])
+                .on_confirm(move |index, window, cx| {
+                    let _ =
+                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+                })
+                .on_cancel(move |window, cx| {
+                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+                }),
+        };
+        let footer = match palette.mode {
+            PaletteMode::NewNote => self
+                .new_note_message
+                .clone()
+                .map(|message| ("new-note-message", message, true)),
+            PaletteMode::Capture => self
+                .capture_message
+                .clone()
+                .map(|message| ("capture-message", message, true)),
+            PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
+                .ics_message
+                .clone()
+                .map(|message| ("ics-message", message, true)),
+            PaletteMode::Search if !palette.hits.is_empty() => palette
+                .status
+                .clone()
+                .map(|status| ("search-status", status, false)),
+            _ => None,
+        };
+        let command = if let Some((id, message, danger)) = footer {
+            command.footer(move |_, _, cx| {
+                div()
+                    .id(id)
+                    .test_support()
+                    .aria_label(message.clone())
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .px_3()
+                    .py_2()
+                    .text_xs()
+                    .text_color(if danger {
+                        cx.theme().danger_foreground
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(message.clone())
+            })
+        } else {
+            command
+        };
+
+        div()
+            .id("palette")
+            .test_support()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .justify_center()
+            .items_start()
+            .pt(rems(4.5))
+            .bg(overlay)
+            .on_action(cx.listener(Self::dismiss_palette))
+            .child(
+                div()
+                    .w(rems(37.5))
+                    .max_w_full()
+                    .flex()
+                    .flex_col()
+                    .child(command),
+            )
+            .into_any_element()
+    }
+}

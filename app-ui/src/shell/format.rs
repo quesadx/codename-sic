@@ -1,0 +1,205 @@
+//! Shared formatting, ranking and empty-state helpers.
+
+use super::*;
+
+/// The reading view shows the note body, not the YAML envelope that carries its
+/// metadata. Only a leading, closed `---` block is removed; the buffer and the
+/// bytes saved stay exactly as the editor holds them.
+pub(super) fn preview_body(text: &str) -> &str {
+    let Some(rest) = text
+        .strip_prefix("---\n")
+        .or_else(|| text.strip_prefix("---\r\n"))
+    else {
+        return text;
+    };
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        let content = line.trim_end_matches(['\r', '\n']);
+        end += line.len();
+        if content == "---" || content == "..." {
+            return &rest[end..];
+        }
+    }
+    text
+}
+
+/// Tabs show the file name, then the last directory/name, then the full path.
+pub(super) fn tab_labels(paths: &[&str]) -> Vec<String> {
+    let mut basenames = BTreeMap::new();
+    for path in paths {
+        *basenames
+            .entry(path.rsplit('/').next().unwrap_or(path))
+            .or_insert(0usize) += 1;
+    }
+    let mut labels: Vec<String> = paths
+        .iter()
+        .map(|path| {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if basenames.get(name).copied().unwrap_or(0) > 1 {
+                tab_label(path)
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect();
+    let mut counts = BTreeMap::new();
+    for label in &labels {
+        *counts.entry(label.clone()).or_insert(0usize) += 1;
+    }
+    for (label, path) in labels.iter_mut().zip(paths) {
+        if counts.get(label).copied().unwrap_or(0) > 1 {
+            *label = (*path).to_owned();
+        }
+    }
+    labels
+}
+
+/// The last directory and name, used when two tabs share a file name.
+pub(super) fn tab_label(path: &str) -> String {
+    let Some((parent, name)) = path.rsplit_once('/') else {
+        return path.to_owned();
+    };
+    match parent.rsplit_once('/') {
+        Some((_, dir)) => format!("{dir}/{name}"),
+        None => path.to_owned(),
+    }
+}
+
+pub(super) fn file_url(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let mut url = if path.starts_with('/') {
+        "file://".to_owned()
+    } else {
+        "file:///".to_owned()
+    };
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'-' | b'_' | b'.' | b'~' => {
+                url.push(byte as char);
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
+pub(super) fn rank_paths(notes: &[String], query: &str) -> Vec<String> {
+    let query = query.trim();
+    if query.is_empty() {
+        return notes.to_vec();
+    }
+
+    let pattern = Pattern::parse(query, CaseMatching::Smart, Normalization::Smart);
+    let mut matcher = Matcher::new(Config::DEFAULT.match_paths());
+    let mut buf = Vec::new();
+    let mut scored: Vec<(u32, &String)> = notes
+        .iter()
+        .filter_map(|path| {
+            let haystack = Utf32Str::new(path, &mut buf);
+            pattern
+                .score(haystack, &mut matcher)
+                .map(|score| (score, path))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    scored.into_iter().map(|(_, path)| path.clone()).collect()
+}
+
+pub(super) fn count_label(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 {noun}")
+    } else {
+        format!("{count} {noun}s")
+    }
+}
+
+/// Byte offset of the first case-insensitive `query` occurrence in `text`.
+///
+/// Lowercasing can change byte lengths, so keep the source offset of each folded
+/// byte; otherwise a caret would drift after any expanded character.
+pub(super) fn match_offset(text: &str, query: &str) -> Option<usize> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Some(0);
+    }
+    let mut folded = String::new();
+    let mut source_offsets = Vec::new();
+    for (offset, character) in text.char_indices() {
+        let lower: String = character.to_lowercase().collect();
+        source_offsets.extend(std::iter::repeat_n(offset, lower.len()));
+        folded.push_str(&lower);
+    }
+    let at = folded.find(&query)?;
+    source_offsets.get(at).copied()
+}
+
+pub(super) fn note_count(count: usize) -> String {
+    count_label(count, "note")
+}
+
+pub(super) fn centered_message(id: &'static str, label: String, color: Hsla) -> impl IntoElement {
+    div()
+        .id(id)
+        .aria_label(label.clone())
+        .test_support()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .text_sm()
+        .text_color(color)
+        .child(label)
+}
+
+pub(super) fn centered_hint_message(
+    id: &'static str,
+    label: String,
+    hint: String,
+    color: Hsla,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .aria_label(label.clone())
+        .test_support()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_4()
+        .child(div().text_sm().text_color(color).child(label))
+        .child(div().text_xs().text_color(color).child(hint))
+}
+
+pub(super) fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
+    div()
+        .id("sidebar-empty")
+        .aria_label(label)
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .text_sm()
+        .text_color(color)
+        .child(label)
+}
+
+pub(super) fn empty_state_hint(
+    label: &'static str,
+    hint: &'static str,
+    color: Hsla,
+) -> impl IntoElement {
+    div()
+        .id("sidebar-empty")
+        .aria_label(label)
+        .test_support()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_3()
+        .child(div().text_sm().text_color(color).child(label))
+        .child(div().text_xs().text_color(color).child(hint))
+}
