@@ -32,7 +32,6 @@ impl Shell {
                         Button::new("content-choose-vault")
                             .label("Choose vault folder…")
                             .small()
-                            .ghost()
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.choose_vault(window, cx);
                             }))

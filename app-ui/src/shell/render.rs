@@ -127,7 +127,11 @@ impl Render for Shell {
             .child(self.top_bar(cx))
             .child({
                 let body = div().flex_1().min_h_0().flex();
-                if !self.layout.sidebar {
+                // A first run with nothing to browse gives the window to the empty
+                // state; a vault-open error keeps the sidebar so its message stays.
+                let show_sidebar =
+                    self.layout.sidebar && (self.vault.is_some() || self.error.is_some());
+                if !show_sidebar {
                     body.child(self.content(window, cx))
                 } else if self.layout.sidebar_side == SidebarSide::Left {
                     // The rail sits on the window edge; the sidebar keeps the

@@ -100,7 +100,10 @@ off; surfaces stay solid.
   event, ICS and quit. List rows, tabs and calendar entries carry a right-click menu
   with the same actions as their keyboard and click paths.
 - Empty content states carry their next step: no vault points at settings, no note
-  offers New note and Go to note, an empty calendar offers New event.
+  offers New note and Go to note, an empty calendar offers New event. A first run with
+  no vault and no vault-open error shows the vault state alone at the window centre:
+  the rail and sidebar stay hidden until a vault opens. A vault-open error keeps the
+  sidebar so its message stays visible.
 - The window has a 640×480 minimum; calendar and project headers wrap to a second row
   instead of clipping when the content pane is narrow.
 

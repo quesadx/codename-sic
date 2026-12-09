@@ -505,10 +505,13 @@ fn shell_renders_its_regions_and_empty_state(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        assert_eq!(window.find("sidebar-empty").label(), Some("No vault open"));
+        // Nothing to browse: the empty state owns the window; the rail and
+        // sidebar wait for a vault.
+        assert!(window.try_find("sidebar").is_none());
+        assert!(window.try_find("sidebar-rail").is_none());
+        assert!(window.try_find("sidebar-empty").is_none());
         assert_eq!(window.find("content").label(), Some("No vault open"));
         assert_eq!(window.find("status-vault").label(), Some("No vault open"));
-        assert!(window.find("sidebar").bounds().size.width > px(0.));
     })
     .expect("render shell");
 }
@@ -2285,7 +2288,10 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
-    let (handle, shell) = open_shell(None, cx);
+    // A vault keeps the sidebar real: without one the first-run surface owns the
+    // window whatever the stored layout says.
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
