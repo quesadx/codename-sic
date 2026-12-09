@@ -60,8 +60,8 @@ off; surfaces stay solid.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
   preview reads in a 760px column centred in the pane so long lines stay readable.
 - Project dashboard: a 14px title with List/Board/Timeline buttons at the right, the
-  status and source path, a 12px key hint, then the owners, milestones, repositories and
-  tasks sections. An empty board is one line, not three empty columns.
+  status and source path, then the owners, milestones, repositories and tasks sections.
+  An empty board is one line, not three empty columns.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
   darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character
