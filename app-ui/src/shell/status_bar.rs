@@ -26,17 +26,14 @@ impl Shell {
                         let mut cells = vec![note_count(vault.notes.len())];
                         if let Some(NoteView {
                             body: NoteBody::Loaded { editor, .. },
+                            words,
                             ..
                         }) = self.active_tab()
                         {
-                            // The rope holds the text without materializing it; chars is
-                            // O(1) and only the word split needs a contiguous string.
-                            let text = editor.read(cx).text();
-                            cells.push(count_label(
-                                text.to_string().split_whitespace().count(),
-                                "word",
-                            ));
-                            cells.push(count_label(text.len_chars(), "char"));
+                            // Both counts are O(1): the word cache is maintained from
+                            // the editor's edit batches, chars from the rope.
+                            cells.push(count_label(words.count(), "word"));
+                            cells.push(count_label(editor.read(cx).text().len_chars(), "char"));
                         }
                         cells
                     }

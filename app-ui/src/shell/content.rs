@@ -117,6 +117,12 @@ impl Shell {
                             .min_w_0()
                             .px_3()
                             .py_2()
+                            .capture_action(cx.listener(|this, _: &Undo, _, cx| {
+                                this.mark_active_changed(cx);
+                            }))
+                            .capture_action(cx.listener(|this, _: &Redo, _, cx| {
+                                this.mark_active_changed(cx);
+                            }))
                             .child(
                                 Editor::new(editor)
                                     .appearance(false)

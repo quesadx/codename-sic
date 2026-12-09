@@ -30,7 +30,9 @@ use gpui_kit::base::{
 };
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_kit::component::input::{
+    Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
+};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -689,8 +691,14 @@ impl VaultView {
 struct NoteView {
     path: String,
     body: NoteBody,
-    /// Kept so replacing the view removes the change observer.
-    _editor_events: Option<Subscription>,
+    /// Kept so replacing the view removes the change observers.
+    _editor_events: Vec<Subscription>,
+    /// Word count and the text it was counted from; edits update it in place.
+    words: WordCount,
+    /// A change event may have skipped the edit batch (undo and redo do).
+    pending_change: bool,
+    /// An edit batch updated `words` since the last frame.
+    edits_applied: bool,
     /// Set when the on-disk bytes changed under us; save asks the user to choose.
     conflict: bool,
     /// Inline save/switch error, cleared on the next successful action.
@@ -701,6 +709,53 @@ struct NoteView {
     preview_state: Entity<TextViewState>,
     /// Incremented per read so a stale result cannot populate this tab.
     load_id: u64,
+}
+
+/// Incrementally maintained word count for one editor buffer.
+#[derive(Debug, Default)]
+struct WordCount {
+    count: usize,
+    text: Rope,
+}
+
+impl WordCount {
+    fn new(text: &Rope) -> Self {
+        Self {
+            count: words_in_range(text, 0..text.len()),
+            text: text.clone(),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.count
+    }
+
+    /// Apply one batch in order; each entry carries the text after that edit.
+    ///
+    /// An edit can be delivered after a later frame already recounted the text
+    /// (undo queues its events), so a range that does not fit the cached text
+    /// falls back to the batch's final text instead of applying a stale delta.
+    fn apply(&mut self, edits: &InputEditsEvent) {
+        let Some((_, last_text)) = edits.edits().last() else {
+            return;
+        };
+        for (edit, text) in edits.edits() {
+            if edit.start_byte > edit.old_end_byte
+                || edit.start_byte > edit.new_end_byte
+                || edit.old_end_byte > self.text.len()
+                || edit.new_end_byte > text.len()
+                || self.text.len() + edit.new_end_byte - edit.old_end_byte != text.len()
+            {
+                self.count = words_in_range(last_text, 0..last_text.len());
+                self.text = last_text.clone();
+                return;
+            }
+            let old = words_around(&self.text, edit.start_byte, edit.old_end_byte);
+            let new = words_around(text, edit.start_byte, edit.new_end_byte);
+            self.count = self.count - old + new;
+            self.text = text.clone();
+        }
+    }
 }
 
 /// The active tab a dirty replace would overwrite, and the note to open.
@@ -720,7 +775,10 @@ impl NoteView {
         Self {
             path,
             body: NoteBody::Loading,
-            _editor_events: None,
+            _editor_events: Vec::new(),
+            words: WordCount::default(),
+            pending_change: false,
+            edits_applied: false,
             conflict: false,
             message: None,
             preview: false,
@@ -747,7 +805,7 @@ impl NoteView {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
-        let (body, editor_events) = match result {
+        let (body, editor_events, words) = match result {
             Ok(content) => {
                 let editor = cx.new(|cx| {
                     EditorState::new(window, cx)
@@ -757,23 +815,37 @@ impl NoteView {
                         .folding(false)
                         .default_value(content.text.clone())
                 });
-                let events = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
-                    if matches!(event, InputEvent::Change) {
+                let events = vec![
+                    cx.subscribe(&editor, |shell, editor, event: &InputEditsEvent, cx| {
+                        shell.note_edited(&editor, event);
                         cx.notify();
-                    }
-                });
+                    }),
+                    cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    }),
+                ];
                 // Only a tab in reading mode renders the preview, and switching to
                 // it re-syncs from the editor, so opening a note parses no Markdown.
                 if self.preview {
                     self.preview_state
                         .update(cx, |state, cx| state.set_text(&content.text, cx));
                 }
-                (NoteBody::Loaded { content, editor }, Some(events))
+                let words = WordCount::new(editor.read(cx).text());
+                (NoteBody::Loaded { content, editor }, events, words)
             }
-            Err(error) => (NoteBody::Error(error.to_string()), None),
+            Err(error) => (
+                NoteBody::Error(error.to_string()),
+                Vec::new(),
+                WordCount::default(),
+            ),
         };
         self.body = body;
         self._editor_events = editor_events;
+        self.words = words;
+        self.pending_change = false;
+        self.edits_applied = false;
         self.conflict = false;
         self.message = None;
     }
@@ -781,8 +853,7 @@ impl NoteView {
     fn is_dirty(&self, cx: &App) -> bool {
         match &self.body {
             NoteBody::Loaded { content, editor } => {
-                // Compare the rope in place: `value()` materializes the whole buffer,
-                // and the status bar and tab strip ask per open tab per frame.
+                // Compare the rope in place: `value()` materializes the whole buffer.
                 editor.read(cx).text() != content.text.as_str()
             }
             _ => false,
@@ -978,6 +1049,51 @@ impl Shell {
 
     fn tab_index(&self, path: &str) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.path == path)
+    }
+
+    fn tab_for_editor(&mut self, editor: &Entity<EditorState>) -> Option<&mut NoteView> {
+        self.tabs.iter_mut().find(|tab| {
+            matches!(
+                &tab.body,
+                NoteBody::Loaded { editor: tab_editor, .. }
+                    if tab_editor.entity_id() == editor.entity_id()
+            )
+        })
+    }
+
+    /// Apply one edit batch to the tab's word count.
+    fn note_edited(&mut self, editor: &Entity<EditorState>, edits: &InputEditsEvent) {
+        let Some(note) = self.tab_for_editor(editor) else {
+            return;
+        };
+        note.words.apply(edits);
+        note.edits_applied = true;
+    }
+
+    /// Undo and redo change the buffer without an edit batch; recount next frame.
+    pub(super) fn mark_active_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(note) = self.active.and_then(|index| self.tabs.get_mut(index)) {
+            note.pending_change = true;
+            note.edits_applied = false;
+        }
+        cx.notify();
+    }
+
+    /// Re-count words for changes that skipped `InputEditsEvent`; an edit batch
+    /// already applied its delta.
+    fn refresh_word_counts(&mut self, cx: &App) {
+        for note in &mut self.tabs {
+            if !note.pending_change {
+                continue;
+            }
+            note.pending_change = false;
+            if !note.edits_applied
+                && let NoteBody::Loaded { editor, .. } = &note.body
+            {
+                note.words = WordCount::new(editor.read(cx).text());
+            }
+            note.edits_applied = false;
+        }
     }
 
     /// A dashboard replaces the note content while a tab stays active.

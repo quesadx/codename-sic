@@ -264,6 +264,9 @@ impl Shell {
             editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
             loaded.text.clone_from(&content.text);
             loaded.hash = content.hash;
+            tab.words = WordCount::new(editor.read(cx).text());
+            tab.pending_change = false;
+            tab.edits_applied = false;
         }
         tab.sync_preview(&text, cx);
     }

@@ -4,6 +4,7 @@ use super::*;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_word_counts(cx);
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         div()

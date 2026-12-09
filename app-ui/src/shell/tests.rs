@@ -117,6 +117,24 @@ fn task_record(
 }
 
 #[test]
+fn word_windows_include_words_on_both_sides_of_an_edit() {
+    let text = Rope::from("alpha beta gamma");
+    // Deleting the space merges two words, so both must be in the window.
+    assert_eq!(words_around(&text, 5, 6), 2);
+    let merged = Rope::from("alphabeta gamma");
+    assert_eq!(words_around(&merged, 5, 5), 1);
+    // Splitting a word creates one more; the whole word is in the window.
+    let split = Rope::from("alpha beta gamma");
+    assert_eq!(words_around(&split, 5, 6), 2);
+    // Multi-byte text around the edit keeps the byte boundaries intact.
+    let accented = Rope::from("héllo wörld");
+    assert_eq!(words_around(&accented, 6, 7), 2);
+    let accented_merged = Rope::from("héllowörld");
+    assert_eq!(words_around(&accented_merged, 6, 6), 1);
+    assert_eq!(words_in_range(&text, 0..text.len()), 3);
+}
+
+#[test]
 fn agenda_groups_open_tasks_by_due_date() {
     let today = jiff::civil::date(2026, 11, 25);
     let tasks = vec![
@@ -667,6 +685,37 @@ fn selecting_a_note_loads_text_hash_and_counts(cx: &mut TestAppContext) {
         assert!(status.contains("20 chars"), "status was {status:?}");
     })
     .expect("render note");
+}
+
+#[gpui_kit::test]
+fn word_count_follows_edits_and_undo(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("6 words"), "status was {status:?}");
+    })
+    .expect("initial counts");
+
+    append_to_editor(handle, " more", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("7 words"), "status was {status:?}");
+        assert!(tab_dirty(window, shell.read(cx), cx));
+        window.press("ctrl-z", cx);
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("6 words"), "status was {status:?}");
+        assert!(!tab_dirty(window, shell.read(cx), cx));
+    })
+    .expect("edit and undo");
 }
 
 #[gpui_kit::test]
