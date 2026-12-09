@@ -31,7 +31,9 @@ The dark theme is a layered gray, not near-black: content, sidebar and chrome ea
 get their own step so panels read as separate surfaces and hairlines stay visible.
 Light mode mirrors the roles (`#fcfcfd` content, `#f2f2f4` chrome, `#d9dbe0` hairline,
 accent `#2b63d9`). Radius is `0` for every control, `radius_lg` included; shadows are
-off; surfaces stay solid.
+off; surfaces stay solid. The View menu's checkable **Dark theme** row switches modes
+at runtime and writes `theme` back to `settings.json`; the app does not follow the OS
+appearance.
 
 ## Type
 

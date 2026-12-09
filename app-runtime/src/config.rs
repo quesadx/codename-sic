@@ -24,6 +24,16 @@ pub enum Theme {
     Light,
 }
 
+impl Theme {
+    /// The spelling `settings.json` uses.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 /// User keystrokes by GPUI action id. Values replace the built-in bindings.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Keymap {
@@ -38,7 +48,7 @@ pub struct Config {
 
 /// A settings write that was refused instead of losing the user's file.
 #[derive(Debug, thiserror::Error)]
-pub enum SaveVaultError {
+pub enum SaveSettingsError {
     #[error("settings.json must contain one JSON object")]
     NotAnObject,
     #[error("the vault path is not valid UTF-8")]
@@ -58,20 +68,31 @@ impl AppPaths {
     /// A malformed file is left untouched rather than replaced, so the user's text can
     /// be fixed by hand. Comments in an existing JSONC file are not preserved; see the
     /// shortcut note on [`write_atomic`].
-    pub fn save_vault(&self, vault: &Path) -> Result<(), SaveVaultError> {
+    pub fn save_vault(&self, vault: &Path) -> Result<(), SaveSettingsError> {
+        let vault = vault.to_str().ok_or(SaveSettingsError::PathNotUtf8)?;
+        self.save_setting("vault", Value::String(vault.to_owned()))
+    }
+
+    /// Write the theme into `settings.json`, keeping every other field.
+    pub fn save_theme(&self, theme: Theme) -> Result<(), SaveSettingsError> {
+        self.save_setting("theme", Value::String(theme.as_str().to_owned()))
+    }
+
+    /// Read-modify-write one top-level field of `settings.json`.
+    fn save_setting(&self, key: &str, value: Value) -> Result<(), SaveSettingsError> {
         let path = self.config_dir().join("settings.json");
         let mut settings = match fs::read_to_string(&path) {
             Ok(text) => match serde_json_lenient::from_str(&text) {
                 Ok(Value::Object(settings)) => settings,
-                _ => return Err(SaveVaultError::NotAnObject),
+                _ => return Err(SaveSettingsError::NotAnObject),
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
-            Err(source) => return Err(SaveVaultError::Io { path, source }),
+            Err(source) => return Err(SaveSettingsError::Io { path, source }),
         };
-        let vault = vault.to_str().ok_or(SaveVaultError::PathNotUtf8)?;
-        settings.insert("vault".to_owned(), Value::String(vault.to_owned()));
+        settings.insert(key.to_owned(), value);
         let text = serde_json_lenient::to_string_pretty(&Value::Object(settings))?;
-        write_atomic(&path, text.as_bytes()).map_err(|source| SaveVaultError::Io { path, source })
+        write_atomic(&path, text.as_bytes())
+            .map_err(|source| SaveSettingsError::Io { path, source })
     }
 }
 
@@ -441,6 +462,24 @@ mod tests {
     }
 
     #[test]
+    fn save_theme_keeps_other_fields_and_reloads() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"vault":"/vaults/notes","futureOption":true}"#,
+        )
+        .expect("settings fixture");
+
+        paths(temp.path())
+            .save_theme(Theme::Light)
+            .expect("save theme");
+
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings.theme, Theme::Light);
+        assert_eq!(config.settings.vault, Some(PathBuf::from("/vaults/notes")));
+    }
+
+    #[test]
     fn save_vault_refuses_to_overwrite_a_malformed_file() {
         let temp = fixture();
         let broken = r#"{"vault": "./notes", "#;
@@ -448,7 +487,7 @@ mod tests {
 
         assert!(matches!(
             paths(temp.path()).save_vault(Path::new("/vaults/notes")),
-            Err(SaveVaultError::NotAnObject)
+            Err(SaveSettingsError::NotAnObject)
         ));
 
         assert_eq!(

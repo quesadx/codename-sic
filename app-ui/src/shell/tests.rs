@@ -2270,6 +2270,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",
+                "Dark theme",
                 "Zoom in",
                 "Zoom out",
                 "Reset zoom"
@@ -2286,6 +2287,46 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
         assert!(menu_rows(window).is_empty());
     })
     .expect("view menu");
+}
+
+#[gpui_kit::test]
+fn view_menu_toggles_the_theme_and_saves_it(cx: &mut TestAppContext) {
+    let config = tempfile::tempdir().expect("config dir");
+    let data = tempfile::tempdir().expect("data dir");
+    let state = tempfile::tempdir().expect("state dir");
+    let paths = app_runtime::AppPaths::from_dirs(
+        config.path().to_path_buf(),
+        data.path().to_path_buf(),
+        state.path().to_path_buf(),
+    );
+    let (handle, shell) = open_shell_with_paths(
+        None,
+        ShellPaths {
+            app: Some(paths),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.update(|cx| crate::theme::init(cx, app_runtime::Theme::Dark));
+    shell.update(cx, |shell, _| shell.zoom = 1.5);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        window.click("menu-view-theme", cx);
+    })
+    .expect("toggle theme");
+
+    let saved = fs::read_to_string(config.path().join("settings.json")).expect("saved settings");
+    assert!(saved.contains(r#""theme": "light""#), "settings: {saved}");
+    cx.update(|cx| {
+        let theme = Theme::global(cx);
+        assert_eq!(theme.mode, ThemeMode::Light);
+        // The mode change reloads the registered theme; the zoom must survive it.
+        assert_eq!(theme.font_size, px(BASE_FONT_SIZE * 1.5));
+        assert_eq!(theme.mono_font_size, px(BASE_MONO_SIZE * 1.5));
+    });
 }
 
 #[gpui_kit::test]

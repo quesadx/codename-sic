@@ -327,6 +327,14 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_sidebar_side(cx),
         ));
+        rows.push(top_menu_item(
+            "menu-view-theme",
+            "Dark theme",
+            true,
+            cx.theme().is_dark(),
+            cx,
+            |this, _, cx| this.toggle_theme(cx),
+        ));
         rows.push(top_menu_separator(cx));
         rows.push(top_menu_item(
             "menu-view-zoom-in",
@@ -353,6 +361,25 @@ impl Shell {
             |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
         ));
         rows
+    }
+
+    /// Switch light/dark from the View menu and remember it in settings.json.
+    pub(super) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = if cx.theme().is_dark() {
+            app_runtime::Theme::Light
+        } else {
+            app_runtime::Theme::Dark
+        };
+        crate::theme::apply(cx, next);
+        // A mode change reloads the registered theme, so restore the zoomed sizes.
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_size = px(BASE_FONT_SIZE * self.zoom);
+            theme.mono_font_size = px(BASE_MONO_SIZE * self.zoom);
+        });
+        if let Some(Err(error)) = self.app_paths.as_ref().map(|paths| paths.save_theme(next)) {
+            tracing::warn!(%error, "theme changed, but settings.json was not updated");
+        }
+        cx.notify();
     }
 
     fn settings_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

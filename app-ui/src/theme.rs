@@ -33,14 +33,19 @@ pub(crate) fn accent(theme: &Theme) -> Hsla {
 }
 
 pub fn init(cx: &mut App, preference: app_runtime::Theme) {
-    let mode = match preference {
-        app_runtime::Theme::Dark => ThemeMode::Dark,
-        app_runtime::Theme::Light => ThemeMode::Light,
-    };
     let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::warn!(%error, "could not load the bundled Lilex fonts");
     }
+    apply(cx, preference);
+}
+
+/// Switch the mode and reinstall sic's palette for it.
+pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
+    let mode = match preference {
+        app_runtime::Theme::Dark => ThemeMode::Dark,
+        app_runtime::Theme::Light => ThemeMode::Light,
+    };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
         // One family everywhere; bundle version 2.700 (OFL-1.1, see app-ui/assets/fonts).
