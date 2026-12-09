@@ -699,6 +699,8 @@ struct NoteView {
     pending_change: bool,
     /// An edit batch updated `words` since the last frame.
     edits_applied: bool,
+    /// Cached dirty state; edits set it, undo/redo recompute it next frame.
+    dirty: bool,
     /// Set when the on-disk bytes changed under us; save asks the user to choose.
     conflict: bool,
     /// Inline save/switch error, cleared on the next successful action.
@@ -779,6 +781,7 @@ impl NoteView {
             words: WordCount::default(),
             pending_change: false,
             edits_applied: false,
+            dirty: false,
             conflict: false,
             message: None,
             preview: false,
@@ -846,11 +849,20 @@ impl NoteView {
         self.words = words;
         self.pending_change = false;
         self.edits_applied = false;
+        self.dirty = false;
         self.conflict = false;
         self.message = None;
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
+        if self.pending_change {
+            self.compute_dirty(cx)
+        } else {
+            self.dirty
+        }
+    }
+
+    fn compute_dirty(&self, cx: &App) -> bool {
         match &self.body {
             NoteBody::Loaded { content, editor } => {
                 // Compare the rope in place: `value()` materializes the whole buffer.
@@ -1068,6 +1080,7 @@ impl Shell {
         };
         note.words.apply(edits);
         note.edits_applied = true;
+        note.dirty = true;
     }
 
     /// Undo and redo change the buffer without an edit batch; recount next frame.
@@ -1092,6 +1105,7 @@ impl Shell {
             {
                 note.words = WordCount::new(editor.read(cx).text());
             }
+            note.dirty = note.compute_dirty(cx);
             note.edits_applied = false;
         }
     }

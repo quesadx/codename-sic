@@ -267,6 +267,7 @@ impl Shell {
             tab.words = WordCount::new(editor.read(cx).text());
             tab.pending_change = false;
             tab.edits_applied = false;
+            tab.dirty = false;
         }
         tab.sync_preview(&text, cx);
     }

@@ -209,6 +209,7 @@ impl Shell {
                     content: NoteContent { text, hash },
                     editor,
                 };
+                note.dirty = false;
                 note.message = None;
                 true
             }
@@ -290,6 +291,7 @@ impl Shell {
                     },
                     editor,
                 };
+                note.dirty = false;
                 note.conflict = false;
                 note.message = None;
                 note.sync_preview(&text, cx);
