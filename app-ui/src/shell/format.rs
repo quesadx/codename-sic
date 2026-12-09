@@ -55,16 +55,19 @@ pub(super) fn tab_labels(paths: &[&str]) -> Vec<String> {
     labels
 }
 
-/// Add `.md` unless the name already ends in it, in any case.
+/// Return the vault file name for a note, with a lowercase `.md` suffix.
+///
+/// The vault lists only lowercase `.md` files, so canonicalise any other case
+/// instead of creating a file the list would hide.
 pub(super) fn markdown_file_name(name: &str) -> String {
-    if Path::new(name)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-    {
-        name.to_owned()
-    } else {
-        format!("{name}.md")
-    }
+    let stem = match Path::new(name).extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("md") => name
+            .strip_suffix(ext)
+            .and_then(|rest| rest.strip_suffix('.'))
+            .unwrap_or(name),
+        _ => name,
+    };
+    format!("{stem}.md")
 }
 
 /// The last directory and name, used when two tabs share a file name.

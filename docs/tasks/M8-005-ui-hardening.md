@@ -76,6 +76,10 @@ nix develop -c ./scripts/check.sh
   (`/tmp/opencode/sic-m8-005`, detached at `914a52b`): `nix develop -c
   ./scripts/check.sh` printed `all checks passed` (fmt, clippy, nextest,
   doctests, machete, deny, audit, task board, dependency policy).
+- 2026-12-08 agent: corrected the `.md` fix in review: the vault lists only
+  lowercase `.md`, so a created `Note.MD` would vanish from the list after a
+  reload. `markdown_file_name` now canonicalises any case to `.md` (and keeps a
+  single suffix); the helper test covers `note`, `note.md` and `note.MD`.
 
 ## Result
 
@@ -83,6 +87,6 @@ Done. The M8 shell modules keep their rendering and behavior while sharing the
 repeated paths: command dispatch is label-bound, prompt palettes and calendar
 header buttons have one builder, project task/board states share row builders,
 and note opening/pane switching have single entry points. Two stale-result races
-(repo snapshots and calendar reloads) are closed, `.md` handling is
-case-insensitive, and a leftover shortcut hint is removed. No dependency, token
-or visual-design change.
+(repo snapshots and calendar reloads) are closed, new note names always keep a single
+lowercase `.md` suffix that the vault lists, and a leftover shortcut hint is removed. No
+dependency, token or visual-design change.

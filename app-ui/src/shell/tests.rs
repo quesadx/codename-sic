@@ -1152,10 +1152,11 @@ fn preview_body_hides_only_a_closed_leading_block() {
 }
 
 #[test]
-fn markdown_file_name_keeps_any_case_md_suffix() {
+fn markdown_file_name_canonicalises_the_md_suffix() {
     assert_eq!(markdown_file_name("note"), "note.md");
-    assert_eq!(markdown_file_name("note.MD"), "note.MD");
-    assert_eq!(markdown_file_name("dir/note.Md"), "dir/note.Md");
+    assert_eq!(markdown_file_name("note.md"), "note.md");
+    assert_eq!(markdown_file_name("note.MD"), "note.md");
+    assert_eq!(markdown_file_name("dir/note.Md"), "dir/note.md");
 }
 
 #[test]
