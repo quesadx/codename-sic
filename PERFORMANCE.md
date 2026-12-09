@@ -143,19 +143,21 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
 ### PERF-006 — cache the dirty state from edit and undo signals
 
 - **Run:** 2. **Area:** tab strip and status bar, per open tab.
-- **What:** an edit batch sets the tab dirty; undo/redo are captured on the note editor
-  wrapper and recompute the flag from the rope next frame; save, overwrite and external
-  writes clear it. `is_dirty` falls back to the rope compare while a recompute is
-  pending.
+- **What:** an edit batch sets the tab dirty; a different length is dirty without a
+  buffer pass, and deleting back to the saved length compares once. Undo/redo are
+  captured on the note editor wrapper and recompute the flag next frame; save,
+  overwrite and external writes clear it. `is_dirty` recomputes while a change is
+  pending or while a same-length dirty buffer may have returned to clean.
 - **Why it works:** the tab strip and the status bar each compared the full rope against
-  the saved text for every open tab, every frame. Both reads are now one cached bool.
-  Run 1 rejected a latch fed only by `Change`; this version is safe because undo/redo
-  have an explicit capture signal and recompute instead of latching.
+  the saved text for every open tab, every frame. Both reads are now one cached bool,
+  with a length shortcut for the common dirty case. Run 1 rejected a latch fed only by
+  `Change`; this version is safe because deletes and undo/redo recompute instead of
+  latching.
 - **Files:** `app-ui/src/shell/mod.rs`, `app-ui/src/shell/tabs.rs`,
   `app-ui/src/shell/editor.rs`.
 - **Measured:** release 1 MB full UI frame 1.714 ms → 1.572 ms (−8.3%, above noise).
-  The typed-word/undo test also asserts the tab returns to clean.
-- **Commit:** `dfe431f`.
+  Tests assert both undo and backspace return a typed word to clean.
+- **Commit:** `dfe431f`, `1315164`.
 
 ## Tried and rejected
 
@@ -226,10 +228,11 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
   index rescan, in-place rope dirty compare, O(1) char/caret reads (Run 1); a single
   vault walk already feeds both lists; the first note is read from the same entry.
 - **Verification:** `nix develop -c ./scripts/check.sh` green; `cargo test -p app-ui
-  --lib` 148 passed. New tests: agenda renders only visible rows, word windows count
-  splits/merges/multi-byte text, typed word and undo-to-clean word count. The task pane
-  reopen and project pane open were measured but their duplicate rescan is left in the
-  backlog because it is a load-time, not per-frame, cost.
+  --lib` 147 passed. New tests: agenda renders only visible rows, word windows count
+  splits/merges/multi-byte text, typed word and undo-to-clean word count, and deleting
+  typed text clears the dirty state. The task pane reopen and project pane open were
+  measured but their duplicate rescan is left in the backlog because it is a load-time,
+  not per-frame, cost.
 - **Why stop:** the two largest per-frame costs left by Run 1 (agenda rows and the
   word split) are gone, and the dirty cache removes the remaining per-tab rope pass.
   The next measured win is load-time index work (about 20–30 ms per pane open); it
