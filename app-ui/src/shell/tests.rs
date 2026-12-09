@@ -3533,6 +3533,12 @@ fn top_bar_and_tab_strip_open_the_note_prompts(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        let bar = window.find("top-bar").bounds().center().x;
+        let jump = window.find("top-bar-jump").bounds().center().x;
+        assert!(
+            (jump - bar).abs() <= px(1.),
+            "Go to note is centred in the top bar"
+        );
         window.click("top-bar-jump", cx);
         window.render_frame(cx);
         assert!(window.try_find("palette").is_some());

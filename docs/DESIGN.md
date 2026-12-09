@@ -43,9 +43,10 @@ off; surfaces stay solid.
 
 ## Structure
 
-- Top bar 34px across the whole window: the File/View/Settings menus, then, when a
-  vault is open, a hairline and a `Search` + **Go to note** control that opens the quick
-  switcher, and the vault name muted at the right. There is no `sic` wordmark; the
+- Top bar 34px across the whole window: the File/View/Settings menus at the left, the
+  vault name muted at the right, and, when a vault is open, a `Search` + **Go to note**
+  control that opens the quick switcher centred in the window (the side regions take
+  equal width so it stays on the window's midline). There is no `sic` wordmark; the
   window title carries the app name.
 - Sidebar 248px by default, resized by dragging its outer edge (clamped to 160–480px,
   double-click the edge to reset): six icon options in a 34px toolbar (Notes, Tasks,

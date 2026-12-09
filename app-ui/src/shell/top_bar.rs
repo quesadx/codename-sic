@@ -18,62 +18,80 @@ impl Shell {
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
+            // Equal side regions keep the vault jump control at the window centre.
             .child(
-                Button::new("menu-file")
-                    .label("File")
-                    .ghost()
-                    .small()
-                    .compact()
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::File, cx))),
-            )
-            .child(
-                Button::new("menu-view")
-                    .label("View")
-                    .ghost()
-                    .small()
-                    .compact()
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::View, cx))),
-            )
-            .child(
-                Button::new("menu-settings")
-                    .label("Settings")
-                    .ghost()
-                    .small()
-                    .compact()
-                    .on_click(
-                        cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::Settings, cx)),
-                    ),
-            )
-            .when(self.vault.is_some(), |bar| {
-                bar.child(div().w(px(1.)).h(rems(1.)).mx_1().bg(border))
+                div()
+                    .flex()
+                    .flex_1()
+                    .items_center()
+                    .gap_1()
                     .child(
-                        Button::new("top-bar-jump")
-                            .label("Go to note")
-                            .icon(Icon::new(IconName::Search))
+                        Button::new("menu-file")
+                            .label("File")
                             .ghost()
                             .small()
                             .compact()
-                            .tooltip("Jump to a note in this vault")
-                            .accessibility_label("Go to note")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_palette(PaletteMode::Notes, window, cx);
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::File, cx)),
+                            ),
                     )
-            })
-            .child(div().flex_1())
-            .when_some(self.vault.as_ref(), |bar, vault| {
+                    .child(
+                        Button::new("menu-view")
+                            .label("View")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::View, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("menu-settings")
+                            .label("Settings")
+                            .ghost()
+                            .small()
+                            .compact()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_menu(TopMenu::Settings, cx)
+                            })),
+                    ),
+            )
+            .when(self.vault.is_some(), |bar| {
                 bar.child(
-                    div()
-                        .id("vault-name")
-                        .test_support()
-                        .aria_label(vault.name.clone())
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(vault.name.clone()),
+                    Button::new("top-bar-jump")
+                        .label("Go to note")
+                        .icon(Icon::new(IconName::Search))
+                        .ghost()
+                        .small()
+                        .compact()
+                        .tooltip("Jump to a note in this vault")
+                        .accessibility_label("Go to note")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.open_palette(PaletteMode::Notes, window, cx);
+                        })),
                 )
             })
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .justify_end()
+                    .when_some(self.vault.as_ref(), |right, vault| {
+                        right.child(
+                            div()
+                                .id("vault-name")
+                                .test_support()
+                                .aria_label(vault.name.clone())
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(vault.name.clone()),
+                        )
+                    }),
+            )
     }
 
     pub(super) fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
