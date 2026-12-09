@@ -5385,3 +5385,26 @@ fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
     })
     .expect("draft kept");
 }
+
+#[gpui_kit::test]
+fn the_task_pane_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let mut body = String::new();
+    for task in 0..400 {
+        body.push_str(&format!("- [ ] task {task}\n"));
+    }
+    write(&temp.path().join("tasks.md"), &body);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("task-0").is_some(), "first row is in view");
+        assert!(
+            window.try_find("task-399").is_none(),
+            "a row far below the viewport is not rendered"
+        );
+    })
+    .expect("frame");
+}

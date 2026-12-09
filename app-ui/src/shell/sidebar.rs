@@ -444,24 +444,45 @@ impl Shell {
                 ))
                 .into_any_element(),
             TaskList::Loaded(tasks) => {
-                let mut rows = Vec::with_capacity(tasks.len());
-                for (index, task) in tasks.iter().enumerate() {
-                    rows.push(task_row(
-                        index,
-                        task,
-                        self.task_selected == index,
-                        &self.follow_ups,
-                        cx,
-                    ));
-                }
+                // Only the rows in view become elements; the task list can hold
+                // thousands of rows in a large vault.
+                let sizes = Rc::new(vec![size(px(0.), tree_row_height(self.zoom)); tasks.len()]);
                 let list = div()
                     .id("task-list")
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
-                    .children(rows);
+                    .child(
+                        v_virtual_list(
+                            cx.entity(),
+                            "task-rows",
+                            sizes,
+                            move |shell, range, _, cx| {
+                                let TaskList::Loaded(tasks) = &shell.tasks else {
+                                    return Vec::new();
+                                };
+                                let selected = shell.task_selected;
+                                let mut rows = Vec::with_capacity(range.len());
+                                for index in range {
+                                    let Some(task) = tasks.get(index) else {
+                                        continue;
+                                    };
+                                    rows.push(task_row(
+                                        index,
+                                        task,
+                                        selected == index,
+                                        &shell.follow_ups,
+                                        cx,
+                                    ));
+                                }
+                                rows
+                            },
+                        )
+                        .track_scroll(&self.task_scroll)
+                        .flex_1()
+                        .min_h_0(),
+                    );
                 let message = self.task_message.as_ref().map(|message| {
                     div()
                         .id("task-message")

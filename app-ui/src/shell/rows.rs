@@ -30,7 +30,7 @@ pub(super) fn task_row(
     selected: bool,
     follow_ups: &FollowUpLoad,
     cx: &mut Context<Shell>,
-) -> impl IntoElement + 'static {
+) -> impl IntoElement + 'static + use<> {
     let theme = cx.theme();
     let foreground = if task.status == "todo" {
         theme.sidebar_foreground
