@@ -7,7 +7,8 @@
 //! alarms are not expanded yet (D-0023).
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use app_calendar::{
@@ -32,29 +33,50 @@ pub(crate) struct DueReminder {
     pub body: String,
 }
 
-/// Start the reminder loop for a vault. The thread exits with the process.
-pub(crate) fn start(vault: &Path) {
-    let root = vault.join(CALENDAR_DIR);
-    let spawned = std::thread::Builder::new()
-        .name("sic-reminders".to_string())
-        .spawn(move || {
-            let mut scheduler = Scheduler::default();
-            loop {
-                let now = Timestamp::now();
-                for reminder in scheduler.due(&root, now) {
-                    match notify(&reminder) {
-                        Ok(()) => scheduler.mark(reminder.key, now),
-                        Err(error) => {
-                            tracing::warn!(%error, summary = %reminder.summary, "reminder notification failed");
+/// The vault the reminder loop reads; a vault switch updates it in place.
+static VAULT: Mutex<Option<PathBuf>> = Mutex::new(None);
+static POLLER: OnceLock<()> = OnceLock::new();
+
+/// Start the reminder loop for a vault, or move it when the vault changes.
+/// The thread exits with the process.
+pub(crate) fn set_vault(vault: Option<PathBuf>) {
+    let has_vault = vault.is_some();
+    let mut current = VAULT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *current = vault;
+    drop(current);
+    if !has_vault {
+        return;
+    }
+    POLLER.get_or_init(|| {
+        let spawned = std::thread::Builder::new()
+            .name("sic-reminders".to_string())
+            .spawn(|| {
+                let mut scheduler = Scheduler::default();
+                loop {
+                    let now = Timestamp::now();
+                    let root = VAULT
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    if let Some(root) = root {
+                        for reminder in scheduler.due(&root.join(CALENDAR_DIR), now) {
+                            match notify(&reminder) {
+                                Ok(()) => scheduler.mark(reminder.key, now),
+                                Err(error) => {
+                                    tracing::warn!(%error, summary = %reminder.summary, "reminder notification failed");
+                                }
+                            }
                         }
                     }
+                    std::thread::sleep(POLL);
                 }
-                std::thread::sleep(POLL);
-            }
-        });
-    if let Err(error) = spawned {
-        tracing::error!(%error, "could not start the reminder thread");
-    }
+            });
+        if let Err(error) = spawned {
+            tracing::error!(%error, "could not start the reminder thread");
+        }
+    });
 }
 
 #[derive(Default)]

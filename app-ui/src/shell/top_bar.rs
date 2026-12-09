@@ -369,6 +369,18 @@ impl Shell {
             .map(|dir| file_url(&dir.join("keymap.json")));
 
         let mut rows: Vec<AnyElement> = vec![top_menu_item(
+            "menu-settings-vault",
+            if self.vault.is_some() {
+                "Change vault folder…"
+            } else {
+                "Choose vault folder…"
+            },
+            true,
+            false,
+            cx,
+            |this, window, cx| this.choose_vault(window, cx),
+        )];
+        rows.push(top_menu_item(
             "menu-settings-folder",
             "Open config folder",
             folder.is_some(),
@@ -379,7 +391,7 @@ impl Shell {
                     cx.open_url(url);
                 }
             },
-        )];
+        ));
         let enabled = settings.is_some();
         rows.push(top_menu_item(
             "menu-settings-settings",

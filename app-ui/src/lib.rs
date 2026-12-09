@@ -68,9 +68,8 @@ pub fn run() {
     let index_path = vault.as_ref().map(|path| runtime.paths.index_path(path));
     let zoom_path = Some(runtime.paths.state_dir().join("zoom"));
     let sidebar_width_path = Some(runtime.paths.state_dir().join("sidebar-width"));
-    if let Some(vault) = &vault {
-        reminders::start(vault);
-    }
+    let app_paths = runtime.paths.clone();
+    reminders::set_vault(vault.clone());
     gpui_kit::application()
         .with_assets(AppAssets)
         .run(move |cx: &mut App| {
@@ -98,9 +97,12 @@ pub fn run() {
                     let shell = cx.new(|cx| {
                         shell::Shell::new(
                             vault,
-                            index_path,
-                            zoom_path,
-                            sidebar_width_path,
+                            shell::ShellPaths {
+                                index: index_path,
+                                zoom: zoom_path,
+                                sidebar_width: sidebar_width_path,
+                                app: Some(app_paths),
+                            },
                             window,
                             cx,
                         )

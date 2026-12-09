@@ -37,6 +37,31 @@ fn open_shell_with_index_keymap(
     index: Option<PathBuf>,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    open_shell_with_paths_keymap(
+        vault,
+        keymap,
+        ShellPaths {
+            index,
+            ..Default::default()
+        },
+        cx,
+    )
+}
+
+fn open_shell_with_paths(
+    vault: Option<PathBuf>,
+    paths: ShellPaths,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    open_shell_with_paths_keymap(vault, &Keymap::default(), paths, cx)
+}
+
+fn open_shell_with_paths_keymap(
+    vault: Option<PathBuf>,
+    keymap: &Keymap,
+    paths: ShellPaths,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(gpui_kit::init);
     cx.update(|cx| crate::shell::init(cx, keymap));
     let options = WindowOptions {
@@ -48,7 +73,7 @@ fn open_shell_with_index_keymap(
     };
     cx.update(|cx| {
         gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(vault, index, None, None, window, cx))
+            cx.new(|cx| Shell::new(vault, paths, window, cx))
         })
         .expect("open test window")
     })
@@ -2299,6 +2324,7 @@ fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
         assert_eq!(
             menu_rows(window),
             [
+                "Change vault folder…",
                 "Open config folder",
                 "Open settings.json",
                 "Open keymap.json"
@@ -2306,6 +2332,94 @@ fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
         );
     })
     .expect("settings menu");
+}
+
+#[gpui_kit::test]
+fn choosing_a_vault_opens_it_and_remembers_it(cx: &mut TestAppContext) {
+    let first = fixture_vault();
+    let second = tempfile::tempdir().expect("second vault");
+    write(&second.path().join("gamma.md"), "Gamma body");
+    let config = tempfile::tempdir().expect("config dir");
+    let data = tempfile::tempdir().expect("data dir");
+    let state = tempfile::tempdir().expect("state dir");
+    let paths = app_runtime::AppPaths::from_dirs(
+        config.path().to_path_buf(),
+        data.path().to_path_buf(),
+        state.path().to_path_buf(),
+    );
+    let (handle, shell) = open_shell_with_paths(
+        Some(first.path().to_path_buf()),
+        ShellPaths {
+            app: Some(paths),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-settings", cx);
+        window.render_frame(cx);
+        window.click("menu-settings-vault", cx);
+    })
+    .expect("choose vault");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response({
+        let chosen = second.path().to_path_buf();
+        move |options| {
+            assert!(options.directories);
+            assert!(!options.files);
+            assert!(!options.multiple);
+            Some(vec![chosen])
+        }
+    });
+    cx.run_until_parked();
+
+    let (name, index_path, tabs) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (
+            shell.vault.as_ref().map(|vault| vault.name.clone()),
+            shell.index_path.clone(),
+            tab_paths(shell),
+        )
+    });
+    assert_eq!(
+        name.as_deref(),
+        second.path().file_name().and_then(|name| name.to_str())
+    );
+    assert!(tabs.is_empty(), "tabs from the old vault: {tabs:?}");
+    assert!(
+        index_path.expect("index path").starts_with(data.path()),
+        "index should move to the new vault"
+    );
+
+    let saved = fs::read_to_string(config.path().join("settings.json")).expect("saved settings");
+    let canonical = fs::canonicalize(second.path()).expect("canonical vault");
+    assert!(
+        saved.contains(canonical.to_str().expect("utf8 vault path")),
+        "settings: {saved}"
+    );
+}
+
+#[gpui_kit::test]
+fn changing_vault_with_a_dirty_tab_is_refused(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, " changed", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-settings", cx);
+        window.render_frame(cx);
+        window.click("menu-settings-vault", cx);
+    })
+    .expect("refuse vault change");
+    assert!(!cx.did_prompt_for_paths(), "the picker must stay closed");
+
+    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
+    assert_eq!(message.as_deref(), Some(UNSAVED_VAULT));
 }
 
 #[gpui_kit::test]

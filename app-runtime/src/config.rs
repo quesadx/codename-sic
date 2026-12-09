@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -33,6 +34,69 @@ pub struct Keymap {
 pub struct Config {
     pub settings: Settings,
     pub keymap: Keymap,
+}
+
+/// A settings write that was refused instead of losing the user's file.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveVaultError {
+    #[error("settings.json must contain one JSON object")]
+    NotAnObject,
+    #[error("the vault path is not valid UTF-8")]
+    PathNotUtf8,
+    #[error("could not write {path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("could not serialize settings: {0}")]
+    Serialize(#[from] serde_json_lenient::Error),
+}
+
+impl AppPaths {
+    /// Write the vault path into `settings.json`, keeping every other field.
+    ///
+    /// A malformed file is left untouched rather than replaced, so the user's text can
+    /// be fixed by hand. Comments in an existing JSONC file are not preserved; see the
+    /// shortcut note on [`write_atomic`].
+    pub fn save_vault(&self, vault: &Path) -> Result<(), SaveVaultError> {
+        let path = self.config_dir().join("settings.json");
+        let mut settings = match fs::read_to_string(&path) {
+            Ok(text) => match serde_json_lenient::from_str(&text) {
+                Ok(Value::Object(settings)) => settings,
+                _ => return Err(SaveVaultError::NotAnObject),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+            Err(source) => return Err(SaveVaultError::Io { path, source }),
+        };
+        let vault = vault.to_str().ok_or(SaveVaultError::PathNotUtf8)?;
+        settings.insert("vault".to_owned(), Value::String(vault.to_owned()));
+        let text = serde_json_lenient::to_string_pretty(&Value::Object(settings))?;
+        write_atomic(&path, text.as_bytes()).map_err(|source| SaveVaultError::Io { path, source })
+    }
+}
+
+// shortcut: the rewrite drops JSONC comments, upgrade when settings need
+// comment-preserving edits.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "settings file has no parent",
+        )
+    })?;
+    let temp = parent.join(format!(".settings.json.{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut file = fs::File::create(&temp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        // Windows cannot rename over a file that is still open.
+        drop(file);
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 impl Config {
@@ -336,5 +400,60 @@ mod tests {
         );
         assert!(resolve_vault("~", config_dir, None).is_err());
         assert!(resolve_vault("~other/notes", config_dir, Some(home)).is_err());
+    }
+
+    #[test]
+    fn save_vault_keeps_other_fields_and_reloads() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"theme":"light","futureOption":true}"#,
+        )
+        .expect("settings fixture");
+
+        paths(temp.path())
+            .save_vault(Path::new("/vaults/notes"))
+            .expect("save vault");
+
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings.vault, Some(PathBuf::from("/vaults/notes")));
+        assert_eq!(config.settings.theme, Theme::Light);
+        let saved: Value = serde_json_lenient::from_str(
+            &fs::read_to_string(temp.path().join("settings.json")).expect("saved settings"),
+        )
+        .expect("saved settings parse");
+        assert_eq!(saved["futureOption"], Value::Bool(true));
+    }
+
+    #[test]
+    fn save_vault_creates_missing_settings() {
+        let temp = fixture();
+
+        paths(temp.path())
+            .save_vault(Path::new("/vaults/notes"))
+            .expect("save vault");
+
+        assert_eq!(
+            Config::load(&paths(temp.path())).settings.vault,
+            Some(PathBuf::from("/vaults/notes"))
+        );
+        assert_eq!(fs::read_dir(temp.path()).expect("config dir").count(), 1);
+    }
+
+    #[test]
+    fn save_vault_refuses_to_overwrite_a_malformed_file() {
+        let temp = fixture();
+        let broken = r#"{"vault": "./notes", "#;
+        fs::write(temp.path().join("settings.json"), broken).expect("settings fixture");
+
+        assert!(matches!(
+            paths(temp.path()).save_vault(Path::new("/vaults/notes")),
+            Err(SaveVaultError::NotAnObject)
+        ));
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join("settings.json")).expect("settings"),
+            broken
+        );
     }
 }

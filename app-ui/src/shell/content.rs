@@ -28,7 +28,16 @@ impl Shell {
         } else {
             match (&self.vault, self.active_tab()) {
                 (None, _) => {
-                    let mut actions = Vec::new();
+                    let mut actions = vec![
+                        Button::new("content-choose-vault")
+                            .label("Choose vault folder…")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_vault(window, cx);
+                            }))
+                            .into_any_element(),
+                    ];
                     if can_open_settings {
                         actions.push(
                             Button::new("content-config-folder")
@@ -46,7 +55,7 @@ impl Shell {
                     centered_hint_message(
                         "content",
                         "No vault open".to_owned(),
-                        "Launch sic with a folder, or set \"vault\" in settings.json.".to_owned(),
+                        "Choose a folder to use as your vault.".to_owned(),
                         muted,
                         actions,
                     )

@@ -1,0 +1,111 @@
+//! Choosing the vault folder in place.
+
+use gpui_kit::PathPromptOptions;
+
+use super::*;
+
+impl Shell {
+    /// Open the platform folder picker and switch to the chosen vault.
+    pub(super) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.iter().any(|tab| tab.is_dirty(cx)) {
+            self.pane = SidebarPane::Notes;
+            self.tree_message = Some(UNSAVED_VAULT.to_owned());
+            cx.notify();
+            return;
+        }
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use this folder".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update_in(cx, |shell, window, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        shell.open_vault_at(path, window, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    shell.vault_notice(format!("Could not choose a vault folder: {error}"), cx);
+                }
+                Err(_) => {
+                    shell.vault_notice("The folder picker closed unexpectedly.".to_owned(), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Replace the startup vault with `path`, resetting everything scoped to it.
+    pub(super) fn open_vault_at(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opened = match open_vault(&path) {
+            Ok(opened) => opened,
+            Err(error) => {
+                self.vault_notice(format!("Could not open {}: {error}", path.display()), cx);
+                return;
+            }
+        };
+        let root = opened.vault.root().to_path_buf();
+        let saved = self.app_paths.as_ref().map(|paths| paths.save_vault(&root));
+        let name = opened.name.clone();
+        self.vault = Some(VaultView {
+            vault: opened.vault,
+            name: name.clone(),
+            notes: opened.notes,
+            folders: opened.folders,
+            selected: None,
+        });
+        self.index_path = self.app_paths.as_ref().map(|paths| paths.index_path(&root));
+        self.error = None;
+        self.open_menu = None;
+        self.palette = None;
+        self.tabs.clear();
+        self.active = None;
+        self.pending_replace = None;
+        self.load_seq = self.load_seq.wrapping_add(1);
+        self.showing_view = false;
+        self.project_open = None;
+        self.calendar = None;
+        self.calendar_editor = None;
+        self.backlinks = BacklinkLoad::Loaded(Vec::new());
+        self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
+        self.tree_message = match saved {
+            Some(Err(error)) => Some(format!(
+                "Vault opened, but settings.json was not updated: {error}"
+            )),
+            _ => Some(format!("Opened vault {name}.")),
+        };
+        self.pane = SidebarPane::Notes;
+        self.rebuild_tree();
+        crate::reminders::set_vault(Some(root));
+        // A rescan started for the old vault must not block this one.
+        self.index_rescanning = false;
+        window.focus(&self.focus, cx);
+        self.rescan_index(window, cx);
+        cx.notify();
+    }
+
+    /// Show a vault-level message where the current pane can see it.
+    fn vault_notice(&mut self, message: String, cx: &mut Context<Self>) {
+        if self.vault.is_some() {
+            self.pane = SidebarPane::Notes;
+            self.tree_message = Some(message);
+        } else {
+            self.error = Some(message);
+        }
+        cx.notify();
+    }
+}

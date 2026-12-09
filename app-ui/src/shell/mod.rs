@@ -22,7 +22,7 @@ use app_git::{
     FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
 };
 use app_projects::{self, Project, ProjectList, ProjectRecord};
-use app_runtime::Keymap;
+use app_runtime::{AppPaths, Keymap};
 use app_sync::secrets::{self, SecretKind};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
@@ -65,6 +65,8 @@ const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks."
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when quitting would lose an unsaved buffer or event draft.
 const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
+/// Shown when changing the vault would leave an unsaved buffer behind.
+const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "Raw";
@@ -362,6 +364,8 @@ pub struct Shell {
     focus: FocusHandle,
     vault: Option<VaultView>,
     error: Option<String>,
+    /// App directories for a vault switch; None in unit tests that do not switch.
+    app_paths: Option<AppPaths>,
     /// File, View or Settings menu open under the top bar.
     open_menu: Option<TopMenu>,
     /// Open note tabs in strip order; each keeps its own editor and mode.
@@ -463,6 +467,17 @@ pub struct Shell {
     follow_ups_message: Option<String>,
     /// Injectable forge for tests and future providers; GitHub when None.
     forge: Option<Arc<dyn Forge>>,
+}
+
+/// Optional app-state locations. Tests omit them or point them at temp directories.
+#[derive(Default)]
+pub struct ShellPaths {
+    /// Persistent search index for the startup vault.
+    pub index: Option<PathBuf>,
+    pub zoom: Option<PathBuf>,
+    pub sidebar_width: Option<PathBuf>,
+    /// Config and data directories; without them the shell cannot switch vaults.
+    pub app: Option<AppPaths>,
 }
 
 struct CalendarView {
@@ -935,14 +950,18 @@ enum PaletteMode {
 impl Shell {
     pub fn new(
         vault: Option<PathBuf>,
-        index_path: Option<PathBuf>,
-        zoom_path: Option<PathBuf>,
-        sidebar_width_path: Option<PathBuf>,
+        paths: ShellPaths,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let ShellPaths {
+            index: index_path,
+            zoom: zoom_path,
+            sidebar_width: sidebar_width_path,
+            app,
+        } = paths;
         let zoom = zoom_path.as_deref().map_or(1.0, load_zoom);
         let sidebar_width = sidebar_width_path
             .as_deref()
@@ -998,10 +1017,12 @@ impl Shell {
         });
         let active = tab.is_some().then_some(0);
         let tabs = tab.into_iter().collect();
+        let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         Self {
             focus,
             vault,
             error,
+            app_paths: app,
             open_menu: None,
             tabs,
             active,
@@ -1030,9 +1051,7 @@ impl Shell {
             backlinks: BacklinkLoad::Loaded(Vec::new()),
             backlink_selected: 0,
             backlink_load_id: 0,
-            config_dir: app_runtime::AppPaths::resolve()
-                .ok()
-                .map(|paths| paths.config_dir().to_path_buf()),
+            config_dir,
             zoom,
             zoom_path,
             sidebar_width,
@@ -1208,6 +1227,7 @@ mod tasks;
 mod tests;
 mod top_bar;
 mod tree;
+mod vault;
 
 use format::*;
 use layout::*;

@@ -1,9 +1,9 @@
 # sic — development plan
 
 Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish in
-progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008, M8-009 and M8-010 done,
-M8-002 todo, gate not met); M9 Live Preview is planned post-v1 and spike-gated (not
-started); M6 done
+progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008, M8-009, M8-010 and
+M8-011 done, M8-002 todo, gate not met); M9 Live Preview is planned post-v1 and
+spike-gated (not started); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4
 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
 views and GitHub follow-up resolution shipped in M5. Remote sync (WebDAV/Nextcloud,
@@ -218,10 +218,10 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 
 ## M8 — Tabs (post-v1)
 
-Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008, M8-009 and
-M8-010 done, M8-002 todo).** Several notes open in tabs, replace and new-tab flows,
-dirty replace/close prompts, and a safe quit; `./scripts/check.sh` green. No tab
-persistence, drag-reorder or splits.
+Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008,
+M8-009, M8-010 and M8-011 done, M8-002 todo).** Several notes open in tabs, replace and
+new-tab flows, dirty replace/close prompts, and a safe quit; `./scripts/check.sh` green.
+No tab persistence, drag-reorder or splits.
 
 | Task | Title |
 |---|---|
@@ -235,6 +235,7 @@ persistence, drag-reorder or splits.
 | [M8-008](tasks/M8-008-open-path-perf.md) | Open-path and index performance |
 | [M8-009](tasks/M8-009-tree-virtualization.md) | Virtualized vault tree |
 | [M8-010](tasks/M8-010-pane-rail.md) | Window-edge pane rail |
+| [M8-011](tasks/M8-011-vault-picker.md) | Vault folder picker |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;
