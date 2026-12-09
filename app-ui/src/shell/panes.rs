@@ -108,6 +108,8 @@ impl Shell {
 
         self.repo_project = Some(project_path.clone());
         self.repo_load = RepoLoad::Loading;
+        self.repo_load_id = self.repo_load_id.wrapping_add(1);
+        let load_id = self.repo_load_id;
         cx.spawn_in(window, async move |this, cx| {
             let views = cx
                 .background_spawn(async move {
@@ -127,7 +129,9 @@ impl Shell {
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
-                if shell.repo_project.as_deref() != Some(project_path.as_str()) {
+                if shell.repo_load_id != load_id
+                    || shell.repo_project.as_deref() != Some(project_path.as_str())
+                {
                     return;
                 }
                 shell.repo_load = RepoLoad::Loaded(views);
@@ -160,20 +164,15 @@ impl Shell {
         let forge = match self.forge.clone() {
             Some(forge) => forge,
             None => {
-                let token = match secrets::resolve(SecretKind::GitHub) {
-                    Ok(token) => token,
-                    Err(error) => {
-                        let message = error.to_string();
-                        self.follow_ups = FollowUpLoad::Idle;
-                        self.follow_ups_message = Some(message);
-                        cx.notify();
-                        return;
-                    }
+                let resolved = match secrets::resolve(SecretKind::GitHub) {
+                    Ok(token) => GitHubForge::new(token.as_ref().map(|secret| secret.expose()))
+                        .map(|forge| Arc::new(forge) as Arc<dyn Forge>)
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
                 };
-                match GitHubForge::new(token.as_ref().map(|secret| secret.expose())) {
-                    Ok(forge) => Arc::new(forge),
-                    Err(error) => {
-                        let message = error.to_string();
+                match resolved {
+                    Ok(forge) => forge,
+                    Err(message) => {
                         self.follow_ups = FollowUpLoad::Idle;
                         self.follow_ups_message = Some(message);
                         cx.notify();
@@ -268,16 +267,7 @@ impl Shell {
                             message.push_str(&format!(" · {error}"));
                         }
                         shell.follow_ups_message = Some(message);
-                        match shell.pane {
-                            SidebarPane::Tasks | SidebarPane::Agenda => {
-                                shell.load_tasks(window, cx)
-                            }
-                            SidebarPane::Projects => {
-                                shell.load_tasks(window, cx);
-                                shell.load_projects(window, cx);
-                            }
-                            SidebarPane::Notes | SidebarPane::Links => {}
-                        }
+                        shell.refresh_tasks_if_visible(window, cx);
                     }
                     Err(error) => {
                         let message = error.to_string();
@@ -384,22 +374,20 @@ impl Shell {
     }
 
     pub(super) fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar_editor.is_some() {
-            self.refuse_editor_switch(cx);
-            return;
-        }
-        self.pane = SidebarPane::Tasks;
-        self.task_message = None;
-        window.focus(&self.focus, cx);
-        self.load_tasks(window, cx);
+        self.show_task_pane(SidebarPane::Tasks, window, cx);
     }
 
     pub(super) fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_task_pane(SidebarPane::Agenda, window, cx);
+    }
+
+    /// The task and agenda panes share their load and focus rules.
+    fn show_task_pane(&mut self, pane: SidebarPane, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = SidebarPane::Agenda;
+        self.pane = pane;
         self.task_message = None;
         window.focus(&self.focus, cx);
         self.load_tasks(window, cx);

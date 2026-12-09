@@ -48,10 +48,23 @@ pub(super) fn tab_labels(paths: &[&str]) -> Vec<String> {
     }
     for (label, path) in labels.iter_mut().zip(paths) {
         if counts.get(label).copied().unwrap_or(0) > 1 {
-            *label = (*path).to_owned();
+            label.clear();
+            label.push_str(path);
         }
     }
     labels
+}
+
+/// Add `.md` unless the name already ends in it, in any case.
+pub(super) fn markdown_file_name(name: &str) -> String {
+    if Path::new(name)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+    {
+        name.to_owned()
+    } else {
+        format!("{name}.md")
+    }
 }
 
 /// The last directory and name, used when two tabs share a file name.
@@ -65,6 +78,9 @@ pub(super) fn tab_label(path: &str) -> String {
     }
 }
 
+/// Hex digits for percent-encoding a path byte.
+const HEX: &[u8; 16] = b"0123456789ABCDEF";
+
 pub(super) fn file_url(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
     let mut url = if path.starts_with('/') {
@@ -77,7 +93,11 @@ pub(super) fn file_url(path: &Path) -> String {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b':' | b'-' | b'_' | b'.' | b'~' => {
                 url.push(byte as char);
             }
-            _ => url.push_str(&format!("%{byte:02X}")),
+            _ => {
+                url.push('%');
+                url.push(HEX[usize::from(byte >> 4)] as char);
+                url.push(HEX[usize::from(byte & 0xf)] as char);
+            }
         }
     }
     url

@@ -101,16 +101,7 @@ impl Shell {
         }) else {
             return;
         };
-        let Some(note_index) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
-        else {
-            return;
-        };
-        self.pane = SidebarPane::Notes;
-        self.select(note_index, window, cx);
-        cx.notify();
+        self.open_vault_note(&path, window, cx);
     }
 
     /// Space: flip the selected task's checkbox in its source note.
@@ -205,11 +196,7 @@ impl Shell {
             return;
         }
 
-        let relative = if title.ends_with(".md") {
-            title.to_owned()
-        } else {
-            format!("{title}.md")
-        };
+        let relative = markdown_file_name(title);
         let result = {
             let Some(view) = self.vault.as_mut() else {
                 self.close_palette(window, cx);

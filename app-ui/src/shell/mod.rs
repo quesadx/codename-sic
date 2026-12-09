@@ -75,19 +75,33 @@ const SIDEBAR_MAX_WIDTH: f32 = 30.;
 /// configurable capture target or daily notes.
 const CAPTURE_NOTE: &str = "Inbox.md";
 
-/// Fixed command set; command registration is outside M2-008's scope.
-const COMMANDS: [&str; 10] = [
-    "Reload notes",
-    "New note",
-    "Open in new tab",
-    "Search notes",
-    "Capture task",
-    "Show notes",
-    "Toggle calendar",
-    "Import ICS",
-    "Export ICS",
-    "Quit",
+/// Fixed command set; label and action travel together so reordering is safe.
+const COMMANDS: [(&str, CommandId); 10] = [
+    ("Reload notes", CommandId::ReloadNotes),
+    ("New note", CommandId::NewNote),
+    ("Open in new tab", CommandId::OpenInNewTab),
+    ("Search notes", CommandId::SearchNotes),
+    ("Capture task", CommandId::CaptureTask),
+    ("Show notes", CommandId::ShowNotes),
+    ("Toggle calendar", CommandId::ToggleCalendar),
+    ("Import ICS", CommandId::ImportIcs),
+    ("Export ICS", CommandId::ExportIcs),
+    ("Quit", CommandId::Quit),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommandId {
+    ReloadNotes,
+    NewNote,
+    OpenInNewTab,
+    SearchNotes,
+    CaptureTask,
+    ShowNotes,
+    ToggleCalendar,
+    ImportIcs,
+    ExportIcs,
+    Quit,
+}
 
 const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "palette::OpenNotes",
@@ -352,6 +366,8 @@ pub struct Shell {
     ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
+    /// Like `load_id`, but for the calendar reload.
+    calendar_load_id: u64,
     /// Event form over the calendar; None when closed.
     calendar_editor: Option<CalendarEditor>,
     /// Persistent index shared by search and backlinks.
@@ -396,6 +412,8 @@ pub struct Shell {
     repo_load: RepoLoad,
     /// Project path the snapshots belong to.
     repo_project: Option<String>,
+    /// Like `load_id`, but for the repo snapshot read.
+    repo_load_id: u64,
     /// List, board or timeline for the open project.
     project_view: ProjectView,
     /// Index into the project's milestones for the timeline selection.
@@ -418,8 +436,6 @@ struct CalendarView {
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
     notice: Option<String>,
-    /// Like `load_id`, but for the calendar reload.
-    load_id: u64,
 }
 
 struct CalendarEditor {
@@ -442,7 +458,6 @@ impl CalendarView {
             data: CalendarLoad::Loading,
             message: None,
             notice: None,
-            load_id: 0,
         }
     }
 }
@@ -748,11 +763,10 @@ impl Shell {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let zoom = zoom_path.as_deref().map(load_zoom).unwrap_or(1.0);
+        let zoom = zoom_path.as_deref().map_or(1.0, load_zoom);
         let sidebar_width = sidebar_width_path
             .as_deref()
-            .map(load_sidebar_width)
-            .unwrap_or(SIDEBAR_WIDTH);
+            .map_or(SIDEBAR_WIDTH, load_sidebar_width);
         let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
         let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
         gpui_kit::component::Theme::update(cx, |theme| {
@@ -808,6 +822,7 @@ impl Shell {
             new_note_message: None,
             ics_message: None,
             calendar: None,
+            calendar_load_id: 0,
             calendar_editor: None,
             index_path,
             index_ready: false,
@@ -833,6 +848,7 @@ impl Shell {
             project_load_id: 0,
             repo_load: RepoLoad::Idle,
             repo_project: None,
+            repo_load_id: 0,
             project_view: ProjectView::List,
             project_milestone_selected: 0,
             timeline_anchor: jiff::ZonedDateTime::now().date().first_of_month(),

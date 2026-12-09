@@ -1152,6 +1152,13 @@ fn preview_body_hides_only_a_closed_leading_block() {
 }
 
 #[test]
+fn markdown_file_name_keeps_any_case_md_suffix() {
+    assert_eq!(markdown_file_name("note"), "note.md");
+    assert_eq!(markdown_file_name("note.MD"), "note.MD");
+    assert_eq!(markdown_file_name("dir/note.Md"), "dir/note.Md");
+}
+
+#[test]
 fn zoom_is_clamped_and_read_from_disk() {
     assert_eq!(clamp_zoom(0.1), 0.5);
     assert_eq!(clamp_zoom(3.0), 2.0);
@@ -4785,7 +4792,7 @@ fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.edit_calendar_event("recurring.ics".to_owned(), "series".to_owned(), window, cx);
+            shell.edit_calendar_event("recurring.ics", "series".to_owned(), window, cx);
         });
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_none());

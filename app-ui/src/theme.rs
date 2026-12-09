@@ -19,7 +19,7 @@ const FONTS: &[&[u8]] = &[
 ];
 
 /// The single accent colour in the dark theme (PRODUCT: one accent).
-pub(crate) const ACCENT: u32 = 0x5b9dff;
+const ACCENT: u32 = 0x5b9dff;
 /// The accent in the light theme, darkened to keep text contrast on white.
 const ACCENT_LIGHT: u32 = 0x2b63d9;
 

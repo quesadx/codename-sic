@@ -72,229 +72,11 @@ impl Shell {
         let popover = cx.theme().popover;
         let foreground = cx.theme().popover_foreground;
         let border = cx.theme().border;
-        let mut rows: Vec<AnyElement> = Vec::new();
-
-        match menu {
-            TopMenu::File => {
-                let has_vault = self.vault.is_some();
-                let has_note = self.active_tab().is_some();
-                rows.push(top_menu_item(
-                    "menu-file-new-note",
-                    "New note",
-                    has_vault,
-                    false,
-                    cx,
-                    |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-file-save",
-                    "Save",
-                    has_note,
-                    false,
-                    cx,
-                    |this, window, cx| this.save_note(&SaveNote, window, cx),
-                ));
-                rows.push(top_menu_separator(cx));
-                rows.push(top_menu_item(
-                    "menu-file-open",
-                    "Go to note",
-                    has_vault,
-                    false,
-                    cx,
-                    |this, window, cx| this.open_palette(PaletteMode::Notes, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-file-search",
-                    "Search notes",
-                    has_vault,
-                    false,
-                    cx,
-                    |this, window, cx| this.open_search(&OpenSearch, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-file-reload",
-                    "Reload notes",
-                    has_vault,
-                    false,
-                    cx,
-                    |this, window, cx| this.reload(window, cx),
-                ));
-                rows.push(top_menu_separator(cx));
-                rows.push(top_menu_item(
-                    "menu-file-quit",
-                    "Quit",
-                    true,
-                    false,
-                    cx,
-                    |this, window, cx| this.quit(window, cx),
-                ));
-            }
-            TopMenu::View => {
-                let has_vault = self.vault.is_some();
-                let has_note = self.active_tab().is_some();
-                let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
-                let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
-                let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
-                let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
-                let preview = self.active_tab().is_some_and(|tab| tab.preview);
-                let calendar = self.calendar.is_some();
-                let can_zoom_in = self.zoom < 2.0;
-                let can_zoom_out = self.zoom > 0.5;
-                let can_reset_zoom = self.zoom != 1.0;
-                rows.push(top_menu_item(
-                    "menu-view-notes",
-                    "Notes",
-                    true,
-                    notes,
-                    cx,
-                    |this, window, cx| this.show_notes(window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-tasks",
-                    "Tasks",
-                    true,
-                    tasks,
-                    cx,
-                    |this, window, cx| this.show_tasks(window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-agenda",
-                    "Agenda",
-                    true,
-                    agenda,
-                    cx,
-                    |this, window, cx| this.show_agenda(window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-projects",
-                    "Projects",
-                    true,
-                    projects,
-                    cx,
-                    |this, window, cx| this.show_projects(window, cx),
-                ));
-                rows.push(top_menu_separator(cx));
-                rows.push(top_menu_item(
-                    "menu-view-preview",
-                    "Toggle preview",
-                    has_note,
-                    preview,
-                    cx,
-                    |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-calendar",
-                    "Calendar",
-                    has_vault,
-                    calendar,
-                    cx,
-                    |this, window, cx| this.toggle_calendar(&ToggleCalendar, window, cx),
-                ));
-                rows.push(top_menu_separator(cx));
-                rows.push(top_menu_item(
-                    "menu-view-sidebar",
-                    "Sidebar",
-                    true,
-                    self.layout.sidebar,
-                    cx,
-                    |this, _, cx| this.toggle_sidebar(cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-status",
-                    "Status bar",
-                    true,
-                    self.layout.status_bar,
-                    cx,
-                    |this, _, cx| this.toggle_status_bar(cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-sidebar-right",
-                    "Sidebar on the right",
-                    self.layout.sidebar,
-                    self.layout.sidebar_side == SidebarSide::Right,
-                    cx,
-                    |this, _, cx| this.toggle_sidebar_side(cx),
-                ));
-                rows.push(top_menu_separator(cx));
-                rows.push(top_menu_item(
-                    "menu-view-zoom-in",
-                    "Zoom in",
-                    can_zoom_in,
-                    false,
-                    cx,
-                    |this, window, cx| this.zoom_in(&ZoomIn, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-zoom-out",
-                    "Zoom out",
-                    can_zoom_out,
-                    false,
-                    cx,
-                    |this, window, cx| this.zoom_out(&ZoomOut, window, cx),
-                ));
-                rows.push(top_menu_item(
-                    "menu-view-zoom-reset",
-                    "Reset zoom",
-                    can_reset_zoom,
-                    self.zoom == 1.0,
-                    cx,
-                    |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
-                ));
-            }
-            TopMenu::Settings => {
-                let folder = self.config_dir.as_deref().map(file_url);
-                let settings = self
-                    .config_dir
-                    .as_ref()
-                    .filter(|dir| dir.join("settings.json").is_file())
-                    .map(|dir| file_url(&dir.join("settings.json")));
-                let keymap = self
-                    .config_dir
-                    .as_ref()
-                    .filter(|dir| dir.join("keymap.json").is_file())
-                    .map(|dir| file_url(&dir.join("keymap.json")));
-
-                let enabled = folder.is_some();
-                rows.push(top_menu_item(
-                    "menu-settings-folder",
-                    "Open config folder",
-                    enabled,
-                    false,
-                    cx,
-                    move |_, _, cx| {
-                        if let Some(url) = &folder {
-                            cx.open_url(url);
-                        }
-                    },
-                ));
-                let enabled = settings.is_some();
-                rows.push(top_menu_item(
-                    "menu-settings-settings",
-                    "Open settings.json",
-                    enabled,
-                    false,
-                    cx,
-                    move |_, _, cx| {
-                        if let Some(url) = &settings {
-                            cx.open_url(url);
-                        }
-                    },
-                ));
-                let enabled = keymap.is_some();
-                rows.push(top_menu_item(
-                    "menu-settings-keymap",
-                    "Open keymap.json",
-                    enabled,
-                    false,
-                    cx,
-                    move |_, _, cx| {
-                        if let Some(url) = &keymap {
-                            cx.open_url(url);
-                        }
-                    },
-                ));
-            }
-        }
+        let rows = match menu {
+            TopMenu::File => self.file_menu(cx),
+            TopMenu::View => self.view_menu(cx),
+            TopMenu::Settings => self.settings_menu(cx),
+        };
 
         // shortcut: fixed offsets under the current labels, upgrade to
         // measured trigger bounds when labels or locale make them drift.
@@ -322,6 +104,230 @@ impl Shell {
             }))
             .children(rows)
             .into_any_element()
+    }
+
+    fn file_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let has_vault = self.vault.is_some();
+        let has_note = self.active_tab().is_some();
+        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+            "menu-file-new-note",
+            "New note",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
+        )];
+        rows.push(top_menu_item(
+            "menu-file-save",
+            "Save",
+            has_note,
+            false,
+            cx,
+            |this, window, cx| this.save_note(&SaveNote, window, cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-file-open",
+            "Go to note",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.open_palette(PaletteMode::Notes, window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-file-search",
+            "Search notes",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.open_search(&OpenSearch, window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-file-reload",
+            "Reload notes",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.reload(window, cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-file-quit",
+            "Quit",
+            true,
+            false,
+            cx,
+            |this, window, cx| this.quit(window, cx),
+        ));
+        rows
+    }
+
+    fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let has_vault = self.vault.is_some();
+        let has_note = self.active_tab().is_some();
+        let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
+        let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
+        let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
+        let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
+        let preview = self.active_tab().is_some_and(|tab| tab.preview);
+        let calendar = self.calendar.is_some();
+        let can_zoom_in = self.zoom < 2.0;
+        let can_zoom_out = self.zoom > 0.5;
+        let can_reset_zoom = self.zoom != 1.0;
+        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+            "menu-view-notes",
+            "Notes",
+            true,
+            notes,
+            cx,
+            |this, window, cx| this.show_notes(window, cx),
+        )];
+        rows.push(top_menu_item(
+            "menu-view-tasks",
+            "Tasks",
+            true,
+            tasks,
+            cx,
+            |this, window, cx| this.show_tasks(window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-agenda",
+            "Agenda",
+            true,
+            agenda,
+            cx,
+            |this, window, cx| this.show_agenda(window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-projects",
+            "Projects",
+            true,
+            projects,
+            cx,
+            |this, window, cx| this.show_projects(window, cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-view-preview",
+            "Toggle preview",
+            has_note,
+            preview,
+            cx,
+            |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-calendar",
+            "Calendar",
+            has_vault,
+            calendar,
+            cx,
+            |this, window, cx| this.toggle_calendar(&ToggleCalendar, window, cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-view-sidebar",
+            "Sidebar",
+            true,
+            self.layout.sidebar,
+            cx,
+            |this, _, cx| this.toggle_sidebar(cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-status",
+            "Status bar",
+            true,
+            self.layout.status_bar,
+            cx,
+            |this, _, cx| this.toggle_status_bar(cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-sidebar-right",
+            "Sidebar on the right",
+            self.layout.sidebar,
+            self.layout.sidebar_side == SidebarSide::Right,
+            cx,
+            |this, _, cx| this.toggle_sidebar_side(cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-view-zoom-in",
+            "Zoom in",
+            can_zoom_in,
+            false,
+            cx,
+            |this, window, cx| this.zoom_in(&ZoomIn, window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-zoom-out",
+            "Zoom out",
+            can_zoom_out,
+            false,
+            cx,
+            |this, window, cx| this.zoom_out(&ZoomOut, window, cx),
+        ));
+        rows.push(top_menu_item(
+            "menu-view-zoom-reset",
+            "Reset zoom",
+            can_reset_zoom,
+            self.zoom == 1.0,
+            cx,
+            |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
+        ));
+        rows
+    }
+
+    fn settings_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let folder = self.config_dir.as_deref().map(file_url);
+        let settings = self
+            .config_dir
+            .as_ref()
+            .filter(|dir| dir.join("settings.json").is_file())
+            .map(|dir| file_url(&dir.join("settings.json")));
+        let keymap = self
+            .config_dir
+            .as_ref()
+            .filter(|dir| dir.join("keymap.json").is_file())
+            .map(|dir| file_url(&dir.join("keymap.json")));
+
+        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+            "menu-settings-folder",
+            "Open config folder",
+            folder.is_some(),
+            false,
+            cx,
+            move |_, _, cx| {
+                if let Some(url) = &folder {
+                    cx.open_url(url);
+                }
+            },
+        )];
+        let enabled = settings.is_some();
+        rows.push(top_menu_item(
+            "menu-settings-settings",
+            "Open settings.json",
+            enabled,
+            false,
+            cx,
+            move |_, _, cx| {
+                if let Some(url) = &settings {
+                    cx.open_url(url);
+                }
+            },
+        ));
+        let enabled = keymap.is_some();
+        rows.push(top_menu_item(
+            "menu-settings-keymap",
+            "Open keymap.json",
+            enabled,
+            false,
+            cx,
+            move |_, _, cx| {
+                if let Some(url) = &keymap {
+                    cx.open_url(url);
+                }
+            },
+        ));
+        rows
     }
 }
 

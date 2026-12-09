@@ -126,16 +126,7 @@ impl Shell {
         }) else {
             return;
         };
-        let Some(note_index) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
-        else {
-            return;
-        };
-        self.pane = SidebarPane::Notes;
-        self.select(note_index, window, cx);
-        cx.notify();
+        self.open_vault_note(&path, window, cx);
     }
 
     /// ctrl-enter: open or create the `[[wikilink]]` under the caret.
@@ -185,11 +176,7 @@ impl Shell {
         let (path, created) = match resolved {
             Some(path) => (path, false),
             None => {
-                let relative = if name.ends_with(".md") {
-                    name.to_owned()
-                } else {
-                    format!("{name}.md")
-                };
+                let relative = markdown_file_name(name);
                 let created =
                     self.vault
                         .as_mut()
@@ -379,6 +366,17 @@ impl Shell {
             empty_state("No vault open", muted).into_any_element()
         };
 
+        let mut pane_tools: Vec<AnyElement> = Vec::with_capacity(5);
+        for (id, pane) in [
+            ("tab-notes", SidebarPane::Notes),
+            ("tab-tasks", SidebarPane::Tasks),
+            ("tab-agenda", SidebarPane::Agenda),
+            ("tab-projects", SidebarPane::Projects),
+            ("tab-links", SidebarPane::Links),
+        ] {
+            pane_tools.push(pane_tool(id, pane, self.pane == pane, cx).into_any_element());
+        }
+
         div()
             .id("sidebar")
             .test_support()
@@ -400,36 +398,7 @@ impl Shell {
                         .px_1()
                         .border_b_1()
                         .border_color(border)
-                        .child(pane_tool(
-                            "tab-notes",
-                            SidebarPane::Notes,
-                            self.pane == SidebarPane::Notes,
-                            cx,
-                        ))
-                        .child(pane_tool(
-                            "tab-tasks",
-                            SidebarPane::Tasks,
-                            self.pane == SidebarPane::Tasks,
-                            cx,
-                        ))
-                        .child(pane_tool(
-                            "tab-agenda",
-                            SidebarPane::Agenda,
-                            self.pane == SidebarPane::Agenda,
-                            cx,
-                        ))
-                        .child(pane_tool(
-                            "tab-projects",
-                            SidebarPane::Projects,
-                            self.pane == SidebarPane::Projects,
-                            cx,
-                        ))
-                        .child(pane_tool(
-                            "tab-links",
-                            SidebarPane::Links,
-                            self.pane == SidebarPane::Links,
-                            cx,
-                        )),
+                        .children(pane_tools),
                 )
             })
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
@@ -702,7 +671,7 @@ impl Shell {
 }
 
 /// A sidebar pane option in the toolbar row: icon only, with a tooltip that
-/// gives the pane's name, what it holds, and its keybinding.
+/// gives the pane's name and what it holds.
 fn pane_tool(
     id: &'static str,
     pane: SidebarPane,

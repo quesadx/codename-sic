@@ -200,18 +200,9 @@ impl Shell {
         let Some(path) = self.open_project_record().map(|record| record.path.clone()) else {
             return;
         };
-        let Some(note_index) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
-        else {
-            return;
-        };
         self.project_open = None;
         self.clear_repos();
-        self.pane = SidebarPane::Notes;
-        self.select(note_index, window, cx);
-        cx.notify();
+        self.open_vault_note(&path, window, cx);
     }
 
     /// Enter on a dashboard task: open its source note.
@@ -224,18 +215,9 @@ impl Shell {
         }) else {
             return;
         };
-        let Some(note_index) = self
-            .vault
-            .as_ref()
-            .and_then(|vault| vault.notes.iter().position(|note| note == &path))
-        else {
-            return;
-        };
         self.project_open = None;
         self.clear_repos();
-        self.pane = SidebarPane::Notes;
-        self.select(note_index, window, cx);
-        cx.notify();
+        self.open_vault_note(&path, window, cx);
     }
 
     /// escape in the dashboard: return to the note view.
@@ -250,7 +232,6 @@ impl Shell {
     pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         let foreground = theme.foreground;
 
         let Some(record) = self.open_project_record() else {
@@ -332,18 +313,18 @@ impl Shell {
 
         match self.project_view {
             ProjectView::List => {
-                children.extend(self.milestone_section(project, muted, foreground));
-                children.extend(self.repo_section(record, project, muted, danger, foreground));
+                children.extend(self.milestone_section(project, cx));
+                children.extend(self.repo_section(record, project, cx));
                 children.extend(self.task_section(cx));
             }
             ProjectView::Board => {
-                children.extend(self.milestone_section(project, muted, foreground));
-                children.extend(self.repo_section(record, project, muted, danger, foreground));
+                children.extend(self.milestone_section(project, cx));
+                children.extend(self.repo_section(record, project, cx));
                 children.push(self.board_section(cx));
             }
             ProjectView::Timeline => {
-                children.extend(self.repo_section(record, project, muted, danger, foreground));
-                children.push(self.timeline_section(project, muted, foreground, theme.list_active));
+                children.extend(self.repo_section(record, project, cx));
+                children.push(self.timeline_section(project, cx));
                 children.extend(self.task_section(cx));
             }
         }
@@ -363,12 +344,10 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn milestone_section(
-        &self,
-        project: &Project,
-        muted: Hsla,
-        foreground: Hsla,
-    ) -> Vec<AnyElement> {
+    pub(super) fn milestone_section(&self, project: &Project, cx: &App) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
         let mut rows = vec![
             div()
                 .text_xs()
@@ -412,10 +391,12 @@ impl Shell {
         &self,
         record: &ProjectRecord,
         project: &Project,
-        muted: Hsla,
-        danger: Hsla,
-        foreground: Hsla,
+        cx: &App,
     ) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let foreground = theme.foreground;
         let mut rows = vec![
             div()
                 .text_xs()
@@ -494,7 +475,7 @@ impl Shell {
                     let label = if matches!(self.repo_load, RepoLoad::Loading) {
                         "Reading git status…"
                     } else {
-                        "Not loaded; press r"
+                        "Not loaded"
                     };
                     row = row.child(
                         div()
@@ -516,7 +497,6 @@ impl Shell {
     pub(super) fn task_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         let mut rows = vec![
             div()
                 .text_xs()
@@ -525,24 +505,12 @@ impl Shell {
                 .into_any_element(),
         ];
         match &self.tasks {
-            TaskList::Loading => rows.push(
-                div()
-                    .id("project-tasks-loading")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading tasks…")
-                    .into_any_element(),
-            ),
-            TaskList::Error(error) => rows.push(
-                div()
-                    .id("project-task-error")
-                    .test_support()
-                    .aria_label(error.clone())
-                    .text_xs()
-                    .text_color(danger)
-                    .child(error.clone())
-                    .into_any_element(),
-            ),
+            TaskList::Loading => rows.push(loading_row("project-tasks-loading", muted)),
+            TaskList::Error(error) => rows.push(error_row(
+                "project-task-error",
+                error,
+                theme.danger_foreground,
+            )),
             TaskList::Loaded(tasks) => {
                 let visible = self.project_task_indices();
                 if visible.is_empty() {
@@ -575,25 +543,12 @@ impl Shell {
     pub(super) fn board_section(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return match &self.tasks {
-                TaskList::Loading => div()
-                    .id("project-board-loading")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading tasks…")
-                    .into_any_element(),
-                TaskList::Error(error) => div()
-                    .id("project-board-error")
-                    .test_support()
-                    .aria_label(error.clone())
-                    .text_xs()
-                    .text_color(danger)
-                    .child(error.clone())
-                    .into_any_element(),
-                TaskList::Loaded(_) => unreachable!(),
-            };
+        let tasks = match &self.tasks {
+            TaskList::Loaded(tasks) => tasks,
+            TaskList::Loading => return loading_row("project-board-loading", muted),
+            TaskList::Error(error) => {
+                return error_row("project-board-error", error, theme.danger_foreground);
+            }
         };
 
         let visible = self.project_task_indices();
@@ -678,13 +633,11 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn timeline_section(
-        &self,
-        project: &Project,
-        muted: Hsla,
-        foreground: Hsla,
-        selected_background: Hsla,
-    ) -> AnyElement {
+    pub(super) fn timeline_section(&self, project: &Project, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        let selected_background = theme.list_active;
         let dated = dated_milestone_indices(project);
         if project.milestones.is_empty() {
             return div()
@@ -792,4 +745,25 @@ impl Shell {
             })
             .into_any_element()
     }
+}
+
+fn loading_row(id: &'static str, muted: Hsla) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .text_xs()
+        .text_color(muted)
+        .child("Loading tasks…")
+        .into_any_element()
+}
+
+fn error_row(id: &'static str, error: &str, danger: Hsla) -> AnyElement {
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(error.to_owned())
+        .text_xs()
+        .text_color(danger)
+        .child(error.to_owned())
+        .into_any_element()
 }

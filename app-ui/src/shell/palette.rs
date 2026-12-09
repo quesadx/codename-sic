@@ -231,33 +231,42 @@ impl Shell {
                     self.open_note(path, OpenMode::Replace, window, cx);
                 }
             }
-            PaletteMode::Commands => match index.row {
-                0 => {
-                    self.close_palette(window, cx);
-                    self.reload(window, cx);
+            PaletteMode::Commands => {
+                let Some((_, command)) = COMMANDS.get(index.row) else {
+                    return;
+                };
+                match command {
+                    CommandId::ReloadNotes => {
+                        self.close_palette(window, cx);
+                        self.reload(window, cx);
+                    }
+                    CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
+                    CommandId::OpenInNewTab => {
+                        self.close_palette(window, cx);
+                        self.open_context_in_new_tab(window, cx);
+                    }
+                    CommandId::SearchNotes => {
+                        self.close_palette(window, cx);
+                        self.open_search(&OpenSearch, window, cx);
+                    }
+                    CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
+                    CommandId::ShowNotes => self.open_palette(PaletteMode::Notes, window, cx),
+                    CommandId::ToggleCalendar => {
+                        self.close_palette(window, cx);
+                        self.toggle_calendar(&ToggleCalendar, window, cx);
+                    }
+                    CommandId::ImportIcs => {
+                        self.open_ics_prompt(PaletteMode::ImportIcs, window, cx);
+                    }
+                    CommandId::ExportIcs => {
+                        self.open_ics_prompt(PaletteMode::ExportIcs, window, cx);
+                    }
+                    CommandId::Quit => {
+                        self.close_palette(window, cx);
+                        self.quit(window, cx);
+                    }
                 }
-                1 => self.open_palette(PaletteMode::NewNote, window, cx),
-                2 => {
-                    self.close_palette(window, cx);
-                    self.open_context_in_new_tab(window, cx);
-                }
-                3 => {
-                    self.close_palette(window, cx);
-                    self.open_search(&OpenSearch, window, cx);
-                }
-                4 => self.open_palette(PaletteMode::Capture, window, cx),
-                5 => self.open_palette(PaletteMode::Notes, window, cx),
-                6 => {
-                    self.close_palette(window, cx);
-                    self.toggle_calendar(&ToggleCalendar, window, cx);
-                }
-                7 => self.open_ics_prompt(PaletteMode::ImportIcs, window, cx),
-                8 => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
-                _ => {
-                    self.close_palette(window, cx);
-                    self.quit(window, cx);
-                }
-            },
+            }
             PaletteMode::Search => {
                 let query = state.read(cx).query(cx).to_string();
                 self.close_palette(window, cx);
@@ -345,13 +354,6 @@ impl Shell {
                 .on_query(move |query, _, cx| {
                     let query = query.to_owned();
                     let _ = on_query.update(cx, |shell, cx| shell.rank_notes(&query, cx));
-                })
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
                 }),
             PaletteMode::Search => Command::new(&palette.state)
                 .filterable(false)
@@ -389,13 +391,6 @@ impl Shell {
                     let query = query.to_owned();
                     let _ = on_query.update(cx, |shell, cx| shell.run_search(&query, window, cx));
                 })
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                })
                 .empty(move |state, _, cx| {
                     let message = if let Some(status) = &empty_status {
                         status.clone()
@@ -420,60 +415,32 @@ impl Shell {
                 .items(
                     COMMANDS
                         .iter()
-                        .map(|label| CommandItem::new().label(*label)),
-                )
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                }),
-            PaletteMode::NewNote => Command::new(&palette.state)
-                .filterable(false)
-                .placeholder("New note name")
-                .items([CommandItem::new().label("Create note")])
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                }),
-            PaletteMode::Capture => Command::new(&palette.state)
-                .filterable(false)
-                .placeholder("Capture a task in Inbox.md")
-                .items([CommandItem::new().label("Add to Inbox.md")])
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                }),
-            PaletteMode::ImportIcs => Command::new(&palette.state)
-                .filterable(false)
-                .placeholder("Path to an .ics file to import")
-                .items([CommandItem::new().label("Import file")])
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                }),
-            PaletteMode::ExportIcs => Command::new(&palette.state)
-                .filterable(false)
-                .placeholder("Path for the exported .ics file")
-                .items([CommandItem::new().label("Export calendar")])
-                .on_confirm(move |index, window, cx| {
-                    let _ =
-                        confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
-                })
-                .on_cancel(move |window, cx| {
-                    let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
-                }),
+                        .map(|(label, _)| CommandItem::new().label(*label)),
+                ),
+            PaletteMode::NewNote => prompt_command(&palette.state, "New note name", "Create note"),
+            PaletteMode::Capture => prompt_command(
+                &palette.state,
+                "Capture a task in Inbox.md",
+                "Add to Inbox.md",
+            ),
+            PaletteMode::ImportIcs => prompt_command(
+                &palette.state,
+                "Path to an .ics file to import",
+                "Import file",
+            ),
+            PaletteMode::ExportIcs => prompt_command(
+                &palette.state,
+                "Path for the exported .ics file",
+                "Export calendar",
+            ),
         };
+        let command = command
+            .on_confirm(move |index, window, cx| {
+                let _ = confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
+            })
+            .on_cancel(move |window, cx| {
+                let _ = cancel.update(cx, |shell, cx| shell.close_palette(window, cx));
+            });
         let footer = match palette.mode {
             PaletteMode::NewNote => self
                 .new_note_message
@@ -537,4 +504,16 @@ impl Shell {
             )
             .into_any_element()
     }
+}
+
+/// A palette that confirms one typed value: new note, capture or an ICS path.
+fn prompt_command(
+    state: &Entity<CommandState>,
+    placeholder: &'static str,
+    label: &'static str,
+) -> Command {
+    Command::new(state)
+        .filterable(false)
+        .placeholder(placeholder)
+        .items([CommandItem::new().label(label)])
 }

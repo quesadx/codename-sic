@@ -52,20 +52,20 @@ impl Shell {
         let Some(view) = self.calendar.as_mut() else {
             return;
         };
-        view.load_id = view.load_id.wrapping_add(1);
-        let load_id = view.load_id;
         view.data = CalendarLoad::Loading;
+        self.calendar_load_id = self.calendar_load_id.wrapping_add(1);
+        let load_id = self.calendar_load_id;
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move { calendar_view::load(&root) })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.calendar_load_id != load_id {
+                    return;
+                }
                 let Some(view) = shell.calendar.as_mut() else {
                     return;
                 };
-                if view.load_id != load_id {
-                    return;
-                }
                 view.data = match result {
                     Ok(data) => {
                         view.message = None;
@@ -313,14 +313,14 @@ impl Shell {
             None => None,
         };
         if let Some((name, uid)) = target {
-            self.edit_calendar_event(name, uid, window, cx);
+            self.edit_calendar_event(&name, uid, window, cx);
         }
     }
 
     /// Re-read the resource and edit one VEVENT in place, keeping its other properties.
     pub(super) fn edit_calendar_event(
         &mut self,
-        name: String,
+        name: &str,
         uid: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -339,7 +339,7 @@ impl Shell {
                 return;
             }
         };
-        let source = match store.read_calendar(&name) {
+        let source = match store.read_calendar(name) {
             Ok(source) => source,
             Err(error) => {
                 self.set_calendar_message(error.to_string(), cx);
@@ -684,7 +684,6 @@ impl Shell {
         let background = theme.background;
         let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
-        let active = theme.list_active;
         let hover = theme.list_hover;
 
         let Some(view) = &self.calendar else {
@@ -759,77 +758,35 @@ impl Shell {
                             }))
                             .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
                     )
-                    .child(
-                        div()
-                            .id("calendar-today")
-                            .test_support()
-                            .aria_label("Today")
-                            .flex()
-                            .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .text_sm()
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.calendar_today(cx);
-                            }))
-                            .child("Today"),
-                    )
+                    .child(calendar_text_button(
+                        "calendar-today",
+                        "Today",
+                        false,
+                        cx,
+                        |this, _, cx| this.calendar_today(cx),
+                    ))
                     .child(div().flex_1())
-                    .child(
-                        div()
-                            .id("calendar-month")
-                            .test_support()
-                            .aria_label("Month")
-                            .flex()
-                            .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .text_sm()
-                            .when(view.span == CalendarSpan::Month, move |button| {
-                                button.bg(active).text_color(foreground)
-                            })
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.set_calendar_span(CalendarSpan::Month, cx);
-                            }))
-                            .child("Month"),
-                    )
-                    .child(
-                        div()
-                            .id("calendar-week")
-                            .test_support()
-                            .aria_label("Week")
-                            .flex()
-                            .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .text_sm()
-                            .when(view.span == CalendarSpan::Week, move |button| {
-                                button.bg(active).text_color(foreground)
-                            })
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.set_calendar_span(CalendarSpan::Week, cx);
-                            }))
-                            .child("Week"),
-                    )
-                    .child(
-                        div()
-                            .id("calendar-close")
-                            .test_support()
-                            .aria_label("Close calendar")
-                            .flex()
-                            .items_center()
-                            .h(rems(1.5))
-                            .px_2()
-                            .text_sm()
-                            .hover(move |button| button.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.close_calendar(window, cx);
-                            }))
-                            .child("Close"),
-                    ),
+                    .child(calendar_text_button(
+                        "calendar-month",
+                        "Month",
+                        view.span == CalendarSpan::Month,
+                        cx,
+                        |this, _, cx| this.set_calendar_span(CalendarSpan::Month, cx),
+                    ))
+                    .child(calendar_text_button(
+                        "calendar-week",
+                        "Week",
+                        view.span == CalendarSpan::Week,
+                        cx,
+                        |this, _, cx| this.set_calendar_span(CalendarSpan::Week, cx),
+                    ))
+                    .child(calendar_text_button(
+                        "calendar-close",
+                        "Close",
+                        false,
+                        cx,
+                        |this, window, cx| this.close_calendar(window, cx),
+                    )),
             )
             .when_some(warning, |header, warning| {
                 header.child(
@@ -1226,7 +1183,7 @@ pub(super) fn calendar_pill(
         .truncate()
         .hover(move |pill| pill.text_color(accent))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
+            this.edit_calendar_event(&name, uid.clone(), window, cx);
         }))
         .context_menu({
             let shell = cx.entity().downgrade();
@@ -1237,12 +1194,44 @@ pub(super) fn calendar_pill(
                 menu.item(
                     PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
                         let _ = edit.update(cx, |this, cx| {
-                            this.edit_calendar_event(name.clone(), uid.clone(), window, cx);
+                            this.edit_calendar_event(&name, uid.clone(), window, cx);
                         });
                     }),
                 )
             }
         })
         .child(calendar_view::item_text(item))
+        .into_any_element()
+}
+
+/// A flat text button in the calendar header, with the active-span fill.
+fn calendar_text_button(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let active_background = theme.list_active;
+    let foreground = theme.foreground;
+    let hover = theme.list_hover;
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(label)
+        .flex()
+        .items_center()
+        .h(rems(1.5))
+        .px_2()
+        .text_sm()
+        .when(active, move |button| {
+            button.bg(active_background).text_color(foreground)
+        })
+        .hover(move |button| button.bg(hover))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            on_click(this, window, cx);
+        }))
+        .child(label)
         .into_any_element()
 }

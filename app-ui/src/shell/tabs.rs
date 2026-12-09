@@ -284,7 +284,7 @@ impl Shell {
             return;
         };
         self.active = Some(pending.tab);
-        if !self.try_save_active(window, cx) {
+        if !self.try_save_active(cx) {
             // The target never opened, so a search caret for it is stale.
             self.pending_caret = None;
             self.focus_active_note(window, cx);
@@ -398,6 +398,7 @@ impl Shell {
                     .into_any_element()
             });
         let mut bar = TabBar::new("note-tabs")
+            .w_full()
             .menu(true)
             .max_width(rems(15.).to_pixels(window.rem_size()))
             .track_scroll(&self.tab_scroll)
@@ -415,6 +416,7 @@ impl Shell {
         // TabBar only accepts Tab children, upgrade when per-tab menus matter.
         div()
             .id("tab-strip")
+            .test_support()
             .w_full()
             .flex()
             .items_center()
@@ -428,9 +430,9 @@ impl Shell {
                     let save = shell.clone();
                     let close = shell.clone();
                     let preview_shell = shell.clone();
-                    menu.item(PopupMenuItem::new("Save").on_click(move |_, window, cx| {
+                    menu.item(PopupMenuItem::new("Save").on_click(move |_, _, cx| {
                         let _ = save.update(cx, |this, cx| {
-                            this.try_save_tab(index, window, cx);
+                            this.try_save_tab(index, cx);
                         });
                     }))
                     .item(

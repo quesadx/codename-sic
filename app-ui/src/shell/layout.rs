@@ -90,8 +90,7 @@ pub(super) fn load_zoom(path: &Path) -> f32 {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| raw.trim().parse::<f32>().ok())
-        .map(clamp_zoom)
-        .unwrap_or(1.0)
+        .map_or(1.0, clamp_zoom)
 }
 
 pub(super) fn clamp_sidebar_width(width: f32) -> f32 {
@@ -105,8 +104,7 @@ pub(super) fn load_sidebar_width(path: &Path) -> f32 {
     std::fs::read_to_string(path)
         .ok()
         .and_then(|raw| raw.trim().parse::<f32>().ok())
-        .map(clamp_sidebar_width)
-        .unwrap_or(SIDEBAR_WIDTH)
+        .map_or(SIDEBAR_WIDTH, clamp_sidebar_width)
 }
 
 /// Which edge the sidebar occupies. The content keeps the other side.

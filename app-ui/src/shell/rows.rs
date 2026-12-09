@@ -42,11 +42,16 @@ pub(super) fn task_row(
     let details_color = theme.muted_foreground;
     let details = task_details(task, follow_ups);
     let title = format!("{} {}", task_marker(&task.status), task.title);
+    let mut label = title.clone();
+    if !details.is_empty() {
+        label.push_str(" · ");
+        label.push_str(&details);
+    }
     div()
         .id(format!("task-{index}"))
         .role(Role::ListItem)
         .aria_selected(selected)
-        .aria_label(task_label(task, follow_ups))
+        .aria_label(label)
         .test_support()
         .flex_shrink_0()
         .flex()
@@ -528,7 +533,6 @@ pub(super) fn note_row(
             } else {
                 this.select(index, window, cx);
             }
-            cx.notify();
         }))
         .context_menu({
             let shell = cx.entity().downgrade();

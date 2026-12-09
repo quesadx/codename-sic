@@ -26,6 +26,26 @@ impl Shell {
         self.open_note(path, OpenMode::Replace, window, cx)
     }
 
+    /// Open a note by vault-relative path through the toolbar's selection path.
+    ///
+    /// Returns false when the note is no longer in the remembered list.
+    pub(super) fn open_vault_note(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(index) = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.notes.iter().position(|note| note == path))
+        else {
+            return false;
+        };
+        self.pane = SidebarPane::Notes;
+        self.select(index, window, cx)
+    }
+
     pub(super) fn refuse_editor_switch(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.calendar_editor.as_mut() {
             editor.message = Some("Save or cancel the event first.".to_owned());
@@ -146,19 +166,14 @@ impl Shell {
         if self.active.is_none() {
             return;
         }
-        self.try_save_active(window, cx);
+        self.try_save_active(cx);
         cx.notify();
         self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
     }
 
     /// Save one tab, re-reading the file first; returns whether the buffer is now safe.
-    pub(super) fn try_save_tab(
-        &mut self,
-        index: usize,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn try_save_tab(&mut self, index: usize, cx: &mut Context<Self>) -> bool {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return false;
         };
@@ -202,11 +217,11 @@ impl Shell {
         }
     }
 
-    pub(super) fn try_save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(super) fn try_save_active(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(index) = self.active else {
             return false;
         };
-        self.try_save_tab(index, window, cx)
+        self.try_save_tab(index, cx)
     }
 
     /// Take the on-disk version, dropping the buffer.
@@ -238,6 +253,8 @@ impl Shell {
             }
         }
         cx.notify();
+        self.refresh_tasks_if_visible(window, cx);
+        self.reindex_links_if_visible(window, cx);
     }
 
     /// Explicitly write the buffer over a newer on-disk version.
@@ -265,15 +282,14 @@ impl Shell {
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
                 note.body = NoteBody::Loaded {
-                    content: NoteContent { text, hash },
+                    content: NoteContent {
+                        text: text.clone(),
+                        hash,
+                    },
                     editor,
                 };
                 note.conflict = false;
                 note.message = None;
-                let text = match &note.body {
-                    NoteBody::Loaded { content, .. } => content.text.clone(),
-                    _ => String::new(),
-                };
                 note.sync_preview(&text, cx);
             }
             Err(error) => note.message = Some(error.to_string()),
