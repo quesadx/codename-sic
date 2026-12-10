@@ -2,9 +2,9 @@
 id: M10-005
 title: Tasks pane, capture and due dates
 phase: M10
-status: todo
+status: doing
 depends_on: [M10-001, M10-004]
-branch:
+branch: task/M10-005-tasks-pane
 ---
 
 ## Goal
