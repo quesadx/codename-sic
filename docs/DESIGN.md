@@ -51,31 +51,47 @@ appearance.
   equal width so it stays on the window's midline). There is no `sic` wordmark; the
   window title carries the app name.
 - A 34px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): the six pane options (Notes,
-  Tasks, Agenda, Calendar, Projects, Links) as 34px square cells at the top, then a
-  hairline and New note and New folder pinned to the bottom. The active option is
-  filled, the others take a hover fill, and every cell has a tooltip naming the pane
-  and what it holds. The rail shares the sidebar fill and is cut from the pane body by
-  a hairline.
+  follows the sidebar when View moves it to the right): the five pane options (Notes,
+  Tasks, Calendar, Projects, Links) as 34px square cells at the top, then a hairline and
+  New note and New folder pinned to the bottom. The active option is filled, the others
+  take a hover fill, and every cell has a tooltip naming the pane and what it holds. The
+  rail shares the sidebar fill and is cut from the pane body by a hairline.
+- Notes, Tasks, Projects and Links are lenses: selecting one may load data and move
+  focus, but it never replaces the open note or closes the calendar/project surface. The
+  Calendar rail cell is the one destination: it opens the calendar tab and leaves the
+  note in its tab. Content otherwise changes only from an explicit open or close action.
+  When a dashboard is open, selecting Notes focuses the tree; Escape from a lens returns
+  to Notes without closing the surface, and the surface's close control, its tab close or
+  `ctrl-shift-c` closes the calendar.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent
   per level, a chevron that folds a folder (the folded set persists in the state
   directory) and the Markdown suffix hidden. A note row is its name only; folders and
-  notes share one text column so the eye scans one edge. Tasks, Projects and Calendar
-  pin one primary action at the bottom of the list (Capture task, New project, New
-  event). Right-click a note for Open / Open in new tab / Rename / Reveal / Move to
-  trash, a folder for New note / New folder / Rename / Reveal / Move to trash, and the
-  empty list for the two create actions; the File menu repeats them for keyboard
+  notes share one text column so the eye scans one edge. A project folder carries a
+  small muted square marker after its name. Tasks and Projects pin one primary action at
+  the bottom of the list (Capture task, New project); the Calendar Day list has none.
+  Right-click a note for Open / Open in new tab / Rename / Reveal / Move to trash, a
+  folder for Open project (when marked) / New note / New folder / Use as project /
+  Rename / Reveal / Move to trash, and the empty list for the two create actions; the
+  File menu repeats them for keyboard
   users. Moving to trash renames the entry into `.trash/` in the vault and closes its
   tabs; a dirty buffer refuses it. The View menu can hide the sidebar or move it to
   the right edge; the choice persists. The status bar counts the active pane; the
   rail's filled cell marks which one.
+- Tasks is one pane with a 26px **By project** / **By due** header. By project is the
+  inventory: every task grouped by project folder, closed rows muted. By due is the plan:
+  open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
+  visible in the empty and error states; By due's empty state offers **Show all tasks**
+  when closed tasks exist. The grouping persists in `.sic/workspace.json`.
 - Calendar: a 34px header with previous/title/next, Today, New event, Month/Week and
-  close; the grid fills the pane. The sidebar's Calendar pane lists the selected day's
-  events (time column, title) with a pinned New event action, so a day selection has a
-  readable result and a way to add to it. The empty calendar says No events yet and
-  offers New event; saving creates `calendar/`.
+  close; the grid fills the pane. The sidebar's Calendar pane is the Day list: open tasks
+  due the selected day, then all-day events, then timed events by time. A task marker
+  toggles in place and stops the row click; the row opens the source note; an event row
+  opens the editor. The day header counts open tasks and events, and "Nothing on this
+  day" appears only when both are empty. The month grid marks a day with open due tasks
+  with a 4px accent square. The empty calendar says No events yet and offers New event;
+  saving creates `calendar/`.
 - Note tabs: one 34px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, a New note `+`, and the Raw/Preview
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
@@ -83,15 +99,16 @@ appearance.
   directory and file name, or the full path when those collide. There is no second
   header row under the tabs. The open calendar or project is the last tab, named
   Calendar or the project title: it stays in the strip while a note is active, clicking
-  it returns to that surface, and its close control closes the view. Agenda opens the
-  calendar surface beside the task agenda, since both are read by date.
+  it returns to that surface, and its close control closes the view.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
   preview reads in a 760px column centred in the pane so long lines stay readable.
   The buffer is highlighted with syntect: headings, emphasis, code, links and lists
   take the theme's syntax colours, while the caret and selection keep the one accent.
-- Project page: a 34px header that wraps when narrow, with back, the folder-name title,
-  the muted folder path, New note, New task and close; then one repository row, the
-  project's tasks and its notes, each with a one-line empty state. Escape returns to the
+- Project page: a 34px header that wraps when narrow, with back, the folder-name title
+  (opens the project note), the muted folder path, New note, New task and close; then one
+  repository row with a muted status line, the declared path and an **Open** action, the
+  project's open tasks in the Tasks row style, and a muted done count. Closed tasks are
+  not rows and there is no notes list: the tree is the index. Escape returns to the
   previous note; back returns to the project list. There is no status, board, timeline,
   milestones or owners surface.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
@@ -100,9 +117,11 @@ appearance.
   counts on the left, and the caret's line/column plus zoom on the right, each fact a
   cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. The command palette lists notes, search, capture, every pane, New calendar
-  event, ICS and quit. List rows, tabs and calendar entries carry a right-click menu
-  with the same actions as their keyboard and click paths.
+  backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
+  both task groupings, New calendar event, ICS and quit. A recurring event's editor shows
+  a muted "Series · only the stored occurrence is shown" line. List rows, tabs and
+  calendar entries carry a right-click menu with the same actions as their keyboard and
+  click paths.
 - Empty content states carry their next step: no vault points at settings, no note
   offers New note and Go to note, an empty calendar offers New event. A first run with
   no vault and no vault-open error shows the vault state alone at the window centre:

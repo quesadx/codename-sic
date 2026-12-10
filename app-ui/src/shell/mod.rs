@@ -536,6 +536,8 @@ struct CalendarEditor {
     title: Entity<InputState>,
     date: Entity<InputState>,
     time: Entity<InputState>,
+    /// The edited event is a series; only its stored occurrence is shown.
+    recurring: bool,
     message: Option<String>,
     /// Kept so replacing the editor removes the input observers.
     _events: Vec<Subscription>,

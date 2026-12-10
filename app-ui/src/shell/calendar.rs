@@ -290,15 +290,12 @@ impl Shell {
             jiff::Timestamp::now().as_nanosecond(),
             std::process::id()
         );
-        self.calendar_editor = Some(new_calendar_editor(
-            window,
-            cx,
-            None,
-            uid,
-            String::new(),
-            anchor,
-            String::new(),
-        ));
+        let fields = EventFields {
+            summary: String::new(),
+            date: anchor,
+            time: None,
+        };
+        self.calendar_editor = Some(new_calendar_editor(window, cx, None, uid, fields, false));
         cx.notify();
     }
 
@@ -378,19 +375,21 @@ impl Shell {
             event
         };
         let (date, time) = match &event.start {
-            EventTime::Date(date) => (*date, String::new()),
-            EventTime::DateTime { local, .. } => {
-                (local.date(), local.strftime("%H:%M").to_string())
-            }
+            EventTime::Date(date) => (*date, None),
+            EventTime::DateTime { local, .. } => (local.date(), Some(local.time())),
+        };
+        let fields = EventFields {
+            summary: event.summary.clone(),
+            date,
+            time,
         };
         self.calendar_editor = Some(new_calendar_editor(
             window,
             cx,
             Some(source),
             uid,
-            event.summary.clone(),
-            date,
-            time,
+            fields,
+            event.recurring,
         ));
         cx.notify();
     }
@@ -638,6 +637,17 @@ impl Shell {
                             .test_support()
                             .child(Input::new(&editor.time).aria_label("Event time").text_sm()),
                     )
+                    .when(editor.recurring, |form| {
+                        form.child(
+                            div()
+                                .id("calendar-editor-series")
+                                .test_support()
+                                .aria_label("Series · only the stored occurrence is shown")
+                                .text_xs()
+                                .text_color(muted)
+                                .child("Series · only the stored occurrence is shown"),
+                        )
+                    })
                     .when_some(editor.message.clone(), |form, message| {
                         form.child(
                             div()
@@ -1217,12 +1227,15 @@ pub(super) fn new_calendar_editor(
     cx: &mut Context<Shell>,
     source: Option<StoredCalendar>,
     uid: String,
-    summary: String,
-    date: jiff::civil::Date,
-    time: String,
+    fields: EventFields,
+    recurring: bool,
 ) -> CalendarEditor {
-    let title = cx.new(|cx| InputState::new(window, cx).default_value(summary));
-    let date = cx.new(|cx| InputState::new(window, cx).default_value(date.to_string()));
+    let time = fields
+        .time
+        .map(|time| time.strftime("%H:%M").to_string())
+        .unwrap_or_default();
+    let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
+    let date = cx.new(|cx| InputState::new(window, cx).default_value(fields.date.to_string()));
     let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
     let mut events = Vec::with_capacity(3);
     for input in [&title, &date, &time] {
@@ -1242,6 +1255,7 @@ pub(super) fn new_calendar_editor(
         title,
         date,
         time,
+        recurring,
         message: None,
         _events: events,
     }

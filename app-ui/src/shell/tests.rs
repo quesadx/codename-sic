@@ -4659,6 +4659,7 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         assert!(window.try_find("calendar-editor-delete").is_none());
+        assert!(window.try_find("calendar-editor-series").is_none());
         window.input("New event", cx);
         window.press("enter", cx);
     })
@@ -4723,6 +4724,35 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert!(shell.read(cx).calendar_editor.is_none());
     });
+}
+
+#[gpui_kit::test]
+fn the_event_editor_marks_a_series(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_some());
+        assert!(
+            window.try_find("calendar-editor-series").is_none(),
+            "a one-off has no series line"
+        );
+        window.click("calendar-editor-cancel", cx);
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-editor-series").label(),
+            Some("Series · only the stored occurrence is shown")
+        );
+    })
+    .expect("series line");
 }
 
 #[gpui_kit::test]

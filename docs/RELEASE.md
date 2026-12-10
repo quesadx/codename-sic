@@ -1,47 +1,56 @@
-# Release note — folder projects, grouped tasks and due dates
+# Release note — one task pane, a shared date axis and project folders
 
-This release rebuilds projects as vault folders and removes the mini issue tracker that
-could not create or edit work.
-
-## Projects are folders now
-
-A folder containing `_project.md` is a project. The folder name is the title, every note
-under it belongs to the project, and the folder path is the identity, so renaming or
-moving the folder keeps its notes and tasks attached. The folder context menu and the
-palette can turn an existing folder into a project without moving files.
-
-The project page shows one optional repository, the folder's tasks and its notes, with
-New note and New task actions. The repository is linked with the native folder picker;
-only a folder that resolves to a git repository is accepted and only the quoted `repo:`
-key in `_project.md` is written. Branch, change counts, ahead/behind and the last commit
-come from a read-only `git2` snapshot.
+This release simplifies the task and date surfaces: Tasks is one pane, the Calendar Day
+list pairs events with the work due that day, and the project page is the folder's work
+surface instead of a second copy of the tree.
 
 ## Tasks
 
-- The Tasks pane groups by project folder, with **No project** last, open tasks first
-  and closed tasks dimmed. Rows name their source note; `Inbox.md` is omitted.
-- `ctrl-n` captures into the open project's `Inbox.md`, the active note's project inbox,
-  or the vault `Inbox.md`; the prompt names the target.
+- One Tasks pane with a **By project** / **By due** header. By project is the inventory:
+  every task grouped by its project folder, closed rows muted. By due is the plan: open
+  tasks in Overdue / Today / Tomorrow / each date / No due date, with closed tasks hidden.
+- `ctrl-t` opens Tasks and `ctrl-g` toggles the grouping without opening the calendar.
+  The last grouping is saved in `.sic/workspace.json`; a missing or older file reads as
+  By project.
 - `d` sets a task's due date and `shift-d` clears it. Only the `📅` token and its
   surrounding space change; the rest of the line stays byte-identical.
 - The status bar counts open tasks.
 
+## Calendar
+
+- The sidebar's Calendar pane is the **Day list**: open tasks due that day, then all-day
+  events, then timed events by time. A task marker toggles in place; the row opens its
+  source note. The duplicate pinned New event is gone; the calendar header keeps one.
+- The month grid marks days with open due tasks using the accent square.
+- Multi-day events render on every day they cover. All-day `DTEND` stays exclusive, a
+  timed end at midnight does not cover the next day, and a duration resolves from the
+  start.
+- Recurrence is marked with `↻`, not expanded: only the stored occurrence is shown. The
+  event editor says so when it edits a series.
+
+## Projects
+
+- A project is still a vault folder containing `_project.md`; the folder name is the
+  title and every note under it belongs to the project. The Notes tree now marks project
+  folders and offers **Open project** in the folder menu.
+- The project page is the work surface: the title opens the project note, New note and
+  New task create work, one repository row shows branch, changes and the latest commit
+  with an **Open** action, and the open tasks use the same rows and actions as Tasks. A
+  muted done count is the only trace of closed tasks; there is no notes list because the
+  tree is the index.
+- Capture goes to the open project's `Inbox.md`, the active note's project inbox, or the
+  vault `Inbox.md`.
+
 ## Removed
 
-Board, timeline, milestones, owners, project status, GitHub/GitLab follow-ups, the
-follow-up refresh command, the `Forge`/`octocrab` path and the GitHub keyring secret are
-removed. Task `project:`, `repo:` and `follow-up:` tokens no longer group, display or
-resolve; they are still stripped from titles so old lines show clean text. Move the
-notes into a project folder to group their tasks.
-
-## Legacy projects
-
-Existing `type: project` notes outside a project folder still open as legacy single-note
-projects: title, first `repos:` entry and its tasks, with a banner. Folder projects win
-inside their folder. Move a legacy note into its own folder to adopt the folder model.
+The Agenda pane, the View menu's Agenda item, the duplicated calendar sidebar New event,
+and the legacy `type: project` path are removed. A note with `type: project` is an
+ordinary note now; its tasks group by folder or No project. There is no migration because
+the app has no users.
 
 ## Workspace
 
-Open tabs, the active note and folded folders now live in `<vault>/.sic/workspace.json`,
-a small diffable file that travels with the vault. A missing note is skipped and a
-malformed file falls back to an empty workspace; `.sic/` stays out of the tree and index.
+Open tabs, the active note, folded folders and the task grouping live in
+`<vault>/.sic/workspace.json`, a small diffable file that travels with the vault. A
+missing note is skipped and a malformed file falls back to an empty workspace; `.sic/`
+stays out of the tree and index.
