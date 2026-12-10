@@ -949,8 +949,8 @@ impl Shell {
         let mut weeks = Vec::with_capacity(6);
         for week in days.chunks(7) {
             let mut cells = Vec::with_capacity(7);
-            for date in week {
-                cells.push(self.calendar_day(*date, data, view, today, cx));
+            for (column, date) in week.iter().enumerate() {
+                cells.push(self.calendar_day(*date, data, view, today, column > 0, cx));
             }
             weeks.push(div().flex_1().min_h_0().flex().children(cells));
         }
@@ -1005,7 +1005,10 @@ impl Shell {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .border_r_1()
+                    // The lines between days: the pane seam and the window edge
+                    // are the outer edges, so only the columns after the first
+                    // draw a hairline.
+                    .when(index > 0, |column| column.border_l_1())
                     .border_color(border)
                     .p_2()
                     .cursor_pointer()
@@ -1075,6 +1078,7 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
+        left_border: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -1147,7 +1151,10 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .border_1()
+            // Only the lines between cells: every cell owns its top and (except
+            // the first column) its left hairline, so no seam is drawn twice.
+            .border_t_1()
+            .when(left_border, |day| day.border_l_1())
             .border_color(border)
             .px_1()
             .py(px(1.))

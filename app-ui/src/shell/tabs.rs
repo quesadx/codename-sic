@@ -612,10 +612,31 @@ impl Shell {
         div()
             .id("tab-strip")
             .test_support()
+            .relative()
             .w_full()
             .flex()
             .items_center()
             .child(bar)
+            // The kit keeps the selected tab's left hairline even when the tab
+            // meets the pane seam, where it would double the sidebar divider.
+            // Merge the first tab into the pane; scrolled strips have already
+            // clipped that edge.
+            .when(
+                selected == Some(0) && self.tab_scroll.offset().x == px(0.),
+                |strip| {
+                    strip.child(
+                        div()
+                            .id("tab-seam")
+                            .test_support()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(1.))
+                            .bg(theme.tokens.tab_active),
+                    )
+                },
+            )
             .context_menu({
                 let shell = cx.entity().downgrade();
                 move |menu, _, _| {

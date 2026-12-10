@@ -138,7 +138,11 @@ impl Shell {
             .py_1()
             .bg(popover)
             .text_color(foreground)
-            .border_1()
+            // The top bar's hairline is this panel's top edge; a second border
+            // here would draw it twice.
+            .border_l_1()
+            .border_r_1()
+            .border_b_1()
             .border_color(border)
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.open_menu = None;

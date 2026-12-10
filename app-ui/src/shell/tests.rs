@@ -575,6 +575,31 @@ fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn first_tab_merges_with_the_pane_seam(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let seam = window.find("tab-seam").bounds();
+        let strip = window.find("tab-strip").bounds();
+        assert_eq!(seam.left(), strip.left());
+        assert_eq!(seam.size.height, strip.size.height);
+
+        // Open the second note in a tab: only the first note tab meets the seam.
+        window.press("home", cx);
+        window.press("ctrl-shift-enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("tab-seam").is_none(),
+            "a tab after the first has a strip edge, not a pane seam"
+        );
+    })
+    .expect("render tab seam");
+}
+
+#[gpui_kit::test]
 fn lists_a_temp_vault_sorted(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
