@@ -2,7 +2,7 @@
 id: M8-024
 title: Action results as a window toast
 phase: M8
-status: doing
+status: done
 depends_on: []
 branch: task/M8-024-action-toast
 ---
