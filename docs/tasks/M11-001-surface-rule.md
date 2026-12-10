@@ -2,9 +2,9 @@
 id: M11-001
 title: Surface rule and one Tasks pane
 phase: M11
-status: todo
+status: doing
 depends_on: []
-branch:
+branch: task/M11-001-surface-rule
 ---
 
 ## Goal
