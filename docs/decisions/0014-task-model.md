@@ -1,6 +1,6 @@
 # D-0014: Task model and parsing
 
-- Status: accepted
+- Status: accepted; amended by D-0037 (project/repo/follow-up fields removed)
 - Date: 2026-11-25
 - Task: M3-001
 

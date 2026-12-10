@@ -2,33 +2,10 @@
 
 use super::*;
 
-/// Replace the given checkbox state bytes with `x`.
-///
-/// Returns `None` if any position is out of bounds, not a checkbox space, or would
-/// split a character; callers then leave the note untouched.
-pub(super) fn apply_task_completions(text: &str, positions: &[usize]) -> Option<String> {
-    let mut result = String::with_capacity(text.len());
-    let mut last = 0;
-    for &position in positions {
-        if position < last || position >= text.len() {
-            return None;
-        }
-        if text.get(position..position + 1)? != " " {
-            return None;
-        }
-        result.push_str(text.get(last..position)?);
-        result.push('x');
-        last = position + 1;
-    }
-    result.push_str(text.get(last..)?);
-    Some(result)
-}
-
 pub(super) fn task_row(
     index: usize,
     task: &TaskRecord,
     selected: bool,
-    follow_ups: &FollowUpLoad,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static + use<> {
     let theme = cx.theme();
@@ -40,7 +17,7 @@ pub(super) fn task_row(
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let details_color = theme.muted_foreground;
-    let details = task_details(task, follow_ups);
+    let details = task_details(task);
     let title = format!("{} {}", task_marker(&task.status), task.title);
     let mut label = title.clone();
     if !details.is_empty() {
@@ -106,7 +83,7 @@ pub(super) fn task_marker(status: &str) -> &'static str {
     }
 }
 
-pub(super) fn task_details(task: &TaskRecord, follow_ups: &FollowUpLoad) -> String {
+pub(super) fn task_details(task: &TaskRecord) -> String {
     let mut details = Vec::new();
     if let Some(due) = &task.due {
         details.push(format!("due {due}"));
@@ -116,18 +93,6 @@ pub(super) fn task_details(task: &TaskRecord, follow_ups: &FollowUpLoad) -> Stri
     }
     if let Some(priority) = &task.priority {
         details.push(priority.clone());
-    }
-    if let Some(project) = &task.project {
-        details.push(format!("project {project}"));
-    }
-    if let Some(repo) = &task.repo {
-        details.push(format!("repo {repo}"));
-    }
-    if let Some(follow_up) = &task.follow_up {
-        details.push(format!("follow-up {follow_up}"));
-    }
-    if let Some(state) = follow_ups.state(task.follow_up.as_deref()) {
-        details.push(state);
     }
     details.join(" · ")
 }

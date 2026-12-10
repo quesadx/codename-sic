@@ -1044,7 +1044,6 @@ impl Shell {
                             index,
                             &tasks[index],
                             self.project_task_selected == index,
-                            &self.follow_ups,
                             cx,
                         )
                         .into_any_element(),

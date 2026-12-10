@@ -20,9 +20,6 @@ pub struct TaskMetadata {
     pub scheduled: Option<TaskField<Date>>,
     pub due: Option<TaskField<Date>>,
     pub priority: Option<TaskField<Priority>>,
-    pub project: Option<TaskField<String>>,
-    pub repo: Option<TaskField<String>>,
-    pub follow_up: Option<TaskField<String>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,15 +223,6 @@ impl Task {
         if let Some(field) = &mut self.metadata.priority {
             shift(&mut field.range, base);
         }
-        if let Some(field) = &mut self.metadata.project {
-            shift(&mut field.range, base);
-        }
-        if let Some(field) = &mut self.metadata.repo {
-            shift(&mut field.range, base);
-        }
-        if let Some(field) = &mut self.metadata.follow_up {
-            shift(&mut field.range, base);
-        }
     }
 
     /// Replace this task's checkbox state in `text`, preserving every other byte.
@@ -314,9 +302,9 @@ enum ParsedField {
     Scheduled(Date),
     Due(Date),
     Priority(Priority),
-    Project(String),
-    Repo(String),
-    FollowUp(String),
+    /// A project/repo/follow-up token still stripped from old task lines; the value
+    /// is no longer stored or shown.
+    Ignored,
 }
 
 fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
@@ -336,9 +324,7 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
             ParsedField::Scheduled(value) => metadata.scheduled = Some(TaskField { value, range }),
             ParsedField::Due(value) => metadata.due = Some(TaskField { value, range }),
             ParsedField::Priority(value) => metadata.priority = Some(TaskField { value, range }),
-            ParsedField::Project(value) => metadata.project = Some(TaskField { value, range }),
-            ParsedField::Repo(value) => metadata.repo = Some(TaskField { value, range }),
-            ParsedField::FollowUp(value) => metadata.follow_up = Some(TaskField { value, range }),
+            ParsedField::Ignored => {}
         }
         start = field_start.saturating_sub(1);
     }
@@ -418,20 +404,15 @@ fn text_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
         .ok_or_else(|| ErrMode::Backtrack(ContextError::new()))?;
     *input = &input[kind.len()..];
     *input = input.trim_start_matches([' ', '\t']);
-    let value = take_while(1.., |character: char| {
+    take_while(1.., |character: char| {
         character.is_alphanumeric()
             || matches!(
                 character,
                 '_' | '-' | '/' | '.' | '@' | ':' | '?' | '#' | '&' | '='
             )
     })
-    .parse_next(input)?
-    .to_owned();
-    Ok(match kind {
-        "project:" => ParsedField::Project(value),
-        "repo:" => ParsedField::Repo(value),
-        _ => ParsedField::FollowUp(value),
-    })
+    .parse_next(input)?;
+    Ok(ParsedField::Ignored)
 }
 
 fn iso_date(input: &mut &str) -> Result<Date, ErrMode<ContextError>> {
@@ -477,9 +458,6 @@ mod tests {
             valid(text, &task.metadata.scheduled);
             valid(text, &task.metadata.due);
             valid(text, &task.metadata.priority);
-            valid(text, &task.metadata.project);
-            valid(text, &task.metadata.repo);
-            valid(text, &task.metadata.follow_up);
         }
     }
 
@@ -584,36 +562,13 @@ mod tests {
     }
 
     #[test]
-    fn parses_text_metadata_fields() {
+    fn old_text_metadata_is_stripped_but_not_stored() {
         let text =
             "- [ ] Link follow-up project: M3 repo: sic follow-up: https://example.com/pull/1\n";
         let tasks = parse(text);
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].title, "Link follow-up");
-        assert_eq!(
-            tasks[0]
-                .metadata
-                .project
-                .as_ref()
-                .map(|field| field.value.as_str()),
-            Some("M3")
-        );
-        assert_eq!(
-            tasks[0]
-                .metadata
-                .repo
-                .as_ref()
-                .map(|field| field.value.as_str()),
-            Some("sic")
-        );
-        assert_eq!(
-            tasks[0]
-                .metadata
-                .follow_up
-                .as_ref()
-                .map(|field| field.value.as_str()),
-            Some("https://example.com/pull/1")
-        );
+        assert_eq!(tasks[0].metadata, TaskMetadata::default());
         assert_valid(text, &tasks);
     }
 

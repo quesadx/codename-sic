@@ -1,6 +1,6 @@
 # D-0029: GitHub follow-ups and automatic completion
 
-- Status: accepted
+- Status: superseded by D-0037
 - Date: 2026-11-26
 - Task: M5-005
 

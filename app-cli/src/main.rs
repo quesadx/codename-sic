@@ -362,7 +362,7 @@ mod tests {
         assert!(!secrets::status(SecretKind::CalDav).expect("status"));
 
         let mut empty: &[u8] = b"\n";
-        assert!(secret_set(SecretKind::GitHub, &mut empty).is_err());
+        assert!(secret_set(SecretKind::WebDav, &mut empty).is_err());
         assert!("bad-name".parse::<SecretKind>().is_err());
     }
 }

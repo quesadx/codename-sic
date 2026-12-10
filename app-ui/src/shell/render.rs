@@ -134,7 +134,6 @@ impl Render for Shell {
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
             .on_action(cx.listener(Self::toggle_projects))
-            .on_action(cx.listener(Self::refresh_follow_ups))
             .on_action(cx.listener(Self::toggle_calendar))
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))

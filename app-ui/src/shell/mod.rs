@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
@@ -18,13 +17,10 @@ use app_calendar::{
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_git::{
-    FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
-};
+use app_git::RepoSnapshot;
 use app_projects::{self, FolderProject, ProjectFileError, ProjectList, ProjectRecord};
 use app_runtime::workspace::Workspace;
 use app_runtime::{AppPaths, Keymap};
-use app_sync::secrets::{self, SecretKind};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
     v_virtual_list,
@@ -60,7 +56,6 @@ gpui_kit::actions!(
 );
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
-gpui_kit::actions!(followups, [RefreshFollowUps]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 
 /// Shown when a task toggle would race an unsaved buffer in its note.
@@ -143,7 +138,7 @@ enum CommandId {
     Quit,
 }
 
-const CONFIGURABLE_ACTIONS: [&str; 13] = [
+const CONFIGURABLE_ACTIONS: [&str; 12] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
@@ -154,7 +149,6 @@ const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
     "projects::ToggleProjects",
-    "followups::RefreshFollowUps",
     "calendar::ToggleCalendar",
     "palette::Quit",
 ];
@@ -264,13 +258,6 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "projects::ToggleProjects",
         "ctrl-shift-b",
         ToggleProjects,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "followups::RefreshFollowUps",
-        "ctrl-shift-r",
-        RefreshFollowUps,
     ));
     bindings.extend(bind_action(
         cx,
@@ -499,12 +486,6 @@ pub struct Shell {
     repo_message: Option<String>,
     /// Like `load_id`, but for the repo snapshot read.
     repo_load_id: u64,
-    /// Resolved states for task `follow-up:` links, keyed by the raw URL.
-    follow_ups: FollowUpLoad,
-    /// Last refresh result or error, shown in the sidebar.
-    follow_ups_message: Option<String>,
-    /// Injectable forge for tests and future providers; GitHub when None.
-    forge: Option<Arc<dyn Forge>>,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -696,33 +677,6 @@ enum RepoLoad {
 struct RepoView {
     path: String,
     result: Result<RepoSnapshot, String>,
-}
-
-#[derive(Debug, Default)]
-enum FollowUpLoad {
-    #[default]
-    Idle,
-    Loading,
-    Loaded(BTreeMap<String, FollowUpView>),
-}
-
-#[derive(Clone, Debug)]
-struct FollowUpView {
-    result: Result<FollowUpState, String>,
-}
-
-impl FollowUpLoad {
-    /// Short label appended to a task row, when a state is known for `raw`.
-    fn state(&self, raw: Option<&str>) -> Option<String> {
-        let raw = raw?;
-        let FollowUpLoad::Loaded(states) = self else {
-            return None;
-        };
-        Some(match &states.get(raw)?.result {
-            Ok(state) => format!("follow-up {}", state.state.as_str()),
-            Err(_) => "follow-up error".to_owned(),
-        })
-    }
 }
 
 #[derive(Debug)]
@@ -1158,9 +1112,6 @@ impl Shell {
             repo_project: None,
             repo_message: None,
             repo_load_id: 0,
-            follow_ups: FollowUpLoad::Idle,
-            follow_ups_message: None,
-            forge: None,
         }
     }
 

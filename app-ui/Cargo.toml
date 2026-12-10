@@ -14,7 +14,6 @@ app-core = { version = "0.0.0", path = "../app-core" }
 app-git = { version = "0.0.0", path = "../app-git" }
 app-projects = { version = "0.0.0", path = "../app-projects" }
 app-runtime = { version = "0.0.0", path = "../app-runtime" }
-app-sync = { version = "0.0.0", path = "../app-sync" }
 blake3 = "1"
 gpui-kit = { version = "=0.11.0", features = ["syntect"] }
 jiff = "1"

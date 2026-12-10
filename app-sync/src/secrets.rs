@@ -1,4 +1,4 @@
-//! Keyring-held secrets for CalDAV, WebDAV and GitHub.
+//! Keyring-held secrets for CalDAV, WebDAV and Google Drive.
 //!
 //! A non-empty environment variable overrides the keyring for that process and is never
 //! written back. Without a Secret Service the caller gets a clear error and can still run
@@ -14,17 +14,15 @@ pub const SERVICE: &str = "sic";
 pub enum SecretKind {
     CalDav,
     WebDav,
-    GitHub,
     /// Google Drive OAuth refresh token; keyring only.
     GoogleDrive,
     GoogleClientSecret,
 }
 
 impl SecretKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 4] = [
         Self::CalDav,
         Self::WebDav,
-        Self::GitHub,
         Self::GoogleDrive,
         Self::GoogleClientSecret,
     ];
@@ -34,7 +32,6 @@ impl SecretKind {
         match self {
             Self::CalDav => "caldav",
             Self::WebDav => "webdav",
-            Self::GitHub => "github",
             Self::GoogleDrive => "google-drive",
             Self::GoogleClientSecret => "google-client-secret",
         }
@@ -47,7 +44,6 @@ impl SecretKind {
         match self {
             Self::CalDav => Some("SIC_CALDAV_PASSWORD"),
             Self::WebDav => Some("SIC_WEBDAV_PASSWORD"),
-            Self::GitHub => Some("SIC_GITHUB_TOKEN"),
             Self::GoogleClientSecret => Some("SIC_GOOGLE_CLIENT_SECRET"),
             Self::GoogleDrive => None,
         }
@@ -61,7 +57,6 @@ impl FromStr for SecretKind {
         match value {
             "caldav" => Ok(Self::CalDav),
             "webdav" => Ok(Self::WebDav),
-            "github" => Ok(Self::GitHub),
             "google-drive" => Ok(Self::GoogleDrive),
             "google-client-secret" => Ok(Self::GoogleClientSecret),
             _ => Err(SecretError::UnknownKind(value.to_owned())),
@@ -87,9 +82,7 @@ impl std::fmt::Debug for Secret {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
-    #[error(
-        "unknown secret name {0:?}; use caldav, webdav, github, google-drive or google-client-secret"
-    )]
+    #[error("unknown secret name {0:?}; use caldav, webdav, google-drive or google-client-secret")]
     UnknownKind(String),
     #[error("the OS keyring is unavailable: {reason}; {hint}")]
     Unavailable { hint: String, reason: String },
@@ -261,25 +254,25 @@ mod tests {
     #[test]
     fn environment_wins_and_is_not_imported() {
         mock();
-        set(SecretKind::GitHub, "keyring-token").expect("set");
+        set(SecretKind::CalDav, "keyring-token").expect("set");
 
-        let secret = resolve_with(SecretKind::GitHub, |_| Some("env-token".to_owned()))
+        let secret = resolve_with(SecretKind::CalDav, |_| Some("env-token".to_owned()))
             .expect("resolve")
             .expect("present");
         assert_eq!(secret.expose(), "env-token");
         assert_eq!(
-            get(SecretKind::GitHub)
+            get(SecretKind::CalDav)
                 .expect("get")
                 .expect("present")
                 .expose(),
             "keyring-token"
         );
 
-        let secret = resolve_with(SecretKind::GitHub, |_| Some(String::new()))
+        let secret = resolve_with(SecretKind::CalDav, |_| Some(String::new()))
             .expect("resolve")
             .expect("present");
         assert_eq!(secret.expose(), "keyring-token");
-        delete(SecretKind::GitHub).expect("delete");
+        delete(SecretKind::CalDav).expect("delete");
     }
 
     #[test]

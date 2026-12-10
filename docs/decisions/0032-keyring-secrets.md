@@ -1,6 +1,6 @@
 # D-0032: OS keyring storage for CalDAV, WebDAV and GitHub secrets
 
-- Status: accepted
+- Status: accepted; amended by D-0037 (GitHub secret removed)
 - Date: 2026-11-26
 - Task: M6-004
 

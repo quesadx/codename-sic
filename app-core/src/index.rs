@@ -100,6 +100,14 @@ CREATE INDEX tasks_due ON tasks(due);
 CREATE INDEX tasks_project ON tasks(project);
 ";
 
+/// M10-004: old metadata is stripped by the parser but never stored or queried.
+const TASKS_DROP_METADATA: &str = "
+DROP INDEX IF EXISTS tasks_project;
+ALTER TABLE tasks DROP COLUMN project;
+ALTER TABLE tasks DROP COLUMN repo;
+ALTER TABLE tasks DROP COLUMN follow_up;
+";
+
 const SYNC_STATE_SCHEMA: &str = "
 CREATE TABLE sync_state (
     path TEXT PRIMARY KEY,
@@ -130,6 +138,7 @@ fn migrations() -> Migrations<'static> {
         M::up(SCHEMA),
         M::up(TASKS_SCHEMA),
         M::up(SYNC_STATE_SCHEMA),
+        M::up(TASKS_DROP_METADATA),
     ])
 }
 
@@ -175,9 +184,6 @@ pub struct TaskRecord {
     pub scheduled: Option<String>,
     pub due: Option<String>,
     pub priority: Option<String>,
-    pub project: Option<String>,
-    pub repo: Option<String>,
-    pub follow_up: Option<String>,
     pub start: usize,
     pub end: usize,
     pub title_start: usize,
@@ -188,8 +194,6 @@ pub struct TaskRecord {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskQuery {
     pub status: Option<TaskStatus>,
-    pub project: Option<String>,
-    pub repo: Option<String>,
     /// Matches tasks due on or before this ISO date; undated tasks are excluded.
     pub due_on_or_before: Option<String>,
 }
@@ -530,34 +534,26 @@ impl Index {
         let status = query.status.map(TaskStatus::as_str);
         let mut statement = self.connection.prepare(
             "SELECT n.path, t.status, t.title, t.scheduled, t.due, t.priority,
-                    t.project, t.repo, t.follow_up, t.start, t.end, t.title_start, t.title_end
+                    t.start, t.end, t.title_start, t.title_end
              FROM tasks t JOIN notes n ON n.id = t.note_id
              WHERE (?1 IS NULL OR t.status = ?1)
-               AND (?2 IS NULL OR t.project = ?2)
-               AND (?3 IS NULL OR t.repo = ?3)
-               AND (?4 IS NULL OR t.due <= ?4)
+               AND (?2 IS NULL OR t.due <= ?2)
              ORDER BY n.path, t.ordinal",
         )?;
-        let rows = statement.query_map(
-            params![status, query.project, query.repo, query.due_on_or_before],
-            |row| {
-                Ok(TaskRecord {
-                    path: row.get(0)?,
-                    status: row.get(1)?,
-                    title: row.get(2)?,
-                    scheduled: row.get(3)?,
-                    due: row.get(4)?,
-                    priority: row.get(5)?,
-                    project: row.get(6)?,
-                    repo: row.get(7)?,
-                    follow_up: row.get(8)?,
-                    start: row.get::<_, i64>(9)?.max(0) as usize,
-                    end: row.get::<_, i64>(10)?.max(0) as usize,
-                    title_start: row.get::<_, i64>(11)?.max(0) as usize,
-                    title_end: row.get::<_, i64>(12)?.max(0) as usize,
-                })
-            },
-        )?;
+        let rows = statement.query_map(params![status, query.due_on_or_before], |row| {
+            Ok(TaskRecord {
+                path: row.get(0)?,
+                status: row.get(1)?,
+                title: row.get(2)?,
+                scheduled: row.get(3)?,
+                due: row.get(4)?,
+                priority: row.get(5)?,
+                start: row.get::<_, i64>(6)?.max(0) as usize,
+                end: row.get::<_, i64>(7)?.max(0) as usize,
+                title_start: row.get::<_, i64>(8)?.max(0) as usize,
+                title_end: row.get::<_, i64>(9)?.max(0) as usize,
+            })
+        })?;
         rows.collect::<Result<_, _>>().map_err(IndexError::from)
     }
 
@@ -708,8 +704,8 @@ fn insert_note(
         execute_cached(
             transaction,
             "INSERT INTO tasks (note_id, ordinal, status, title, start, end, title_start,
-                                title_end, scheduled, due, priority, project, repo, follow_up)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                title_end, scheduled, due, priority)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 note_id,
                 ordinal as i64,
@@ -725,9 +721,6 @@ fn insert_note(
                     .map(|f| f.value.to_string()),
                 task.metadata.due.as_ref().map(|f| f.value.to_string()),
                 task.metadata.priority.as_ref().map(|f| f.value.as_str()),
-                task.metadata.project.as_ref().map(|f| f.value.clone()),
-                task.metadata.repo.as_ref().map(|f| f.value.clone()),
-                task.metadata.follow_up.as_ref().map(|f| f.value.clone()),
             ],
         )?;
     }
@@ -1091,6 +1084,46 @@ mod tests {
     }
 
     #[test]
+    fn migration_drops_the_old_task_metadata() {
+        use rusqlite_migration::{M, Migrations};
+
+        let mut connection = Connection::open_in_memory().expect("connection");
+        let old = Migrations::new(vec![
+            M::up(SCHEMA),
+            M::up(TASKS_SCHEMA),
+            M::up(SYNC_STATE_SCHEMA),
+        ]);
+        old.to_version(&mut connection, 3).expect("old schema");
+        connection
+            .execute(
+                "INSERT INTO notes (id, path, title, hash, mtime_ns, size)
+                 VALUES (1, 'x.md', 'x', 'h', 0, 0)",
+                [],
+            )
+            .expect("old note");
+        connection
+            .execute(
+                "INSERT INTO tasks (note_id, ordinal, status, title, start, end, title_start,
+                                    title_end, project, repo, follow_up)
+                 VALUES (1, 0, 'todo', 'old', 0, 1, 0, 0, 'M3', 'sic', '#1')",
+                [],
+            )
+            .expect("old row");
+
+        migrations().to_latest(&mut connection).expect("migrate");
+
+        let columns = dump_table(&connection, "SELECT name FROM pragma_table_info('tasks')");
+        assert!(!columns.iter().any(|column| column == "project"));
+        assert!(!columns.iter().any(|column| column == "repo"));
+        assert!(!columns.iter().any(|column| column == "follow_up"));
+        let indexes = dump_table(
+            &connection,
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'tasks_project'",
+        );
+        assert!(indexes.is_empty());
+    }
+
+    #[test]
     fn index_waits_for_a_concurrent_writer() {
         let index = Index::open_in_memory().expect("index");
         let timeout: i64 = index
@@ -1117,8 +1150,7 @@ mod tests {
              ORDER BY n.path, f.key",
             "SELECT n.path, t.ordinal, t.status, t.title, t.start, t.end, t.title_start,
                     t.title_end, coalesce(t.scheduled, ''), coalesce(t.due, ''),
-                    coalesce(t.priority, ''), coalesce(t.project, ''), coalesce(t.repo, ''),
-                    coalesce(t.follow_up, '')
+                    coalesce(t.priority, '')
              FROM tasks t JOIN notes n ON n.id = t.note_id ORDER BY n.path, t.ordinal",
             "SELECT rowid FROM notes_fts ORDER BY rowid",
             "SELECT rowid FROM notes_fts_trigram ORDER BY rowid",
@@ -1158,11 +1190,11 @@ mod tests {
 
         {
             let index = Index::open(&path).expect("create index");
-            assert_eq!(version(&index), 3);
+            assert_eq!(version(&index), 4);
         }
         {
             let index = Index::open(&path).expect("reopen index");
-            assert_eq!(version(&index), 3);
+            assert_eq!(version(&index), 4);
         }
     }
 
@@ -1379,7 +1411,7 @@ mod tests {
     }
 
     #[test]
-    fn index_tasks_filter_by_status_project_repo_and_due() {
+    fn index_tasks_filter_by_status_and_due() {
         let (directory, vault) = fixture_vault();
         let (_, mut index) = open_index(&directory);
         let tasks = "- [ ] open task 📅 2026-11-25 project: M3 repo: sic\n\
@@ -1414,26 +1446,15 @@ mod tests {
         };
         assert_eq!(index.tasks(&done).expect("done").len(), 2);
 
-        let project = TaskQuery {
-            project: Some("M3".to_owned()),
-            ..TaskQuery::default()
-        };
-        let project_tasks = index.tasks(&project).expect("project");
-        assert_eq!(project_tasks.len(), 2);
-        assert!(
-            project_tasks
-                .iter()
-                .all(|task| task.project.as_deref() == Some("M3"))
+        assert_eq!(all.len(), 5, "{all:#?}");
+        assert_eq!(
+            all.iter()
+                .filter(|task| task.path == "tasks.md")
+                .map(|task| task.title.as_str())
+                .collect::<Vec<_>>(),
+            ["open task", "done task", "other"],
+            "old metadata stays stripped from titles"
         );
-
-        let repo = TaskQuery {
-            repo: Some("sic".to_owned()),
-            ..TaskQuery::default()
-        };
-        let repo_tasks = index.tasks(&repo).expect("repo");
-        assert_eq!(repo_tasks.len(), 1);
-        assert_eq!(repo_tasks[0].due.as_deref(), Some("2026-11-25"));
-        assert_eq!(repo_tasks[0].priority, None);
 
         let due = TaskQuery {
             due_on_or_before: Some("2026-11-25".to_owned()),
@@ -1448,7 +1469,6 @@ mod tests {
         let all = index.tasks(&TaskQuery::default()).expect("after sync");
         assert_eq!(all.len(), 3, "{all:#?}");
         assert!(all.iter().any(|task| task.title == "replacement"));
-        assert!(!all.iter().any(|task| task.project.is_some()));
 
         fs::remove_file(vault.root().join("tasks.md")).expect("delete tasks");
         index

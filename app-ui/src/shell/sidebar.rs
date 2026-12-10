@@ -372,19 +372,6 @@ impl Shell {
             .bg(background)
             .on_drag_move(cx.listener(Self::resize_sidebar))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-            .when_some(self.follow_ups_message.clone(), |sidebar, message| {
-                sidebar.child(
-                    div()
-                        .id("follow-ups-message")
-                        .test_support()
-                        .aria_label(message.clone())
-                        .text_xs()
-                        .text_color(danger)
-                        .px_3()
-                        .pb_2()
-                        .child(message),
-                )
-            })
             // Hugging the outer edge keeps the whole grab band inside the panel.
             // shortcut: pointer-only resize, add arrow keys on a focused
             // splitter when keyboard resizing is required.
@@ -514,13 +501,7 @@ impl Shell {
                                     let Some(task) = tasks.get(index) else {
                                         continue;
                                     };
-                                    rows.push(task_row(
-                                        index,
-                                        task,
-                                        selected == index,
-                                        &shell.follow_ups,
-                                        cx,
-                                    ));
+                                    rows.push(task_row(index, task, selected == index, cx));
                                 }
                                 rows
                             },
@@ -764,14 +745,8 @@ impl Shell {
                                         AgendaRow::Task(index) => {
                                             if let Some(task) = tasks.get(*index) {
                                                 children.push(
-                                                    task_row(
-                                                        *index,
-                                                        task,
-                                                        selected == *index,
-                                                        &shell.follow_ups,
-                                                        cx,
-                                                    )
-                                                    .into_any_element(),
+                                                    task_row(*index, task, selected == *index, cx)
+                                                        .into_any_element(),
                                                 );
                                             }
                                         }

@@ -191,18 +191,7 @@ impl CalendarTodo {
             scheduled: self.start.as_ref().map(EventTime::date),
             due: self.due.as_ref().map(EventTime::date),
             priority: self.priority,
-            project: self.category("project:").map(str::to_string),
-            repo: self.category("repo:").map(str::to_string),
-            follow_up: self.category("follow-up:").map(str::to_string),
         }
-    }
-
-    fn category(&self, prefix: &str) -> Option<&str> {
-        self.categories.iter().find_map(|category| {
-            category
-                .strip_prefix(prefix)
-                .filter(|value| !value.is_empty())
-        })
     }
 }
 
@@ -214,9 +203,6 @@ pub struct TaskFields {
     pub scheduled: Option<Date>,
     pub due: Option<Date>,
     pub priority: Option<TodoPriority>,
-    pub project: Option<String>,
-    pub repo: Option<String>,
-    pub follow_up: Option<String>,
 }
 
 impl CalendarFile {
@@ -254,23 +240,6 @@ impl CalendarFile {
         }
         if let Some(priority) = fields.priority {
             todo.add_property(ICalendarProperty::Priority, priority.to_ical());
-        }
-
-        let mut categories = Vec::with_capacity(3);
-        if let Some(project) = &fields.project {
-            categories.push(format!("project:{project}"));
-        }
-        if let Some(repo) = &fields.repo {
-            categories.push(format!("repo:{repo}"));
-        }
-        if let Some(follow_up) = &fields.follow_up {
-            categories.push(format!("follow-up:{follow_up}"));
-        }
-        if !categories.is_empty() {
-            todo.entries.push(
-                ICalendarEntry::new(ICalendarProperty::Categories)
-                    .with_values(categories.into_iter().map(ICalendarValue::Text).collect()),
-            );
         }
 
         root.component_ids.push(1);
@@ -369,9 +338,6 @@ mod tests {
             scheduled: Some(jiff::civil::date(2026, 11, 20)),
             due: Some(jiff::civil::date(2026, 11, 25)),
             priority: Some(TodoPriority::High),
-            project: Some("M4".to_string()),
-            repo: Some("sic".to_string()),
-            follow_up: Some("https://example.com/pull/1".to_string()),
         }
     }
 
@@ -414,12 +380,6 @@ mod tests {
         assert_eq!(fields.scheduled, Some(jiff::civil::date(2026, 11, 20)));
         assert_eq!(fields.due, Some(jiff::civil::date(2026, 11, 25)));
         assert_eq!(fields.priority, Some(TodoPriority::High));
-        assert_eq!(fields.project.as_deref(), Some("M4"));
-        assert_eq!(fields.repo.as_deref(), Some("sic"));
-        assert_eq!(
-            fields.follow_up.as_deref(),
-            Some("https://example.com/pull/1")
-        );
     }
 
     #[test]
@@ -506,7 +466,6 @@ mod tests {
             "DTSTART;VALUE=DATE:20261120",
             "DUE;VALUE=DATE:20261125",
             "PRIORITY:2",
-            "CATEGORIES:project:M4,repo:sic,follow-up:https://example.com/pull/1",
         ] {
             assert!(written.contains(marker), "missing {marker:?} in {written}");
         }
@@ -518,8 +477,7 @@ mod tests {
 
     #[test]
     fn rejects_a_todo_without_uid_on_creation() {
-        let mut fields = task_fields();
-        fields.project = None;
+        let fields = task_fields();
         assert!(matches!(
             CalendarFile::from_task(" ", &fields),
             Err(Error::InvalidTodo(_))
@@ -610,9 +568,6 @@ mod tests {
                 scheduled: None,
                 due: None,
                 priority: None,
-                project: None,
-                repo: None,
-                follow_up: None,
             };
             let file = CalendarFile::from_task("prop@example.com", &fields).expect("create");
             let reparsed = CalendarFile::parse(&file.to_ical()).expect("parse");

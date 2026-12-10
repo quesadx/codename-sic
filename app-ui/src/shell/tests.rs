@@ -1,8 +1,6 @@
 use super::*;
 use std::fs;
 
-use app_git::ForgeError;
-
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
 use gpui_kit::{
@@ -131,9 +129,6 @@ fn task_record(
         scheduled: None,
         due: due.map(str::to_owned),
         priority: None,
-        project: None,
-        repo: None,
-        follow_up: None,
         start,
         end: start + 10,
         title_start: start + 6,
@@ -4666,7 +4661,7 @@ fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
             overdue.starts_with("[ ] overdue task · due "),
             "label was {overdue:?}"
         );
-        let today_task = format!("[ ] today task · due {today} · project app");
+        let today_task = format!("[ ] today task · due {today}");
         assert_eq!(window.find("task-1").label(), Some(today_task.as_str()));
         let tomorrow_task = format!("[ ] tomorrow task · due {tomorrow}");
         assert_eq!(window.find("task-2").label(), Some(tomorrow_task.as_str()));
@@ -4857,12 +4852,12 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] alpha task · due 2026-11-20 · project app")
+            Some("[ ] alpha task · due 2026-11-20")
         );
         assert_eq!(window.find("task-1").label(), Some("[ ] later task · high"));
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            Some("[ ] beta task · scheduled 2026-11-21")
         );
         assert_eq!(
             window.find("task-3").label(),
@@ -4938,7 +4933,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            Some("[x] beta task · scheduled 2026-11-21")
         );
         window.press("end", cx);
         window.press("space", cx);
@@ -4951,7 +4946,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            Some("[ ] beta task · scheduled 2026-11-21")
         );
     })
     .expect("beta open again");
@@ -5051,7 +5046,7 @@ fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
         // The refresh dropped alpha's tasks; only beta's task remains.
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · repo sic · follow-up #42")
+            Some("[ ] beta task · scheduled 2026-11-21")
         );
         assert!(window.try_find("task-1").is_none());
     })
@@ -5287,218 +5282,6 @@ fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
         assert!(status.contains("0 projects"), "status was {status:?}");
     })
     .expect("empty projects");
-}
-
-struct FakeForge {
-    states: BTreeMap<String, Result<FollowUpState, String>>,
-}
-
-impl Forge for FakeForge {
-    fn resolve(&self, link: &FollowUp) -> Result<FollowUpState, ForgeError> {
-        match self.states.get(&link.url()) {
-            Some(Ok(state)) => Ok(state.clone()),
-            Some(Err(message)) => Err(ForgeError::Api(message.clone())),
-            None => Err(ForgeError::Api(format!("missing {}", link.url()))),
-        }
-    }
-}
-
-fn follow_up_state(title: &str, state: LinkState) -> FollowUpState {
-    FollowUpState {
-        title: title.to_owned(),
-        state,
-        updated: None,
-    }
-}
-
-fn follow_up_fixture() -> TempDir {
-    let temp = tempfile::tempdir().expect("temp vault");
-    write(
-        &temp.path().join("alpha.md"),
-        "\
-- [ ] open task follow-up: https://github.com/o/r/issues/1
-- [ ] closed task follow-up: https://github.com/o/r/issues/2
-- [ ] merged task follow-up: https://github.com/o/r/pull/3
-- [ ] unsupported task follow-up: #42
-",
-    );
-    temp
-}
-
-fn install_forge(
-    shell: &Entity<Shell>,
-    cx: &mut TestAppContext,
-    states: Vec<(&str, Result<FollowUpState, String>)>,
-) {
-    let states = states
-        .into_iter()
-        .map(|(url, state)| (url.to_owned(), state))
-        .collect();
-    cx.update_entity(shell, |shell, _| {
-        shell.forge = Some(Arc::new(FakeForge { states }));
-    });
-}
-
-#[gpui_kit::test]
-fn follow_up_refresh_completes_closed_and_merged_tasks(cx: &mut TestAppContext) {
-    let temp = follow_up_fixture();
-    let alpha = temp.path().join("alpha.md");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_task_pane(handle, cx);
-    install_forge(
-        &shell,
-        cx,
-        vec![
-            (
-                "https://github.com/o/r/issues/1",
-                Ok(follow_up_state("open", LinkState::Open)),
-            ),
-            (
-                "https://github.com/o/r/issues/2",
-                Ok(follow_up_state("closed", LinkState::Closed)),
-            ),
-            (
-                "https://github.com/o/r/pull/3",
-                Ok(follow_up_state("merged", LinkState::Merged)),
-            ),
-        ],
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("ctrl-shift-r", cx);
-    })
-    .expect("refresh follow-ups");
-    cx.run_until_parked();
-
-    let text = fs::read_to_string(&alpha).expect("alpha");
-    assert_eq!(
-        text,
-        "\
-- [ ] open task follow-up: https://github.com/o/r/issues/1
-- [x] closed task follow-up: https://github.com/o/r/issues/2
-- [x] merged task follow-up: https://github.com/o/r/pull/3
-- [ ] unsupported task follow-up: #42
-"
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let open = window.find("task-0");
-        let open = open.label().expect("open task");
-        assert!(open.starts_with("[ ] open task"), "{open:?}");
-        assert!(open.contains("follow-up open"), "{open:?}");
-        let closed = window.find("task-2");
-        let closed = closed.label().expect("closed task");
-        assert!(closed.starts_with("[x] closed task"), "{closed:?}");
-        assert!(closed.contains("follow-up closed"), "{closed:?}");
-        let merged = window.find("task-3");
-        let merged = merged.label().expect("merged task");
-        assert!(merged.contains("follow-up merged"), "{merged:?}");
-        let message = window.find("follow-ups-message");
-        let message = message.label().expect("follow-up message");
-        assert!(message.contains("3 follow-ups resolved"), "{message:?}");
-        assert!(message.contains("2 tasks completed"), "{message:?}");
-        assert!(message.contains("1 link unsupported"), "{message:?}");
-    })
-    .expect("follow-up rows");
-}
-
-#[gpui_kit::test]
-fn follow_up_errors_leave_tasks_untouched(cx: &mut TestAppContext) {
-    let temp = follow_up_fixture();
-    let alpha = temp.path().join("alpha.md");
-    let before = fs::read_to_string(&alpha).expect("alpha");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_task_pane(handle, cx);
-    install_forge(
-        &shell,
-        cx,
-        vec![
-            ("https://github.com/o/r/issues/1", Err("boom".to_owned())),
-            ("https://github.com/o/r/issues/2", Err("boom".to_owned())),
-            ("https://github.com/o/r/pull/3", Err("boom".to_owned())),
-        ],
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("ctrl-shift-r", cx);
-    })
-    .expect("refresh follow-ups");
-    cx.run_until_parked();
-
-    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let message = window.find("follow-ups-message");
-        let message = message.label().expect("follow-up message");
-        assert!(message.contains("3 links failed"), "{message:?}");
-        assert!(message.contains("GitHub request failed"), "{message:?}");
-        let row = window.find("task-0");
-        let row = row.label().expect("errored task");
-        assert!(row.contains("follow-up error"), "{row:?}");
-    })
-    .expect("follow-up errors");
-}
-
-#[gpui_kit::test]
-fn follow_up_completion_refuses_a_dirty_note(cx: &mut TestAppContext) {
-    let temp = follow_up_fixture();
-    let alpha = temp.path().join("alpha.md");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    append_to_editor(handle, "dirty", cx);
-    open_task_pane(handle, cx);
-    install_forge(
-        &shell,
-        cx,
-        vec![
-            (
-                "https://github.com/o/r/issues/1",
-                Ok(follow_up_state("open", LinkState::Open)),
-            ),
-            (
-                "https://github.com/o/r/issues/2",
-                Ok(follow_up_state("closed", LinkState::Closed)),
-            ),
-            (
-                "https://github.com/o/r/pull/3",
-                Ok(follow_up_state("merged", LinkState::Merged)),
-            ),
-        ],
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("ctrl-shift-r", cx);
-    })
-    .expect("refresh follow-ups");
-    cx.run_until_parked();
-
-    let text = fs::read_to_string(&alpha).expect("alpha");
-    assert!(text.contains("- [ ] closed task"), "{text:?}");
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let message = window.find("follow-ups-message");
-        let message = message.label().expect("follow-up message");
-        assert!(message.contains("unsaved changes"), "{message:?}");
-    })
-    .expect("dirty refusal");
-}
-
-#[test]
-fn completion_rewrites_only_checkbox_spaces() {
-    let text = "- [ ] a\n- [x] b\n- [ ] c\n";
-    assert_eq!(
-        apply_task_completions(text, &[3, 19]).as_deref(),
-        Some("- [x] a\n- [x] b\n- [x] c\n")
-    );
-    assert_eq!(apply_task_completions(text, &[3, 11]), None);
-    assert_eq!(apply_task_completions(text, &[text.len()]), None);
-    assert_eq!(apply_task_completions("é", &[1]), None);
 }
 
 #[gpui_kit::test]
@@ -7374,7 +7157,7 @@ fn quick_capture_stays_closed_while_an_event_draft_is_open(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
-fn switching_vault_drops_old_tasks_and_follow_up_states(cx: &mut TestAppContext) {
+fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     let first = fixture_vault();
     let second = tempfile::tempdir().expect("second vault");
     let config = tempfile::tempdir().expect("config dir");
@@ -7396,8 +7179,6 @@ fn switching_vault_drops_old_tasks_and_follow_up_states(cx: &mut TestAppContext)
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
         shell.tasks = TaskList::Loaded(Vec::new());
-        shell.follow_ups = FollowUpLoad::Loading;
-        shell.follow_ups_message = Some("old vault follow-ups".to_owned());
         cx.notify();
     });
     let old_load = shell.read_with(cx, |shell, _| shell.task_load_id);
@@ -7415,19 +7196,12 @@ fn switching_vault_drops_old_tasks_and_follow_up_states(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
 
-    let (tasks_loading, load_id, follow_up_idle, follow_up_message) = cx.update(|cx| {
+    let (tasks_loading, load_id) = cx.update(|cx| {
         let shell = shell.read(cx);
-        (
-            matches!(shell.tasks, TaskList::Loading),
-            shell.task_load_id,
-            matches!(shell.follow_ups, FollowUpLoad::Idle),
-            shell.follow_ups_message.clone(),
-        )
+        (matches!(shell.tasks, TaskList::Loading), shell.task_load_id)
     });
     assert!(tasks_loading, "old vault tasks must not survive the switch");
     assert!(load_id > old_load, "in-flight loads must be invalidated");
-    assert!(follow_up_idle, "old vault follow-up states must be dropped");
-    assert_eq!(follow_up_message, None);
 }
 
 #[gpui_kit::test]
