@@ -369,7 +369,7 @@ impl Shell {
             }
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
-                self.capture_task(&title, window, cx);
+                self.capture_task(&title, target.as_deref(), window, cx);
             }
             PaletteMode::ImportIcs => {
                 let path = state.read(cx).query(cx).to_string();

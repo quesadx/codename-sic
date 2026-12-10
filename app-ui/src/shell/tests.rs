@@ -441,7 +441,7 @@ fn info_notice_hides_after_its_time_bar_runs_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn new_project_prompt_creates_a_project_note(cx: &mut TestAppContext) {
+fn new_project_prompt_creates_a_project_folder(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -458,17 +458,19 @@ fn new_project_prompt_creates_a_project_note(cx: &mut TestAppContext) {
     .expect("create a project");
     cx.run_until_parked();
 
-    let path = temp.path().join("Projects/Atlas.md");
-    let text = fs::read_to_string(&path).expect("project note");
-    let project = app_projects::parse("Projects/Atlas.md", &text)
-        .expect("parse project")
-        .expect("is a project");
-    assert_eq!(project.title, "Atlas");
-    assert_eq!(project.status, "active");
-    assert_eq!(
-        cx.update(|cx| active_path(shell.read(cx))),
-        Some("Projects/Atlas.md".to_owned())
-    );
+    let path = temp.path().join("Projects/Atlas/_project.md");
+    assert_eq!(fs::read_to_string(&path).expect("marker note"), "# Atlas\n");
+    assert!(temp.path().join("Projects/Atlas").is_dir());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).project_open.as_deref(),
+            Some("Projects/Atlas/_project.md")
+        );
+        assert!(shell.read(cx).showing_view);
+        assert_eq!(window.find("project-title").label(), Some("Atlas"));
+    })
+    .expect("project page");
 }
 
 #[gpui_kit::test]
@@ -3936,46 +3938,30 @@ fn open_project_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// Two valid projects, one bad project file, a linked repo and
-/// tasks for `Sic` and `Other`.
+/// One folder project with a repo and tasks, one legacy project and one bad marker.
 fn project_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
     init_repo(&temp.path().join("repo"));
     write(
-        &temp.path().join("Projects/Sic.md"),
-        "\
----
-type: project
-title: Sic
-status: active
-owners: [alice, bob]
-repos: [repo, missing]
-milestones:
-  - name: Model
-    due: 2026-12-01
-  - name: Ship
-    due: 2027-01-15
-    done: true
-  - name: Later
----
-# Sic
-",
+        &temp.path().join("Projects/Sic/_project.md"),
+        "---\nrepo: repo\n---\n# Sic\n",
     );
     write(
-        &temp.path().join("Projects/Old.md"),
-        "---\ntype: project\ntitle: Old\nstatus: done\n---\n",
+        &temp.path().join("Projects/Sic/alpha.md"),
+        "- [ ] model task 📅 2026-12-01\n- [x] old task\n",
     );
     write(
-        &temp.path().join("Projects/Broken.md"),
-        "---\ntype: project\ntitle: Broken\nmilestones:\n  - name: Bad\n    due: nope\n---\n",
+        &temp.path().join("Projects/Sic/notes/parser.md"),
+        "# Parser\n",
     );
     write(
-        &temp.path().join("alpha.md"),
-        "\
-- [ ] model task 📅 2026-12-01 project: Sic
-- [ ] other task project: Other
-- [x] old task project: Sic
-",
+        &temp.path().join("Projects/Zed.md"),
+        "---\ntype: project\ntitle: Zed\nstatus: done\nrepos: [repo]\n---\n\
+         - [ ] legacy task\n",
+    );
+    write(
+        &temp.path().join("Projects/Broken/_project.md"),
+        "---\nrepo: [broken\n---\n",
     );
     write(&temp.path().join("plain.md"), "# Plain\n");
     temp
@@ -5526,12 +5512,18 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert_eq!(window.find("tab-projects").selected(), Some(true));
-        assert_eq!(window.find("project-0").label(), Some("Sic · active"));
-        assert_eq!(window.find("project-1").label(), Some("Old · done"));
+        assert_eq!(
+            window.find("project-0").label(),
+            Some("Sic · 1 open · 2 notes")
+        );
+        assert_eq!(
+            window.find("project-1").label(),
+            Some("Zed · 1 open · legacy")
+        );
         let error_row = window.find("project-error-0");
         let error = error_row.label().expect("project error label");
-        assert!(error.contains("Projects/Broken.md"), "{error:?}");
-        assert!(error.contains("milestone 1"), "{error:?}");
+        assert!(error.contains("Projects/Broken/_project.md"), "{error:?}");
+        assert!(error.contains("YAML"), "{error:?}");
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("2 projects"), "status was {status:?}");
@@ -5542,7 +5534,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert_eq!(window.find("project-0").selected(), Some(true));
         window.press("enter", cx);
     })
-    .expect("project dashboard");
+    .expect("project page");
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -5550,48 +5542,38 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
 
         assert!(window.try_find("project-dashboard").is_some());
         assert_eq!(window.find("project-title").label(), Some("Sic"));
-        assert_eq!(window.find("project-status").label(), Some("active"));
-        assert_eq!(window.find("project-owners").label(), Some("alice, bob"));
-        assert_eq!(
-            window.find("project-milestone-0").label(),
-            Some("[ ] Model · due 2026-12-01")
+        assert_eq!(window.find("project-path").label(), Some("Projects/Sic"));
+        assert!(
+            window.try_find("project-owners").is_none(),
+            "owners are gone"
         );
-        assert_eq!(
-            window.find("project-milestone-1").label(),
-            Some("[x] Ship · due 2027-01-15")
+        assert!(
+            window.try_find("project-milestone-0").is_none(),
+            "milestones are gone"
         );
-        assert_eq!(
-            window.find("project-milestone-2").label(),
-            Some("[ ] Later")
-        );
-        assert_eq!(window.find("project-repo-0").label(), Some("repo"));
-        let repo_status = window.find("project-repo-0-status");
+        let repo_status = window.find("project-repo-status");
         let repo_status = repo_status.label().expect("repo status");
         assert!(repo_status.starts_with("main · clean"), "{repo_status:?}");
-        let commit = window.find("project-repo-0-commit-0");
+        assert_eq!(window.find("project-repo-path").label(), Some("repo"));
+        let commit = window.find("project-repo-commit");
         let commit = commit.label().expect("commit");
         assert!(commit.contains("initial"), "{commit:?}");
-        assert_eq!(window.find("project-repo-1").label(), Some("missing"));
-        let missing = window.find("project-repo-1-status");
-        let missing = missing.label().expect("missing repo status");
-        assert!(
-            missing.contains("cannot open a git repository"),
-            "{missing:?}"
-        );
-        assert!(missing.contains("missing"), "{missing:?}");
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] model task · due 2026-12-01 · project Sic")
+            Some("[ ] model task · due 2026-12-01")
         );
         assert!(
             window.try_find("task-1").is_none(),
             "another project's task is hidden"
         );
-        assert_eq!(
-            window.find("task-2").label(),
-            Some("[x] old task · project Sic")
-        );
+        assert_eq!(window.find("task-2").label(), Some("[x] old task"));
         assert_eq!(window.find("task-0").selected(), Some(true));
+        assert_eq!(window.find("project-note-0").label(), Some("alpha.md"));
+        assert_eq!(window.find("project-note-1").label(), Some("parser.md"));
+        assert!(
+            window.try_find("project-note-2").is_none(),
+            "the marker is hidden from the notes list"
+        );
 
         window.press("down", cx);
         assert_eq!(window.find("task-2").selected(), Some(true));
@@ -5601,10 +5583,177 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("Projects/Sic/alpha.md")
+        );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("opened task note");
+}
+
+#[gpui_kit::test]
+fn legacy_project_page_shows_the_banner_and_hides_folder_actions(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    })
+    .expect("open legacy project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("project-title").label(), Some("Zed"));
+        assert_eq!(window.find("project-path").label(), Some("Projects/Zed.md"));
+        assert!(
+            window.try_find("project-legacy-banner").is_some(),
+            "the legacy banner is shown"
+        );
+        assert!(
+            window.try_find("project-new-note").is_none(),
+            "folder actions are hidden"
+        );
+        assert!(window.try_find("project-new-task").is_none());
+        assert!(
+            window.try_find("project-no-notes").is_none(),
+            "the legacy page has no notes section"
+        );
+        assert_eq!(
+            window.find("project-repo-status").label(),
+            Some("main · clean")
+        );
+        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task"));
+        assert_eq!(window.find("task-1").selected(), Some(true));
+
+        window.press("space", cx);
+    })
+    .expect("toggle the legacy task");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Projects/Zed.md")).expect("legacy note"),
+        "---\ntype: project\ntitle: Zed\nstatus: done\nrepos: [repo]\n---\n\
+         - [x] legacy task\n"
+    );
+}
+
+#[gpui_kit::test]
+fn a_vanished_project_returns_to_the_list_with_a_message(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project page");
+    cx.run_until_parked();
+
+    fs::remove_dir_all(temp.path().join("Projects/Sic")).expect("delete the project");
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.load_projects(window, cx));
+    })
+    .expect("reload projects");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("project-dashboard").is_none());
+        assert!(window.try_find("project-list").is_some());
+        assert_eq!(
+            window.find("project-message").label(),
+            Some("Project not found")
+        );
+    })
+    .expect("back on the list");
+}
+
+#[gpui_kit::test]
+fn project_new_note_creates_at_the_folder_root(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("project-new-note", cx);
+        window.render_frame(cx);
+        window.input("design", cx);
+        window.press("enter", cx);
+    })
+    .expect("create a project note");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("Projects/Sic/design.md").is_file());
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("Projects/Sic/design.md")
+        );
+        assert_eq!(window.find("tab-notes").selected(), Some(true));
+    })
+    .expect("the new note opens");
+}
+
+#[gpui_kit::test]
+fn project_new_task_captures_into_the_project_inbox(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("project-new-task", cx);
+        window.render_frame(cx);
+        window.input("ship parser", cx);
+        window.press("enter", cx);
+    })
+    .expect("capture a project task");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Projects/Sic/Inbox.md")).expect("inbox"),
+        "- [ ] ship parser\n"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("project-dashboard").is_some());
+        assert_eq!(window.find("task-1").label(), Some("[ ] ship parser"));
+    })
+    .expect("the task appears on the page");
+}
+
+#[test]
+fn duplicate_project_titles_show_the_folder_path() {
+    let temp = tempfile::tempdir().expect("temp vault");
+    for folder in ["A/One", "B/One"] {
+        fs::create_dir_all(temp.path().join(folder)).expect("folder");
+        fs::write(temp.path().join(folder).join("_project.md"), "# One\n").expect("marker");
+    }
+    let vault = Vault::open(temp.path()).expect("vault");
+    let mut index = Index::open_in_memory().expect("index");
+    index.rebuild(&vault).expect("rebuild");
+    let list = app_projects::load(&vault, &index).expect("projects");
+    let projects = Projects::new(list);
+
+    assert_eq!(projects.len(), 2);
+    assert_eq!(projects.row_path(0).as_deref(), Some("A/One"));
+    assert_eq!(projects.row_path(1).as_deref(), Some("B/One"));
 }
 
 #[gpui_kit::test]
@@ -5623,7 +5772,7 @@ fn project_repo_refresh_reads_changes(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let status = window.find("project-repo-0-status");
+        let status = window.find("project-repo-status");
         assert_eq!(status.label(), Some("main · clean"));
     })
     .expect("clean repo");
@@ -5638,197 +5787,12 @@ fn project_repo_refresh_reads_changes(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let status = window.find("project-repo-0-status");
+        let status = window.find("project-repo-status");
         let status = status.label().expect("repo status");
         assert!(status.contains("main"), "{status:?}");
         assert!(status.contains("1 unstaged"), "{status:?}");
     })
     .expect("refreshed repo");
-}
-
-#[gpui_kit::test]
-fn project_board_and_timeline_views(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-    })
-    .expect("open dashboard");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("v", cx);
-
-        assert_eq!(
-            window.find("project-board-todo").label(),
-            Some("Todo · 1 task")
-        );
-        assert_eq!(
-            window.find("project-board-done").label(),
-            Some("Done · 1 task")
-        );
-        assert_eq!(
-            window.find("project-board-cancelled").label(),
-            Some("Cancelled · 0 tasks")
-        );
-        assert!(window.try_find("project-card-0").is_some());
-        assert!(
-            window.try_find("project-card-1").is_none(),
-            "another project's task is not on the board"
-        );
-        assert!(window.try_find("project-card-2").is_some());
-        assert_eq!(window.find("project-card-0").selected(), Some(true));
-        assert_eq!(window.find("project-view-board").selected(), Some(true));
-
-        window.press("v", cx);
-    })
-    .expect("board view");
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-
-        assert_eq!(
-            window.find("timeline-month-2026-12").label(),
-            Some("Dec 2026")
-        );
-        assert_eq!(
-            window.find("timeline-month-2027-01").label(),
-            Some("Jan 2027")
-        );
-        assert_eq!(
-            window.find("timeline-milestone-0").label(),
-            Some("[ ] Model · due 2026-12-01")
-        );
-        assert_eq!(
-            window.find("timeline-milestone-1").label(),
-            Some("[x] Ship · due 2027-01-15")
-        );
-        assert_eq!(window.find("timeline-undated-2").label(), Some("[ ] Later"));
-        assert_eq!(window.find("timeline-milestone-0").selected(), Some(true));
-        assert_eq!(window.find("project-view-timeline").selected(), Some(true));
-
-        window.press("down", cx);
-        assert_eq!(window.find("timeline-milestone-1").selected(), Some(true));
-        assert_eq!(window.find("timeline-milestone-0").selected(), Some(false));
-
-        window.press("right", cx);
-        assert!(window.try_find("timeline-month-2026-12").is_none());
-        assert_eq!(
-            window.find("timeline-month-2027-03").label(),
-            Some("Mar 2027")
-        );
-        window.press("left", cx);
-        assert_eq!(
-            window.find("timeline-month-2026-12").label(),
-            Some("Dec 2026")
-        );
-
-        window.press("v", cx);
-        assert_eq!(window.find("project-view-list").selected(), Some(true));
-        assert_eq!(window.find("task-0").selected(), Some(true));
-    })
-    .expect("timeline view");
-}
-
-#[gpui_kit::test]
-fn project_board_enter_opens_the_selected_task(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-        window.press("v", cx);
-        assert_eq!(window.find("project-card-0").selected(), Some(true));
-        window.press("enter", cx);
-    })
-    .expect("board enter");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
-    })
-    .expect("task note");
-}
-
-#[gpui_kit::test]
-fn empty_project_board_and_timeline_are_explained(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    })
-    .expect("open old project");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("project-title").label(), Some("Old"));
-        window.press("v", cx);
-        assert_eq!(
-            window.find("project-board-empty").label(),
-            Some("No tasks for this project")
-        );
-        window.press("v", cx);
-        assert_eq!(window.find("timeline-empty").label(), Some("No milestones"));
-    })
-    .expect("empty views");
-}
-
-#[test]
-fn timeline_months_cross_the_year_and_milestones_sort_by_due() {
-    let months = timeline_months(jiff::civil::Date::constant(2026, 12, 15));
-    assert_eq!(
-        months,
-        [
-            jiff::civil::Date::constant(2026, 12, 1),
-            jiff::civil::Date::constant(2027, 1, 1),
-            jiff::civil::Date::constant(2027, 2, 1),
-        ]
-    );
-
-    let project = Project {
-        title: "P".to_owned(),
-        status: "active".to_owned(),
-        owners: Vec::new(),
-        repos: Vec::new(),
-        milestones: vec![
-            app_projects::Milestone {
-                name: "none".to_owned(),
-                due: None,
-                done: false,
-            },
-            app_projects::Milestone {
-                name: "later".to_owned(),
-                due: Some(jiff::civil::Date::constant(2027, 2, 1)),
-                done: false,
-            },
-            app_projects::Milestone {
-                name: "earlier".to_owned(),
-                due: Some(jiff::civil::Date::constant(2026, 12, 1)),
-                done: false,
-            },
-        ],
-    };
-    assert_eq!(dated_milestone_indices(&project), [2, 1]);
-    assert_eq!(
-        milestone_anchor(&project),
-        jiff::civil::Date::constant(2026, 12, 1)
-    );
 }
 
 #[gpui_kit::test]
@@ -5851,7 +5815,7 @@ fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) 
         window.render_frame(cx);
         assert_eq!(
             active_path(shell.read(cx)).as_deref(),
-            Some("Projects/Sic.md")
+            Some("Projects/Sic/_project.md")
         );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
@@ -5874,7 +5838,7 @@ fn project_dashboard_opens_the_note_and_escape_returns(cx: &mut TestAppContext) 
         assert!(window.try_find("project-dashboard").is_none());
         assert_eq!(
             active_path(shell.read(cx)).as_deref(),
-            Some("Projects/Sic.md")
+            Some("Projects/Sic/_project.md")
         );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
@@ -6498,72 +6462,16 @@ fn a_bad_ics_import_path_does_not_create_the_calendar_folder(cx: &mut TestAppCon
 
 // --- projects hardening (M8-016) ---
 
-#[gpui_kit::test]
-fn board_keeps_a_task_with_an_unexpected_status_visible(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-        window.press("v", cx);
-    })
-    .expect("open board");
-    cx.run_until_parked();
-
-    // The index only writes the three known states today, but a row from an
-    // older or newer schema must not disappear from every column.
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| {
-            shell.tasks = TaskList::Loaded(vec![TaskRecord {
-                path: "alpha.md".to_owned(),
-                status: "in progress".to_owned(),
-                title: "moving".to_owned(),
-                scheduled: None,
-                due: None,
-                priority: None,
-                project: Some("Sic".to_owned()),
-                repo: None,
-                follow_up: None,
-                start: 0,
-                end: 0,
-                title_start: 0,
-                title_end: 0,
-            }]);
-        });
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("project-board-todo").label(),
-            Some("Todo · 1 task")
-        );
-        assert!(window.try_find("project-card-0").is_some());
-        assert_eq!(
-            window.find("project-board-done").label(),
-            Some("Done · 0 tasks")
-        );
-    })
-    .expect("unexpected status board");
-}
-
-/// One project task per note, so a wrong task index opens the wrong file.
+/// One project task per folder, so a wrong task index opens the wrong file.
 fn split_project_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Projects/Sic/_project.md"), "# Sic\n");
+    write(&temp.path().join("Projects/Zed/_project.md"), "# Zed\n");
     write(
-        &temp.path().join("Projects/Sic.md"),
-        "---\ntype: project\ntitle: Sic\nstatus: active\n---\n",
+        &temp.path().join("Projects/Sic/sic.md"),
+        "- [ ] model task\n",
     );
-    write(
-        &temp.path().join("Projects/Zed.md"),
-        "---\ntype: project\ntitle: Zed\nstatus: active\n---\n",
-    );
-    write(
-        &temp.path().join("sic.md"),
-        "- [ ] model task project: Sic\n",
-    );
-    write(&temp.path().join("zed.md"), "- [ ] zed task project: Zed\n");
+    write(&temp.path().join("Projects/Zed/zed.md"), "- [ ] zed task\n");
     temp
 }
 
@@ -6594,7 +6502,7 @@ fn project_enter_ignores_a_stale_task_index(cx: &mut TestAppContext) {
 
     assert_eq!(
         cx.update(|cx| active_path(shell.read(cx))),
-        Some("sic.md".to_owned())
+        Some("Projects/Sic/sic.md".to_owned())
     );
 }
 

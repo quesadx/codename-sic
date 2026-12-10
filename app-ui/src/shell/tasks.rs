@@ -203,12 +203,14 @@ impl Shell {
         self.load_tasks(window, cx);
     }
 
-    /// Enter in the capture prompt: append one task to the vault's Inbox note.
+    /// Enter in the capture prompt: append one task to the target note, or the
+    /// vault's Inbox when the prompt has no target.
     ///
     /// The prompt stays open with its title on failure, so the user can retry.
     pub(super) fn capture_task(
         &mut self,
         title: &str,
+        target: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -216,17 +218,19 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
+        let target = target.unwrap_or(CAPTURE_NOTE);
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             self.close_palette(window, cx);
             return;
         };
-        if self.dirty_tab(CAPTURE_NOTE, cx).is_some() {
+        if self.dirty_tab(target, cx).is_some() {
             self.capture_message = Some(UNSAVED_CAPTURE.to_owned());
             cx.notify();
             return;
         }
-        let existing = if vault.root().join(CAPTURE_NOTE).is_file() {
-            match vault.read_note(CAPTURE_NOTE) {
+        let exists = vault.root().join(target).is_file();
+        let existing = if exists {
+            match vault.read_note(target) {
                 Ok(content) => content.text,
                 Err(error) => {
                     self.capture_message = Some(error.to_string());
@@ -242,9 +246,9 @@ impl Shell {
             return;
         };
         // Like save: refuse when the file changed between the append and the write.
-        let unchanged = if vault.root().join(CAPTURE_NOTE).is_file() {
+        let unchanged = if exists {
             vault
-                .read_note(CAPTURE_NOTE)
+                .read_note(target)
                 .is_ok_and(|latest| latest.text == existing)
         } else {
             existing.is_empty()
@@ -254,15 +258,13 @@ impl Shell {
             cx.notify();
             return;
         }
-        match vault.write_note(CAPTURE_NOTE, &text) {
+        match vault.write_note(target, &text) {
             Ok(hash) => {
                 let mut inserted = false;
                 if let Some(view) = &mut self.vault
-                    && !view.notes.iter().any(|note| note == CAPTURE_NOTE)
+                    && !view.notes.iter().any(|note| note == target)
                 {
-                    let index = view
-                        .notes
-                        .partition_point(|note| note.as_str() < CAPTURE_NOTE);
+                    let index = view.notes.partition_point(|note| note.as_str() < target);
                     if let Some(selected) = view
                         .selected
                         .as_mut()
@@ -270,14 +272,14 @@ impl Shell {
                     {
                         *selected += 1;
                     }
-                    view.notes.insert(index, CAPTURE_NOTE.to_owned());
+                    view.notes.insert(index, target.to_owned());
                     inserted = true;
                 }
                 if inserted {
                     self.rebuild_tree();
                 }
                 let content = NoteContent { text, hash };
-                self.apply_tab_text(CAPTURE_NOTE, content, window, cx);
+                self.apply_tab_text(target, content, window, cx);
                 self.capture_message = None;
                 self.close_palette(window, cx);
                 self.refresh_tasks_if_visible(window, cx);
@@ -292,10 +294,7 @@ impl Shell {
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.pane {
             SidebarPane::Tasks | SidebarPane::Agenda => self.load_tasks(window, cx),
-            SidebarPane::Projects => {
-                self.load_projects(window, cx);
-                self.load_tasks(window, cx);
-            }
+            SidebarPane::Projects => self.load_projects(window, cx),
             SidebarPane::Notes | SidebarPane::Calendar | SidebarPane::Links => {}
         }
     }

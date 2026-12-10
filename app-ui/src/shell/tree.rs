@@ -787,10 +787,19 @@ impl Shell {
                     }
                 }
                 self.remap_collapsed(from, &to);
+                if let Some(open) = self.project_open.as_deref()
+                    && let Some(rest) = open.strip_prefix(from)
+                    && (rest.is_empty() || rest.starts_with('/'))
+                {
+                    self.project_open = Some(format!("{to}{rest}"));
+                }
                 self.save_workspace();
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
+                if self.project_open.is_some() {
+                    self.load_projects(window, cx);
+                }
                 self.show_notice(Notice::info(format!("Renamed {from} to {to}.")), cx);
                 cx.notify();
             }
@@ -835,6 +844,15 @@ impl Shell {
                     .collect();
                 for index in victims {
                     self.close_tab(index, window, cx);
+                }
+                if self
+                    .project_open
+                    .as_deref()
+                    .is_some_and(|open| in_entry(open, path))
+                {
+                    self.project_open = None;
+                    self.showing_view = false;
+                    self.clear_repos();
                 }
                 self.reload_tree();
                 self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);

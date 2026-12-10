@@ -75,44 +75,62 @@ impl Shell {
         cx.notify();
     }
 
-    /// Build the index off the UI thread and load project notes.
+    /// Build the index once and load both project data and tasks.
     ///
-    /// The dashboard reuses the task list from `load_tasks`, so both are requested
-    /// together when the pane opens.
+    /// The Projects page needs both, so a single background pass reads the index and
+    /// runs the task query and the project discovery against it.
     pub(super) fn load_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.project_load_id = self.project_load_id.wrapping_add(1);
-        let load_id = self.project_load_id;
+        let project_id = self.project_load_id;
+        self.task_load_id = self.task_load_id.wrapping_add(1);
+        let task_id = self.task_load_id;
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
-            self.projects = ProjectState::Loaded(ProjectList::default());
+            self.projects = ProjectState::Loaded(Projects::default());
+            self.tasks = TaskList::Loaded(Vec::new());
             cx.notify();
             return;
         };
         let index_path = self.index_path.clone();
-        // Same as the task list: a dashboard that is already on screen keeps its
-        // project instead of rendering "No project open" until the reload lands.
-        if !(self.showing_view && self.project_open.is_some()) {
+        // A page that is already on screen keeps its rows while the reload runs.
+        let page_open = self.showing_view && self.project_open.is_some();
+        if !page_open {
             self.projects = ProjectState::Loading;
+            self.tasks = TaskList::Loading;
         }
         cx.spawn_in(window, async move |this, cx| {
-            let result = cx
+            let (projects, tasks) = cx
                 .background_spawn(async move {
-                    let index = pane_index(&vault, index_path.as_deref())
-                        .map_err(|error| error.to_string())?;
-                    app_projects::load(&vault, &index).map_err(|error| error.to_string())
+                    let index = match pane_index(&vault, index_path.as_deref()) {
+                        Ok(index) => index,
+                        Err(error) => return (Err(error.clone()), Err(error)),
+                    };
+                    let tasks = index
+                        .tasks(&TaskQuery::default())
+                        .map_err(|error| error.to_string());
+                    let projects =
+                        app_projects::load(&vault, &index).map_err(|error| error.to_string());
+                    (projects, tasks)
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
-                if shell.project_load_id != load_id {
-                    return;
+                if shell.project_load_id == project_id {
+                    shell.projects = match projects {
+                        Ok(projects) => ProjectState::Loaded(Projects::new(projects)),
+                        Err(error) => ProjectState::Error(error),
+                    };
+                    shell.clamp_project_state();
                 }
-                shell.projects = match result {
-                    Ok(mut list) => {
-                        sort_projects(&mut list.projects);
-                        ProjectState::Loaded(list)
-                    }
-                    Err(error) => ProjectState::Error(error),
-                };
-                shell.clamp_project_state();
+                if shell.task_load_id == task_id {
+                    shell.tasks = match tasks {
+                        Ok(mut tasks) => {
+                            sort_tasks(&mut tasks);
+                            TaskList::Loaded(tasks)
+                        }
+                        Err(error) => TaskList::Error(error),
+                    };
+                    shell.clamp_task_selection();
+                    shell.clamp_project_task_selection();
+                }
                 cx.notify();
             });
         })
@@ -120,15 +138,15 @@ impl Shell {
         cx.notify();
     }
 
-    /// Read git facts for the open project's `repos:` entries off the UI thread.
+    /// Read git facts for the open project's one repository off the UI thread.
     pub(super) fn load_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.open_project_record() else {
+        let Some(project) = self.open_project_ref() else {
             self.repo_load = RepoLoad::Idle;
             self.repo_project = None;
             return;
         };
-        let project_path = project.path.clone();
-        let declared = project.project.repos.clone();
+        let project_path = project.path().to_owned();
+        let declared = project.repo().map(str::to_owned);
         let Some(root) = self
             .vault
             .as_ref()
@@ -136,6 +154,11 @@ impl Shell {
         else {
             self.repo_load = RepoLoad::Idle;
             self.repo_project = None;
+            return;
+        };
+        let Some(declared) = declared else {
+            self.repo_load = RepoLoad::Idle;
+            self.repo_project = Some(project_path);
             return;
         };
 
@@ -146,19 +169,14 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let views = cx
                 .background_spawn(async move {
-                    declared
-                        .into_iter()
-                        .filter_map(|declared| {
-                            let path = app_projects::repo_path(&root, &declared)?;
-                            let result =
-                                app_git::snapshot(&path, 5).map_err(|error| error.to_string());
-                            Some(RepoView {
-                                declared,
-                                path: path.to_string_lossy().into_owned(),
-                                result,
-                            })
-                        })
-                        .collect::<Vec<_>>()
+                    let Some(path) = app_projects::repo_path(&root, &declared) else {
+                        return Vec::new();
+                    };
+                    let result = app_git::snapshot(&path, 5).map_err(|error| error.to_string());
+                    vec![RepoView {
+                        path: path.to_string_lossy().into_owned(),
+                        result,
+                    }]
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
@@ -448,7 +466,6 @@ impl Shell {
         self.showing_view = false;
         window.focus(&self.focus, cx);
         self.load_projects(window, cx);
-        self.load_tasks(window, cx);
     }
 
     pub(super) fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {

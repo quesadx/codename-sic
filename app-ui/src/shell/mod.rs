@@ -21,7 +21,7 @@ use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::{
     FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
 };
-use app_projects::{self, Project, ProjectList, ProjectRecord};
+use app_projects::{self, FolderProject, ProjectFileError, ProjectList, ProjectRecord};
 use app_runtime::workspace::Workspace;
 use app_runtime::{AppPaths, Keymap};
 use app_sync::secrets::{self, SecretKind};
@@ -474,24 +474,20 @@ pub struct Shell {
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
-    /// Path of the project whose dashboard is open; None shows the project list.
+    /// Muted line in the project list after the open project vanished.
+    project_message: Option<String>,
+    /// Path of the project marker or legacy note whose page is open.
     project_open: Option<String>,
-    /// Index into `tasks` for the dashboard's task selection.
+    /// Index into `tasks` for the page's task selection.
     project_task_selected: usize,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
-    /// Git snapshots for the open project's `repos:` entries.
+    /// Git snapshot for the open project's one repository.
     repo_load: RepoLoad,
-    /// Project path the snapshots belong to.
+    /// Project path the snapshot belongs to.
     repo_project: Option<String>,
     /// Like `load_id`, but for the repo snapshot read.
     repo_load_id: u64,
-    /// List, board or timeline for the open project.
-    project_view: ProjectView,
-    /// Index into the project's milestones for the timeline selection.
-    project_milestone_selected: usize,
-    /// First month shown on the timeline.
-    timeline_anchor: jiff::civil::Date,
     /// Resolved states for task `follow-up:` links, keyed by the raw URL.
     follow_ups: FollowUpLoad,
     /// Last refresh result or error, shown in the sidebar.
@@ -657,8 +653,25 @@ enum BacklinkLoad {
 #[derive(Debug)]
 enum ProjectState {
     Loading,
-    Loaded(ProjectList),
+    Loaded(Projects),
     Error(String),
+}
+
+/// The Projects pane's merged list: folder projects and legacy notes in title order.
+#[derive(Debug, Default)]
+struct Projects {
+    folders: Vec<FolderProject>,
+    legacy: Vec<ProjectRecord>,
+    order: Vec<ProjectKey>,
+    /// Lowercased title to count, to show the path when a title is ambiguous.
+    titles: BTreeMap<String, usize>,
+    errors: Vec<ProjectFileError>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ProjectKey {
+    Folder(usize),
+    Legacy(usize),
 }
 
 #[derive(Debug)]
@@ -670,8 +683,6 @@ enum RepoLoad {
 
 #[derive(Clone, Debug)]
 struct RepoView {
-    /// Entry as written in the project note.
-    declared: String,
     path: String,
     result: Result<RepoSnapshot, String>,
 }
@@ -701,14 +712,6 @@ impl FollowUpLoad {
             Err(_) => "follow-up error".to_owned(),
         })
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ProjectView {
-    #[default]
-    List,
-    Board,
-    Timeline,
 }
 
 #[derive(Debug)]
@@ -1134,15 +1137,13 @@ impl Shell {
             agenda_scroll: VirtualListScrollHandle::new(),
             projects: ProjectState::Loading,
             project_selected: 0,
+            project_message: None,
             project_open: None,
             project_task_selected: 0,
             project_load_id: 0,
             repo_load: RepoLoad::Idle,
             repo_project: None,
             repo_load_id: 0,
-            project_view: ProjectView::List,
-            project_milestone_selected: 0,
-            timeline_anchor: jiff::ZonedDateTime::now().date().first_of_month(),
             follow_ups: FollowUpLoad::Idle,
             follow_ups_message: None,
             forge: None,

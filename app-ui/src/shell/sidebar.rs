@@ -304,7 +304,7 @@ impl Shell {
             },
             SidebarPane::Projects => self
                 .project_at(self.project_selected)
-                .map(|record| record.path.clone()),
+                .map(|project| project.path().to_owned()),
             SidebarPane::Calendar => None,
         };
         if let Some(path) = path {
@@ -569,7 +569,7 @@ impl Shell {
                     this.load_projects(window, cx);
                 })
             }
-            ProjectState::Loaded(list) if list.projects.is_empty() && list.errors.is_empty() => {
+            ProjectState::Loaded(projects) if projects.is_empty() && projects.errors.is_empty() => {
                 div()
                     .flex_1()
                     .min_h_0()
@@ -577,7 +577,7 @@ impl Shell {
                     .flex_col()
                     .child(empty_state_hint(
                         "No projects",
-                        "Create one to track milestones and tasks.",
+                        "Create one, or use an existing folder.",
                         muted,
                     ))
                     .child(div().flex_1())
@@ -591,15 +591,26 @@ impl Shell {
                     ))
                     .into_any_element()
             }
-            ProjectState::Loaded(list) => {
-                let mut rows = Vec::with_capacity(list.projects.len() + list.errors.len());
-                for (index, record) in list.projects.iter().enumerate() {
+            ProjectState::Loaded(projects) => {
+                let mut rows = Vec::with_capacity(projects.len() + projects.errors.len() + 1);
+                if let Some(message) = &self.project_message {
                     rows.push(
-                        project_row(index, record, self.project_selected == index, cx)
+                        div()
+                            .id("project-message")
+                            .test_support()
+                            .aria_label(message.clone())
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(message.clone())
                             .into_any_element(),
                     );
                 }
-                for (index, error) in list.errors.iter().enumerate() {
+                for index in 0..projects.len() {
+                    rows.push(self.project_row(index, self.project_selected == index, cx));
+                }
+                for (index, error) in projects.errors.iter().enumerate() {
                     let label = format!("{}: {}", error.path, error.error);
                     rows.push(
                         div()

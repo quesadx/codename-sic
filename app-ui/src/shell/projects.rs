@@ -1,17 +1,196 @@
-//! Project selection, dashboard state and the project dashboard.
+//! Project folders and legacy notes: the merged list, the page and its actions.
 
 use super::*;
 
-/// Where new project notes go; created on demand.
+/// Where a new project folder goes; created on demand.
 const PROJECTS_DIR: &str = "Projects";
 
-/// A double-quoted YAML scalar.
-fn yaml_quote(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
+/// One project in the merged list.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ProjectRef<'a> {
+    Folder(&'a FolderProject),
+    Legacy(&'a ProjectRecord),
+}
+
+impl ProjectRef<'_> {
+    pub(super) fn path(&self) -> &str {
+        match self {
+            Self::Folder(project) => &project.path,
+            Self::Legacy(record) => &record.path,
+        }
+    }
+
+    pub(super) fn title(&self) -> &str {
+        match self {
+            Self::Folder(project) => &project.title,
+            Self::Legacy(record) => &record.project.title,
+        }
+    }
+
+    pub(super) fn folder(&self) -> Option<&str> {
+        match self {
+            Self::Folder(project) => Some(&project.folder),
+            Self::Legacy(_) => None,
+        }
+    }
+
+    pub(super) fn repo(&self) -> Option<&str> {
+        match self {
+            Self::Folder(project) => project.repo.as_deref(),
+            Self::Legacy(record) => record.project.repos.first().map(String::as_str),
+        }
+    }
+
+    pub(super) fn notes(&self) -> &[String] {
+        match self {
+            Self::Folder(project) => &project.notes,
+            Self::Legacy(_) => &[],
+        }
+    }
+
+    pub(super) fn is_legacy(&self) -> bool {
+        matches!(self, Self::Legacy(_))
+    }
+}
+
+impl Projects {
+    pub(super) fn new(list: ProjectList) -> Self {
+        let mut titles: BTreeMap<String, usize> = BTreeMap::new();
+        for project in &list.folders {
+            *titles.entry(project.title.to_lowercase()).or_default() += 1;
+        }
+        for record in &list.projects {
+            *titles
+                .entry(record.project.title.to_lowercase())
+                .or_default() += 1;
+        }
+
+        let mut order: Vec<(String, String, ProjectKey)> = Vec::new();
+        for (index, project) in list.folders.iter().enumerate() {
+            order.push((
+                project.title.to_lowercase(),
+                project.folder.clone(),
+                ProjectKey::Folder(index),
+            ));
+        }
+        for (index, record) in list.projects.iter().enumerate() {
+            order.push((
+                record.project.title.to_lowercase(),
+                record.path.clone(),
+                ProjectKey::Legacy(index),
+            ));
+        }
+        order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+        let mut legacy = list.projects;
+        legacy.sort_by(|a, b| {
+            a.project
+                .title
+                .to_lowercase()
+                .cmp(&b.project.title.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+
+        Self {
+            folders: list.folders,
+            legacy,
+            order: order.into_iter().map(|(_, _, key)| key).collect(),
+            titles,
+            errors: list.errors,
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    pub(super) fn get(&self, index: usize) -> Option<ProjectRef<'_>> {
+        match self.order.get(index)? {
+            ProjectKey::Folder(index) => self.folders.get(*index).map(ProjectRef::Folder),
+            ProjectKey::Legacy(index) => self.legacy.get(*index).map(ProjectRef::Legacy),
+        }
+    }
+
+    pub(super) fn by_path(&self, path: &str) -> Option<ProjectRef<'_>> {
+        self.folders
+            .iter()
+            .find(|project| project.path == path)
+            .map(ProjectRef::Folder)
+            .or_else(|| {
+                self.legacy
+                    .iter()
+                    .find(|record| record.path == path)
+                    .map(ProjectRef::Legacy)
+            })
+    }
+
+    pub(super) fn position(&self, path: &str) -> Option<usize> {
+        (0..self.len()).find(|&index| self.get(index).is_some_and(|item| item.path() == path))
+    }
+
+    /// The folder or note path to show when another project shares the title.
+    pub(super) fn row_path(&self, index: usize) -> Option<String> {
+        let project = self.get(index)?;
+        if self
+            .titles
+            .get(&project.title().to_lowercase())
+            .copied()
+            .unwrap_or(0)
+            <= 1
+        {
+            return None;
+        }
+        Some(match project {
+            ProjectRef::Folder(project) => project.folder.clone(),
+            ProjectRef::Legacy(record) => record.path.clone(),
+        })
+    }
+
+    pub(super) fn open_tasks(&self, index: usize, tasks: &TaskList) -> usize {
+        let Some(project) = self.get(index) else {
+            return 0;
+        };
+        let TaskList::Loaded(tasks) = tasks else {
+            return 0;
+        };
+        tasks
+            .iter()
+            .filter(|task| {
+                task.status == TaskStatus::Todo.as_str() && task_in_project(task, project)
+            })
+            .count()
+    }
+
+    /// Notes under a folder project, excluding its marker, when the project lists any.
+    pub(super) fn note_count(&self, index: usize) -> Option<usize> {
+        let ProjectRef::Folder(project) = self.get(index)? else {
+            return None;
+        };
+        Some(
+            project
+                .notes
+                .iter()
+                .filter(|path| path.as_str() != project.path)
+                .count(),
+        )
+    }
+}
+
+pub(super) fn task_in_project(task: &TaskRecord, project: ProjectRef<'_>) -> bool {
+    match project {
+        ProjectRef::Folder(project) => {
+            project.folder.is_empty() || in_entry(&task.path, &project.folder)
+        }
+        ProjectRef::Legacy(record) => task.path == record.path,
+    }
 }
 
 impl Shell {
-    /// Create a project note under `Projects/` and open it.
+    /// Create the `Projects/<name>` folder and marker, then open its page.
     pub(super) fn create_project(
         &mut self,
         name: &str,
@@ -30,41 +209,29 @@ impl Shell {
             cx.notify();
             return;
         }
-        let file = markdown_file_name(name);
-        let title = file.strip_suffix(".md").unwrap_or(&file);
-        let relative = join_path(Some(PROJECTS_DIR), &file);
-        let body = format!(
-            "---\ntype: project\ntitle: \"{}\"\nstatus: active\n---\n\n# {title}\n",
-            yaml_quote(title)
-        );
+        let folder = format!("{PROJECTS_DIR}/{name}");
         let result = {
-            let Some(view) = self.vault.as_mut() else {
+            let Some(view) = self.vault.as_ref() else {
                 self.close_palette(window, cx);
                 return;
             };
-            match view.vault.create_folder(PROJECTS_DIR) {
-                Ok(()) | Err(VaultError::AlreadyExists(_)) => {
-                    match view.vault.create_note(&relative, &body) {
-                        Ok(_) => Ok(()),
-                        Err(VaultError::AlreadyExists(_)) => {
-                            Err(format!("{relative} already exists."))
-                        }
-                        Err(error) => Err(error.to_string()),
-                    }
-                }
-                Err(error) => Err(error.to_string()),
-            }
+            app_projects::create(&view.vault, &folder)
         };
         match result {
-            Ok(()) => {
+            Ok(marker) => {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                self.open_note(relative, OpenMode::NewTab, window, cx);
+                self.project_message = None;
+                self.project_open = Some(marker);
+                self.showing_view = true;
+                self.pane = SidebarPane::Projects;
+                self.load_projects(window, cx);
+                window.focus(&self.focus, cx);
                 cx.notify();
             }
-            Err(message) => {
-                self.entry_message = Some(message);
+            Err(error) => {
+                self.entry_message = Some(error.to_string());
                 cx.notify();
             }
         }
@@ -81,6 +248,8 @@ impl Shell {
         }
         if self.showing_view && self.project_open.is_some() {
             self.project_open = None;
+            self.showing_view = false;
+            self.clear_repos();
             self.show_notes(window, cx);
         } else {
             self.show_projects(window, cx);
@@ -89,22 +258,22 @@ impl Shell {
 
     pub(super) fn project_count(&self) -> usize {
         match &self.projects {
-            ProjectState::Loaded(list) => list.projects.len(),
+            ProjectState::Loaded(projects) => projects.len(),
             _ => 0,
         }
     }
 
-    pub(super) fn project_at(&self, index: usize) -> Option<&ProjectRecord> {
+    pub(super) fn project_at(&self, index: usize) -> Option<ProjectRef<'_>> {
         match &self.projects {
-            ProjectState::Loaded(list) => list.projects.get(index),
+            ProjectState::Loaded(projects) => projects.get(index),
             _ => None,
         }
     }
 
-    pub(super) fn open_project_record(&self) -> Option<&ProjectRecord> {
+    pub(super) fn open_project_ref(&self) -> Option<ProjectRef<'_>> {
         let path = self.project_open.as_deref()?;
         match &self.projects {
-            ProjectState::Loaded(list) => list.projects.iter().find(|record| record.path == path),
+            ProjectState::Loaded(projects) => projects.by_path(path),
             _ => None,
         }
     }
@@ -113,14 +282,41 @@ impl Shell {
         let count = self.project_count();
         if count == 0 {
             self.project_selected = 0;
-            self.project_open = None;
+            self.close_missing_project();
         } else {
             self.project_selected = self.project_selected.min(count - 1);
-            if self.open_project_record().is_none() {
-                self.project_open = None;
+            match self
+                .open_project_ref()
+                .map(|project| project.path().to_owned())
+            {
+                Some(path) => {
+                    if let Some(index) = self.project_position(&path) {
+                        self.project_selected = index;
+                    }
+                }
+                None => self.close_missing_project(),
             }
         }
         self.clamp_project_task_selection();
+    }
+
+    fn project_position(&self, path: &str) -> Option<usize> {
+        match &self.projects {
+            ProjectState::Loaded(projects) => projects.position(path),
+            _ => None,
+        }
+    }
+
+    /// Drop a page whose folder or legacy note is gone; the list stays usable.
+    fn close_missing_project(&mut self) {
+        let was_showing = self.showing_view;
+        if self.project_open.take().is_some() {
+            self.showing_view = false;
+            self.clear_repos();
+            if was_showing {
+                self.project_message = Some("Project not found".to_owned());
+            }
+        }
     }
 
     pub(super) fn move_project_selection(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -143,7 +339,7 @@ impl Shell {
 
     /// Task indices belonging to the open project, in `sort_tasks` order.
     pub(super) fn project_task_indices(&self) -> Vec<usize> {
-        let Some(record) = self.open_project_record() else {
+        let Some(project) = self.open_project_ref() else {
             return Vec::new();
         };
         let TaskList::Loaded(tasks) = &self.tasks else {
@@ -152,7 +348,7 @@ impl Shell {
         tasks
             .iter()
             .enumerate()
-            .filter(|(_, task)| task_belongs(task, record))
+            .filter(|(_, task)| task_in_project(task, project))
             .map(|(index, _)| index)
             .collect()
     }
@@ -189,90 +385,40 @@ impl Shell {
         }
     }
 
-    /// Enter in the Projects pane: open the selected project's dashboard.
+    /// Enter in the Projects pane: open the selected project's page.
     pub(super) fn open_project(
         &mut self,
         index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(record) = self.project_at(index) else {
+        let Some(project) = self.project_at(index) else {
             return;
         };
-        let path = record.path.clone();
-        let anchor = milestone_anchor(&record.project);
-        let selected = dated_milestone_indices(&record.project)
-            .first()
-            .copied()
-            .unwrap_or(0);
+        let path = project.path().to_owned();
         self.project_selected = index;
         self.project_open = Some(path);
+        self.project_message = None;
         self.calendar = None;
         self.showing_view = true;
-        self.project_milestone_selected = selected;
-        self.timeline_anchor = anchor;
         self.clamp_project_task_selection();
         self.load_repos(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    pub(super) fn cycle_project_view(&mut self, cx: &mut Context<Self>) {
-        self.project_view = match self.project_view {
-            ProjectView::List => ProjectView::Board,
-            ProjectView::Board => ProjectView::Timeline,
-            ProjectView::Timeline => ProjectView::List,
-        };
-        cx.notify();
-    }
-
-    pub(super) fn move_milestone_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(project) = self.open_project_record().map(|record| &record.project) else {
-            return;
-        };
-        let visible = dated_milestone_indices(project);
-        let Some(&last) = visible.last() else {
-            return;
-        };
-        let current = visible
-            .iter()
-            .position(|&index| index == self.project_milestone_selected);
-        let next = match key {
-            "up" => current.map_or(last, |position| visible[position.saturating_sub(1)]),
-            "down" => current.map_or(visible[0], |position| {
-                visible[(position + 1).min(visible.len() - 1)]
-            }),
-            "home" => visible[0],
-            "end" => last,
-            _ => return,
-        };
-        if next != self.project_milestone_selected {
-            self.project_milestone_selected = next;
-            cx.notify();
-        }
-    }
-
-    pub(super) fn shift_timeline(&mut self, months: i64, cx: &mut Context<Self>) {
-        if self.project_view != ProjectView::Timeline {
-            return;
-        }
-        self.timeline_anchor = self
-            .timeline_anchor
-            .checked_add(jiff::Span::new().months(months))
-            .unwrap_or(self.timeline_anchor)
-            .first_of_month();
-        cx.notify();
-    }
-
-    /// `e` in the dashboard: open the project note itself.
+    /// `e` on the page: open the marker note, or the legacy note itself.
     pub(super) fn open_project_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.open_project_record().map(|record| record.path.clone()) else {
+        let Some(path) = self
+            .open_project_ref()
+            .map(|project| project.path().to_owned())
+        else {
             return;
         };
         self.open_vault_note(&path, window, cx);
     }
 
-    /// Enter on a dashboard task: open its source note.
+    /// Enter on a page task: open its source note.
     pub(super) fn open_project_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clamp_project_task_selection();
         // Clamping an empty project to 0 would still hit another project's row,
@@ -294,7 +440,7 @@ impl Shell {
         self.open_vault_note(&path, window, cx);
     }
 
-    /// `‹ Projects` in the dashboard header: back to the project list.
+    /// `‹ Projects`: back to the project list and close the view tab.
     pub(super) fn leave_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project_open.take().is_none() {
             return;
@@ -306,7 +452,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// escape in the dashboard: return to the note view.
+    /// Escape or the tab close control: return to the previous note tab.
     pub(super) fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project_open.take().is_none() {
             return;
@@ -317,36 +463,115 @@ impl Shell {
     }
 
     pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let muted = cx.theme().muted_foreground;
-        let foreground = cx.theme().foreground;
-        let border = cx.theme().border;
-        let sidebar = cx.theme().sidebar;
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
 
-        let Some(record) = self.open_project_record() else {
-            return centered_message("project-missing", "No project open".to_owned(), muted)
-                .into_any_element();
+        let Some(project) = self.open_project_ref() else {
+            let label = if matches!(self.projects, ProjectState::Loading) {
+                "Loading project…"
+            } else {
+                "No project open"
+            };
+            return centered_message("project-missing", label.to_owned(), muted).into_any_element();
         };
-        let project = &record.project;
-        let mut views = div().flex().items_center().gap_1();
-        for (view, id, label) in [
-            (ProjectView::List, "project-view-list", "List"),
-            (ProjectView::Board, "project-view-board", "Board"),
-            (ProjectView::Timeline, "project-view-timeline", "Timeline"),
-        ] {
-            views = views.child(text_button(
-                id,
-                label,
-                self.project_view == view,
-                cx,
-                move |this, _, cx| {
-                    this.project_view = view;
-                    cx.notify();
-                },
-            ));
+
+        let header = self.project_header(project, cx);
+        let mut body: Vec<AnyElement> = Vec::new();
+        if project.is_legacy() {
+            body.push(
+                div()
+                    .id("project-legacy-banner")
+                    .test_support()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(
+                        "Legacy project note. Move it into its own folder to use folder projects.",
+                    )
+                    .into_any_element(),
+            );
         }
-        // The header is the dashboard's address: how to leave, whose project it
-        // is, and the three shapes of the same data.
-        let header = div()
+        body.push(self.project_repo_row(project, cx));
+        body.extend(self.project_tasks(cx));
+        body.extend(self.project_notes(project, cx));
+
+        div()
+            .id("project-dashboard")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(
+                div()
+                    // Per project, so opening another project starts at the top.
+                    .id(format!("project-body-{}", project.path()))
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_3()
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .into_any_element()
+    }
+
+    fn project_header(&self, project: ProjectRef<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        let border = theme.border;
+        let sidebar = theme.sidebar;
+        let title = project.title().to_owned();
+        let path = match project.folder() {
+            Some("") => "Vault root".to_owned(),
+            Some(folder) => folder.to_owned(),
+            None => project.path().to_owned(),
+        };
+
+        let mut actions = div().flex().items_center().gap_1().flex_shrink_0();
+        if let Some(folder) = project.folder().map(str::to_owned) {
+            let note_folder = folder.clone();
+            actions = actions.child(
+                Button::new("project-new-note")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Plus))
+                    .label("New note")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(
+                            PaletteMode::NewNote,
+                            Some(note_folder.clone()),
+                            None,
+                            window,
+                            cx,
+                        );
+                    })),
+            );
+            let inbox = format!("{folder}/Inbox.md");
+            actions = actions.child(
+                Button::new("project-new-task")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Plus))
+                    .label("New task")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(
+                            PaletteMode::Capture,
+                            Some(inbox.clone()),
+                            None,
+                            window,
+                            cx,
+                        );
+                    })),
+            );
+        }
+
+        div()
             .id("project-header")
             .test_support()
             .flex()
@@ -380,23 +605,23 @@ impl Shell {
                         div()
                             .id("project-title")
                             .test_support()
-                            .aria_label(project.title.clone())
+                            .aria_label(title.clone())
                             .min_w_0()
                             .truncate()
                             .text_sm()
                             .text_color(foreground)
-                            .child(project.title.clone()),
+                            .child(title),
                     )
                     .child(
                         div()
-                            .id("project-status")
+                            .id("project-path")
                             .test_support()
-                            .aria_label(project.status.clone())
+                            .aria_label(path.clone())
                             .min_w_0()
                             .truncate()
                             .text_xs()
                             .text_color(muted)
-                            .child(format!("{} · {}", project.status, record.path)),
+                            .child(path),
                     ),
             )
             .child(div().flex_1())
@@ -406,7 +631,7 @@ impl Shell {
                     .items_center()
                     .gap_1()
                     .flex_shrink_0()
-                    .child(views)
+                    .child(actions)
                     .child(
                         Button::new("project-close")
                             .ghost()
@@ -417,246 +642,124 @@ impl Shell {
                                 this.close_project(window, cx);
                             })),
                     ),
-            );
-
-        let mut children: Vec<AnyElement> = Vec::new();
-        if !project.owners.is_empty() {
-            let owners = project.owners.join(", ");
-            children.push(
-                div()
-                    .id("project-owners")
-                    .test_support()
-                    .aria_label(owners.clone())
-                    .text_sm()
-                    .text_color(foreground)
-                    .child(format!("Owners: {owners}"))
-                    .into_any_element(),
-            );
-        }
-
-        match self.project_view {
-            ProjectView::List => {
-                children.extend(self.milestone_section(project, cx));
-                children.extend(self.repo_section(record, project, cx));
-                children.extend(self.task_section(cx));
-            }
-            ProjectView::Board => {
-                children.extend(self.milestone_section(project, cx));
-                children.extend(self.repo_section(record, project, cx));
-                children.push(self.board_section(cx));
-            }
-            ProjectView::Timeline => {
-                children.extend(self.repo_section(record, project, cx));
-                children.push(self.timeline_section(project, cx));
-                children.extend(self.task_section(cx));
-            }
-        }
-
-        div()
-            .id("project-dashboard")
-            .test_support()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .child(
-                div()
-                    // Per project, so opening another project starts at the top
-                    // instead of keeping this one's scroll offset.
-                    .id(format!("project-body-{}", record.path))
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .px_3()
-                    .py_3()
-                    .overflow_y_scroll()
-                    .children(children),
             )
             .into_any_element()
     }
 
-    pub(super) fn milestone_section(&self, project: &Project, cx: &App) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let foreground = theme.foreground;
-        let mut rows = vec![
-            div()
-                .text_xs()
-                .text_color(muted)
-                .child("Milestones")
-                .into_any_element(),
-        ];
-        if project.milestones.is_empty() {
-            rows.push(
-                div()
-                    .id("project-no-milestones")
-                    .text_xs()
-                    .text_color(muted)
-                    .child("No milestones")
-                    .into_any_element(),
-            );
-            return rows;
-        }
-        for (index, milestone) in project.milestones.iter().enumerate() {
-            let marker = if milestone.done { "[x]" } else { "[ ]" };
-            let due = milestone
-                .due
-                .map(|due| format!(" · due {due}"))
-                .unwrap_or_default();
-            let label = format!("{marker} {}{due}", milestone.name);
-            rows.push(
-                div()
-                    .id(format!("project-milestone-{index}"))
-                    .test_support()
-                    .aria_label(label.clone())
-                    .text_sm()
-                    .text_color(if milestone.done { muted } else { foreground })
-                    .child(label)
-                    .into_any_element(),
-            );
-        }
-        rows
-    }
-
-    pub(super) fn repo_section(
-        &self,
-        record: &ProjectRecord,
-        project: &Project,
-        cx: &App,
-    ) -> Vec<AnyElement> {
+    fn project_repo_row(&self, project: ProjectRef<'_>, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let foreground = theme.foreground;
-        let mut rows = vec![
-            div()
-                .text_xs()
-                .text_color(muted)
-                .child("Repositories")
-                .into_any_element(),
-        ];
-        if project.repos.is_empty() {
-            rows.push(
+        let section = div()
+            .id("project-repository")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_xs().text_color(muted).child("Repository"));
+
+        let Some(declared) = project.repo() else {
+            return section
+                .child(
+                    div()
+                        .id("project-no-repo")
+                        .test_support()
+                        .text_sm()
+                        .text_color(muted)
+                        .child("No repository linked"),
+                )
+                .into_any_element();
+        };
+
+        let mut row = div()
+            .id("project-repo")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
                 div()
-                    .id("project-no-repos")
+                    .truncate()
+                    .text_sm()
+                    .text_color(foreground)
+                    .child(declared.to_owned()),
+            );
+
+        let matching = self.repo_project.as_deref() == Some(project.path());
+        let (label, color) = match (&self.repo_load, matching) {
+            (RepoLoad::Loaded(views), true) => match views.first() {
+                Some(view) => match &view.result {
+                    Ok(snapshot) => (
+                        repo_summary(snapshot),
+                        if snapshot.conflicted > 0 {
+                            danger
+                        } else {
+                            muted
+                        },
+                    ),
+                    Err(error) => (format!("{}: {error}", view.path), danger),
+                },
+                None => ("No repository linked".to_owned(), muted),
+            },
+            _ => ("Reading git status…".to_owned(), muted),
+        };
+        row = row.child(
+            div()
+                .id("project-repo-status")
+                .test_support()
+                .aria_label(label.clone())
+                .text_xs()
+                .text_color(color)
+                .child(label),
+        );
+
+        if matching
+            && let RepoLoad::Loaded(views) = &self.repo_load
+            && let Some(Ok(snapshot)) = views.first().map(|view| &view.result)
+            && let Some(commit) = snapshot.commits.first()
+        {
+            let label = format!("{} {}", commit.id, commit.summary);
+            row = row.child(
+                div()
+                    .id("project-repo-commit")
+                    .test_support()
+                    .aria_label(label.clone())
                     .text_xs()
                     .text_color(muted)
-                    .child("No repositories")
-                    .into_any_element(),
+                    .truncate()
+                    .child(label),
             );
-            return rows;
         }
-        let loaded = match &self.repo_load {
-            RepoLoad::Loaded(views)
-                if self.repo_project.as_deref() == Some(record.path.as_str()) =>
-            {
-                Some(views.as_slice())
-            }
-            _ => None,
-        };
-        for (index, declared) in project.repos.iter().enumerate() {
-            let view =
-                loaded.and_then(|views| views.iter().find(|view| &view.declared == declared));
-            let mut row = div()
-                .id(format!("project-repo-{index}"))
-                .test_support()
-                .aria_label(declared.clone())
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .text_sm()
-                .text_color(foreground)
-                .child(div().truncate().child(declared.clone()));
-            match view {
-                Some(view) => {
-                    let (label, color) = match &view.result {
-                        Ok(snapshot) => (repo_summary(snapshot), muted),
-                        Err(error) => (format!("{}: {error}", view.path), danger),
-                    };
-                    row = row.child(
-                        div()
-                            .id(format!("project-repo-{index}-status"))
-                            .test_support()
-                            .aria_label(label.clone())
-                            .truncate()
-                            .text_xs()
-                            .text_color(color)
-                            .child(label),
-                    );
-                    if let Ok(snapshot) = &view.result {
-                        for (commit_index, commit) in snapshot.commits.iter().enumerate() {
-                            let label = format!(
-                                "{} {} — {}, {}",
-                                commit.id, commit.summary, commit.author, commit.time
-                            );
-                            row = row.child(
-                                div()
-                                    .id(format!("project-repo-{index}-commit-{commit_index}"))
-                                    .test_support()
-                                    .aria_label(label.clone())
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(label),
-                            );
-                        }
-                    }
-                }
-                None => {
-                    let label = if matches!(self.repo_load, RepoLoad::Loading) {
-                        "Reading git status…"
-                    } else {
-                        "Not loaded"
-                    };
-                    row = row.child(
-                        div()
-                            .id(format!("project-repo-{index}-status"))
-                            .test_support()
-                            .aria_label(label)
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(label),
-                    );
-                }
-            }
-            rows.push(row.into_any_element());
-        }
-        rows
-    }
 
-    pub(super) fn task_section(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let mut rows = vec![
+        row = row.child(
             div()
+                .id("project-repo-path")
+                .test_support()
+                .aria_label(declared.to_owned())
                 .text_xs()
                 .text_color(muted)
-                .child("Tasks")
-                .into_any_element(),
-        ];
+                .child(declared.to_owned()),
+        );
+        section.child(row).into_any_element()
+    }
+
+    fn project_tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mut rows = vec![section_label("Tasks", muted)];
         match &self.tasks {
-            TaskList::Loading => rows.push(loading_row("project-tasks-loading", muted)),
-            TaskList::Error(error) => rows.push(error_row(
+            TaskList::Loading => rows.push(line("project-tasks-loading", "Loading tasks…", muted)),
+            TaskList::Error(error) => rows.push(sidebar_error(
                 "project-task-error",
-                error,
-                theme.danger_foreground,
+                error.clone(),
+                cx,
+                |this, window, cx| this.load_projects(window, cx),
             )),
             TaskList::Loaded(tasks) => {
                 let visible = self.project_task_indices();
                 if visible.is_empty() {
-                    rows.push(
-                        div()
-                            .id("project-no-tasks")
-                            .text_xs()
-                            .text_color(muted)
-                            .child("No tasks for this project")
-                            .into_any_element(),
-                    );
+                    rows.push(line("project-no-tasks", "No tasks yet", muted));
                 }
                 for index in visible {
                     rows.push(
@@ -675,238 +778,201 @@ impl Shell {
         rows
     }
 
-    pub(super) fn board_section(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let tasks = match &self.tasks {
-            TaskList::Loaded(tasks) => tasks,
-            TaskList::Loading => return loading_row("project-board-loading", muted),
-            TaskList::Error(error) => {
-                return error_row("project-board-error", error, theme.danger_foreground);
-            }
+    fn project_notes(&self, project: ProjectRef<'_>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(folder) = project.folder() else {
+            return Vec::new();
         };
-
-        let visible = self.project_task_indices();
-        if visible.is_empty() {
-            return div()
-                .id("project-board")
-                .test_support()
-                .child(
-                    div()
-                        .id("project-board-empty")
-                        .test_support()
-                        .aria_label("No tasks for this project")
-                        .text_xs()
-                        .text_color(muted)
-                        .child("No tasks for this project"),
-                )
-                .into_any_element();
-        }
-        let columns = [
-            ("todo", "Todo"),
-            ("done", "Done"),
-            ("cancelled", "Cancelled"),
-        ];
-        let mut column_rows = Vec::with_capacity(columns.len());
-        for (status, label) in columns {
-            let indices: Vec<usize> = visible
-                .iter()
-                .copied()
-                .filter(|&index| board_column(&tasks[index].status) == status)
-                .collect();
-            let heading =
-                SharedString::from(format!("{label} · {}", count_label(indices.len(), "task")));
-            let mut cards = Vec::with_capacity(indices.len() + 1);
-            if indices.is_empty() {
-                cards.push(
-                    div()
-                        .id(format!("project-board-{status}-empty"))
-                        .text_xs()
-                        .text_color(muted)
-                        .child("No tasks")
-                        .into_any_element(),
-                );
-            }
-            for index in indices {
-                cards.push(
-                    project_card(
-                        index,
-                        &tasks[index],
-                        self.project_task_selected == index,
-                        &self.follow_ups,
-                        cx,
-                    )
-                    .into_any_element(),
-                );
-            }
-            column_rows.push(
-                div()
-                    .id(format!("project-board-{status}"))
-                    .test_support()
-                    .aria_label(heading.clone())
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(muted).child(heading))
-                    .children(cards)
-                    .into_any_element(),
-            );
-        }
-        div()
-            .id("project-board")
-            .test_support()
-            .flex()
-            .items_start()
-            .gap_3()
-            .children(column_rows)
-            .into_any_element()
-    }
-
-    pub(super) fn timeline_section(&self, project: &Project, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let foreground = theme.foreground;
-        let selected_background = theme.list_active;
-        let dated = dated_milestone_indices(project);
-        if project.milestones.is_empty() {
-            return div()
-                .id("project-timeline")
-                .test_support()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .id("timeline-empty")
-                        .test_support()
-                        .aria_label("No milestones")
-                        .text_xs()
-                        .text_color(muted)
-                        .child("No milestones"),
-                )
-                .into_any_element();
+        let hover = theme.list_hover;
+        let marker = project.path();
+        let notes: Vec<&String> = project
+            .notes()
+            .iter()
+            .filter(|path| path.as_str() != marker)
+            .collect();
+        let mut rows = vec![section_label("Notes", muted)];
+        if notes.is_empty() {
+            rows.push(line("project-no-notes", "No notes yet", muted));
+            return rows;
         }
 
-        let months = timeline_months(self.timeline_anchor);
-        let mut columns = Vec::with_capacity(months.len());
-        for month in months {
-            let id = format!("{}-{:02}", month.year(), month.month());
-            let label = month.strftime("%b %Y").to_string();
-            let mut milestones = Vec::new();
-            for &index in &dated {
-                let milestone = &project.milestones[index];
-                let Some(due) = milestone.due else {
-                    continue;
-                };
-                if due.first_of_month() != month {
-                    continue;
-                }
-                let marker = if milestone.done { "[x]" } else { "[ ]" };
-                let text = format!("{marker} {}", milestone.name);
-                let selected = self.project_milestone_selected == index;
-                milestones.push(
-                    div()
-                        .id(format!("timeline-milestone-{index}"))
-                        .test_support()
-                        .aria_selected(selected)
-                        .aria_label(format!("{text} · due {due}"))
-                        .px_2()
-                        .py_1()
-                        .text_sm()
-                        .text_color(if milestone.done { muted } else { foreground })
-                        .when(selected, |item| item.bg(selected_background))
-                        .child(text)
-                        .into_any_element(),
-                );
-            }
-            columns.push(
+        let mut names: BTreeMap<&str, usize> = BTreeMap::new();
+        for path in &notes {
+            let relative = relative_path(path, folder);
+            let name = relative.rsplit('/').next().unwrap_or(relative);
+            *names.entry(name).or_default() += 1;
+        }
+
+        for (index, path) in notes.into_iter().enumerate() {
+            let relative = relative_path(path, folder);
+            let name = relative.rsplit('/').next().unwrap_or(relative);
+            let label = if names.get(name).copied().unwrap_or(0) > 1 {
+                relative.to_owned()
+            } else {
+                name.to_owned()
+            };
+            let open_path = path.clone();
+            let menu_path = path.clone();
+            rows.push(
                 div()
-                    .id(format!("timeline-month-{id}"))
+                    .id(format!("project-note-{index}"))
                     .test_support()
                     .aria_label(label.clone())
-                    .flex_1()
-                    .min_w_0()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(muted).child(label))
-                    .children(milestones)
+                    .items_center()
+                    .h(rems(1.5))
+                    .px_2()
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(foreground)
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_vault_note(&open_path, window, cx);
+                    }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| {
+                            let open = shell.clone();
+                            let new_tab = shell.clone();
+                            let open_path = menu_path.clone();
+                            let new_tab_path = menu_path.clone();
+                            menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+                                let _ = open.update(cx, |this, cx| {
+                                    this.open_vault_note(&open_path, window, cx);
+                                });
+                            }))
+                            .item(
+                                PopupMenuItem::new("Open in new tab").on_click(
+                                    move |_, window, cx| {
+                                        let _ = new_tab.update(cx, |this, cx| {
+                                            this.open_note(
+                                                new_tab_path.clone(),
+                                                OpenMode::NewTab,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    },
+                                ),
+                            )
+                        }
+                    })
+                    .child(label)
                     .into_any_element(),
             );
         }
+        rows
+    }
 
-        let undated: Vec<AnyElement> = project
-            .milestones
-            .iter()
-            .enumerate()
-            .filter(|(_, milestone)| milestone.due.is_none())
-            .map(|(index, milestone)| {
-                let marker = if milestone.done { "[x]" } else { "[ ]" };
-                let label = format!("{marker} {}", milestone.name);
-                let selected = self.project_milestone_selected == index;
-                div()
-                    .id(format!("timeline-undated-{index}"))
-                    .test_support()
-                    .aria_label(label.clone())
-                    .aria_selected(selected)
-                    .text_sm()
-                    .text_color(if milestone.done { muted } else { foreground })
-                    .when(selected, |item| item.bg(selected_background))
-                    .child(label)
-                    .into_any_element()
-            })
-            .collect();
-
+    /// One row for the Projects pane.
+    pub(super) fn project_row(
+        &self,
+        index: usize,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(project) = self.project_at(index) else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let foreground = theme.sidebar_foreground;
+        let muted = theme.muted_foreground;
+        let selected_background = theme.list_active;
+        let hover_background = theme.list_hover;
+        let title = project.title().to_owned();
+        let mut parts = Vec::new();
+        // A failed task load omits the count instead of claiming zero.
+        if matches!(self.tasks, TaskList::Loaded(_)) {
+            parts.push(count_label(self.project_task_count(index), "open"));
+        }
+        parts.push(match self.note_count(index) {
+            Some(notes) => count_label(notes, "note"),
+            None => "legacy".to_owned(),
+        });
+        if let Some(path) = self.row_path(index) {
+            parts.push(path);
+        }
+        let detail = parts.join(" · ");
+        let label = format!("{title} · {detail}");
+        let open = cx.entity().downgrade();
         div()
-            .id("project-timeline")
+            .id(format!("project-{index}"))
+            .role(Role::ListItem)
+            .aria_selected(selected)
+            .aria_label(label)
             .test_support()
+            .flex_shrink_0()
             .flex()
-            .flex_col()
+            .items_center()
             .gap_2()
-            .child(div().flex().items_start().gap_3().children(columns))
-            .when(!undated.is_empty(), |timeline| {
-                timeline.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().text_xs().text_color(muted).child("No date"))
-                        .children(undated),
+            .h(rems(1.625))
+            .px_3()
+            .cursor_pointer()
+            .overflow_hidden()
+            .text_color(foreground)
+            .when(selected, |row| row.bg(selected_background))
+            .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_project(index, window, cx);
+            }))
+            .context_menu(move |menu, _, _| {
+                let open = open.clone();
+                menu.item(
+                    PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |this, cx| this.open_project(index, window, cx));
+                    }),
                 )
             })
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
+            .child(div().flex_none().text_xs().text_color(muted).child(detail))
             .into_any_element()
     }
-}
 
-/// Board column for a status. Unknown states stay with the open tasks, as
-/// `task_marker` already draws them, so a new status cannot vanish from the board.
-fn board_column(status: &str) -> &'static str {
-    match status {
-        "done" => "done",
-        "cancelled" => "cancelled",
-        _ => "todo",
+    fn project_task_count(&self, index: usize) -> usize {
+        match &self.projects {
+            ProjectState::Loaded(projects) => projects.open_tasks(index, &self.tasks),
+            _ => 0,
+        }
+    }
+
+    fn note_count(&self, index: usize) -> Option<usize> {
+        match &self.projects {
+            ProjectState::Loaded(projects) => projects.note_count(index),
+            _ => None,
+        }
+    }
+
+    fn row_path(&self, index: usize) -> Option<String> {
+        match &self.projects {
+            ProjectState::Loaded(projects) => projects.row_path(index),
+            _ => None,
+        }
     }
 }
 
-fn loading_row(id: &'static str, muted: Hsla) -> AnyElement {
+fn section_label(label: &'static str, color: Hsla) -> AnyElement {
     div()
-        .id(id)
-        .test_support()
         .text_xs()
-        .text_color(muted)
-        .child("Loading tasks…")
+        .text_color(color)
+        .child(label)
         .into_any_element()
 }
 
-fn error_row(id: &'static str, error: &str, danger: Hsla) -> AnyElement {
+fn relative_path<'a>(path: &'a str, folder: &str) -> &'a str {
+    path.strip_prefix(folder)
+        .unwrap_or(path)
+        .trim_start_matches('/')
+}
+
+fn line(id: &'static str, label: &'static str, color: Hsla) -> AnyElement {
     div()
         .id(id)
         .test_support()
-        .aria_label(error.to_owned())
+        .aria_label(label)
         .text_xs()
-        .text_color(danger)
-        .child(error.to_owned())
+        .text_color(color)
+        .child(label)
         .into_any_element()
 }

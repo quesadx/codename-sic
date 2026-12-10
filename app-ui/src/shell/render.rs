@@ -57,15 +57,16 @@ impl Render for Shell {
                             "escape" => this.close_project(window, cx),
                             "e" => this.open_project_note(window, cx),
                             "enter" => this.open_project_task(window, cx),
-                            "r" => this.load_repos(window, cx),
-                            "v" => this.cycle_project_view(cx),
-                            "left" | "[" => this.shift_timeline(-1, cx),
-                            "right" | "]" => this.shift_timeline(1, cx),
-                            key @ ("up" | "down" | "home" | "end")
-                                if this.project_view == ProjectView::Timeline =>
-                            {
-                                this.move_milestone_selection(key, cx)
+                            "space" => {
+                                if this
+                                    .project_task_indices()
+                                    .contains(&this.project_task_selected)
+                                {
+                                    let index = this.project_task_selected;
+                                    this.toggle_task(index, window, cx);
+                                }
                             }
+                            "r" => this.load_repos(window, cx),
                             key => this.move_project_task_selection(key, cx),
                         }
                     } else {

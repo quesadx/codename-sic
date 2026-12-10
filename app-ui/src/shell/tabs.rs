@@ -427,8 +427,8 @@ impl Shell {
         }
         let path = self.project_open.as_deref()?;
         let title = self
-            .open_project_record()
-            .map(|record| record.project.title.clone())
+            .open_project_ref()
+            .map(|project| project.title().to_owned())
             .or_else(|| {
                 Path::new(path)
                     .file_stem()

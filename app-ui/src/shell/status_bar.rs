@@ -53,17 +53,25 @@ impl Shell {
                     }],
                     SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Projects if self.project_open.is_some() => {
-                        match self.open_project_record() {
-                            Some(record) => vec![
-                                record.project.status.clone(),
-                                count_label(record.project.milestones.len(), "milestone"),
-                                count_label(self.project_task_indices().len(), "task"),
-                            ],
+                        match self.open_project_ref() {
+                            Some(project) => {
+                                let mut facts =
+                                    vec![count_label(self.project_task_indices().len(), "task")];
+                                if !project.is_legacy() {
+                                    let notes = project
+                                        .notes()
+                                        .iter()
+                                        .filter(|path| path.as_str() != project.path())
+                                        .count();
+                                    facts.push(count_label(notes, "note"));
+                                }
+                                facts
+                            }
                             None => vec![self.pane.label().to_owned()],
                         }
                     }
                     SidebarPane::Projects => vec![match &self.projects {
-                        ProjectState::Loaded(list) => count_label(list.projects.len(), "project"),
+                        ProjectState::Loaded(projects) => count_label(projects.len(), "project"),
                         _ => self.pane.label().to_owned(),
                     }],
                     SidebarPane::Links => vec![match &self.backlinks {
