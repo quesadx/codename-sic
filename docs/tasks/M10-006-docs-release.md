@@ -2,9 +2,9 @@
 id: M10-006
 title: Docs, release note and cleanup
 phase: M10
-status: todo
+status: doing
 depends_on: [M10-001, M10-002a, M10-002b, M10-003, M10-004, M10-005, M10-007]
-branch:
+branch: task/M10-006-docs-release
 ---
 
 ## Goal
