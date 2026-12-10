@@ -77,6 +77,8 @@ nix develop -c ./scripts/check.sh
 - 2026-12-09 agent: `graphify . --update` needs a semantic extractor and no API key is
   configured; ran `graphify . --update --code-only`, which re-indexed the changed Rust
   files. The doc changes stay out of the graph until a key is available.
+- 2026-12-09 agent: rebased onto `main @ 4b98339` (M8-018 landed during this task);
+  `scripts/check.sh` passed again after the rebase.
 
 ## Result
 
