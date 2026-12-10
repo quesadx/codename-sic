@@ -70,7 +70,6 @@ impl Shell {
                 };
                 shell.rebuild_task_groups();
                 shell.clamp_task_selection();
-                shell.clamp_project_task_selection();
                 cx.notify();
             });
         })
@@ -164,7 +163,6 @@ impl Shell {
                         Err(error) => TaskList::Error(error),
                     };
                     shell.clamp_task_selection();
-                    shell.clamp_project_task_selection();
                 }
                 shell.rebuild_task_groups();
                 // A link, change or remove writes the marker and reloads the list;
@@ -186,8 +184,8 @@ impl Shell {
             self.repo_project = None;
             return;
         };
-        let project_path = project.path().to_owned();
-        let declared = project.repo().map(str::to_owned);
+        let project_path = project.path.clone();
+        let declared = project.repo.clone();
         let Some(root) = self
             .vault
             .as_ref()

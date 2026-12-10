@@ -103,8 +103,8 @@ impl Shell {
             },
             SidebarPane::Projects if self.showing_view && self.project_open.is_some() => self
                 .project_task_indices()
-                .contains(&self.project_task_selected)
-                .then_some(self.project_task_selected),
+                .contains(&self.task_selected)
+                .then_some(self.task_selected),
             _ => None,
         }
     }
@@ -264,9 +264,16 @@ impl Shell {
             .collect()
     }
 
-    /// Keep the selection on a row the current pane renders.
+    /// Keep the selection on a row the current surface renders.
     pub(super) fn clamp_task_selection(&mut self) {
-        let visible = self.visible_task_indices();
+        let visible = if self.pane == SidebarPane::Projects
+            && self.showing_view
+            && self.project_open.is_some()
+        {
+            self.project_task_indices()
+        } else {
+            self.visible_task_indices()
+        };
         if visible.is_empty() {
             self.task_selected = 0;
         } else if !visible.contains(&self.task_selected) {
@@ -369,25 +376,11 @@ impl Shell {
         CAPTURE_NOTE.to_owned()
     }
 
-    /// A note's project inbox, or the note itself for a legacy project.
+    /// The nearest project folder's inbox for a note.
+    ///
+    /// The Projects pane may not have run yet; the marker file is the source of
+    /// truth and one capture action can afford a few stats.
     fn note_capture_target(&self, path: &str) -> Option<String> {
-        if let ProjectState::Loaded(projects) = &self.projects {
-            for index in 0..projects.len() {
-                let Some(project) = projects.get(index) else {
-                    continue;
-                };
-                if project.is_legacy() && project.path() == path {
-                    return Some(path.to_owned());
-                }
-                if let Some(folder) = project.folder()
-                    && in_entry(path, folder)
-                {
-                    return Some(join_path(Some(folder), CAPTURE_NOTE));
-                }
-            }
-        }
-        // The Projects pane may not have run yet; the marker file is the source of
-        // truth and one capture action can afford a few stats.
         let view = self.vault.as_ref()?;
         let root = view.vault.root();
         let mut folder = path
@@ -403,11 +396,7 @@ impl Shell {
             }
             folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
-        let note = view.vault.read_note(path).ok()?;
-        app_projects::parse(path, &note.text)
-            .ok()
-            .flatten()
-            .map(|_| path.to_owned())
+        None
     }
 
     /// Enter in the capture prompt: append one task to the target note, or the
@@ -510,13 +499,8 @@ impl Shell {
     }
 }
 
-/// The capture note for an open project: its `Inbox.md`, or a legacy note itself.
+/// The capture note for an open project marker: its folder's `Inbox.md`.
 fn project_capture_path(path: &str) -> String {
-    if path == app_projects::MARKER || path.ends_with(&format!("/{}", app_projects::MARKER)) {
-        let folder = path
-            .strip_suffix(&format!("/{}", app_projects::MARKER))
-            .unwrap_or("");
-        return join_path(Some(folder), CAPTURE_NOTE);
-    }
-    path.to_owned()
+    let folder = app_projects::marker_folder(path).unwrap_or("");
+    join_path(Some(folder), CAPTURE_NOTE)
 }

@@ -330,7 +330,7 @@ impl Shell {
                     CommandId::ProjectNewNote => {
                         let folder = self
                             .open_project_ref()
-                            .and_then(|project| project.folder().map(str::to_owned));
+                            .map(|project| project.folder.clone());
                         if let Some(folder) = folder {
                             self.open_palette(PaletteMode::NewNote, window, cx);
                             if let Some(palette) = &mut self.palette {

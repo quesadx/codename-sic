@@ -3975,7 +3975,7 @@ fn open_project_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// One folder project with a repo and tasks, one legacy project and one bad marker.
+/// One folder project with a repo and tasks, plus one bad marker.
 fn project_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
     init_repo(&temp.path().join("repo"));
@@ -3992,15 +3992,20 @@ fn project_fixture() -> TempDir {
         "# Parser\n",
     );
     write(
-        &temp.path().join("Projects/Zed.md"),
-        "---\ntype: project\ntitle: Zed\nstatus: done\nrepos: [repo]\n---\n\
-         - [ ] legacy task\n",
-    );
-    write(
         &temp.path().join("Projects/Broken/_project.md"),
         "---\nrepo: [broken\n---\n",
     );
     write(&temp.path().join("plain.md"), "# Plain\n");
+    temp
+}
+
+/// A `type: project` note outside any marker folder: an ordinary note now.
+fn typed_project_note_fixture() -> TempDir {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("Projects/Zed.md"),
+        "---\ntype: project\ntitle: Zed\nrepos: [repo]\n---\n- [ ] legacy task\n",
+    );
     temp
 }
 
@@ -5371,9 +5376,9 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
             window.find("project-0").label(),
             Some("Sic · 1 open · 2 notes")
         );
-        assert_eq!(
-            window.find("project-1").label(),
-            Some("Zed · 1 open · legacy")
+        assert!(
+            window.try_find("project-1").is_none(),
+            "no legacy project rows"
         );
         let error_row = window.find("project-error-0");
         let error = error_row.label().expect("project error label");
@@ -5381,12 +5386,8 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert!(error.contains("YAML"), "{error:?}");
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
-        assert!(status.contains("2 projects"), "status was {status:?}");
+        assert!(status.contains("1 project"), "status was {status:?}");
 
-        window.press("down", cx);
-        assert_eq!(window.find("project-1").selected(), Some(true));
-        window.press("up", cx);
-        assert_eq!(window.find("project-0").selected(), Some(true));
         window.press("enter", cx);
     })
     .expect("project page");
@@ -5419,19 +5420,19 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         );
         assert!(
             window.try_find("task-1").is_none(),
-            "another project's task is hidden"
+            "the closed task is not a row"
         );
-        assert_eq!(window.find("task-2").label(), Some("[x] old task · alpha"));
         assert_eq!(window.find("task-0").selected(), Some(true));
-        assert_eq!(window.find("project-note-0").label(), Some("alpha.md"));
-        assert_eq!(window.find("project-note-1").label(), Some("parser.md"));
-        assert!(
-            window.try_find("project-note-2").is_none(),
-            "the marker is hidden from the notes list"
+        assert_eq!(
+            window.find("project-done-count").label(),
+            Some("1 done task")
         );
+        assert!(
+            window.try_find("project-note-0").is_none(),
+            "the tree is the notes index; the page has no list"
+        );
+        assert!(window.try_find("project-open-repo").is_some());
 
-        window.press("down", cx);
-        assert_eq!(window.find("task-2").selected(), Some(true));
         window.press("enter", cx);
     })
     .expect("project task");
@@ -5448,54 +5449,212 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn legacy_project_page_shows_the_banner_and_hides_folder_actions(cx: &mut TestAppContext) {
+fn a_type_project_note_is_an_ordinary_note(cx: &mut TestAppContext) {
+    let temp = typed_project_note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("note-editor").is_some(),
+            "it opens as a note"
+        );
+        assert!(window.try_find("project-dashboard").is_none());
+    })
+    .expect("ordinary note");
+
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("sidebar-empty").label(), Some("No projects"));
+    })
+    .expect("no project row");
+
+    open_task_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("task-group-no-project").label(),
+            Some("No project · 1 open")
+        );
+        assert_eq!(window.find("task-0").label(), Some("[ ] legacy task · Zed"));
+        assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
+    })
+    .expect("tasks group by folder");
+}
+
+#[gpui_kit::test]
+fn lenses_never_change_the_project_surface(cx: &mut TestAppContext) {
     let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project page");
+    cx.run_until_parked();
+
+    for pane in [
+        SidebarPane::Notes,
+        SidebarPane::Tasks,
+        SidebarPane::Projects,
+        SidebarPane::Links,
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| shell.select_pane(pane, window, cx));
+            window.render_frame(cx);
+            assert!(
+                window.try_find("project-dashboard").is_some(),
+                "{pane:?} hid the project page"
+            );
+            assert!(shell.read(cx).is_dashboard_open(), "{pane:?} closed it");
+            assert_eq!(shell.read(cx).pane, pane);
+        })
+        .expect("lens switch");
+        cx.run_until_parked();
+    }
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
+        assert!(shell.read(cx).is_dashboard_open());
+        assert!(window.try_find("project-dashboard").is_some());
+    })
+    .expect("escape keeps the project page");
+}
+
+#[gpui_kit::test]
+fn project_folders_carry_a_tree_marker_and_open_from_the_menu(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("folder-Projects/Sic").label(),
+            Some("Sic, project folder")
+        );
+        assert_eq!(
+            window.find("folder-Projects").label(),
+            Some("Projects, folder"),
+            "a plain folder has no marker"
+        );
+        window.right_click("folder-Projects/Sic", cx);
+    })
+    .expect("folder menu");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let rows = menu_rows(window);
+        assert!(rows.contains(&"Open project".to_owned()), "{rows:?}");
+        assert!(!rows.contains(&"Use as project".to_owned()), "{rows:?}");
+        let mut menu = window.within("folder-Projects/Sic");
+        let open = menu
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|row| row.label() == Some("Open project"))
+            .and_then(|row| row.path().last().cloned())
+            .expect("Open project item");
+        menu.click(open, cx);
+    })
+    .expect("open project from the tree");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("project-dashboard").is_some());
+        assert_eq!(window.find("project-title").label(), Some("Sic"));
+        assert_eq!(shell.read(cx).pane, SidebarPane::Projects);
+        assert!(shell.read(cx).is_dashboard_open());
+    })
+    .expect("project page from the tree");
+}
+
+#[gpui_kit::test]
+fn project_page_title_opens_the_marker_and_tasks_act(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let alpha = temp.path().join("Projects/Sic/alpha.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("project-title", cx);
+    })
+    .expect("open the marker");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("Projects/Sic/_project.md".to_owned())
+    );
+
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.press("d", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("2026-12-15", window, cx));
+            }
+        });
+        window.press("enter", cx);
+    })
+    .expect("set the page task due");
+    cx.run_until_parked();
+    assert!(
+        fs::read_to_string(&alpha)
+            .expect("alpha")
+            .contains("- [ ] model task 📅 2026-12-15"),
+        "the page row rewrote the source note"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("space", cx);
+    })
+    .expect("toggle from the page");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("project-done-count").label(),
+            Some("2 done tasks")
+        );
+    })
+    .expect("done count follows");
+}
+
+#[gpui_kit::test]
+fn open_repository_hands_the_resolved_path_to_the_os(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let expected = file_url(&temp.path().join("repo"));
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_project_pane(handle, cx);
-
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("down", cx);
         window.press("enter", cx);
-    })
-    .expect("open legacy project");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("project-title").label(), Some("Zed"));
-        assert_eq!(window.find("project-path").label(), Some("Projects/Zed.md"));
-        assert!(
-            window.try_find("project-legacy-banner").is_some(),
-            "the legacy banner is shown"
-        );
-        assert!(
-            window.try_find("project-new-note").is_none(),
-            "folder actions are hidden"
-        );
-        assert!(window.try_find("project-new-task").is_none());
-        assert!(
-            window.try_find("project-no-notes").is_none(),
-            "the legacy page has no notes section"
-        );
-        assert_eq!(
-            window.find("project-repo-status").label(),
-            Some("main · clean")
-        );
-        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task · Zed"));
-        assert_eq!(window.find("task-1").selected(), Some(true));
-
-        window.press("space", cx);
+        window.click("project-open-repo", cx);
     })
-    .expect("toggle the legacy task");
+    .expect("open the repository");
     cx.run_until_parked();
 
-    assert_eq!(
-        fs::read_to_string(temp.path().join("Projects/Zed.md")).expect("legacy note"),
-        "---\ntype: project\ntitle: Zed\nstatus: done\nrepos: [repo]\n---\n\
-         - [x] legacy task\n"
-    );
+    assert_eq!(cx.opened_url().as_deref(), Some(expected.as_str()));
 }
 
 #[gpui_kit::test]
@@ -6342,7 +6501,7 @@ fn project_enter_ignores_a_stale_task_index(cx: &mut TestAppContext) {
 
     // A task reload can leave the saved index on the other project's row.
     cx.update(|cx| {
-        shell.update(cx, |shell, _| shell.project_task_selected = 1);
+        shell.update(cx, |shell, _| shell.task_selected = 1);
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -7589,14 +7748,15 @@ fn trashing_the_open_project_refreshes_the_list(cx: &mut TestAppContext) {
     .expect("trash the open project");
     cx.run_until_parked();
 
-    assert_eq!(cx.update(|cx| shell.read(cx).project_count()), 1);
+    assert_eq!(cx.update(|cx| shell.read(cx).project_count()), 0);
     assert_eq!(cx.update(|cx| shell.read(cx).project_open.clone()), None);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("project-0").label(),
-            Some("Zed · 1 open · legacy")
+            window.find("project-message").label(),
+            Some("Project not found")
         );
+        assert!(window.try_find("project-0").is_none());
     })
     .expect("the deleted project is gone");
 }
@@ -7683,6 +7843,40 @@ fn project_repository_link_writes_and_removes_only_repo(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn project_repository_change_refuses_a_dirty_marker(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let marker = temp.path().join("Projects/Sic/_project.md");
+    let before = fs::read_to_string(&marker).expect("marker");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_vault_note("Projects/Sic/_project.md", window, cx);
+        });
+    })
+    .expect("open the marker note");
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_project_repo(Some(temp.path().join("repo")), window, cx);
+        });
+    })
+    .expect("refuse the change");
+    cx.run_until_parked();
+
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), before);
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).repo_message.clone()),
+        Some(UNSAVED_REPO.to_owned())
+    );
+}
+
+#[gpui_kit::test]
 fn project_repository_refuses_a_non_git_folder_without_writing(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     fs::create_dir_all(temp.path().join("plain")).expect("plain folder");
@@ -7719,7 +7913,7 @@ fn project_repository_refuses_a_non_git_folder_without_writing(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn tasks_pane_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
-    let temp = project_fixture();
+    let temp = split_project_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_task_pane(handle, cx);
@@ -7731,23 +7925,15 @@ fn tasks_pane_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
             Some("Sic · 1 open")
         );
         assert_eq!(
-            window.find("task-group-Projects/Zed.md").label(),
+            window.find("task-group-Projects/Zed/_project.md").label(),
             Some("Zed · 1 open")
         );
-        assert_eq!(
-            window.find("task-0").label(),
-            Some("[ ] model task · due 2026-12-01 · alpha")
-        );
-        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task · Zed"));
-        assert_eq!(window.find("task-2").label(), Some("[x] old task · alpha"));
+        assert_eq!(window.find("task-0").label(), Some("[ ] model task · sic"));
+        assert_eq!(window.find("task-1").label(), Some("[ ] zed task · zed"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("2 open tasks"), "status was {status:?}");
 
-        // Selection follows the rendered rows, not raw task order: the closed
-        // Sic task comes before the Zed group.
-        window.press("down", cx);
-        assert_eq!(window.find("task-2").selected(), Some(true));
         window.press("down", cx);
         assert_eq!(
             window.find("task-1").selected(),
@@ -7820,14 +8006,15 @@ fn capture_target_follows_the_page_and_the_active_note(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         shell.update(cx, |shell, cx| {
-            shell.open_vault_note("Projects/Zed.md", window, cx);
+            shell.open_vault_note("plain.md", window, cx);
         });
     })
-    .expect("open the legacy note");
+    .expect("open a note outside every project");
     cx.run_until_parked();
     assert_eq!(
         cx.update(|cx| shell.read(cx).capture_target()),
-        "Projects/Zed.md"
+        "Inbox.md",
+        "a note outside a project captures into the vault Inbox"
     );
 }
 

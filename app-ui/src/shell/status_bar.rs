@@ -50,16 +50,14 @@ impl Shell {
                     SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Projects if self.project_open.is_some() => {
                         match self.open_project_ref() {
-                            Some(project) => {
-                                let mut facts =
-                                    vec![count_label(self.project_task_indices().len(), "task")];
-                                if !project.is_legacy() {
-                                    let notes = project
-                                        .notes()
-                                        .iter()
-                                        .filter(|path| path.as_str() != project.path())
-                                        .count();
-                                    facts.push(count_label(notes, "note"));
+                            Some(_) => {
+                                let mut facts = vec![count_label(
+                                    self.project_task_indices().len(),
+                                    "open task",
+                                )];
+                                let done = self.project_done_count();
+                                if done > 0 {
+                                    facts.push(count_label(done, "done task"));
                                 }
                                 facts
                             }

@@ -45,20 +45,14 @@ impl Render for Shell {
                             "e" => this.open_project_note(window, cx),
                             "enter" => this.open_project_task(window, cx),
                             "space" => {
-                                if this
-                                    .project_task_indices()
-                                    .contains(&this.project_task_selected)
-                                {
-                                    let index = this.project_task_selected;
+                                if this.project_task_indices().contains(&this.task_selected) {
+                                    let index = this.task_selected;
                                     this.toggle_task(index, window, cx);
                                 }
                             }
                             key if key.eq_ignore_ascii_case("d") => {
-                                if this
-                                    .project_task_indices()
-                                    .contains(&this.project_task_selected)
-                                {
-                                    let index = this.project_task_selected;
+                                if this.project_task_indices().contains(&this.task_selected) {
+                                    let index = this.task_selected;
                                     if event.keystroke.modifiers.shift {
                                         this.clear_task_due(index, window, cx);
                                     } else {

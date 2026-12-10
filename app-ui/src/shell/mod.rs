@@ -18,7 +18,7 @@ use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::RepoSnapshot;
-use app_projects::{self, FolderProject, ProjectFileError, ProjectList, ProjectRecord};
+use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
 use app_runtime::workspace::{TaskGrouping, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
@@ -487,10 +487,8 @@ pub struct Shell {
     project_selected: usize,
     /// Muted line in the project list after the open project vanished.
     project_message: Option<String>,
-    /// Path of the project marker or legacy note whose page is open.
+    /// Path of the project marker whose page is open.
     project_open: Option<String>,
-    /// Index into `tasks` for the page's task selection.
-    project_task_selected: usize,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
     /// Git snapshot for the open project's one repository.
@@ -665,21 +663,13 @@ enum ProjectState {
     Error(String),
 }
 
-/// The Projects pane's merged list: folder projects and legacy notes in title order.
+/// The Projects pane's folder markers in title order.
 #[derive(Debug, Default)]
 struct Projects {
     folders: Vec<FolderProject>,
-    legacy: Vec<ProjectRecord>,
-    order: Vec<ProjectKey>,
     /// Lowercased title to count, to show the path when a title is ambiguous.
     titles: BTreeMap<String, usize>,
     errors: Vec<ProjectFileError>,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum ProjectKey {
-    Folder(usize),
-    Legacy(usize),
 }
 
 #[derive(Debug)]
@@ -1127,7 +1117,6 @@ impl Shell {
             project_selected: 0,
             project_message: None,
             project_open: None,
-            project_task_selected: 0,
             project_load_id: 0,
             repo_load: RepoLoad::Idle,
             repo_project: None,

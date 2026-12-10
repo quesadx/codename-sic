@@ -14,6 +14,8 @@ pub(super) enum TreeRow {
         name: SharedString,
         depth: usize,
         expanded: bool,
+        /// The folder holds a `_project.md` marker.
+        project: bool,
     },
     Note {
         path: SharedString,
@@ -77,6 +79,11 @@ pub(super) fn tree_rows(
     notes: &[String],
     collapsed: &BTreeSet<String>,
 ) -> Vec<TreeRow> {
+    // Every marker note is in the same list, so membership costs no extra I/O.
+    let projects: BTreeSet<&str> = notes
+        .iter()
+        .filter_map(|path| app_projects::marker_folder(path))
+        .collect();
     let mut root = Branch::default();
     for folder in folders {
         let mut branch = &mut root;
@@ -100,7 +107,7 @@ pub(super) fn tree_rows(
         branch.notes.push((path, index));
     }
     let mut rows = Vec::with_capacity(folders.len() + notes.len());
-    push_rows(&root, 0, collapsed, &mut rows);
+    push_rows(&root, 0, collapsed, &projects, &mut rows);
     rows
 }
 
@@ -108,6 +115,7 @@ fn push_rows(
     branch: &Branch<'_>,
     depth: usize,
     collapsed: &BTreeSet<String>,
+    projects: &BTreeSet<&str>,
     rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
@@ -115,12 +123,13 @@ fn push_rows(
         let expanded = !collapsed.contains(path.as_str());
         rows.push(TreeRow::Folder {
             name: row_name(&path),
+            project: projects.contains(path.as_str()),
             path,
             depth,
             expanded,
         });
         if expanded {
-            push_rows(child, depth + 1, collapsed, rows);
+            push_rows(child, depth + 1, collapsed, projects, rows);
         }
     }
     for (path, index) in &branch.notes {
@@ -244,16 +253,23 @@ impl Shell {
                 name,
                 depth,
                 expanded,
+                project,
             } => {
                 let depth = *depth;
                 let expanded = *expanded;
+                let project = *project;
                 let target = path.clone();
                 let menu_target = path.clone();
+                let label = if project {
+                    format!("{name}, project folder")
+                } else {
+                    format!("{name}, folder")
+                };
                 div()
                     .id(format!("folder-{path}"))
                     .role(Role::Button)
                     .aria_expanded(expanded)
-                    .aria_label(format!("{name}, folder"))
+                    .aria_label(label)
                     .test_support()
                     .flex_shrink_0()
                     .flex()
@@ -276,7 +292,16 @@ impl Shell {
                             let can_mark = shell
                                 .update(cx, |this, _| this.can_use_as_project(&menu_target))
                                 .unwrap_or(false);
-                            folder_menu(menu, shell.clone(), menu_target.clone(), can_mark)
+                            let is_project = shell
+                                .update(cx, |this, _| this.folder_is_project(&menu_target))
+                                .unwrap_or(false);
+                            folder_menu(
+                                menu,
+                                shell.clone(),
+                                menu_target.clone(),
+                                can_mark,
+                                is_project,
+                            )
                         }
                     })
                     .child(
@@ -289,6 +314,9 @@ impl Shell {
                         .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when(project, |row| {
+                        row.child(div().flex_none().w(px(4.)).h(px(4.)).bg(muted))
+                    })
                     .into_any_element()
             }
             TreeRow::Note {
@@ -427,14 +455,17 @@ fn folder_menu(
     shell: WeakEntity<Shell>,
     path: SharedString,
     can_mark: bool,
+    is_project: bool,
 ) -> PopupMenu {
     let new_note = shell.clone();
     let new_folder = shell.clone();
+    let open_project = shell.clone();
     let mark = shell.clone();
     let rename = shell.clone();
     let move_to = shell.clone();
     let trash = shell.clone();
     let reveal = shell.clone();
+    let open_project_path = path.clone();
     let mark_path = path.clone();
     let rename_path = path.clone();
     let move_path = path.clone();
@@ -472,6 +503,15 @@ fn folder_menu(
             }),
         )
         .separator();
+    if is_project {
+        menu = menu.item(
+            PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
+                let folder = open_project_path.to_string();
+                let _ = open_project
+                    .update(cx, |this, cx| this.open_project_folder(&folder, window, cx));
+            }),
+        );
+    }
     if can_mark {
         menu = menu.item(
             PopupMenuItem::new("Use as project").on_click(move |_, window, cx| {
@@ -1000,6 +1040,7 @@ impl Shell {
                     self.project_open = None;
                     self.showing_view = false;
                     self.clear_repos();
+                    self.project_message = Some("Project not found".to_owned());
                 }
                 self.reload_tree();
                 if refresh_projects {

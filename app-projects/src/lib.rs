@@ -1,5 +1,4 @@
-//! Project folders: a folder containing `_project.md`, plus legacy `type: project`
-//! notes.
+//! Project folders: a folder containing `_project.md`.
 //!
 //! The folder is the identity of a project: the marker note is a normal note with an
 //! optional `repo:` key, and every Markdown note under the folder belongs to it. The
@@ -7,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use app_core::frontmatter::{Frontmatter, FrontmatterError};
+use app_core::frontmatter::FrontmatterError;
 use app_core::index::{Index, IndexError};
 use app_core::note;
 use app_core::vault::{Vault, VaultError};
@@ -31,105 +30,17 @@ pub struct FolderProject {
     pub notes: Vec<String>,
 }
 
-/// A legacy project note: a title and the first repository entry.
-///
-/// Status, owners and milestones are no longer part of the model; they are ordinary
-/// frontmatter and never rendered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Project {
-    /// Frontmatter title, else the first heading, else the file stem.
-    pub title: String,
-    /// The first non-empty `repos:` entry, verbatim.
-    pub repo: Option<String>,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
     #[error(transparent)]
     Frontmatter(#[from] FrontmatterError),
-    #[error("frontmatter field `{field}` must be a string or a list of strings")]
+    #[error("frontmatter field `{field}` must be a string")]
     FieldType { field: &'static str },
-}
-
-/// Parse one note. `path` supplies the title fallback.
-///
-/// `Ok(None)` means the note is not a project; malformed project frontmatter is an
-/// error so the caller can report it without hiding other projects.
-pub fn parse(path: &str, text: &str) -> Result<Option<Project>, ProjectError> {
-    let parsed_note = note::parse(text)?;
-    let Some(frontmatter) = &parsed_note.frontmatter else {
-        return Ok(None);
-    };
-    if !is_project(frontmatter) {
-        return Ok(None);
-    }
-
-    let title = frontmatter
-        .title
-        .clone()
-        .or_else(|| {
-            parsed_note
-                .facts
-                .headings
-                .first()
-                .map(|heading| heading.text.clone())
-        })
-        .unwrap_or_else(|| {
-            Path::new(path)
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or(path)
-                .to_owned()
-        });
-    let repo = string_list(frontmatter.extra.get("repos"), "repos")?
-        .into_iter()
-        .next();
-
-    Ok(Some(Project { title, repo }))
-}
-
-fn is_project(frontmatter: &Frontmatter) -> bool {
-    frontmatter
-        .extra
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("project"))
-}
-
-fn string_list(value: Option<&Value>, field: &'static str) -> Result<Vec<String>, ProjectError> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    let items = match value {
-        Value::String(_) => std::slice::from_ref(value),
-        Value::Array(items) => items.as_slice(),
-        _ => return Err(ProjectError::FieldType { field }),
-    };
-    let mut strings = Vec::with_capacity(items.len());
-    for item in items {
-        let Value::String(text) = item else {
-            return Err(ProjectError::FieldType { field });
-        };
-        let text = text.trim();
-        if !text.is_empty() {
-            strings.push(text.to_owned());
-        }
-    }
-    Ok(strings)
-}
-
-/// One project note and its parsed frontmatter.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectRecord {
-    pub path: String,
-    pub project: Project,
 }
 
 /// Projects found in a vault plus the files that failed to load.
 #[derive(Debug, Default)]
 pub struct ProjectList {
-    /// Legacy `type: project` notes outside any project folder.
-    pub projects: Vec<ProjectRecord>,
     /// Folder projects, sorted by title (case-insensitive) then path.
     pub folders: Vec<FolderProject>,
     pub errors: Vec<ProjectFileError>,
@@ -164,14 +75,13 @@ pub enum CreateError {
     InvalidName,
 }
 
-/// Load folder projects and legacy project notes.
+/// Load the folder projects in a vault.
 pub fn load(vault: &Vault, index: &Index) -> Result<ProjectList, IndexError> {
     let paths = index.note_paths()?;
-    let legacy = index.notes_with_frontmatter("type", "project")?;
-    Ok(load_indexed(vault, &paths, &legacy))
+    Ok(load_indexed(vault, &paths))
 }
 
-fn load_indexed(vault: &Vault, paths: &[String], legacy: &[String]) -> ProjectList {
+fn load_indexed(vault: &Vault, paths: &[String]) -> ProjectList {
     let mut list = ProjectList::default();
     let mut markers: Vec<(&str, &str)> = paths
         .iter()
@@ -218,37 +128,11 @@ fn load_indexed(vault: &Vault, paths: &[String], legacy: &[String]) -> ProjectLi
             .cmp(&b.title.to_lowercase())
             .then_with(|| a.folder.cmp(&b.folder))
     });
-
-    for path in legacy {
-        if marker_folder(path).is_some()
-            || list
-                .folders
-                .iter()
-                .any(|project| is_under(path, &project.folder))
-        {
-            continue;
-        }
-        let parsed = vault
-            .read_note(path)
-            .map_err(ProjectLoadError::from)
-            .and_then(|content| parse(path, &content.text).map_err(ProjectLoadError::from));
-        match parsed {
-            Ok(Some(project)) => list.projects.push(ProjectRecord {
-                path: path.clone(),
-                project,
-            }),
-            Ok(None) => {}
-            Err(error) => list.errors.push(ProjectFileError {
-                path: path.clone(),
-                error,
-            }),
-        }
-    }
     list
 }
 
 /// The folder a marker path marks, or `None` for another note.
-fn marker_folder(path: &str) -> Option<&str> {
+pub fn marker_folder(path: &str) -> Option<&str> {
     if path == MARKER {
         return Some("");
     }
@@ -483,7 +367,6 @@ mod tests {
             ],
             "the marker counts, and a nested marker stays with its ancestor"
         );
-        assert!(list.projects.is_empty());
         assert_eq!(list.errors.len(), 1);
         assert_eq!(list.errors[0].path, "Projects/sic/sub/_project.md");
         assert!(
@@ -556,28 +439,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_notes_outside_projects_still_load() {
-        let (_directory, vault, index) = indexed(&[
-            ("Projects/sic/_project.md", "# Sic\n"),
-            (
-                "Projects/sic/old.md",
-                "---\ntype: project\ntitle: Old\n---\n",
-            ),
-            (
-                "Old/alpha.md",
-                "---\ntype: project\ntitle: Alpha\nrepos: [../sic, /opt/sic]\n---\n",
-            ),
-        ]);
-        let list = load(&vault, &index).expect("projects");
-
-        assert_eq!(list.folders.len(), 1);
-        assert_eq!(list.projects.len(), 1, "the folder wins inside its folder");
-        assert_eq!(list.projects[0].path, "Old/alpha.md");
-        assert_eq!(list.projects[0].project.title, "Alpha");
-        assert_eq!(list.projects[0].project.repo.as_deref(), Some("../sic"));
-    }
-
-    #[test]
     fn folder_projects_sort_by_title_then_path() {
         let (_directory, vault, index) =
             indexed(&[("z/_project.md", "# z\n"), ("A/_project.md", "# A\n")]);
@@ -624,132 +485,27 @@ mod tests {
         }
     }
 
-    const PROJECT: &str = "\
----
-type: Project
-title: Sic
-status: Active
-owners: [alice, \" bob \"]
-repos:
-  - ../sic
-  - https://github.com/example/sic
-milestones:
-  - Ship the model
-  - name: Parser
-    due: 2026-12-01
-    done: true
----
-# Sic
-
-Body text.
-";
-
     #[test]
-    fn legacy_notes_read_a_title_and_the_first_repo() {
-        let project = parse("projects/sic.md", PROJECT)
-            .expect("project")
-            .expect("some");
-        assert_eq!(project.title, "Sic");
-        assert_eq!(project.repo.as_deref(), Some("../sic"));
-    }
-
-    #[test]
-    fn non_projects_are_ignored() {
-        assert_eq!(parse("plain.md", "# Plain\n").expect("note"), None);
-        assert_eq!(
-            parse("note.md", "---\ntype: note\n---\n# Note\n").expect("note"),
-            None
-        );
-        assert_eq!(
-            parse("projected.md", "---\ntype: projected\n---\n").expect("note"),
-            None
-        );
-    }
-
-    #[test]
-    fn missing_fields_take_defaults_and_title_falls_back() {
-        let project = parse("projects/alpha.md", "---\ntype: project\n---\n# Alpha\n")
-            .expect("project")
-            .expect("some");
-        assert_eq!(project.title, "Alpha");
-        assert_eq!(project.repo, None);
-
-        let project = parse("projects/beta.md", "---\ntype: project\n---\n")
-            .expect("project")
-            .expect("some");
-        assert_eq!(project.title, "beta");
-
-        let project = parse(
-            "projects/gamma.md",
-            "---\ntype: project\nstatus: \"  Paused \"\n---\n",
-        )
-        .expect("project")
-        .expect("some");
-        assert_eq!(project.title, "gamma");
-        assert_eq!(project.repo, None);
-    }
-
-    #[test]
-    fn scalar_and_list_forms_agree() {
-        let scalar = parse("p.md", "---\ntype: project\nrepos: ../sic\n---\n")
-            .expect("project")
-            .expect("some");
-        let listed = parse("p.md", "---\ntype: project\nrepos: [../sic]\n---\n")
-            .expect("project")
-            .expect("some");
-        assert_eq!(scalar, listed);
-    }
-
-    #[test]
-    fn field_types_are_checked() {
-        let error =
-            parse("p.md", "---\ntype: project\nrepos: [true]\n---\n").expect_err("bad repos");
-        assert!(error.to_string().contains("repos"), "{error}");
-    }
-
-    #[test]
-    fn load_reports_bad_files_without_hiding_projects() {
-        let directory = tempdir().expect("temp dir");
-        let root = directory.path().join("vault");
-        fs::create_dir_all(&root).expect("vault dir");
-        fs::write(root.join("alpha.md"), "---\ntype: project\n---\n# Alpha\n").expect("alpha");
-        fs::write(
-            root.join("broken.md"),
-            "---\ntype: project\nrepos: 3\n---\n",
-        )
-        .expect("broken");
-        fs::write(root.join("note.md"), "---\ntype: note\n---\n# Note\n").expect("note");
-
-        let vault = Vault::open(&root).expect("vault");
-        let mut index = Index::open_in_memory().expect("index");
-        index.rebuild(&vault).expect("rebuild");
+    fn a_type_project_note_is_just_a_note() {
+        let (_directory, vault, index) = indexed(&[
+            ("Projects/Sic/_project.md", "# Sic\n"),
+            ("Old/alpha.md", "---\ntype: project\nrepos: [../sic]\n---\n"),
+        ]);
         let list = load(&vault, &index).expect("projects");
 
-        assert_eq!(list.projects.len(), 1);
-        assert_eq!(list.projects[0].path, "alpha.md");
-        assert_eq!(list.errors.len(), 1);
-        assert_eq!(list.errors[0].path, "broken.md");
-        assert!(list.errors[0].error.to_string().contains("repos"));
+        assert_eq!(list.folders.len(), 1);
+        assert!(list.errors.is_empty());
     }
 
     #[test]
-    fn load_finds_projects_whose_type_has_surrounding_whitespace() {
-        let directory = tempdir().expect("temp dir");
-        let root = directory.path().join("vault");
-        fs::create_dir_all(&root).expect("vault dir");
-        fs::write(
-            root.join("spaced.md"),
-            "---\ntype: \" Project \"\n---\n# Spaced\n",
-        )
-        .expect("spaced");
-
-        let vault = Vault::open(&root).expect("vault");
-        let mut index = Index::open_in_memory().expect("index");
-        index.rebuild(&vault).expect("rebuild");
-        let list = load(&vault, &index).expect("projects");
-
-        assert_eq!(list.projects.len(), 1);
-        assert_eq!(list.projects[0].path, "spaced.md");
+    fn marker_folders_come_from_note_paths() {
+        assert_eq!(marker_folder("_project.md"), Some(""));
+        assert_eq!(
+            marker_folder("Projects/sic/_project.md"),
+            Some("Projects/sic")
+        );
+        assert_eq!(marker_folder("Projects/sic/notes.md"), None);
+        assert_eq!(marker_folder("_project.md.bak"), None);
     }
 
     #[test]
@@ -773,23 +529,8 @@ Body text.
 
     proptest! {
         #[test]
-        fn arbitrary_text_never_panics(text in any::<String>()) {
-            let _ = parse("p.md", &text);
-        }
-
-        #[test]
         fn arbitrary_marker_text_never_panics(text in any::<String>()) {
             let _ = parse_marker(&text);
-        }
-
-        #[test]
-        fn only_type_project_is_a_project(kind in "[A-Za-z ]{0,12}") {
-            let note = format!("---\ntype: \"{kind}\"\n---\n");
-            let project = parse("p.md", &note).expect("parse");
-            prop_assert_eq!(
-                project.is_some(),
-                kind.trim().eq_ignore_ascii_case("project")
-            );
         }
     }
 }

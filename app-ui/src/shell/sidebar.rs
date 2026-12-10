@@ -294,14 +294,14 @@ impl Shell {
                 _ => None,
             },
             SidebarPane::Projects if self.project_open.is_some() => match &self.tasks {
-                TaskList::Loaded(tasks) => tasks
-                    .get(self.project_task_selected)
-                    .map(|task| task.path.clone()),
+                TaskList::Loaded(tasks) => {
+                    tasks.get(self.task_selected).map(|task| task.path.clone())
+                }
                 _ => None,
             },
             SidebarPane::Projects => self
                 .project_at(self.project_selected)
-                .map(|project| project.path().to_owned()),
+                .map(|project| project.path.clone()),
             SidebarPane::Calendar => None,
         };
         if let Some(path) = path {
