@@ -104,6 +104,7 @@ impl Shell {
         }
         self.active = Some(index);
         self.pending_replace = None;
+        self.save_workspace();
         let stale_caret = self
             .pending_caret
             .as_ref()
@@ -186,6 +187,7 @@ impl Shell {
         self.active = Some(index);
         self.tab_scroll.scroll_to_item(index);
         self.sync_selection();
+        self.save_workspace();
         if replace_now {
             self.load_replace(index, window, cx);
         } else {
@@ -320,6 +322,7 @@ impl Shell {
             self.tab_scroll.scroll_to_item(active);
         }
         self.sync_selection();
+        self.save_workspace();
         if closed_active {
             self.focus_active_note(window, cx);
         }
@@ -390,6 +393,7 @@ impl Shell {
             tab.path = pending.target;
         }
         self.sync_selection();
+        self.save_workspace();
         self.load_replace(pending.tab, window, cx);
         self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
@@ -404,6 +408,7 @@ impl Shell {
             tab.path = pending.target;
         }
         self.sync_selection();
+        self.save_workspace();
         self.load_replace(pending.tab, window, cx);
     }
 

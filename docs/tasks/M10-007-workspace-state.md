@@ -66,6 +66,8 @@ nix develop -c ./scripts/check.sh
   app-ui --lib workspace`: 2 passed (restore, save-on-change).
 - 2026-12-10 agent: removed the app-data `collapsed` file path and helpers; the state
   now lives only in the vault.
+- 2026-12-10 agent: `nix develop -c ./scripts/check.sh` green (fmt, clippy, nextest,
+  doctests, machete, deny, audit, task board, dependency policy).
 
 ## Result
 

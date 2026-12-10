@@ -519,7 +519,7 @@ impl Shell {
         if !self.collapsed.remove(path) {
             self.collapsed.insert(path.to_owned());
         }
-        save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        self.save_workspace();
         self.rebuild_tree();
         cx.notify();
     }
@@ -539,7 +539,7 @@ impl Shell {
             changed |= self.collapsed.remove(&prefix);
         }
         if changed {
-            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+            self.save_workspace();
             self.rebuild_tree();
         }
     }
@@ -570,7 +570,7 @@ impl Shell {
         self.collapsed
             .retain(|folder| view.folders.binary_search(folder).is_ok());
         if self.collapsed.len() != before {
-            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+            self.save_workspace();
         }
         self.rebuild_tree();
         self.sync_selection();
@@ -597,7 +597,7 @@ impl Shell {
             .collect();
         if remapped != self.collapsed {
             self.collapsed = remapped;
-            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+            self.save_workspace();
             self.rebuild_tree();
         }
     }
@@ -787,6 +787,7 @@ impl Shell {
                     }
                 }
                 self.remap_collapsed(from, &to);
+                self.save_workspace();
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
@@ -886,31 +887,5 @@ pub(super) fn join_path(parent: Option<&str>, name: &str) -> String {
     match parent.filter(|parent| !parent.is_empty()) {
         Some(parent) => format!("{parent}/{name}"),
         None => name.to_owned(),
-    }
-}
-
-pub(super) fn load_collapsed(path: &Path) -> BTreeSet<String> {
-    std::fs::read_to_string(path)
-        .map(|raw| {
-            raw.lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-pub(super) fn save_collapsed(path: Option<&Path>, collapsed: &BTreeSet<String>) {
-    let Some(path) = path else {
-        return;
-    };
-    let mut raw = String::new();
-    for folder in collapsed {
-        raw.push_str(folder);
-        raw.push('\n');
-    }
-    if let Err(error) = std::fs::write(path, raw) {
-        tracing::warn!(%error, path = %path.display(), "could not save folded folders");
     }
 }

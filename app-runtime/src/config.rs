@@ -96,16 +96,17 @@ impl AppPaths {
     }
 }
 
-// shortcut: the rewrite drops JSONC comments, upgrade when settings need
-// comment-preserving edits.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+// shortcut: the settings rewrite drops JSONC comments, upgrade when settings
+// need comment-preserving edits.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "settings file has no parent",
-        )
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "state file has no parent")
     })?;
-    let temp = parent.join(format!(".settings.json.{}.tmp", std::process::id()));
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("state");
+    let temp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
     let result = (|| {
         let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;

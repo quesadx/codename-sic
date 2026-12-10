@@ -61,6 +61,8 @@ impl Shell {
         let root = opened.vault.root().to_path_buf();
         let saved = self.app_paths.as_ref().map(|paths| paths.save_vault(&root));
         let name = opened.name.clone();
+        // The previous vault keeps its tabs when the user comes back to it.
+        self.save_workspace();
         self.vault = Some(VaultView {
             vault: opened.vault,
             name: name.clone(),
@@ -72,10 +74,26 @@ impl Shell {
         self.error = None;
         self.open_menu = None;
         self.palette = None;
-        self.tabs.clear();
-        self.active = None;
         self.pending_replace = None;
         self.load_seq = self.load_seq.wrapping_add(1);
+        let workspace = Workspace::load(&root);
+        self.collapsed = workspace
+            .collapsed
+            .iter()
+            .filter(|folder| {
+                self.vault
+                    .as_ref()
+                    .is_some_and(|view| view.folders.binary_search(folder).is_ok())
+            })
+            .cloned()
+            .collect();
+        let (tabs, active) = match self.vault.as_ref() {
+            Some(view) => restore_tabs(view, &workspace, window, cx),
+            None => (Vec::new(), None),
+        };
+        self.tabs = tabs;
+        self.active = active;
+        self.sync_selection();
         // Drop the old vault's task rows and follow-up states; the bumped id
         // invalidates a task load still in flight for the previous vault.
         self.task_load_id = self.task_load_id.wrapping_add(1);

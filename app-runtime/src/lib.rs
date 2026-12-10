@@ -8,6 +8,7 @@ mod config;
 mod logging;
 mod paths;
 pub mod watch;
+pub mod workspace;
 
 use std::path::{Path, PathBuf};
 

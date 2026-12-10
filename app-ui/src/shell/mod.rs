@@ -22,6 +22,7 @@ use app_git::{
     FollowUp, FollowUpState, Forge, GitHubForge, LinkState, RepoSnapshot, parse_follow_up,
 };
 use app_projects::{self, Project, ProjectList, ProjectRecord};
+use app_runtime::workspace::Workspace;
 use app_runtime::{AppPaths, Keymap};
 use app_sync::secrets::{self, SecretKind};
 use gpui_kit::base::{
@@ -463,8 +464,6 @@ pub struct Shell {
     layout_path: Option<PathBuf>,
     /// Vault folders the Notes tree keeps folded, by vault-relative path.
     collapsed: BTreeSet<String>,
-    /// Where the folded folders are kept; None in tests.
-    collapsed_path: Option<PathBuf>,
     /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
     tree: TreeRows,
     tree_scroll: VirtualListScrollHandle,
@@ -1022,36 +1021,60 @@ impl Shell {
             .map_or(SIDEBAR_WIDTH, load_sidebar_width);
         let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
         let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
-        let collapsed_path = sidebar_width_path
-            .as_ref()
-            .map(|path| path.with_file_name("collapsed"));
-        let collapsed = collapsed_path
-            .as_deref()
-            .map(load_collapsed)
-            .unwrap_or_default();
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
         });
         window.set_rem_size(px(BASE_FONT_SIZE * zoom));
 
-        let (vault, error) = match vault.map(|path| open_vault(&path)) {
+        let (mut vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
-            Some(Ok(opened)) => {
-                let selected = (!opened.notes.is_empty()).then_some(0);
-                (
-                    Some(VaultView {
-                        vault: opened.vault,
-                        name: opened.name,
-                        notes: opened.notes,
-                        folders: opened.folders,
-                        selected,
-                    }),
-                    None,
-                )
-            }
+            Some(Ok(opened)) => (
+                Some(VaultView {
+                    vault: opened.vault,
+                    name: opened.name,
+                    notes: opened.notes,
+                    folders: opened.folders,
+                    selected: None,
+                }),
+                None,
+            ),
             Some(Err(error)) => (None, Some(error)),
         };
+        let workspace = vault
+            .as_ref()
+            .map(|view| Workspace::load(view.vault.root()))
+            .unwrap_or_default();
+        let collapsed = vault.as_ref().map_or_else(BTreeSet::new, |view| {
+            workspace
+                .collapsed
+                .iter()
+                .filter(|folder| view.folders.binary_search(folder).is_ok())
+                .cloned()
+                .collect()
+        });
+        let (mut tabs, mut active) = vault.as_ref().map_or_else(
+            || (Vec::new(), None),
+            |view| restore_tabs(view, &workspace, window, cx),
+        );
+        // A vault with no saved workspace opens its first note, as before.
+        if tabs.is_empty()
+            && let Some(view) = vault.as_ref()
+            && let Some(first) = view.notes.first()
+        {
+            tabs.push(NoteView::new(
+                first.clone(),
+                view.vault.read_note(first),
+                window,
+                cx,
+            ));
+            active = Some(0);
+        }
+        if let Some(view) = vault.as_mut() {
+            view.selected = active
+                .and_then(|index| tabs.get(index))
+                .and_then(|tab| view.notes.binary_search(&tab.path).ok());
+        }
         let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
             TreeRows::build(
                 &view.folders,
@@ -1060,17 +1083,6 @@ impl Shell {
                 tree_row_height(zoom),
             )
         });
-        let tab = vault.as_ref().and_then(|view| {
-            let path = view.selected_path()?.to_owned();
-            Some(NoteView::new(
-                path.clone(),
-                view.vault.read_note(&path),
-                window,
-                cx,
-            ))
-        });
-        let active = tab.is_some().then_some(0);
-        let tabs = tab.into_iter().collect();
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         Self {
             focus,
@@ -1116,7 +1128,6 @@ impl Shell {
             layout,
             layout_path,
             collapsed,
-            collapsed_path,
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
             task_scroll: VirtualListScrollHandle::new(),
@@ -1163,6 +1174,22 @@ impl Shell {
 
     fn active_tab(&self) -> Option<&NoteView> {
         self.tabs.get(self.active?)
+    }
+
+    /// Persist open tabs, the active note and folded folders in the vault's
+    /// `.sic/workspace.json`. A failed save is logged: it costs state, not notes.
+    fn save_workspace(&self) {
+        let Some(view) = self.vault.as_ref() else {
+            return;
+        };
+        let workspace = Workspace {
+            tabs: self.tabs.iter().map(|tab| tab.path.clone()).collect(),
+            active: self.active_tab().map(|tab| tab.path.clone()),
+            collapsed: self.collapsed.clone(),
+        };
+        if let Err(error) = workspace.save(view.vault.root()) {
+            tracing::warn!(%error, "could not save workspace state");
+        }
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut NoteView> {
@@ -1278,6 +1305,34 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         notes: entries.notes,
         folders: entries.folders,
     })
+}
+
+/// Reopen the saved note tabs, skipping notes that are gone; no saved tabs means
+/// none, which lets a vault switch start clean.
+fn restore_tabs(
+    view: &VaultView,
+    workspace: &Workspace,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> (Vec<NoteView>, Option<usize>) {
+    let mut paths: Vec<String> = Vec::new();
+    for path in &workspace.tabs {
+        if !paths.contains(path) && view.notes.binary_search(path).is_ok() {
+            paths.push(path.clone());
+        }
+    }
+    let active = workspace
+        .active
+        .as_ref()
+        .and_then(|active| paths.iter().position(|path| path == active))
+        .or_else(|| (!paths.is_empty()).then_some(0));
+    // shortcut: restored tabs read on the UI thread like the startup note; upgrade
+    // if a large workspace of big notes makes startup visible.
+    let tabs = paths
+        .iter()
+        .map(|path| NoteView::new(path.clone(), view.vault.read_note(path), window, cx))
+        .collect();
+    (tabs, active)
 }
 
 /// A freshly read vault: the handle plus the two lists the tree renders.

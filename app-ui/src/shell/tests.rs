@@ -7176,6 +7176,66 @@ fn trashing_a_folder_forgets_its_folded_state(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    write(
+        &temp.path().join(".sic/workspace.json"),
+        r#"{"tabs":["folder/beta.md","alpha.md","gone.md"],"active":"alpha.md","collapsed":["folder"]}"#,
+    );
+    let (_handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    let (paths, active, collapsed) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (
+            shell
+                .tabs
+                .iter()
+                .map(|tab| tab.path.clone())
+                .collect::<Vec<_>>(),
+            shell
+                .active
+                .and_then(|index| shell.tabs.get(index))
+                .map(|tab| tab.path.clone()),
+            shell.collapsed.clone(),
+        )
+    });
+    assert_eq!(
+        paths,
+        vec!["folder/beta.md".to_owned(), "alpha.md".to_owned()],
+        "missing notes are skipped and the saved order kept"
+    );
+    assert_eq!(active.as_deref(), Some("alpha.md"));
+    assert_eq!(collapsed, BTreeSet::from(["folder".to_owned()]));
+}
+
+#[gpui_kit::test]
+fn tab_changes_are_saved_to_the_workspace(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("zeta.md".to_owned(), OpenMode::NewTab, window, cx);
+            shell.activate_tab(0, window, cx);
+            shell.toggle_folder("folder", cx);
+        });
+    })
+    .expect("change the workspace");
+    cx.run_until_parked();
+
+    let workspace = Workspace::load(temp.path());
+    assert_eq!(
+        workspace.tabs,
+        vec!["alpha.md".to_owned(), "zeta.md".to_owned()]
+    );
+    assert_eq!(workspace.active.as_deref(), Some("alpha.md"));
+    assert_eq!(workspace.collapsed, BTreeSet::from(["folder".to_owned()]));
+}
+
+#[gpui_kit::test]
 fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
     let temp = link_fixture();
     let index = temp.path().join("index.sqlite3");

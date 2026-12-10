@@ -1,0 +1,84 @@
+//! Vault-local workspace state: open tabs, the active note and folded folders.
+//!
+//! Stored in `<vault>/.sic/workspace.json` so it travels with the vault and can be
+//! versioned. The note walk skips dot-directories, so the file never counts as a
+//! note; a missing or malformed file is an empty workspace.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// One vault's saved workspace.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    /// Note tabs in strip order, vault-relative paths.
+    #[serde(default)]
+    pub tabs: Vec<String>,
+    /// The active tab's path; None when no tab was open.
+    #[serde(default)]
+    pub active: Option<String>,
+    /// Folded folders, vault-relative paths.
+    #[serde(default)]
+    pub collapsed: BTreeSet<String>,
+}
+
+impl Workspace {
+    pub fn path(root: &Path) -> PathBuf {
+        root.join(".sic").join("workspace.json")
+    }
+
+    /// Read the workspace; a missing, unreadable or malformed file is empty.
+    pub fn load(root: &Path) -> Self {
+        let path = Self::path(root);
+        match fs::read_to_string(&path) {
+            Ok(text) => match serde_json_lenient::from_str(&text) {
+                Ok(workspace) => workspace,
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "could not parse workspace state");
+                    Self::default()
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => {
+                tracing::warn!(%error, path = %path.display(), "could not read workspace state");
+                Self::default()
+            }
+        }
+    }
+
+    /// Write the workspace atomically, creating `.sic` on first use.
+    pub fn save(&self, root: &Path) -> std::io::Result<()> {
+        let path = Self::path(root);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let text = serde_json_lenient::to_string_pretty(self)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        crate::config::write_atomic(&path, text.as_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_and_falls_back_to_empty() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        assert_eq!(Workspace::load(root), Workspace::default());
+
+        let workspace = Workspace {
+            tabs: vec!["a.md".to_owned(), "folder/b.md".to_owned()],
+            active: Some("folder/b.md".to_owned()),
+            collapsed: BTreeSet::from(["folder".to_owned()]),
+        };
+        workspace.save(root).expect("save");
+        assert_eq!(Workspace::load(root), workspace);
+
+        fs::write(Workspace::path(root), "{ not json").expect("write garbage");
+        assert_eq!(Workspace::load(root), Workspace::default());
+    }
+}
