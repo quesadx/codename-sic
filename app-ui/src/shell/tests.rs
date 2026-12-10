@@ -1408,7 +1408,7 @@ fn closing_the_last_tab_offers_a_new_note(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("note-editor").is_none());
         assert!(window.try_find("content-empty").is_some());
-        assert!(window.try_find("new-tab").is_some());
+        assert!(window.try_find("new-tab").is_none());
 
         window.click("content-new-note", cx);
         window.render_frame(cx);
@@ -4075,7 +4075,7 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn top_bar_and_tab_strip_open_the_note_prompts(cx: &mut TestAppContext) {
+fn top_bar_and_sidebar_rail_open_the_note_prompts(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -4098,7 +4098,7 @@ fn top_bar_and_tab_strip_open_the_note_prompts(cx: &mut TestAppContext) {
         window.press("escape", cx);
         window.render_frame(cx);
 
-        window.click("new-tab", cx);
+        window.click("rail-new-note-button", cx);
         window.render_frame(cx);
         assert_eq!(
             shell.read(cx).palette.as_ref().map(|palette| palette.mode),

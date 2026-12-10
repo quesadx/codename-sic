@@ -627,22 +627,9 @@ impl Shell {
         if let Some(selected) = selected {
             bar = bar.selected_index(selected);
         }
-        // The new-tab control stays at the end of the strip, where a browser and
-        // Zed put it, so starting a note never depends on the palette.
-        let new_tab = Button::new("new-tab")
-            .ghost()
-            .xsmall()
-            .icon(Icon::new(IconName::Plus))
-            .accessibility_label("New note")
-            .tooltip("New note")
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.new_note_prompt(&NewNote, window, cx);
-            }));
-        let mut suffix = div().flex().items_center().child(new_tab);
         if let Some(mode) = mode {
-            suffix = suffix.child(mode);
+            bar = bar.suffix(div().flex().items_center().child(mode));
         }
-        bar = bar.suffix(suffix);
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         // Save and Preview act on a note, so they are meaningless while the
         // calendar/project view tab is the selected one.
