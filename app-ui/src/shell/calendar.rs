@@ -13,10 +13,7 @@ impl Shell {
             return;
         }
         if self.calendar_editor.is_some() {
-            self.set_calendar_message(
-                "Save or cancel the event before leaving the calendar.".to_owned(),
-                cx,
-            );
+            self.refuse_editor_switch(cx);
             return;
         }
         if self.is_dashboard_open() && self.calendar.is_some() {
@@ -31,7 +28,7 @@ impl Shell {
             return;
         }
         if self.calendar_editor.is_some() {
-            self.set_calendar_message("Save or cancel the event first.".to_owned(), cx);
+            self.refuse_editor_switch(cx);
             return;
         }
         self.calendar = None;
@@ -178,6 +175,14 @@ impl Shell {
             cx.notify();
             return;
         }
+        // Reading happens before any store write; check first so a typo cannot
+        // create the empty `calendar/` folder as a side effect.
+        let path = PathBuf::from(input);
+        if !path.is_file() {
+            self.ics_message = Some(format!("No .ics file at {input}."));
+            cx.notify();
+            return;
+        }
         let Some(root) = self
             .vault
             .as_ref()
@@ -187,7 +192,6 @@ impl Shell {
             cx.notify();
             return;
         };
-        let path = PathBuf::from(input);
         let result = CalendarStore::create(root)
             .map_err(|error| error.to_string())
             .and_then(|store| import_file(&store, &path).map_err(|error| error.to_string()));
@@ -273,9 +277,8 @@ impl Shell {
     pub(super) fn new_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The form is an overlay over the calendar, not the sidebar; a second
         // click must not silently replace the draft.
-        if let Some(editor) = self.calendar_editor.as_mut() {
-            editor.message = Some("Save or cancel this event first.".to_owned());
-            cx.notify();
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             return;
         }
         let Some(anchor) = self.calendar.as_ref().map(|view| view.anchor) else {
@@ -328,6 +331,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A second event row, such as one in the sidebar, must not replace the draft.
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
         let Some(root) = self
             .vault
             .as_ref()
@@ -453,7 +461,8 @@ impl Shell {
                     .update_calendar(&source.name, &source.calendar, &source.hash)
                     .map_err(|error| match error {
                         StoreError::Conflict { .. } => {
-                            "Event changed on disk; reload the calendar and try again.".to_string()
+                            "Event changed on disk; cancel, reload the calendar and try again."
+                                .to_string()
                         }
                         other => other.to_string(),
                     })?;
@@ -532,7 +541,6 @@ impl Shell {
         let border = theme.border;
         let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
-        let hover = theme.list_hover;
         let overlay = theme.overlay;
 
         let label = |text: &'static str| {
@@ -543,54 +551,44 @@ impl Shell {
                 .into_any_element()
         };
 
+        // Buttons, not clickable text: a draft must be savable and cancellable
+        // from the keyboard.
         let mut buttons = vec![
-            div()
-                .id("calendar-editor-save")
-                .test_support()
-                .aria_label("Save")
-                .px_3()
-                .py_1()
-                .text_sm()
+            Button::new("calendar-editor-save")
+                .ghost()
+                .small()
+                .label("Save")
                 .text_color(accent)
-                .hover(move |button| button.bg(hover))
+                .accessibility_label("Save")
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.save_calendar_event(window, cx);
                 }))
-                .child("Save")
                 .into_any_element(),
         ];
         if editor.source.is_some() {
             buttons.push(
-                div()
-                    .id("calendar-editor-delete")
-                    .test_support()
-                    .aria_label("Delete")
-                    .px_3()
-                    .py_1()
-                    .text_sm()
+                Button::new("calendar-editor-delete")
+                    .ghost()
+                    .small()
+                    .label("Delete")
                     .text_color(danger)
-                    .hover(move |button| button.bg(hover))
+                    .accessibility_label("Delete")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.delete_calendar_event(window, cx);
                     }))
-                    .child("Delete")
                     .into_any_element(),
             );
         }
         buttons.push(
-            div()
-                .id("calendar-editor-cancel")
-                .test_support()
-                .aria_label("Cancel")
-                .px_3()
-                .py_1()
-                .text_sm()
+            Button::new("calendar-editor-cancel")
+                .ghost()
+                .small()
+                .label("Cancel")
                 .text_color(foreground)
-                .hover(move |button| button.bg(hover))
+                .accessibility_label("Cancel")
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_calendar_editor(window, cx);
                 }))
-                .child("Cancel")
                 .into_any_element(),
         );
 
@@ -687,7 +685,6 @@ impl Shell {
         let background = theme.background;
         let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
-        let hover = theme.list_hover;
 
         let Some(view) = &self.calendar else {
             return div().into_any_element();
@@ -731,20 +728,14 @@ impl Shell {
                             .gap_1()
                             .min_w_0()
                             .child(
-                                div()
-                                    .id("calendar-prev")
-                                    .test_support()
-                                    .aria_label("Previous")
-                                    .flex()
-                                    .items_center()
-                                    .h(rems(1.5))
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .hover(move |button| button.bg(hover))
+                                Button::new("calendar-prev")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(IconName::ChevronLeft))
+                                    .accessibility_label("Previous")
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.step_calendar(false, cx);
-                                    }))
-                                    .child(Icon::new(IconName::ChevronLeft).size(rems(0.875))),
+                                    })),
                             )
                             .child(
                                 div()
@@ -758,20 +749,14 @@ impl Shell {
                                     .child(title),
                             )
                             .child(
-                                div()
-                                    .id("calendar-next")
-                                    .test_support()
-                                    .aria_label("Next")
-                                    .flex()
-                                    .items_center()
-                                    .h(rems(1.5))
-                                    .px_2()
-                                    .cursor_pointer()
-                                    .hover(move |button| button.bg(hover))
+                                Button::new("calendar-next")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(IconName::ChevronRight))
+                                    .accessibility_label("Next")
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.step_calendar(true, cx);
-                                    }))
-                                    .child(Icon::new(IconName::ChevronRight).size(rems(0.875))),
+                                    })),
                             )
                             .child(text_button(
                                 "calendar-today",
@@ -1125,7 +1110,7 @@ impl Shell {
         let selected = date == view.anchor;
         let is_today = date == today;
         let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
-        let items = data.events_on(date).collect::<Vec<_>>();
+        let total = data.events_on(date).count();
 
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
@@ -1144,16 +1129,16 @@ impl Shell {
         );
         // A month cell has room for two event lines plus the day number; when
         // more events exist, one line stays and the rest get a week link.
-        let shown = if items.len() > 2 { 1 } else { items.len() };
-        for (index, item) in items.iter().take(shown).enumerate() {
+        let shown = if total > 2 { 1 } else { total };
+        for (index, item) in data.events_on(date).take(shown).enumerate() {
             children.push(calendar_pill(
                 format!("calendar-event-{date}-{index}"),
                 item,
                 cx,
             ));
         }
-        if items.len() > shown {
-            let extra = items.len() - shown;
+        if total > shown {
+            let extra = total - shown;
             children.push(
                 div()
                     .id(format!("calendar-more-{date}"))
@@ -1232,15 +1217,12 @@ pub(super) fn new_calendar_editor(
     let mut events = Vec::with_capacity(3);
     for input in [&title, &date, &time] {
         events.push(
-            cx.subscribe_in(
-                input,
-                window,
-                |shell, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::Change => cx.notify(),
-                    InputEvent::PressEnter { .. } => shell.save_calendar_event(window, cx),
-                    _ => {}
-                },
-            ),
+            cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
+                // Typing repaints the input itself; only Enter saves.
+                if let InputEvent::PressEnter { .. } = event {
+                    shell.save_calendar_event(window, cx);
+                }
+            }),
         );
     }
     title.update(cx, |state, cx| state.focus(window, cx));
@@ -1269,10 +1251,11 @@ pub(super) fn calendar_pill(
     let uid = item.uid.clone();
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
+    let text = calendar_view::item_text(item);
     div()
         .id(id)
         .test_support()
-        .aria_label(calendar_view::item_text(item))
+        .aria_label(text.clone())
         .flex_shrink_0()
         .text_xs()
         .text_color(color)
@@ -1298,6 +1281,6 @@ pub(super) fn calendar_pill(
                 )
             }
         })
-        .child(calendar_view::item_text(item))
+        .child(text)
         .into_any_element()
 }

@@ -164,6 +164,14 @@ pub(crate) fn day_label(date: Date, today: Date) -> String {
 
 pub(crate) fn week_label(days: &[Date]) -> String {
     match (days.first(), days.last()) {
+        // A week that crosses New Year would otherwise name only the end year.
+        (Some(first), Some(last)) if first.year() != last.year() => {
+            format!(
+                "{} – {}",
+                first.strftime("%b %d, %Y"),
+                last.strftime("%b %d, %Y")
+            )
+        }
         (Some(first), Some(last)) => {
             format!(
                 "{} – {}",

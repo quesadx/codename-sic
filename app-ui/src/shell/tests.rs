@@ -5892,3 +5892,162 @@ fn note_shortcuts_ignore_a_hidden_note_while_the_event_form_is_open(cx: &mut Tes
         assert!(tab.is_dirty(cx), "the hidden note keeps its unsaved buffer");
     });
 }
+
+// --- calendar hardening (M8-016) ---
+
+#[test]
+fn calendar_week_label_names_the_start_year_when_the_week_crosses_new_year() {
+    let days = calendar_view::week_days(jiff::civil::date(2027, 1, 1));
+    assert_eq!(days.first(), Some(&jiff::civil::date(2026, 12, 28)));
+    let label = calendar_view::week_label(&days);
+    assert!(label.contains("2026") && label.contains("2027"), "{label}");
+
+    // A week inside one year keeps the short start form.
+    let inside = calendar_view::week_days(jiff::civil::date(2026, 11, 25));
+    assert_eq!(calendar_view::week_label(&inside), "Nov 23 – Nov 29, 2026");
+}
+
+#[gpui_kit::test]
+fn a_calendar_draft_survives_a_sidebar_event_click(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.input("Draft", cx);
+        // The sidebar stays visible beside the modal form; its rows must not
+        // replace the draft behind the form's back.
+        window.click("calendar-day-event-0", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_some());
+        let message = window
+            .find("calendar-editor-message")
+            .label()
+            .expect("draft refusal")
+            .to_owned();
+        assert!(message.contains("Save or cancel"), "{message:?}");
+    })
+    .expect("sidebar click keeps the draft");
+    let title = cx.update(|cx| {
+        shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .title
+            .clone()
+    });
+    assert_eq!(cx.update(|cx| title.read(cx).value().to_string()), "Draft");
+}
+
+#[gpui_kit::test]
+fn leaving_the_calendar_with_a_draft_shows_the_refusal_in_the_form(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.input("Draft", cx);
+        window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar").is_some());
+        assert!(window.try_find("calendar-editor").is_some());
+        // The header message would sit behind the modal overlay.
+        assert!(window.try_find("calendar-message").is_none());
+        let message = window
+            .find("calendar-editor-message")
+            .label()
+            .expect("leave refusal")
+            .to_owned();
+        assert!(message.contains("Save or cancel"), "{message:?}");
+    })
+    .expect("toggle refuses");
+
+    // Escape still closes only the form, then a second Escape leaves.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        assert!(window.try_find("calendar-editor").is_none());
+        assert!(window.try_find("calendar").is_some());
+        window.press("escape", cx);
+        assert!(window.try_find("calendar").is_none());
+    })
+    .expect("escape closes the form first");
+}
+
+#[gpui_kit::test]
+fn calendar_navigation_and_form_actions_are_buttons(cx: &mut TestAppContext) {
+    let (temp, today, _) = calendar_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("calendar-prev").role(), Some(Role::Button));
+        assert_eq!(window.find("calendar-next").role(), Some(Role::Button));
+
+        window.press("n", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-editor-save").role(),
+            Some(Role::Button)
+        );
+        assert_eq!(
+            window.find("calendar-editor-cancel").role(),
+            Some(Role::Button)
+        );
+        assert!(window.try_find("calendar-editor-delete").is_none());
+        window.press("escape", cx);
+
+        window.click(format!("calendar-event-{today}-0"), cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-editor-delete").role(),
+            Some(Role::Button)
+        );
+    })
+    .expect("roles");
+}
+
+#[gpui_kit::test]
+fn a_bad_ics_import_path_does_not_create_the_calendar_folder(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("i", cx);
+    })
+    .expect("import prompt");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input(temp.path().join("missing.ics").to_str().expect("path"), cx);
+        window.press("enter", cx);
+    })
+    .expect("import bad path");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let message = window
+            .find("ics-message")
+            .label()
+            .expect("import error")
+            .to_owned();
+        assert!(message.contains("No .ics file"), "{message:?}");
+    })
+    .expect("import error shown");
+    assert!(!temp.path().join("calendar").exists());
+}
