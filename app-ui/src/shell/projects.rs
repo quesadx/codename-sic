@@ -57,11 +57,22 @@ impl ProjectRef<'_> {
 
 impl Projects {
     pub(super) fn new(list: ProjectList) -> Self {
+        let mut legacy = list.projects;
+        // Sort the stored rows before the order keys are built: the keys are indices
+        // into `legacy`, so sorting it afterwards would pair rows with other records.
+        legacy.sort_by(|a, b| {
+            a.project
+                .title
+                .to_lowercase()
+                .cmp(&b.project.title.to_lowercase())
+                .then_with(|| a.path.cmp(&b.path))
+        });
+
         let mut titles: BTreeMap<String, usize> = BTreeMap::new();
         for project in &list.folders {
             *titles.entry(project.title.to_lowercase()).or_default() += 1;
         }
-        for record in &list.projects {
+        for record in &legacy {
             *titles
                 .entry(record.project.title.to_lowercase())
                 .or_default() += 1;
@@ -75,7 +86,7 @@ impl Projects {
                 ProjectKey::Folder(index),
             ));
         }
-        for (index, record) in list.projects.iter().enumerate() {
+        for (index, record) in legacy.iter().enumerate() {
             order.push((
                 record.project.title.to_lowercase(),
                 record.path.clone(),
@@ -83,15 +94,6 @@ impl Projects {
             ));
         }
         order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-
-        let mut legacy = list.projects;
-        legacy.sort_by(|a, b| {
-            a.project
-                .title
-                .to_lowercase()
-                .cmp(&b.project.title.to_lowercase())
-                .then_with(|| a.path.cmp(&b.path))
-        });
 
         Self {
             folders: list.folders,
@@ -308,7 +310,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let folder = folder.trim().trim_matches('/');
+        let folder = folder.trim().replace('\\', "/");
+        let folder = folder.trim_matches('/');
         if !valid_entry_name(folder) {
             self.entry_message =
                 Some("Enter an existing folder path without dot-prefixed segments.".to_owned());
@@ -369,15 +372,15 @@ impl Shell {
             return false;
         }
         let root = view.vault.root();
-        if root.join(folder).join(app_projects::MARKER).is_file() {
-            return false;
-        }
         let mut ancestor = folder;
-        while let Some((parent, _)) = ancestor.rsplit_once('/') {
-            if root.join(parent).join(app_projects::MARKER).is_file() {
+        loop {
+            if root.join(ancestor).join(app_projects::MARKER).is_file() {
                 return false;
             }
-            ancestor = parent;
+            if ancestor.is_empty() {
+                break;
+            }
+            ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
         true
     }
@@ -394,6 +397,7 @@ impl Shell {
             cx.notify();
             return;
         }
+        let marker = project.path().to_owned();
         self.repo_message = None;
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -405,7 +409,13 @@ impl Shell {
             let result = receiver.await;
             let _ = this.update_in(cx, |shell, window, cx| match result {
                 Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
+                    // The page can change while the native picker is open; only the
+                    // project that opened it may receive the result.
+                    if let Some(path) = paths.into_iter().next()
+                        && shell
+                            .open_project_ref()
+                            .is_some_and(|project| project.path() == marker)
+                    {
                         shell.set_project_repo(Some(path), window, cx);
                     }
                 }
@@ -831,7 +841,7 @@ impl Shell {
 
         let mut actions = div().flex().items_center().gap_1().flex_shrink_0();
         if let Some(folder) = project.folder().map(str::to_owned) {
-            let note_folder = folder.clone();
+            let note_target = (!folder.is_empty()).then(|| folder.clone());
             actions = actions.child(
                 Button::new("project-new-note")
                     .ghost()
@@ -841,14 +851,14 @@ impl Shell {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_entry_prompt(
                             PaletteMode::NewNote,
-                            Some(note_folder.clone()),
+                            note_target.clone(),
                             None,
                             window,
                             cx,
                         );
                     })),
             );
-            let inbox = format!("{folder}/Inbox.md");
+            let inbox = join_path(Some(&folder), CAPTURE_NOTE);
             actions = actions.child(
                 Button::new("project-new-task")
                     .ghost()
@@ -946,7 +956,6 @@ impl Shell {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
-        let foreground = theme.foreground;
         let mut section = div()
             .id("project-repository")
             .test_support()
@@ -997,14 +1006,7 @@ impl Shell {
             .test_support()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .truncate()
-                    .text_sm()
-                    .text_color(foreground)
-                    .child(declared.to_owned()),
-            );
+            .gap_1();
 
         let matching = self.repo_project.as_deref() == Some(project.path());
         let (label, color) = match (&self.repo_load, matching) {
@@ -1337,4 +1339,37 @@ fn line(id: &'static str, label: &'static str, color: Hsla) -> AnyElement {
         .text_color(color)
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legacy(path: &str, title: &str) -> ProjectRecord {
+        ProjectRecord {
+            path: path.to_owned(),
+            project: app_projects::Project {
+                title: title.to_owned(),
+                repo: None,
+            },
+        }
+    }
+
+    #[test]
+    fn legacy_rows_keep_their_record_after_the_title_sort() {
+        let projects = Projects::new(ProjectList {
+            folders: Vec::new(),
+            // Index order is by path, not by title.
+            projects: vec![legacy("a.md", "Zed"), legacy("z.md", "Alpha")],
+            errors: Vec::new(),
+        });
+
+        assert_eq!(projects.len(), 2);
+        let first = projects.get(0).expect("first row");
+        assert_eq!(first.title(), "Alpha");
+        assert_eq!(first.path(), "z.md");
+        let second = projects.get(1).expect("second row");
+        assert_eq!(second.title(), "Zed");
+        assert_eq!(second.path(), "a.md");
+    }
 }

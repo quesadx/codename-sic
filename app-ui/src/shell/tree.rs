@@ -863,7 +863,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let destination = destination.trim().trim_matches('/');
+        let destination = destination.trim().replace('\\', "/");
+        let destination = destination.trim_matches('/');
+        if !destination.is_empty() && !valid_entry_name(destination) {
+            self.entry_message =
+                Some("Use an existing vault folder path without dot segments.".to_owned());
+            cx.notify();
+            return;
+        }
         if let Some(issue) = self.prompt_guard() {
             self.entry_message = Some(issue);
             cx.notify();
@@ -981,6 +988,10 @@ impl Shell {
                 for index in victims {
                     self.close_tab(index, window, cx);
                 }
+                // Capture this before clearing the page: the project list still needs
+                // the reload when the trashed entry was the open project.
+                let refresh_projects = self.project_open.is_some()
+                    || matches!(self.pane, SidebarPane::Projects | SidebarPane::Tasks);
                 if self
                     .project_open
                     .as_deref()
@@ -991,7 +1002,7 @@ impl Shell {
                     self.clear_repos();
                 }
                 self.reload_tree();
-                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
+                if refresh_projects {
                     self.load_projects(window, cx);
                 }
                 self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);
@@ -1031,11 +1042,13 @@ pub(super) fn in_entry(path: &str, entry: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// A name the vault accepts: no empty segments and no dot-prefixed ones.
+/// A name the vault accepts: no separators other than `/`, no empty segments and no
+/// dot-prefixed ones.
 pub(super) fn valid_entry_name(name: &str) -> bool {
     !name.is_empty()
+        && !name.contains('\\')
         && !name
-            .split(['/', '\\'])
+            .split('/')
             .any(|part| part.is_empty() || part.starts_with('.'))
 }
 

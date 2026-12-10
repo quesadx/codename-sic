@@ -325,22 +325,11 @@ impl Shell {
                         if let Some(folder) = folder {
                             self.open_palette(PaletteMode::NewNote, window, cx);
                             if let Some(palette) = &mut self.palette {
-                                palette.target = Some(folder);
+                                palette.target = (!folder.is_empty()).then_some(folder);
                             }
                         }
                     }
-                    CommandId::ProjectNewTask => {
-                        let inbox = self
-                            .open_project_ref()
-                            .and_then(|project| project.folder().map(str::to_owned))
-                            .map(|folder| format!("{folder}/Inbox.md"));
-                        if let Some(inbox) = inbox {
-                            self.open_palette(PaletteMode::Capture, window, cx);
-                            if let Some(palette) = &mut self.palette {
-                                palette.target = Some(inbox);
-                            }
-                        }
-                    }
+                    CommandId::ProjectNewTask => self.open_capture_prompt(window, cx),
                     CommandId::LinkRepository | CommandId::ChangeRepository => {
                         self.close_palette(window, cx);
                         self.link_repository(window, cx);
@@ -361,7 +350,7 @@ impl Shell {
                             self.clear_task_due(index, window, cx);
                         }
                     }
-                    CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
+                    CommandId::CaptureTask => self.open_capture_prompt(window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);

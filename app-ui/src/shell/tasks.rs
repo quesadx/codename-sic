@@ -103,10 +103,16 @@ impl Shell {
     /// The task a pane action targets: the Tasks/Agenda selection or the project page's.
     pub(super) fn task_action_index(&self) -> Option<usize> {
         match self.pane {
-            SidebarPane::Tasks | SidebarPane::Agenda => Some(self.task_selected),
-            SidebarPane::Projects if self.showing_view && self.project_open.is_some() => {
-                Some(self.project_task_selected)
-            }
+            SidebarPane::Tasks | SidebarPane::Agenda => match &self.tasks {
+                TaskList::Loaded(tasks) if tasks.get(self.task_selected).is_some() => {
+                    Some(self.task_selected)
+                }
+                _ => None,
+            },
+            SidebarPane::Projects if self.showing_view && self.project_open.is_some() => self
+                .project_task_indices()
+                .contains(&self.project_task_selected)
+                .then_some(self.project_task_selected),
             _ => None,
         }
     }
@@ -407,10 +413,10 @@ impl Shell {
             if root.join(folder).join(app_projects::MARKER).is_file() {
                 return Some(join_path(Some(folder), CAPTURE_NOTE));
             }
-            let Some((parent, _)) = folder.rsplit_once('/') else {
+            if folder.is_empty() {
                 break;
-            };
-            folder = parent;
+            }
+            folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
         }
         let note = view.vault.read_note(path).ok()?;
         app_projects::parse(path, &note.text)
@@ -462,19 +468,22 @@ impl Shell {
             return;
         };
         // Like save: refuse when the file changed between the append and the write.
-        let unchanged = if exists {
-            vault
+        // A missing target is created instead, so a file that appeared meanwhile wins.
+        if exists
+            && !vault
                 .read_note(target)
                 .is_ok_and(|latest| latest.text == existing)
-        } else {
-            existing.is_empty()
-        };
-        if !unchanged {
+        {
             self.capture_message = Some(STALE_CAPTURE.to_owned());
             cx.notify();
             return;
         }
-        match vault.write_note(target, &text) {
+        let written = if exists {
+            vault.write_note(target, &text)
+        } else {
+            vault.create_note(target, &text)
+        };
+        match written {
             Ok(hash) => {
                 let mut inserted = false;
                 if let Some(view) = &mut self.vault

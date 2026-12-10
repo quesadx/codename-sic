@@ -13,6 +13,12 @@ impl Shell {
         if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
             return;
         }
+        self.open_capture_prompt(window, cx);
+    }
+
+    /// Open capture with the same target rule as ctrl-n: project inbox, active
+    /// note's project inbox, or the vault Inbox.
+    pub(super) fn open_capture_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.capture_target();
         self.open_palette(PaletteMode::Capture, window, cx);
         if let Some(palette) = &mut self.palette {

@@ -189,7 +189,7 @@ fn load_indexed(vault: &Vault, paths: &[String], legacy: &[String]) -> ProjectLi
             list.errors.push(ProjectFileError {
                 path: path.to_owned(),
                 error: ProjectLoadError::Nested {
-                    ancestor: ancestor.folder.clone(),
+                    ancestor: folder_label(&ancestor.folder).to_owned(),
                 },
             });
             continue;
@@ -271,6 +271,15 @@ fn parse_marker(text: &str) -> Result<Option<String>, ProjectError> {
     }
 }
 
+/// A folder path as shown in an error; the root has no name to print.
+fn folder_label(folder: &str) -> &str {
+    if folder.is_empty() {
+        "(vault root)"
+    } else {
+        folder
+    }
+}
+
 /// True when `path` is strictly below `folder`; the root folder holds every note.
 fn is_under(path: &str, folder: &str) -> bool {
     if path == folder {
@@ -309,12 +318,18 @@ fn folder_title(vault: &Vault, folder: &str) -> String {
 /// and an invalid name are refused before any note is written.
 pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     let folder = normalize_folder(folder)?;
+    if vault.root().join(MARKER).is_file() {
+        return Err(CreateError::Nested {
+            folder,
+            ancestor: folder_label("").to_owned(),
+        });
+    }
     let ancestors = ancestor_folders(&folder);
     for ancestor in &ancestors {
         if vault.root().join(ancestor).join(MARKER).is_file() {
             return Err(CreateError::Nested {
                 folder,
-                ancestor: ancestor.clone(),
+                ancestor: folder_label(ancestor).to_owned(),
             });
         }
     }
@@ -344,6 +359,7 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
 fn normalize_folder(folder: &str) -> Result<String, CreateError> {
     let folder = folder.trim().trim_matches('/');
     if folder.is_empty()
+        || folder.contains('\\')
         || folder
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
@@ -475,6 +491,27 @@ mod tests {
             "{}",
             list.errors[0].error
         );
+    }
+
+    #[test]
+    fn a_root_project_blocks_another_folder_project() {
+        let (_directory, vault, index) = indexed(&[
+            ("_project.md", "# Root\n"),
+            ("sub/_project.md", "# Nested\n"),
+        ]);
+        let list = load(&vault, &index).expect("projects");
+        assert_eq!(list.folders.len(), 1);
+        assert_eq!(list.errors.len(), 1);
+        assert!(
+            list.errors[0].error.to_string().contains("vault root"),
+            "{}",
+            list.errors[0].error
+        );
+
+        assert!(matches!(
+            create(&vault, "notes"),
+            Err(CreateError::Nested { ancestor, .. }) if ancestor.contains("vault root")
+        ));
     }
 
     #[test]

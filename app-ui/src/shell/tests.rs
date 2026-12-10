@@ -7416,6 +7416,114 @@ fn moving_the_open_project_folder_follows_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_root_project_captures_into_the_vault_inbox(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("_project.md"), "# Root\n");
+    write(&temp.path().join("note.md"), "# Note\n");
+    fs::create_dir_all(temp.path().join("notes")).expect("notes folder");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|cx| shell.read(cx).can_use_as_project("notes")),
+        "a root project owns every folder"
+    );
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        window.click("project-new-task", cx);
+        window.render_frame(cx);
+        window.input("header task", cx);
+        window.press("enter", cx);
+    })
+    .expect("capture from the page");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Inbox.md")).expect("inbox"),
+        "- [ ] header task\n"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("capture", window, cx));
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("switch to capture");
+    cx.run_until_parked();
+
+    let (mode, target) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (
+            shell.palette.as_ref().map(|palette| palette.mode),
+            shell
+                .palette
+                .as_ref()
+                .and_then(|palette| palette.target.clone()),
+        )
+    });
+    assert_eq!(mode, Some(PaletteMode::Capture));
+    assert_eq!(target.as_deref(), Some("Inbox.md"));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("palette task", cx);
+        window.press("enter", cx);
+    })
+    .expect("capture from the palette");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Inbox.md")).expect("inbox"),
+        "- [ ] header task\n- [ ] palette task\n"
+    );
+}
+
+#[gpui_kit::test]
+fn trashing_the_open_project_refreshes_the_list(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.trash_entry("Projects/Sic", window, cx);
+        });
+    })
+    .expect("trash the open project");
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|cx| shell.read(cx).project_count()), 1);
+    assert_eq!(cx.update(|cx| shell.read(cx).project_open.clone()), None);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("project-0").label(),
+            Some("Zed · 1 open · legacy")
+        );
+    })
+    .expect("the deleted project is gone");
+}
+
+#[gpui_kit::test]
 fn palette_use_folder_as_project_opens_the_path_prompt(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("notes/alpha.md"), "# Alpha\n");

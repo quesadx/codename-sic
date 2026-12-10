@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M10 folder projects and tasks done (M10-001…M10-007, gate met 2026-12-10); M7
+Status: M10 folder projects and tasks done (M10-001…M10-008, gate met 2026-12-10); M7
 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate met 2026-12-09); M9
 Live Preview is post-release and spike-gated (not started); M6 done (M6-001–M6-006, gate
 met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26; board/timeline and forge
@@ -267,7 +267,7 @@ Gate: **met on 2026-12-10.** A new user can create a project, add a note and a t
 from its page, capture into the project's `Inbox.md`, set and clear a due date, toggle a
 task, link a repository, move and rename the folder, and open a legacy project note
 without hand-editing metadata. `./scripts/check.sh` is green. Evidence: task logs
-M10-001…M10-007 and the X11 screenshots recorded there.
+M10-001…M10-008 and the X11 screenshots recorded there.
 
 | Task | Title |
 |---|---|
@@ -279,6 +279,7 @@ M10-001…M10-007 and the X11 screenshots recorded there.
 | [M10-005](tasks/M10-005-tasks-pane.md) | Tasks pane, capture and due dates |
 | [M10-006](tasks/M10-006-docs-release.md) | Docs, release note and cleanup |
 | [M10-007](tasks/M10-007-workspace-state.md) | Workspace state |
+| [M10-008](tasks/M10-008-hardening.md) | Hardening pass over the M10 changes |
 
 A project is a vault folder containing `_project.md`; the folder is the identity, the
 folder name is the title, and every note under it belongs to the project. The marker
