@@ -1039,7 +1039,7 @@ impl Shell {
                 {
                     self.project_open = None;
                     self.showing_view = false;
-                    self.clear_repos();
+                    self.repo_message = None;
                     self.project_message = Some("Project not found".to_owned());
                 }
                 self.reload_tree();

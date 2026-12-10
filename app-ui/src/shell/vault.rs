@@ -104,8 +104,7 @@ impl Shell {
         self.project_message = None;
         self.project_load_id = self.project_load_id.wrapping_add(1);
         self.projects = ProjectState::Loading;
-        self.repo_load_id = self.repo_load_id.wrapping_add(1);
-        self.clear_repos();
+        self.repo_message = None;
         self.showing_view = false;
         self.project_open = None;
         self.calendar = None;

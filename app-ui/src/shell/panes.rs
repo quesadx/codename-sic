@@ -148,7 +148,7 @@ impl Shell {
                     (projects, tasks)
                 })
                 .await;
-            let _ = this.update_in(cx, |shell, window, cx| {
+            let _ = this.update_in(cx, |shell, _window, cx| {
                 if shell.project_load_id == project_id {
                     shell.projects = match projects {
                         Ok(projects) => ProjectState::Loaded(Projects::new(projects)),
@@ -167,77 +167,11 @@ impl Shell {
                     shell.clamp_task_selection();
                 }
                 shell.rebuild_task_groups();
-                // A link, change or remove writes the marker and reloads the list;
-                // the page's status line must follow the reloaded declaration.
-                if shell.showing_view && shell.project_open.is_some() {
-                    shell.load_repos(window, cx);
-                }
                 cx.notify();
             });
         })
         .detach();
         cx.notify();
-    }
-
-    /// Read git facts for the open project's one repository off the UI thread.
-    pub(super) fn load_repos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.open_project_ref() else {
-            self.repo_load = RepoLoad::Idle;
-            self.repo_project = None;
-            return;
-        };
-        let project_path = project.path.clone();
-        let declared = project.repo.clone();
-        let Some(root) = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().to_path_buf())
-        else {
-            self.repo_load = RepoLoad::Idle;
-            self.repo_project = None;
-            return;
-        };
-        let Some(declared) = declared else {
-            self.repo_load = RepoLoad::Idle;
-            self.repo_project = Some(project_path);
-            return;
-        };
-
-        self.repo_project = Some(project_path.clone());
-        self.repo_load = RepoLoad::Loading;
-        self.repo_load_id = self.repo_load_id.wrapping_add(1);
-        let load_id = self.repo_load_id;
-        cx.spawn_in(window, async move |this, cx| {
-            let views = cx
-                .background_spawn(async move {
-                    let Some(path) = app_projects::repo_path(&root, &declared) else {
-                        return Vec::new();
-                    };
-                    let result = app_git::snapshot(&path, 5).map_err(|error| error.to_string());
-                    vec![RepoView {
-                        path: path.to_string_lossy().into_owned(),
-                        result,
-                    }]
-                })
-                .await;
-            let _ = this.update_in(cx, |shell, _, cx| {
-                if shell.repo_load_id != load_id
-                    || shell.repo_project.as_deref() != Some(project_path.as_str())
-                {
-                    return;
-                }
-                shell.repo_load = RepoLoad::Loaded(views);
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub(super) fn clear_repos(&mut self) {
-        self.repo_load = RepoLoad::Idle;
-        self.repo_project = None;
-        self.repo_message = None;
     }
 
     pub(super) fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -309,7 +243,7 @@ impl Shell {
             self.load_calendar(window, cx);
         }
         self.project_open = None;
-        self.clear_repos();
+        self.repo_message = None;
         self.showing_view = true;
     }
 

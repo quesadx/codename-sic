@@ -841,7 +841,7 @@ impl Shell {
             }
         }
         let mut event_count = 0;
-        match &view.data {
+        match &self.calendar_data {
             CalendarLoad::Loading => {
                 body.push(empty_state("Loading calendar…", muted).into_any_element());
             }

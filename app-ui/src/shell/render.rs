@@ -60,7 +60,6 @@ impl Render for Shell {
                                     }
                                 }
                             }
-                            "r" => this.load_repos(window, cx),
                             key => this.move_project_task_selection(key, cx),
                         }
                     } else {

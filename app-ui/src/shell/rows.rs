@@ -192,40 +192,6 @@ pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<
     groups
 }
 
-/// Branch, change counts and ahead/behind in one dashboard line.
-pub(super) fn repo_summary(snapshot: &RepoSnapshot) -> String {
-    let mut parts = Vec::new();
-    match (&snapshot.branch, &snapshot.head) {
-        (Some(branch), _) => parts.push(branch.clone()),
-        (None, Some(head)) => parts.push(format!("detached {head}")),
-        (None, None) => parts.push("no commits".to_owned()),
-    }
-    let counts = [
-        (snapshot.staged, "staged"),
-        (snapshot.unstaged, "unstaged"),
-        (snapshot.untracked, "untracked"),
-        (snapshot.conflicted, "conflicted"),
-    ];
-    let mut changes = Vec::new();
-    for (count, label) in counts {
-        if count > 0 {
-            changes.push(format!("{count} {label}"));
-        }
-    }
-    if changes.is_empty() {
-        parts.push("clean".to_owned());
-    } else {
-        parts.extend(changes);
-    }
-    if snapshot.ahead > 0 {
-        parts.push(format!("↑{}", snapshot.ahead));
-    }
-    if snapshot.behind > 0 {
-        parts.push(format!("↓{}", snapshot.behind));
-    }
-    parts.join(" · ")
-}
-
 /// One open task due in the Calendar Day list: the marker toggles, the row opens
 /// the source note.
 pub(super) fn calendar_task_row(

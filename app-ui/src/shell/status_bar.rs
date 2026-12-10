@@ -9,10 +9,8 @@ impl Shell {
         let mut cells = if self.pane == SidebarPane::Calendar {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
-            match self.calendar.as_ref().map(|view| &view.data) {
-                Some(CalendarLoad::Loaded(data)) => {
-                    cells.push(count_label(data.items.len(), "event"))
-                }
+            match &self.calendar_data {
+                CalendarLoad::Loaded(data) => cells.push(count_label(data.items.len(), "event")),
                 _ => cells.push("Calendar".to_owned()),
             }
             if let Some(view) = &self.calendar {

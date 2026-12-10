@@ -178,6 +178,7 @@ impl Shell {
                 self.showing_view = true;
                 self.pane = SidebarPane::Projects;
                 self.load_projects(window, cx);
+                self.load_calendar(window, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -233,6 +234,7 @@ impl Shell {
                 self.showing_view = true;
                 self.pane = SidebarPane::Projects;
                 self.load_projects(window, cx);
+                self.load_calendar(window, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -327,7 +329,7 @@ impl Shell {
         .detach();
     }
 
-    /// Remove the `repo:` key and reload the status.
+    /// Remove the `repo:` key and reload the page.
     pub(super) fn remove_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_project_repo(None, window, cx);
     }
@@ -468,7 +470,7 @@ impl Shell {
         if self.showing_view && self.project_open.is_some() {
             self.project_open = None;
             self.showing_view = false;
-            self.clear_repos();
+            self.repo_message = None;
             self.show_notes(window, cx);
         } else {
             self.show_projects(window, cx);
@@ -528,7 +530,7 @@ impl Shell {
         let was_showing = self.showing_view;
         if self.project_open.take().is_some() {
             self.showing_view = false;
-            self.clear_repos();
+            self.repo_message = None;
             if was_showing {
                 self.project_message = Some("Project not found".to_owned());
             }
@@ -624,10 +626,11 @@ impl Shell {
         self.project_selected = index;
         self.project_open = Some(path);
         self.project_message = None;
+        self.repo_message = None;
         self.calendar = None;
         self.showing_view = true;
         self.clamp_task_selection();
-        self.load_repos(window, cx);
+        self.load_calendar(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -664,10 +667,12 @@ impl Shell {
         let marker = join_path(Some(folder), app_projects::MARKER);
         self.project_open = Some(marker);
         self.project_message = None;
+        self.repo_message = None;
         self.calendar = None;
         self.showing_view = true;
         self.pane = SidebarPane::Projects;
         self.load_projects(window, cx);
+        self.load_calendar(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -703,7 +708,7 @@ impl Shell {
             return;
         }
         self.showing_view = false;
-        self.clear_repos();
+        self.repo_message = None;
         self.pane = SidebarPane::Projects;
         window.focus(&self.focus, cx);
         cx.notify();
@@ -715,7 +720,7 @@ impl Shell {
             return;
         }
         self.showing_view = false;
-        self.clear_repos();
+        self.repo_message = None;
         self.show_notes(window, cx);
     }
 
@@ -734,8 +739,9 @@ impl Shell {
 
         let header = self.project_header(project, cx);
         let mut body: Vec<AnyElement> = Vec::new();
-        body.push(self.project_repo_row(project, cx));
+        body.extend(self.project_events(project, cx));
         body.extend(self.project_tasks(cx));
+        body.push(self.project_repo_row(project, cx));
 
         div()
             .id("project-dashboard")
@@ -763,6 +769,136 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Upcoming events linked to the project folder or anything under it.
+    fn project_events(&self, project: &FolderProject, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mut rows = vec![section_label("Events", muted)];
+        let today = jiff::ZonedDateTime::now().date();
+
+        match &self.calendar_data {
+            CalendarLoad::Loading => {
+                rows.push(line("project-events-loading", "Loading events…", muted));
+            }
+            CalendarLoad::Error(error) => rows.push(sidebar_error(
+                "project-events-error",
+                error.clone(),
+                cx,
+                |this, window, cx| this.load_calendar(window, cx),
+            )),
+            CalendarLoad::Loaded(data) => {
+                let items: Vec<_> = data
+                    .items
+                    .iter()
+                    .filter(|item| item.last >= today)
+                    .filter(|item| {
+                        item.link.as_deref().is_some_and(|link| {
+                            project.folder.is_empty() || in_entry(link, &project.folder)
+                        })
+                    })
+                    .take(5)
+                    .collect();
+                if items.is_empty() {
+                    rows.push(line("project-no-events", "No upcoming events", muted));
+                }
+                for (index, item) in items.into_iter().enumerate() {
+                    rows.push(self.project_event_row(index, item, project, cx));
+                }
+            }
+        }
+        rows
+    }
+
+    fn project_event_row(
+        &self,
+        index: usize,
+        item: &crate::calendar_view::CalendarItem,
+        project: &FolderProject,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let foreground = theme.foreground;
+        let muted = theme.muted_foreground;
+        let hover = theme.list_hover;
+        let when = format!(
+            "{} · {}",
+            item.start.strftime("%a %d %b"),
+            item.time.as_deref().unwrap_or("all-day")
+        );
+        let label = format!("{when} · {}", item.summary);
+        let name = item.name.clone();
+        let uid = item.uid.clone();
+        let date = item.start;
+        let link = item
+            .link
+            .as_deref()
+            .filter(|link| *link != project.folder)
+            .map(crate::calendar_view::link_label);
+        div()
+            .id(format!("project-event-{index}"))
+            .role(Role::ListItem)
+            .aria_label(label)
+            .test_support()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems(1.625))
+            .px_3()
+            .cursor_pointer()
+            .overflow_hidden()
+            .text_color(foreground)
+            .hover(move |row| row.bg(hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_project_event(name.clone(), uid.clone(), date, window, cx);
+            }))
+            .child(div().flex_none().text_xs().text_color(muted).child(when))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(item.summary.clone()),
+            )
+            .when_some(link, |row, link| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .max_w(rems(8.))
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(link),
+                )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn new_project_event(
+        &mut self,
+        folder: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_calendar(window, cx);
+        self.calendar_today(cx);
+        self.new_calendar_event_with_link((!folder.is_empty()).then_some(folder), window, cx);
+    }
+
+    pub(super) fn open_project_event(
+        &mut self,
+        name: String,
+        uid: String,
+        date: jiff::civil::Date,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_calendar(window, cx);
+        self.select_calendar_day(date, cx);
+        self.edit_calendar_event(&name, uid, window, cx);
+    }
+
     fn project_header(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -777,6 +913,7 @@ impl Shell {
         };
         let folder = project.folder.clone();
         let note_target = (!folder.is_empty()).then(|| folder.clone());
+        let event_folder = folder.clone();
         let inbox = join_path(Some(&folder), CAPTURE_NOTE);
         let hover = theme.list_hover;
 
@@ -815,6 +952,16 @@ impl Shell {
                             window,
                             cx,
                         );
+                    })),
+            )
+            .child(
+                Button::new("project-new-event")
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(IconName::Plus))
+                    .label("New event")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.new_project_event(event_folder.clone(), window, cx);
                     })),
             );
 
@@ -907,102 +1054,17 @@ impl Shell {
             .test_support()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(div().text_xs().text_color(muted).child("Repository"));
-
-        let Some(declared) = project.repo.as_deref() else {
-            section = section.child(
-                div()
-                    .id("project-no-repo")
-                    .test_support()
-                    .text_sm()
-                    .text_color(muted)
-                    .child("No repository linked"),
-            );
-            section = section.child(
-                div().flex().child(
-                    Button::new("project-link-repo")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(IconName::Plus))
-                        .label("Link repository")
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.link_repository(window, cx);
-                        })),
-                ),
-            );
-            if let Some(message) = &self.repo_message {
-                section = section.child(
-                    div()
-                        .id("project-repo-message")
-                        .test_support()
-                        .aria_label(message.clone())
-                        .text_xs()
-                        .text_color(danger)
-                        .child(message.clone()),
-                );
-            }
-            return section.into_any_element();
-        };
-
-        let mut row = div()
-            .id("project-repo")
-            .test_support()
-            .flex()
-            .flex_col()
             .gap_1();
 
-        let matching = self.repo_project.as_deref() == Some(project.path.as_str());
-        let (label, color) = match (&self.repo_load, matching) {
-            (RepoLoad::Loaded(views), true) => match views.first() {
-                Some(view) => match &view.result {
-                    Ok(snapshot) => (
-                        repo_summary(snapshot),
-                        if snapshot.conflicted > 0 {
-                            danger
-                        } else {
-                            muted
-                        },
-                    ),
-                    Err(error) => (format!("{}: {error}", view.path), danger),
-                },
-                None => ("No repository linked".to_owned(), muted),
-            },
-            _ => ("Reading git status…".to_owned(), muted),
-        };
-        row = row.child(
+        let row: AnyElement = if let Some(declared) = project.repo.as_deref() {
+            let shell = cx.entity().downgrade();
             div()
-                .id("project-repo-status")
+                .id("project-repo")
                 .test_support()
-                .aria_label(label.clone())
-                .text_xs()
-                .text_color(color)
-                .child(label),
-        );
-
-        if matching
-            && let RepoLoad::Loaded(views) = &self.repo_load
-            && let Some(Ok(snapshot)) = views.first().map(|view| &view.result)
-            && let Some(commit) = snapshot.commits.first()
-        {
-            let label = format!("{} {}", commit.id, commit.summary);
-            row = row.child(
-                div()
-                    .id("project-repo-commit")
-                    .test_support()
-                    .aria_label(label.clone())
-                    .text_xs()
-                    .text_color(muted)
-                    .truncate()
-                    .child(label),
-            );
-        }
-
-        row = row.child(
-            div()
                 .flex()
                 .items_center()
                 .gap_2()
+                .child(div().text_xs().text_color(muted).child("Repository"))
                 .child(
                     div()
                         .id("project-repo-path")
@@ -1014,6 +1076,7 @@ impl Shell {
                         .text_color(muted)
                         .child(declared.to_owned()),
                 )
+                .child(div().flex_1())
                 .child(
                     Button::new("project-open-repo")
                         .ghost()
@@ -1023,10 +1086,47 @@ impl Shell {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                             this.open_repository(cx);
                         })),
-                ),
-        );
+                )
+                .context_menu(move |menu, _, _| {
+                    let change = shell.clone();
+                    let remove = shell.clone();
+                    menu.item(PopupMenuItem::new("Change repository…").on_click(
+                        move |_, window, cx| {
+                            let _ = change.update(cx, |this, cx| this.link_repository(window, cx));
+                        },
+                    ))
+                    .item(
+                        PopupMenuItem::new("Remove repository").on_click(move |_, window, cx| {
+                            let _ =
+                                remove.update(cx, |this, cx| this.remove_repository(window, cx));
+                        }),
+                    )
+                })
+                .into_any_element()
+        } else {
+            div()
+                .id("project-no-repo")
+                .test_support()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_xs().text_color(muted).child("No repository"))
+                .child(div().flex_1())
+                .child(
+                    Button::new("project-link-repo")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(IconName::Plus))
+                        .label("Link repository")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.link_repository(window, cx);
+                        })),
+                )
+                .into_any_element()
+        };
+        section = section.child(row);
         if let Some(message) = &self.repo_message {
-            row = row.child(
+            section = section.child(
                 div()
                     .id("project-repo-message")
                     .test_support()
@@ -1036,22 +1136,7 @@ impl Shell {
                     .child(message.clone()),
             );
         }
-        let shell = cx.entity().downgrade();
-        let row = row.context_menu(move |menu, _, _| {
-            let change = shell.clone();
-            let remove = shell.clone();
-            menu.item(
-                PopupMenuItem::new("Change repository…").on_click(move |_, window, cx| {
-                    let _ = change.update(cx, |this, cx| this.link_repository(window, cx));
-                }),
-            )
-            .item(
-                PopupMenuItem::new("Remove repository").on_click(move |_, window, cx| {
-                    let _ = remove.update(cx, |this, cx| this.remove_repository(window, cx));
-                }),
-            )
-        });
-        section.child(row).into_any_element()
+        section.into_any_element()
     }
 
     fn project_tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

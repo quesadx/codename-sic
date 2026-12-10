@@ -45,10 +45,7 @@ impl Shell {
         else {
             return;
         };
-        let Some(view) = self.calendar.as_mut() else {
-            return;
-        };
-        view.data = CalendarLoad::Loading;
+        self.calendar_data = CalendarLoad::Loading;
         self.calendar_load_id = self.calendar_load_id.wrapping_add(1);
         let load_id = self.calendar_load_id;
         cx.spawn_in(window, async move |this, cx| {
@@ -59,12 +56,11 @@ impl Shell {
                 if shell.calendar_load_id != load_id {
                     return;
                 }
-                let Some(view) = shell.calendar.as_mut() else {
-                    return;
-                };
-                view.data = match result {
+                shell.calendar_data = match result {
                     Ok(data) => {
-                        view.message = None;
+                        if let Some(view) = shell.calendar.as_mut() {
+                            view.message = None;
+                        }
                         CalendarLoad::Loaded(data)
                     }
                     Err(error) => CalendarLoad::Error(error),
@@ -345,15 +341,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = match &self.calendar {
-            Some(view) => match &view.data {
-                CalendarLoad::Loaded(data) => data
-                    .events_on(view.anchor)
-                    .next()
-                    .map(|item| (item.name.clone(), item.uid.clone())),
-                _ => None,
-            },
-            None => None,
+        let target = match (&self.calendar, &self.calendar_data) {
+            (Some(view), CalendarLoad::Loaded(data)) => data
+                .events_on(view.anchor)
+                .next()
+                .map(|item| (item.name.clone(), item.uid.clone())),
+            _ => None,
         };
         if let Some((name, uid)) = target {
             self.edit_calendar_event(&name, uid, window, cx);
@@ -766,7 +759,7 @@ impl Shell {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
         };
-        let warning = match &view.data {
+        let warning = match &self.calendar_data {
             CalendarLoad::Loaded(data) if !data.warnings.is_empty() => {
                 let first = &data.warnings[0];
                 Some(if data.warnings.len() == 1 {
@@ -922,7 +915,7 @@ impl Shell {
                 )
             });
 
-        let body = match &view.data {
+        let body = match &self.calendar_data {
             CalendarLoad::Loading => {
                 centered_message("calendar-loading", "Loading calendar…".to_owned(), muted)
                     .into_any_element()

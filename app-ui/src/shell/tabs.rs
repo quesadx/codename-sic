@@ -449,6 +449,7 @@ impl Shell {
         // The page may have been hidden while a note changed its tasks; refresh the
         // combined project/task pass like any pane entry.
         self.load_projects(window, cx);
+        self.load_calendar(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }

@@ -17,7 +17,6 @@ use app_calendar::{
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_git::RepoSnapshot;
 use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
 use app_runtime::workspace::{TaskGrouping, Workspace};
 use app_runtime::{AppPaths, Keymap};
@@ -438,6 +437,8 @@ pub struct Shell {
     ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
+    /// One calendar read shared by the Calendar and the open project page.
+    calendar_data: CalendarLoad,
     /// The open calendar or project holds the content surface instead of the note.
     showing_view: bool,
     /// Like `load_id`, but for the calendar reload.
@@ -491,14 +492,8 @@ pub struct Shell {
     project_open: Option<String>,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
-    /// Git snapshot for the open project's one repository.
-    repo_load: RepoLoad,
-    /// Project path the snapshot belongs to.
-    repo_project: Option<String>,
     /// Inline repository refusal or write error on the open page.
     repo_message: Option<String>,
-    /// Like `load_id`, but for the repo snapshot read.
-    repo_load_id: u64,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -522,7 +517,6 @@ struct DuePrompt {
 struct CalendarView {
     span: CalendarSpan,
     anchor: jiff::civil::Date,
-    data: CalendarLoad,
     /// Editor-open or reload error, shown under the header until the next load.
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
@@ -549,7 +543,6 @@ impl CalendarView {
         Self {
             span: CalendarSpan::Month,
             anchor,
-            data: CalendarLoad::Loading,
             message: None,
             notice: None,
         }
@@ -673,19 +666,6 @@ struct Projects {
     /// Lowercased title to count, to show the path when a title is ambiguous.
     titles: BTreeMap<String, usize>,
     errors: Vec<ProjectFileError>,
-}
-
-#[derive(Debug)]
-enum RepoLoad {
-    Idle,
-    Loading,
-    Loaded(Vec<RepoView>),
-}
-
-#[derive(Clone, Debug)]
-struct RepoView {
-    path: String,
-    result: Result<RepoSnapshot, String>,
 }
 
 #[derive(Debug)]
@@ -1093,6 +1073,7 @@ impl Shell {
             entry_message: None,
             ics_message: None,
             calendar: None,
+            calendar_data: CalendarLoad::Loading,
             showing_view: false,
             calendar_load_id: 0,
             calendar_editor: None,
@@ -1121,10 +1102,7 @@ impl Shell {
             project_message: None,
             project_open: None,
             project_load_id: 0,
-            repo_load: RepoLoad::Idle,
-            repo_project: None,
             repo_message: None,
-            repo_load_id: 0,
         }
     }
 

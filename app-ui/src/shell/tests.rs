@@ -3999,6 +3999,38 @@ fn project_fixture() -> TempDir {
     temp
 }
 
+/// Two projects and four events: two linked to Sic, one to Zeta, one past.
+fn project_event_fixture() -> TempDir {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Projects/Sic/_project.md"), "# Sic\n");
+    write(&temp.path().join("Projects/Sic/alpha.md"), "# Alpha\n");
+    write(&temp.path().join("Projects/Zeta/_project.md"), "# Zeta\n");
+    let today = jiff::ZonedDateTime::now().date();
+    let yesterday = today.yesterday().expect("yesterday");
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:note\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Lecture\r\n\
+             X-SIC-LINK:Projects/Sic/alpha.md\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:folder\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Project day\r\n\
+             X-SIC-LINK:Projects/Sic\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:other\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Elsewhere\r\n\
+             X-SIC-LINK:Projects/Zeta\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:past\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{past}\r\nSUMMARY:Past\r\n\
+             X-SIC-LINK:Projects/Sic/alpha.md\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+            past = yesterday.strftime("%Y%m%d"),
+        ),
+    );
+    temp
+}
+
 /// A `type: project` note outside any marker folder: an ordinary note now.
 fn typed_project_note_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
@@ -5942,13 +5974,12 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
             window.try_find("project-milestone-0").is_none(),
             "milestones are gone"
         );
-        let repo_status = window.find("project-repo-status");
-        let repo_status = repo_status.label().expect("repo status");
-        assert!(repo_status.starts_with("main · clean"), "{repo_status:?}");
         assert_eq!(window.find("project-repo-path").label(), Some("repo"));
-        let commit = window.find("project-repo-commit");
-        let commit = commit.label().expect("commit");
-        assert!(commit.contains("initial"), "{commit:?}");
+        assert!(
+            window.try_find("project-repo-status").is_none(),
+            "the page is a link, not a status surface"
+        );
+        assert!(window.try_find("project-repo-commit").is_none());
         assert_eq!(
             window.find("task-0").label(),
             Some("[ ] model task · due 2026-12-01 · alpha")
@@ -6327,6 +6358,98 @@ fn project_new_task_captures_into_the_project_inbox(cx: &mut TestAppContext) {
     .expect("the task appears on the page");
 }
 
+#[gpui_kit::test]
+fn project_page_lists_linked_events_and_prefills_new_event(cx: &mut TestAppContext) {
+    let temp = project_event_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let first = window
+            .find("project-event-0")
+            .label()
+            .expect("first event")
+            .to_owned();
+        assert!(first.contains("Lecture"), "{first:?}");
+        let second = window
+            .find("project-event-1")
+            .label()
+            .expect("second event")
+            .to_owned();
+        assert!(second.contains("Project day"), "{second:?}");
+        assert!(
+            window.try_find("project-event-2").is_none(),
+            "the other project and the past event are excluded"
+        );
+        window.click("project-event-0", cx);
+    })
+    .expect("open the linked event");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_some());
+        let link = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .link
+            .read(cx)
+            .value()
+            .to_string();
+        assert_eq!(link, "Projects/Sic/alpha.md");
+        window.click("calendar-editor-cancel", cx);
+    })
+    .expect("the event editor opened at the calendar");
+    cx.run_until_parked();
+
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("reopen the project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("project-new-event", cx);
+        window.render_frame(cx);
+        let link = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("new event editor")
+            .link
+            .read(cx)
+            .value()
+            .to_string();
+        assert_eq!(link, "Projects/Sic");
+        window.input("Course kickoff", cx);
+        window.press("enter", cx);
+    })
+    .expect("create the prefilled event");
+    cx.run_until_parked();
+
+    let created = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| entry.expect("entry").path())
+        .filter_map(|path| fs::read_to_string(path).ok())
+        .find(|text| text.contains("SUMMARY:Course kickoff"))
+        .expect("created event");
+    assert!(created.contains("X-SIC-LINK:Projects/Sic"), "{created}");
+}
+
 #[test]
 fn duplicate_project_titles_show_the_folder_path() {
     let temp = tempfile::tempdir().expect("temp vault");
@@ -6343,45 +6466,6 @@ fn duplicate_project_titles_show_the_folder_path() {
     assert_eq!(projects.len(), 2);
     assert_eq!(projects.row_path(0).as_deref(), Some("A/One"));
     assert_eq!(projects.row_path(1).as_deref(), Some("B/One"));
-}
-
-#[gpui_kit::test]
-fn project_repo_refresh_reads_changes(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-    })
-    .expect("open dashboard");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let status = window.find("project-repo-status");
-        assert_eq!(status.label(), Some("main · clean"));
-    })
-    .expect("clean repo");
-
-    fs::write(temp.path().join("repo/README.md"), "# Changed\n").expect("modify repo");
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("r", cx);
-    })
-    .expect("refresh repos");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let status = window.find("project-repo-status");
-        let status = status.label().expect("repo status");
-        assert!(status.contains("main"), "{status:?}");
-        assert!(status.contains("1 unstaged"), "{status:?}");
-    })
-    .expect("refreshed repo");
 }
 
 #[gpui_kit::test]
@@ -8437,13 +8521,10 @@ fn project_repository_link_writes_and_removes_only_repo(cx: &mut TestAppContext)
     );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window.find("project-repo-status").label() == Some("main · clean"),
-            "{:?}",
-            window.find("project-repo-status").label()
-        );
+        assert_eq!(window.find("project-repo-path").label(), Some("repo"));
+        assert!(window.try_find("project-repo-status").is_none());
     })
-    .expect("status reloaded");
+    .expect("path reloaded");
 
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
