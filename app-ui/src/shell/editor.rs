@@ -112,13 +112,16 @@ impl Shell {
         }
     }
 
-    /// Focus the visible buffer, or the shell for a preview, dashboard or empty pane.
+    /// Focus the visible buffer, or the shell while it is loading, failed, or in
+    /// preview, a dashboard or an empty pane.
     pub(super) fn focus_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() || self.calendar_editor.is_some() {
             return;
         }
-        let editor_visible =
-            !self.is_dashboard_open() && self.active_tab().is_some_and(|tab| !tab.preview);
+        let editor_visible = !self.is_dashboard_open()
+            && self
+                .active_tab()
+                .is_some_and(|tab| !tab.preview && matches!(&tab.body, NoteBody::Loaded { .. }));
         if editor_visible {
             self.focus_editor(window, cx);
         } else {

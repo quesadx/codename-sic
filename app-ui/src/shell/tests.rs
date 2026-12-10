@@ -6767,3 +6767,84 @@ fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
 
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
 }
+
+// --- editor focus hardening follow-up (M8-016) ---
+
+#[gpui_kit::test]
+fn a_link_open_of_an_unreadable_note_keeps_focus_off_the_hidden_editor(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("alpha.md"),
+        "# Alpha\n\n[[broken]]\n\n[[beta]]\n",
+    );
+    fs::write(temp.path().join("broken.md"), [0xff, 0xfe, 0x00]).expect("unreadable note");
+    write(&temp.path().join("folder/beta.md"), "Beta body\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    let alpha = cx.update(|cx| active_editor(shell.read(cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(alpha.read(cx).focus_handle(cx).is_focused(window));
+    })
+    .expect("focus the first note");
+
+    // Caret inside `[[broken]]`; ctrl-shift-enter opens it in a new tab.
+    set_caret(&shell, 12, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-enter", cx);
+    })
+    .expect("open the unreadable link in a new tab");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(matches!(
+            &active_note(shell.read(cx)).body,
+            NoteBody::Error(_)
+        ));
+        assert!(
+            !alpha.read(cx).focus_handle(cx).is_focused(window),
+            "focus must leave the hidden buffer the failed note replaced"
+        );
+        assert!(
+            shell.read(cx).focus.is_focused(window),
+            "the shell keeps focus while the note is unreadable"
+        );
+    })
+    .expect("error state");
+
+    // Back to alpha; a link that loads still takes focus.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-0", cx);
+        window.render_frame(cx);
+    })
+    .expect("return to alpha");
+    set_caret(&shell, 24, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-enter", cx);
+    })
+    .expect("open the readable link in a new tab");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
+        assert!(
+            active_editor(shell.read(cx))
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "a successful load focuses its editor"
+        );
+    })
+    .expect("readable note focused");
+}
