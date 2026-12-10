@@ -2,7 +2,7 @@
 id: M10-001
 title: Project folder model
 phase: M10
-status: doing
+status: done
 depends_on: []
 branch: task/M10-001-project-folders
 ---
