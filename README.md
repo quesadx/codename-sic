@@ -93,10 +93,14 @@ Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. 
 zoom is kept in the app state directory, not in `settings.json`.
 
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
-`.ics` file per event) and lives in the Calendar pane next to Notes, Tasks, Agenda and
-Projects; `ctrl-shift-c` opens or closes it. The pane lists the selected day's events
+`.ics` file per event) and lives in the Calendar pane next to Notes, Tasks, Projects and
+Links; `ctrl-shift-c` opens or closes it. The pane lists the selected day's events
 beside the month or week grid, and its New event action creates the folder on first
-save; see [D-0021](docs/decisions/0021-calendar-views.md).
+save. An event can link to one project folder, folder or note; the Day list shows a
+clickable leaf and the project page lists that project's upcoming linked events. The
+project page's repository row is the path with Open, not a git status view. See
+[D-0021](docs/decisions/0021-calendar-views.md) and
+[D-0040](docs/decisions/0040-event-links.md).
 
 ## Docs
 

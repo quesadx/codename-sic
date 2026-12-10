@@ -1,14 +1,14 @@
 # sic — development plan
 
-Status: M12 course workspace in progress (M12-001 event links, M12-002 project events,
-M12-003 docs); M11 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10);
-M10
+Status: M12 course workspace done (M12-001…M12-003, gate met 2026-12-10); M11
+markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview is post-release and spike-gated (not started); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
-2026-11-25). Projects are folders with one optional repo and a read-only git status line.
+2026-11-25). Projects are folders with one optional repo path and Open, and events can
+link to one vault path (D-0040, D-0041).
 Remote sync (WebDAV/Nextcloud, Google Drive and CalDAV) is disabled in the app and
 deferred post-v1 (D-0034); its code stays dormant in the workspace. Product:
 [PRODUCT.md](PRODUCT.md). Stack: [../stack_revision_2.md](../stack_revision_2.md).
@@ -45,7 +45,7 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring (dormant) | Nextcloud two-way sync verified in M6; disabled in v1 (D-0034) |
 | **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
 | **M8 Tabs** | Multiple note tabs, replace-active/new-tab flows, dirty prompts | Open, replace and close several notes without losing an edit; check green |
-| **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo status, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
+| **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo link, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
 | **M11 Markdown-first surfaces** | One Tasks pane with By project / By due, project work surface, Calendar Day list with open due tasks, multi-day spans | The surface rule holds; groupings survive restart; the project page and Day list pass their checks; check green |
 | **M12 Course workspace** | Events link to one vault path, project pages list their events, repositories are a path and Open | A semester folder with two course projects links an event to one course; the Day list and course page both show it; check green |
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
@@ -318,12 +318,12 @@ in M11-006. The detailed plan is
 
 ## M12 — Course workspace
 
-Gate: **not started.** An event links to one vault path. A semester is a plain folder and
-a course is a project folder inside it; no semester entity and no nested projects. The
-Calendar Day list shows the link chip, the project page lists the project's upcoming
-events and pre-fills New event, and the repository row is path plus Open. Exit when the
-fixture vault shows one event in both the Day list and its course page and the check is
-green.
+Gate: **met on 2026-12-10.** An event links to one vault path. A semester is a plain
+folder and a course is a project folder inside it; no semester entity and no nested
+projects. The Calendar Day list shows the link chip, the project page lists the project's
+upcoming events and pre-fills New event, and the repository row is path plus Open.
+Evidence: M12-001/M12-002 logs, their app-ui tests, the X11 screenshots under
+`/tmp/opencode/` and `./scripts/check.sh`.
 
 | Task | Title |
 |---|---|
@@ -332,6 +332,7 @@ green.
 | [M12-003](tasks/M12-003-docs.md) | Course workspace docs and the repository decision |
 
 D-0040 records the one-link event model; D-0041 records the link-only repository row.
+M12-003 updates PRODUCT, README and this plan.
 
 ## M9 — Live Preview (post-release, spike-gated)
 

@@ -22,15 +22,16 @@ projects share one vault. Success for v1 is an installable editor with full-text
 and wikilink navigation; tasks, calendar and projects ship before it.
 
 **Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
-line into a task → see it in Tasks by due and the Calendar Day list → keep the note and
-its tasks in a project folder with an optional repository.
+line into a task → see it in Tasks by due and the Calendar Day list → link an event to
+the project folder, note or folder it belongs to → keep the note, its tasks and events
+in a project folder with an optional repository link.
 
 ### Release cuts
 
 - **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
 - **v0.2:** M3–M4 — tasks, due-date groupings, local calendar, ICS.
-- **v0.3:** M5 — read-only git status for linked repositories, then M10 rebuilds
-  projects as vault folders before the first public release.
+- **v0.3:** M5 — linked repositories, then M10 rebuilds projects as vault folders
+  before the first public release.
 - **v1.0:** M7 + M10 + M11 — installable editor with search and wikilinks, folder
   projects, one Tasks pane with By project / By due, and a Calendar Day list on the same
   date axis. Live Preview (M9) is post-release; exports, updater, extra packaging and
@@ -43,9 +44,11 @@ Obsidian-compatible Markdown files, with tasks, calendar and projects kept as pl
 files in the same vault. Local-first: works offline, no account, no telemetry; SQLite
 is a disposable index and the files stay the truth.
 
-The twist is the combination: project folders group their notes and tasks and can point
-at a repository that stays outside the vault, while tasks and calendar events share one
-date axis. The files remain portable even when the code does not move.
+The twist is the combination: project folders group their notes, tasks and linked events
+and can point at a repository that stays outside the vault, while tasks and calendar
+events share one date axis. A semester is just a folder holding course project folders,
+so the structure needs no separate term or course entity. The files remain portable even
+when the code does not move.
 
 ## Operating Context
 
@@ -71,12 +74,14 @@ captured under X11.
   pane grouped by project folder or by due date; due-date editing; VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars, month and week grids, a Day list that pairs
   events with open tasks due that day, multi-day events, reminders while the app runs,
-  ICS import/export. Recurrence is marked, not expanded: only the stored occurrence is
-  shown. CalDAV sync is deferred (D-0034).
+  ICS import/export. An event may link to one project folder, folder or note; the Day
+  list shows the link's leaf and opens the note or project. Recurrence is marked, not
+  expanded: only the stored occurrence is shown. CalDAV sync is deferred (D-0034).
 - **Projects:** a vault folder with a `_project.md` marker and one optional `repo:`
-  path; the page is the folder's work surface — repository status, open tasks, a
-  closed-task count and the actions to add work. The Notes tree is the index and marks
-  project folders.
+  path; the page is the folder's work surface — upcoming linked events, open tasks, a
+  closed-task count, the repository path with Open, and the actions to add work. A
+  semester is a plain folder containing course project folders. The Notes tree is the
+  index and marks project folders.
 - **Command palette:** every command reachable by keyboard.
 
 ### Data rules
@@ -84,6 +89,9 @@ captured under X11.
 - Markdown and iCalendar files are the truth; the SQLite index is disposable.
 - Tasks and project membership live in the files, not only in the database; a project
   is a folder, so moving a note changes its project.
+- An event's optional link is one vault-relative path stored in its `.ics`; the event
+  belongs to the nearest project folder containing that path. Renaming a target leaves a
+  recoverable stale link rather than rewriting the calendar behind the user's back.
 - Remote sync, when it returns, must produce conflict copies rather than silent
   overwrites.
 - No telemetry; no account required.
