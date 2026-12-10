@@ -274,6 +274,15 @@ impl Shell {
 
     /// Enter on a dashboard task: open its source note.
     pub(super) fn open_project_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clamp_project_task_selection();
+        // Clamping an empty project to 0 would still hit another project's row,
+        // so only a task this project shows may open.
+        if !self
+            .project_task_indices()
+            .contains(&self.project_task_selected)
+        {
+            return;
+        }
         let Some(path) = (match &self.tasks {
             TaskList::Loaded(tasks) => tasks
                 .get(self.project_task_selected)
@@ -454,7 +463,9 @@ impl Shell {
             .child(header)
             .child(
                 div()
-                    .id("project-body")
+                    // Per project, so opening another project starts at the top
+                    // instead of keeping this one's scroll offset.
+                    .id(format!("project-body-{}", record.path))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -701,9 +712,10 @@ impl Shell {
             let indices: Vec<usize> = visible
                 .iter()
                 .copied()
-                .filter(|&index| tasks[index].status == status)
+                .filter(|&index| board_column(&tasks[index].status) == status)
                 .collect();
-            let count = count_label(indices.len(), "task");
+            let heading =
+                SharedString::from(format!("{label} · {}", count_label(indices.len(), "task")));
             let mut cards = Vec::with_capacity(indices.len() + 1);
             if indices.is_empty() {
                 cards.push(
@@ -731,18 +743,13 @@ impl Shell {
                 div()
                     .id(format!("project-board-{status}"))
                     .test_support()
-                    .aria_label(format!("{label} · {count}"))
+                    .aria_label(heading.clone())
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(format!("{label} · {count}")),
-                    )
+                    .child(div().text_xs().text_color(muted).child(heading))
                     .children(cards)
                     .into_any_element(),
             );
@@ -838,13 +845,15 @@ impl Shell {
             .map(|(index, milestone)| {
                 let marker = if milestone.done { "[x]" } else { "[ ]" };
                 let label = format!("{marker} {}", milestone.name);
+                let selected = self.project_milestone_selected == index;
                 div()
                     .id(format!("timeline-undated-{index}"))
                     .test_support()
                     .aria_label(label.clone())
-                    .aria_selected(self.project_milestone_selected == index)
+                    .aria_selected(selected)
                     .text_sm()
                     .text_color(if milestone.done { muted } else { foreground })
+                    .when(selected, |item| item.bg(selected_background))
                     .child(label)
                     .into_any_element()
             })
@@ -868,6 +877,16 @@ impl Shell {
                 )
             })
             .into_any_element()
+    }
+}
+
+/// Board column for a status. Unknown states stay with the open tasks, as
+/// `task_marker` already draws them, so a new status cannot vanish from the board.
+fn board_column(status: &str) -> &'static str {
+    match status {
+        "done" => "done",
+        "cancelled" => "cancelled",
+        _ => "todo",
     }
 }
 

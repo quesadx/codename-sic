@@ -40,7 +40,11 @@ impl Shell {
             return;
         };
         let index_path = self.index_path.clone();
-        self.tasks = TaskList::Loading;
+        // An open dashboard keeps its rows while the reload runs; swapping in the
+        // loading row would blank the board mid-refresh.
+        if !(self.showing_view && self.project_open.is_some()) {
+            self.tasks = TaskList::Loading;
+        }
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -84,7 +88,11 @@ impl Shell {
             return;
         };
         let index_path = self.index_path.clone();
-        self.projects = ProjectState::Loading;
+        // Same as the task list: a dashboard that is already on screen keeps its
+        // project instead of rendering "No project open" until the reload lands.
+        if !(self.showing_view && self.project_open.is_some()) {
+            self.projects = ProjectState::Loading;
+        }
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -209,6 +217,7 @@ impl Shell {
 
         self.follow_ups = FollowUpLoad::Loading;
         self.follow_ups_message = None;
+        let task_load_id = self.task_load_id;
         cx.spawn_in(window, async move |this, cx| {
             let outcome = cx
                 .background_spawn(async move {
@@ -271,8 +280,14 @@ impl Shell {
                             .values()
                             .find_map(|view| view.result.as_ref().err().cloned());
                         shell.follow_ups = FollowUpLoad::Loaded(states);
-                        shell.tasks = TaskList::Loaded(tasks);
-                        shell.clamp_task_selection();
+                        // A load started after this refresh holds a newer snapshot;
+                        // writing this one would resurrect rows it already dropped.
+                        if shell.task_load_id == task_load_id {
+                            shell.task_load_id = shell.task_load_id.wrapping_add(1);
+                            shell.tasks = TaskList::Loaded(tasks);
+                            shell.clamp_task_selection();
+                            shell.clamp_project_task_selection();
+                        }
                         let (completed, failures) = shell.complete_follow_ups(window, cx);
                         let mut message = format!(
                             "{} resolved · {} completed",

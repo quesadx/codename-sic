@@ -6051,3 +6051,169 @@ fn a_bad_ics_import_path_does_not_create_the_calendar_folder(cx: &mut TestAppCon
     .expect("import error shown");
     assert!(!temp.path().join("calendar").exists());
 }
+
+// --- projects hardening (M8-016) ---
+
+#[gpui_kit::test]
+fn board_keeps_a_task_with_an_unexpected_status_visible(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.press("v", cx);
+    })
+    .expect("open board");
+    cx.run_until_parked();
+
+    // The index only writes the three known states today, but a row from an
+    // older or newer schema must not disappear from every column.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.tasks = TaskList::Loaded(vec![TaskRecord {
+                path: "alpha.md".to_owned(),
+                status: "in progress".to_owned(),
+                title: "moving".to_owned(),
+                scheduled: None,
+                due: None,
+                priority: None,
+                project: Some("Sic".to_owned()),
+                repo: None,
+                follow_up: None,
+                start: 0,
+                end: 0,
+                title_start: 0,
+                title_end: 0,
+            }]);
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("project-board-todo").label(),
+            Some("Todo · 1 task")
+        );
+        assert!(window.try_find("project-card-0").is_some());
+        assert_eq!(
+            window.find("project-board-done").label(),
+            Some("Done · 0 tasks")
+        );
+    })
+    .expect("unexpected status board");
+}
+
+/// One project task per note, so a wrong task index opens the wrong file.
+fn split_project_fixture() -> TempDir {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("Projects/Sic.md"),
+        "---\ntype: project\ntitle: Sic\nstatus: active\n---\n",
+    );
+    write(
+        &temp.path().join("Projects/Zed.md"),
+        "---\ntype: project\ntitle: Zed\nstatus: active\n---\n",
+    );
+    write(
+        &temp.path().join("sic.md"),
+        "- [ ] model task project: Sic\n",
+    );
+    write(&temp.path().join("zed.md"), "- [ ] zed task project: Zed\n");
+    temp
+}
+
+#[gpui_kit::test]
+fn project_enter_ignores_a_stale_task_index(cx: &mut TestAppContext) {
+    let temp = split_project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open dashboard");
+    cx.run_until_parked();
+
+    // A task reload can leave the saved index on the other project's row.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| shell.project_task_selected = 1);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open project task");
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("sic.md".to_owned())
+    );
+}
+
+#[gpui_kit::test]
+fn reloading_projects_keeps_the_open_dashboard(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open dashboard");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.load_projects(window, cx));
+        window.render_frame(cx);
+        assert!(
+            window.try_find("project-missing").is_none(),
+            "dashboard blanked while the project list reloaded"
+        );
+        assert_eq!(window.find("project-title").label(), Some("Sic"));
+    })
+    .expect("reload projects");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("project-title").label(), Some("Sic"));
+    })
+    .expect("reloaded dashboard");
+}
+
+#[gpui_kit::test]
+fn reloading_tasks_keeps_the_dashboard_rows(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open dashboard");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.load_tasks(window, cx));
+        window.render_frame(cx);
+        assert!(
+            window.try_find("project-tasks-loading").is_none(),
+            "dashboard dropped its rows for the loading state"
+        );
+        assert!(window.try_find("task-0").is_some());
+    })
+    .expect("reload tasks");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("task-0").is_some());
+    })
+    .expect("reloaded dashboard");
+}
