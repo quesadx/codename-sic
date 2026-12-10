@@ -2361,12 +2361,12 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New note",
                 "New folder",
                 "New project",
+                "Use folder as project",
                 "Capture task",
                 "New calendar event",
                 "Go to calendar",
                 "Go to tasks",
-                "Go to agenda",
-                "Go to projects"
+                "Go to agenda"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -7478,4 +7478,159 @@ fn a_stale_backlink_context_menu_opens_the_note_it_shows(cx: &mut TestAppContext
     .expect("open from stale menu");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+}
+
+#[gpui_kit::test]
+fn use_as_project_marks_an_existing_folder_in_place(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("notes/alpha.md"), "# Alpha\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.use_folder_as_project("notes", window, cx);
+        });
+    })
+    .expect("mark folder");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("notes/_project.md")).expect("marker"),
+        "# notes\n"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("notes/alpha.md")).expect("note"),
+        "# Alpha\n",
+        "marking a folder moves no notes"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("project-title").label(), Some("notes"));
+        assert_eq!(window.find("project-path").label(), Some("notes"));
+    })
+    .expect("project page");
+}
+
+#[gpui_kit::test]
+fn move_to_folder_keeps_the_name_and_remaps_tabs(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    fs::create_dir_all(temp.path().join("archive")).expect("archive");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-0", cx);
+    })
+    .expect("open the note");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("alpha.md".to_owned())
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.move_entry("alpha.md", "archive", window, cx);
+        });
+    })
+    .expect("move");
+    cx.run_until_parked();
+
+    assert!(!temp.path().join("alpha.md").exists());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("archive/alpha.md")).expect("moved note"),
+        "# Alpha\n"
+    );
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("archive/alpha.md".to_owned()),
+        "the open tab follows the move"
+    );
+    assert!(
+        cx.update(|cx| shell
+            .read(cx)
+            .vault
+            .as_ref()
+            .is_some_and(|view| view.notes.iter().any(|note| note == "archive/alpha.md")))
+    );
+}
+
+#[gpui_kit::test]
+fn move_to_folder_refuses_self_and_collisions(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("A/one.md"), "# One\n");
+    write(&temp.path().join("A/B/two.md"), "# Two\n");
+    write(&temp.path().join("dest/alpha.md"), "# Existing\n");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.move_entry("A", "A/B", window, cx);
+        });
+    })
+    .expect("self move");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).entry_message.clone()),
+        Some("A folder cannot move into itself.".to_owned())
+    );
+    assert!(temp.path().join("A/one.md").is_file());
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.move_entry("alpha.md", "dest", window, cx);
+        });
+    })
+    .expect("collision");
+    let message = cx.update(|cx| shell.read(cx).entry_message.clone());
+    assert!(
+        message
+            .as_deref()
+            .is_some_and(|message| message.contains("already exists")),
+        "{message:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("alpha.md")).expect("note stays"),
+        "# Alpha\n"
+    );
+}
+
+#[gpui_kit::test]
+fn moving_the_open_project_folder_follows_it(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    fs::create_dir_all(temp.path().join("Archive")).expect("archive");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.move_entry("Projects/Sic", "Archive", window, cx);
+        });
+    })
+    .expect("move");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("Archive/Sic/_project.md").is_file());
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).project_open.clone()),
+        Some("Archive/Sic/_project.md".to_owned())
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("project-title").label(), Some("Sic"));
+        assert_eq!(window.find("project-path").label(), Some("Archive/Sic"));
+    })
+    .expect("project followed the move");
 }

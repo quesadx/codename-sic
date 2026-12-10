@@ -237,6 +237,80 @@ impl Shell {
         }
     }
 
+    /// Turn an existing vault folder into a project in place and open its page.
+    pub(super) fn use_folder_as_project(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = folder.trim().trim_matches('/');
+        if !valid_entry_name(folder) {
+            self.entry_message =
+                Some("Enter an existing folder path without dot-prefixed segments.".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let Some(view) = self.vault.as_ref() else {
+            self.close_palette(window, cx);
+            return;
+        };
+        if view.folders.binary_search_by(|f| f.as_str().cmp(folder)).is_err()
+            && !view.vault.root().join(folder).is_dir()
+        {
+            self.entry_message = Some(format!("Folder {folder} was not found in the vault."));
+            cx.notify();
+            return;
+        }
+        let result = app_projects::create(&view.vault, folder);
+        match result {
+            Ok(marker) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                self.project_message = None;
+                self.project_open = Some(marker);
+                self.showing_view = true;
+                self.pane = SidebarPane::Projects;
+                self.load_projects(window, cx);
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
+            Err(error) => {
+                self.entry_message = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// Whether the folder menu should offer Use as project: the folder exists and is
+    /// neither a project nor inside one.
+    pub(super) fn can_use_as_project(&self, folder: &str) -> bool {
+        let Some(view) = &self.vault else {
+            return false;
+        };
+        if view.folders.binary_search_by(|f| f.as_str().cmp(folder)).is_err() {
+            return false;
+        }
+        let root = view.vault.root();
+        if root.join(folder).join(app_projects::MARKER).is_file() {
+            return false;
+        }
+        let mut ancestor = folder;
+        while let Some((parent, _)) = ancestor.rsplit_once('/') {
+            if root.join(parent).join(app_projects::MARKER).is_file() {
+                return false;
+            }
+            ancestor = parent;
+        }
+        true
+    }
+
     pub(super) fn toggle_projects(
         &mut self,
         _: &ToggleProjects,

@@ -16,6 +16,8 @@ impl Shell {
             PaletteMode::NewNote
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
+            | PaletteMode::UseFolder
+            | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self.entry_message = None,
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
             _ => {}
@@ -304,6 +306,7 @@ impl Shell {
                     CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
                     CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
                     CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
+                    CommandId::UseFolder => self.open_palette(PaletteMode::UseFolder, window, cx),
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
@@ -358,6 +361,18 @@ impl Shell {
             PaletteMode::NewProject => {
                 let name = state.read(cx).query(cx).to_string();
                 self.create_project(&name, window, cx);
+            }
+            PaletteMode::UseFolder => {
+                let folder = state.read(cx).query(cx).to_string();
+                self.use_folder_as_project(&folder, window, cx);
+            }
+            PaletteMode::MoveEntry => {
+                let dest = state.read(cx).query(cx).to_string();
+                let Some(from) = target else {
+                    self.close_palette(window, cx);
+                    return;
+                };
+                self.move_entry(&from, &dest, window, cx);
             }
             PaletteMode::RenameNote => {
                 let name = state.read(cx).query(cx).to_string();
@@ -514,6 +529,18 @@ impl Shell {
             PaletteMode::NewProject => {
                 prompt_command(&palette.state, "New project name", "Create project")
             }
+            PaletteMode::UseFolder => prompt_command(
+                &palette.state,
+                "Vault folder path to use as a project",
+                "Use as project",
+            ),
+            PaletteMode::MoveEntry => {
+                let placeholder = match &palette.target {
+                    Some(path) => format!("Move {path} to folder; empty for the vault root"),
+                    None => "Move to folder; empty for the vault root".to_owned(),
+                };
+                prompt_command(&palette.state, placeholder, "Move")
+            }
             PaletteMode::RenameNote => {
                 let placeholder = match &palette.target {
                     Some(path) => format!("New name for {path}"),
@@ -549,6 +576,8 @@ impl Shell {
             PaletteMode::NewNote
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
+            | PaletteMode::UseFolder
+            | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self
                 .entry_message
                 .clone()

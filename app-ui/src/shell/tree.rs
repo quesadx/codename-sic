@@ -272,7 +272,12 @@ impl Shell {
                     }))
                     .context_menu({
                         let shell = cx.entity().downgrade();
-                        move |menu, _, _| folder_menu(menu, shell.clone(), menu_target.clone())
+                        move |menu, _, cx| {
+                            let can_mark = shell
+                                .update(cx, |this, _| this.can_use_as_project(&menu_target))
+                                .unwrap_or(false);
+                            folder_menu(menu, shell.clone(), menu_target.clone(), can_mark)
+                        }
                     })
                     .child(
                         Icon::new(if expanded {
@@ -359,11 +364,13 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> P
     let open = shell.clone();
     let new_tab = shell.clone();
     let rename = shell.clone();
+    let move_to = shell.clone();
     let trash = shell.clone();
     let reveal = shell.clone();
     let open_path = path.clone();
     let new_tab_path = path.clone();
     let rename_path = path.clone();
+    let move_path = path.clone();
     let trash_path = path.clone();
     let reveal_path = path.clone();
     menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
@@ -387,6 +394,14 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> P
         }),
     )
     .item(
+        PopupMenuItem::new("Move to folder…").on_click(move |_, window, cx| {
+            let path = move_path.clone();
+            let _ = move_to.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::MoveEntry, Some(path.to_string()), None, window, cx);
+            });
+        }),
+    )
+    .item(
         PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
             let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
         }),
@@ -399,50 +414,77 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> P
     )
 }
 
-/// Commands on a folder row: create inside it, rename it, remove it.
-fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
+/// Commands on a folder row: create inside it, use it as a project, rename, move,
+/// remove or reveal it.
+fn folder_menu(
+    menu: PopupMenu,
+    shell: WeakEntity<Shell>,
+    path: SharedString,
+    can_mark: bool,
+) -> PopupMenu {
     let new_note = shell.clone();
     let new_folder = shell.clone();
+    let mark = shell.clone();
     let rename = shell.clone();
+    let move_to = shell.clone();
     let trash = shell.clone();
     let reveal = shell.clone();
+    let mark_path = path.clone();
     let rename_path = path.clone();
+    let move_path = path.clone();
     let trash_path = path.clone();
     let reveal_path = path.clone();
     let note_folder = path.clone();
     let folder_parent = path.clone();
+    let mut menu = menu
+        .item(
+            PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
+                let folder = note_folder.clone();
+                let _ = new_note.update(cx, |this, cx| {
+                    this.open_entry_prompt(
+                        PaletteMode::NewNote,
+                        Some(folder.to_string()),
+                        None,
+                        window,
+                        cx,
+                    );
+                });
+            }),
+        )
+        .item(
+            PopupMenuItem::new("New folder…").on_click(move |_, window, cx| {
+                let folder = folder_parent.clone();
+                let _ = new_folder.update(cx, |this, cx| {
+                    this.open_entry_prompt(
+                        PaletteMode::NewFolder,
+                        Some(folder.to_string()),
+                        None,
+                        window,
+                        cx,
+                    );
+                });
+            }),
+        )
+        .separator();
+    if can_mark {
+        menu = menu.item(
+            PopupMenuItem::new("Use as project").on_click(move |_, window, cx| {
+                let folder = mark_path.to_string();
+                let _ = mark.update(cx, |this, cx| this.use_folder_as_project(&folder, window, cx));
+            }),
+        );
+    }
     menu.item(
-        PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
-            let folder = note_folder.clone();
-            let _ = new_note.update(cx, |this, cx| {
-                this.open_entry_prompt(
-                    PaletteMode::NewNote,
-                    Some(folder.to_string()),
-                    None,
-                    window,
-                    cx,
-                );
-            });
-        }),
-    )
-    .item(
-        PopupMenuItem::new("New folder…").on_click(move |_, window, cx| {
-            let folder = folder_parent.clone();
-            let _ = new_folder.update(cx, |this, cx| {
-                this.open_entry_prompt(
-                    PaletteMode::NewFolder,
-                    Some(folder.to_string()),
-                    None,
-                    window,
-                    cx,
-                );
-            });
-        }),
-    )
-    .separator()
-    .item(
         PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
             let _ = rename.update(cx, |this, cx| this.rename_prompt(&rename_path, window, cx));
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Move to folder…").on_click(move |_, window, cx| {
+            let path = move_path.clone();
+            let _ = move_to.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::MoveEntry, Some(path.to_string()), None, window, cx);
+            });
         }),
     )
     .item(
@@ -779,21 +821,7 @@ impl Shell {
         };
         match result {
             Ok(()) => {
-                for tab in &mut self.tabs {
-                    if let Some(rest) = tab.path.strip_prefix(from)
-                        && (rest.is_empty() || rest.starts_with('/'))
-                    {
-                        tab.path = format!("{to}{rest}");
-                    }
-                }
-                self.remap_collapsed(from, &to);
-                if let Some(open) = self.project_open.as_deref()
-                    && let Some(rest) = open.strip_prefix(from)
-                    && (rest.is_empty() || rest.starts_with('/'))
-                {
-                    self.project_open = Some(format!("{to}{rest}"));
-                }
-                self.save_workspace();
+                self.remap_entry_paths(from, &to);
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
@@ -808,6 +836,100 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+
+    /// Move a note or folder to another vault folder, keeping its name.
+    ///
+    /// The destination must already exist and cannot sit inside a moved folder.
+    /// Wikilinks are not rewritten, same as Rename.
+    pub(super) fn move_entry(
+        &mut self,
+        from: &str,
+        destination: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let destination = destination.trim().trim_matches('/');
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let Some(view) = &self.vault else {
+            self.close_palette(window, cx);
+            return;
+        };
+        if !destination.is_empty()
+            && view
+                .folders
+                .binary_search_by(|folder| folder.as_str().cmp(destination))
+                .is_err()
+            && !view.vault.root().join(destination).is_dir()
+        {
+            self.entry_message = Some(format!("Folder {destination} was not found in the vault."));
+            cx.notify();
+            return;
+        }
+        let is_folder = view
+            .folders
+            .binary_search_by(|folder| folder.as_str().cmp(from))
+            .is_ok();
+        if is_folder && in_entry(destination, from) {
+            self.entry_message = Some("A folder cannot move into itself.".to_owned());
+            cx.notify();
+            return;
+        }
+        let name = from.rsplit('/').next().unwrap_or(from);
+        let to = join_path(Some(destination), name);
+        if to == from {
+            self.close_palette(window, cx);
+            return;
+        }
+        let result = {
+            let Some(view) = self.vault.as_mut() else {
+                self.close_palette(window, cx);
+                return;
+            };
+            view.vault
+                .rename(from, &to)
+                .map_err(|error| error.to_string())
+        };
+        match result {
+            Ok(()) => {
+                self.remap_entry_paths(from, &to);
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.reload_tree();
+                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
+                    self.load_projects(window, cx);
+                }
+                self.show_notice(Notice::info(format!("Moved {from} to {to}.")), cx);
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Point tabs, folds and the open project at a renamed or moved path prefix.
+    fn remap_entry_paths(&mut self, from: &str, to: &str) {
+        for tab in &mut self.tabs {
+            if let Some(rest) = tab.path.strip_prefix(from)
+                && (rest.is_empty() || rest.starts_with('/'))
+            {
+                tab.path = format!("{to}{rest}");
+            }
+        }
+        self.remap_collapsed(from, to);
+        if let Some(open) = self.project_open.as_deref()
+            && let Some(rest) = open.strip_prefix(from)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            self.project_open = Some(format!("{to}{rest}"));
+        }
+        self.save_workspace();
     }
 
     /// Move an entry to `.trash/`; unsaved buffers block it, open tabs close.

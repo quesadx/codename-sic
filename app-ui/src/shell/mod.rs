@@ -95,12 +95,13 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 16] = [
+const COMMANDS: [(&str, CommandId); 17] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
     ("New folder", CommandId::NewFolder),
     ("New project", CommandId::NewProject),
+    ("Use folder as project", CommandId::UseFolder),
     ("Capture task", CommandId::CaptureTask),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
@@ -125,6 +126,7 @@ enum CommandId {
     NewNote,
     NewFolder,
     NewProject,
+    UseFolder,
     CaptureTask,
     NewEvent,
     OpenInNewTab,
@@ -997,6 +999,8 @@ enum PaletteMode {
     NewNote,
     NewFolder,
     NewProject,
+    UseFolder,
+    MoveEntry,
     RenameNote,
     Capture,
     ImportIcs,
