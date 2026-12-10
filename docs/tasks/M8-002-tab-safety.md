@@ -2,9 +2,9 @@
 id: M8-002
 title: Tab close, quit and reload safety
 phase: M8
-status: todo
+status: doing
 depends_on: [M8-001]
-branch: ""
+branch: task/M8-002-tab-safety
 ---
 
 ## Goal
@@ -29,18 +29,19 @@ that are not active. No tab persistence, drag-reorder or save-all.
 
 In:
 
-- Dirty close prompt for a tab's `x` / `ctrl-w`, reusing the Save / Discard / Cancel
-  banner from M8-001. Save runs `try_save_active`; on success the tab closes, on
-  conflict/failure it stays open with the conflict banner. Discard closes without
-  writing. Cancel keeps the tab and clears the prompt. If the dirty tab is not active,
-  activate it first so the inline prompt is visible; Cancel restores the previously
-  active tab.
+- Dirty close prompt for a tab's `x` / `ctrl-w`: a small dialog names the file and
+  offers Save / Discard / Cancel. Save runs `try_save_tab`; on success the tab closes,
+  on conflict/failure it stays open with the conflict banner. Discard closes without
+  writing. Cancel keeps the tab. The open dialog carries the tab path, so a stale
+  index cannot close the wrong tab.
 - Close active tab: activate the right neighbour, else the left, else show the empty
   state. Close an inactive tab without changing the active tab or stealing focus.
-- Quit: refuse while any tab is dirty (and while a calendar event draft exists). The
-  message names the first dirty path and the count, e.g. "Unsaved changes in 2 notes:
-  alpha.md, beta.md. Save or close them before quitting." Keep the existing refusal
-  behavior instead of adding a save-all dialog.
+- Quit: a small dialog while any tab is dirty (and the existing event-draft refusal
+  while the calendar form is open). It names the first dirty path and the count, e.g.
+  "2 notes have unsaved changes, including alpha.md." Save saves every dirty tab and
+  quits only when all succeed; a conflict closes the dialog, activates that tab and
+  leaves the app open. Discard quits without writing. Cancel keeps the app open. One
+  dialog at a time; the window close button uses the same path.
 - Background dirty guards: `toggle_task`, `capture_task`, `complete_follow_ups`,
   `open_link` on an existing target and any other write-through path must check the tab
   for that path, not only the active tab. An existing dirty tab is activated or refused,
@@ -98,6 +99,11 @@ screenshots.
 - 2026-12-08 agent: cut as the second post-v1 task. It owns dirty close, quit, reload
   and background-tab safety; M8-001 intentionally refuses a dirty close until this
   lands.
+- 2026-12-09 agent: started. The user asked for a small Save / Discard / Cancel dialog
+  for a dirty close and for quitting, replacing the red refusal messages; quit's Save
+  writes every dirty tab first. That supersedes the "keep the existing refusal
+  behaviour" scope line and the activate-then-prompt wording, which only existed to
+  make the old inline banner visible.
 
 ## Result
 
