@@ -4782,6 +4782,199 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn event_editor_writes_validates_and_clears_a_link(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    write(
+        &temp.path().join("Uni/2026-fall/CS101/lecture.md"),
+        "# Lecture\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.input("Linked", cx);
+        let link = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .link
+            .clone();
+        shell.update(cx, |_, cx| {
+            link.update(cx, |state, cx| state.focus(window, cx))
+        });
+        window.render_frame(cx);
+        // A note path without the .md suffix is accepted and stored with it.
+        window.input("Uni/2026-fall/CS101/lecture", cx);
+        window.press("enter", cx);
+    })
+    .expect("create linked event");
+    cx.run_until_parked();
+
+    let created = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("SUMMARY:Linked")))
+        .expect("created event");
+    let text = fs::read_to_string(&created).expect("event text");
+    assert!(
+        text.contains("X-SIC-LINK:Uni/2026-fall/CS101/lecture.md"),
+        "{text}"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("calendar-day-event-0", cx);
+        window.render_frame(cx);
+        let link = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .link
+            .clone();
+        shell.update(cx, |_, cx| {
+            link.update(cx, |state, cx| state.focus(window, cx))
+        });
+        window.render_frame(cx);
+        window.press("ctrl-a", cx);
+        window.input("Missing", cx);
+        window.click("calendar-editor-save", cx);
+        window.render_frame(cx);
+        let message = window
+            .find("calendar-editor-message")
+            .label()
+            .expect("validation message")
+            .to_owned();
+        assert!(message.contains("No note or folder"), "{message}");
+    })
+    .expect("refuse a missing link");
+    assert!(
+        fs::read_to_string(&created)
+            .expect("event text")
+            .contains("X-SIC-LINK:Uni/2026-fall/CS101/lecture.md"),
+        "a refused save must not change the link"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let link = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .link
+            .clone();
+        shell.update(cx, |_, cx| {
+            link.update(cx, |state, cx| state.focus(window, cx))
+        });
+        window.render_frame(cx);
+        window.press("ctrl-a", cx);
+        window.press("backspace", cx);
+        window.press("enter", cx);
+    })
+    .expect("clear the link");
+    cx.run_until_parked();
+    let text = fs::read_to_string(&created).expect("event text");
+    assert!(!text.contains("X-SIC-LINK"), "{text}");
+}
+
+#[gpui_kit::test]
+fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
+    let today = jiff::ZonedDateTime::now().date();
+    let tomorrow = today.tomorrow().expect("tomorrow");
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("Uni/2026-fall/CS101/_project.md"),
+        "# CS101\n",
+    );
+    write(
+        &temp.path().join("Uni/2026-fall/CS101/lecture.md"),
+        "# Lecture\n",
+    );
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:note\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Lecture\r\n\
+             X-SIC-LINK:Uni/2026-fall/CS101/lecture.md\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:project\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{tomorrow}\r\nSUMMARY:Course day\r\n\
+             X-SIC-LINK:Uni/2026-fall/CS101\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+            tomorrow = tomorrow.strftime("%Y%m%d"),
+        ),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-day-event-link-0").label(),
+            Some("Open Uni/2026-fall/CS101/lecture.md")
+        );
+        window.click("calendar-day-event-link-0", cx);
+    })
+    .expect("open the linked note");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("Uni/2026-fall/CS101/lecture.md".to_owned())
+    );
+    assert!(!cx.update(|cx| shell.read(cx).is_dashboard_open()));
+
+    open_calendar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-day-event-link-0").label(),
+            Some("Open Uni/2026-fall/CS101")
+        );
+        window.click("calendar-day-event-link-0", cx);
+    })
+    .expect("open the linked project");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).project_open.clone()),
+        Some("Uni/2026-fall/CS101/_project.md".to_owned())
+    );
+    assert!(cx.update(|cx| shell.read(cx).calendar.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_missing_event_link_shows_a_notice(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_event_link("Missing.md", window, cx);
+        });
+        window.render_frame(cx);
+        let notice = window
+            .find("calendar-notice")
+            .label()
+            .expect("link notice")
+            .to_owned();
+        assert!(notice.contains("Link target not found"), "{notice}");
+    })
+    .expect("missing link notice");
+}
+
+#[gpui_kit::test]
 fn the_event_editor_marks_a_series(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);

@@ -632,6 +632,28 @@ impl Shell {
         cx.notify();
     }
 
+    /// The deepest project folder containing `folder`, read from disk.
+    ///
+    /// Used by event links before the project list has loaded.
+    pub(super) fn nearest_project_folder(&self, folder: &str) -> Option<String> {
+        let root = &self.vault.as_ref()?.vault.root();
+        let mut folder = folder.trim_matches('/');
+        loop {
+            let marker = if folder.is_empty() {
+                app_projects::MARKER.to_owned()
+            } else {
+                format!("{folder}/{}", app_projects::MARKER)
+            };
+            if root.join(marker).is_file() {
+                return Some(folder.to_owned());
+            }
+            if folder.is_empty() {
+                return None;
+            }
+            folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+        }
+    }
+
     /// Open a project from the Notes tree: its folder may not be in the list yet.
     pub(super) fn open_project_folder(
         &mut self,

@@ -536,6 +536,7 @@ struct CalendarEditor {
     title: Entity<InputState>,
     date: Entity<InputState>,
     time: Entity<InputState>,
+    link: Entity<InputState>,
     /// The edited event is a series; only its stored occurrence is shown.
     recurring: bool,
     message: Option<String>,

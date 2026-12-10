@@ -12,8 +12,8 @@ use jiff::Timestamp;
 use jiff::civil::{Date, Time};
 
 use crate::{
-    CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, date_partial, text,
-    utc_partial,
+    CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, LINK_PROPERTY,
+    date_partial, encode_link, text, utc_partial,
 };
 
 const PRODID: &str = "-//sic//calendar//EN";
@@ -24,6 +24,8 @@ pub struct EventFields {
     pub summary: String,
     pub date: Date,
     pub time: Option<Time>,
+    /// Vault-relative note or folder; empty means no link.
+    pub link: Option<String>,
 }
 
 impl CalendarFile {
@@ -43,6 +45,7 @@ impl CalendarFile {
         event.add_dtstamp(utc_partial(Timestamp::now()));
         event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
         set_start(&mut event, &start(fields, EventZone::Floating));
+        set_link(&mut event, fields.link.as_deref());
 
         root.component_ids.push(1);
         Ok(Self {
@@ -86,6 +89,7 @@ impl CalendarFile {
 
         set_text(event, ICalendarProperty::Summary, &fields.summary);
         set_start(event, &new_start);
+        set_link(event, fields.link.as_deref());
         match new_end {
             EndUpdate::Keep => {}
             EndUpdate::Set(end) => set_end(event, &end)?,
@@ -189,6 +193,18 @@ fn set_text(component: &mut ICalendarComponent, property: ICalendarProperty, val
     component.add_property(property, value);
 }
 
+fn set_link(component: &mut ICalendarComponent, link: Option<&str>) {
+    component
+        .entries
+        .retain(|entry| !entry.name.as_str().eq_ignore_ascii_case(LINK_PROPERTY));
+    if let Some(link) = link.filter(|link| !link.is_empty()) {
+        component.add_property(
+            ICalendarProperty::Other(LINK_PROPERTY.to_owned()),
+            encode_link(link),
+        );
+    }
+}
+
 fn set_start(component: &mut ICalendarComponent, start: &EventTime) {
     component
         .entries
@@ -274,7 +290,13 @@ mod tests {
             summary: summary.to_string(),
             date,
             time,
+            link: None,
         }
+    }
+
+    fn linked(mut fields: EventFields, link: &str) -> EventFields {
+        fields.link = Some(link.to_owned());
+        fields
     }
 
     fn parse_event(text: &str) -> CalendarEvent {
@@ -313,6 +335,64 @@ mod tests {
                 local: date(2026, 11, 25).to_datetime(time(9, 5, 0, 0)),
                 zone: EventZone::Floating,
             }
+        );
+    }
+
+    #[test]
+    fn event_link_round_trips_and_clears() {
+        let file = CalendarFile::from_event(
+            "linked@example.com",
+            &linked(
+                fields("Lecture", date(2026, 11, 25), None),
+                "Uni/2026-fall/CS101",
+            ),
+        )
+        .expect("create");
+        let written = file.to_ical();
+        assert!(
+            written.contains("X-SIC-LINK:Uni/2026-fall/CS101"),
+            "{written}"
+        );
+        assert_eq!(
+            parse_event(&written).link.as_deref(),
+            Some("Uni/2026-fall/CS101")
+        );
+
+        let mut file = CalendarFile::parse(&written).expect("parse");
+        file.update_event(
+            "linked@example.com",
+            &fields("Lecture", date(2026, 11, 25), None),
+        )
+        .expect("clear");
+        let written = file.to_ical();
+        assert!(!written.contains("X-SIC-LINK"), "{written}");
+        assert_eq!(parse_event(&written).link, None);
+    }
+
+    #[test]
+    fn event_link_escapes_semicolons_and_keeps_foreign_properties() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nX-SIC-TEST:keep-me\r\nSUMMARY:Old\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        file.update_event(
+            "one@example.com",
+            &linked(
+                fields("New", date(2026, 11, 25), None),
+                "Uni/2026-fall/CS;101",
+            ),
+        )
+        .expect("update");
+        let written = file.to_ical();
+        assert!(written.contains("X-SIC-TEST:keep-me"), "{written}");
+        assert!(
+            written.contains("X-SIC-LINK:Uni/2026-fall/CS%3B101"),
+            "{written}"
+        );
+        assert_eq!(
+            parse_event(&written).link.as_deref(),
+            Some("Uni/2026-fall/CS;101")
         );
     }
 

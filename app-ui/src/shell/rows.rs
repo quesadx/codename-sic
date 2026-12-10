@@ -364,6 +364,28 @@ pub(super) fn calendar_event_row(
                 .text_sm()
                 .child(item.summary.clone()),
         )
+        .when_some(item.link.clone(), |row, link| {
+            let label = crate::calendar_view::link_label(&link);
+            row.child(
+                div()
+                    .id(format!("calendar-day-event-link-{index}"))
+                    .role(Role::Button)
+                    .aria_label(format!("Open {link}"))
+                    .test_support()
+                    .flex_none()
+                    .max_w(rems(8.))
+                    .truncate()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(muted)
+                    .hover(move |chip| chip.text_color(foreground))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_event_link(&link, window, cx);
+                    }))
+                    .child(label),
+            )
+        })
 }
 
 pub(super) fn backlink_row(

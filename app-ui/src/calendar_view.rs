@@ -30,6 +30,14 @@ pub(crate) struct CalendarItem {
     pub time: Option<String>,
     pub summary: String,
     pub recurring: bool,
+    /// Vault-relative note or folder linked to the event (D-0040).
+    pub link: Option<String>,
+}
+
+/// The leaf a link chip shows: a folder name or a note stem.
+pub(crate) fn link_label(link: &str) -> String {
+    let leaf = link.rsplit('/').next().unwrap_or(link);
+    leaf.strip_suffix(".md").unwrap_or(leaf).to_owned()
 }
 
 impl CalendarItem {
@@ -147,6 +155,7 @@ fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
         time,
         summary,
         recurring: event.recurring,
+        link: event.link.clone(),
     });
 }
 
@@ -295,7 +304,12 @@ mod tests {
             "one.ics",
             &calendar(&format!(
                 "{}{}{}{}",
-                vevent("timed", "20261125T090000", "Standup", ""),
+                vevent(
+                    "timed",
+                    "20261125T090000",
+                    "Standup",
+                    "X-SIC-LINK:Uni/CS101\r\n"
+                ),
                 vevent("all-day", "20261125", "Release", ""),
                 vevent(
                     "cancelled",
@@ -327,6 +341,7 @@ mod tests {
                     time: None,
                     summary: "Release".to_owned(),
                     recurring: false,
+                    link: None,
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -336,6 +351,7 @@ mod tests {
                     time: Some("09:00".to_owned()),
                     summary: "Standup".to_owned(),
                     recurring: false,
+                    link: Some("Uni/CS101".to_owned()),
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -345,6 +361,7 @@ mod tests {
                     time: Some("10:00".to_owned()),
                     summary: "Weekly".to_owned(),
                     recurring: true,
+                    link: None,
                 },
             ]
         );
@@ -411,6 +428,13 @@ mod tests {
     }
 
     #[test]
+    fn link_label_shows_the_leaf_and_hides_the_note_suffix() {
+        assert_eq!(link_label("Uni/2026-fall/CS101"), "CS101");
+        assert_eq!(link_label("Uni/2026-fall/CS101/lecture.md"), "lecture");
+        assert_eq!(link_label("Inbox.md"), "Inbox");
+    }
+
+    #[test]
     fn item_text_puts_time_and_recurrence_marker_before_the_summary() {
         let item = CalendarItem {
             name: "one.ics".to_owned(),
@@ -420,6 +444,7 @@ mod tests {
             time: Some("09:05".to_owned()),
             summary: "Standup".to_owned(),
             recurring: true,
+            link: None,
         };
         assert_eq!(item_text(&item), "09:05 ↻ Standup");
         assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");

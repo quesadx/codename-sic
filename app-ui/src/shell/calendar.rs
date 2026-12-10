@@ -151,6 +151,35 @@ impl Shell {
         }
     }
 
+    /// Open an event's linked note, project or folder without opening the event.
+    pub(super) fn open_event_link(
+        &mut self,
+        link: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            return;
+        };
+        let target = root.join(link);
+        if target.is_dir() {
+            if let Some(folder) = self.nearest_project_folder(link) {
+                self.open_project_folder(&folder, window, cx);
+            } else {
+                self.reveal_entry(link, cx);
+            }
+            return;
+        }
+        if target.is_file() && link.ends_with(".md") && self.open_vault_note(link, window, cx) {
+            return;
+        }
+        self.set_calendar_notice(format!("Link target not found: {link}"), cx);
+    }
+
     /// `i`/`e` and the palette commands: type a path in the one-line prompt.
     pub(super) fn open_ics_prompt(
         &mut self,
@@ -275,6 +304,16 @@ impl Shell {
 
     /// `n`: start a new event on the selected day. The folder is created on save.
     pub(super) fn new_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.new_calendar_event_with_link(None, window, cx);
+    }
+
+    /// Start a new event with the link field already set, such as from a project page.
+    pub(super) fn new_calendar_event_with_link(
+        &mut self,
+        link: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The form is an overlay over the calendar, not the sidebar; a second
         // click must not silently replace the draft.
         if self.calendar_editor.is_some() {
@@ -294,6 +333,7 @@ impl Shell {
             summary: String::new(),
             date: anchor,
             time: None,
+            link,
         };
         self.calendar_editor = Some(new_calendar_editor(window, cx, None, uid, fields, false));
         cx.notify();
@@ -382,6 +422,7 @@ impl Shell {
             summary: event.summary.clone(),
             date,
             time,
+            link: event.link.clone(),
         };
         self.calendar_editor = Some(new_calendar_editor(
             window,
@@ -413,6 +454,40 @@ impl Shell {
         }
     }
 
+    /// Validate the editor's link against the vault; empty means no link.
+    fn event_link(&self, raw: &str) -> Result<Option<String>, String> {
+        let raw = raw.trim().trim_end_matches('/');
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        if raw.starts_with('/')
+            || raw.contains('\\')
+            || raw.chars().any(char::is_control)
+            || raw
+                .split('/')
+                .any(|part| part.is_empty() || part == "." || part == "..")
+        {
+            return Err("Use a vault-relative path without . or .. segments.".to_owned());
+        }
+        let Some(view) = &self.vault else {
+            return Err("No vault is open.".to_owned());
+        };
+        let root = view.vault.root();
+        if root.join(raw).is_dir() {
+            return Ok(Some(raw.to_owned()));
+        }
+        if raw.ends_with(".md") && root.join(raw).is_file() {
+            return Ok(Some(raw.to_owned()));
+        }
+        if !raw.ends_with(".md") {
+            let note = format!("{raw}.md");
+            if root.join(&note).is_file() {
+                return Ok(Some(note));
+            }
+        }
+        Err(format!("No note or folder at {raw}."))
+    }
+
     pub(super) fn write_calendar_event(
         &self,
         editor: &mut CalendarEditor,
@@ -439,10 +514,13 @@ impl Shell {
                     .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
             )
         };
+        let link_text = editor.link.read(cx).value();
+        let link = self.event_link(&link_text)?;
         let fields = EventFields {
             summary,
             date,
             time,
+            link,
         };
         let root = self
             .vault
@@ -636,6 +714,13 @@ impl Shell {
                             .id("calendar-editor-time")
                             .test_support()
                             .child(Input::new(&editor.time).aria_label("Event time").text_sm()),
+                    )
+                    .child(label("Link (project, note or folder path; empty for none)"))
+                    .child(
+                        div()
+                            .id("calendar-editor-link")
+                            .test_support()
+                            .child(Input::new(&editor.link).aria_label("Event link").text_sm()),
                     )
                     .when(editor.recurring, |form| {
                         form.child(
@@ -1237,8 +1322,11 @@ pub(super) fn new_calendar_editor(
     let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
     let date = cx.new(|cx| InputState::new(window, cx).default_value(fields.date.to_string()));
     let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
-    let mut events = Vec::with_capacity(3);
-    for input in [&title, &date, &time] {
+    let link = cx.new(|cx| {
+        InputState::new(window, cx).default_value(fields.link.clone().unwrap_or_default())
+    });
+    let mut events = Vec::with_capacity(4);
+    for input in [&title, &date, &time, &link] {
         events.push(
             cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
                 // Typing repaints the input itself; only Enter saves.
@@ -1255,6 +1343,7 @@ pub(super) fn new_calendar_editor(
         title,
         date,
         time,
+        link,
         recurring,
         message: None,
         _events: events,

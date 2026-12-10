@@ -128,6 +128,19 @@ fn parse_error(entry: Entry) -> String {
     }
 }
 
+/// One optional vault path on a VEVENT; see D-0040.
+pub(crate) const LINK_PROPERTY: &str = "X-SIC-LINK";
+
+/// Encode a path for the unknown-property text parser, which splits on `;`.
+pub(crate) fn encode_link(path: &str) -> String {
+    path.replace('%', "%25").replace(';', "%3B")
+}
+
+/// Decode [`encode_link`]; `%3B` before `%25` so `%253B` decodes to `%3B`.
+pub(crate) fn decode_link(value: &str) -> String {
+    value.replace("%3B", ";").replace("%25", "%")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarEvent {
     pub uid: String,
@@ -139,6 +152,8 @@ pub struct CalendarEvent {
     pub end: Option<EventEnd>,
     pub recurrence_id: Option<EventTime>,
     pub recurring: bool,
+    /// Vault-relative note or folder linked to this event.
+    pub link: Option<String>,
     /// Desktop-display alarms attached to this event. Unsupported alarms are skipped.
     pub alarms: Vec<Alarm>,
 }
@@ -190,6 +205,9 @@ impl CalendarEvent {
             end,
             recurrence_id,
             recurring: entry(component, ICalendarProperty::Rrule).is_some(),
+            link: custom_text(component, LINK_PROPERTY)
+                .map(decode_link)
+                .filter(|link| !link.is_empty()),
             alarms: alarms(component, components),
         })
     }
@@ -387,6 +405,15 @@ fn entry(component: &ICalendarComponent, name: ICalendarProperty) -> Option<&ICa
 
 fn text(component: &ICalendarComponent, name: ICalendarProperty) -> Option<&str> {
     entry(component, name).and_then(first_text)
+}
+
+/// Read a vendor property by name, case-insensitively. Unknown names keep their case.
+fn custom_text<'a>(component: &'a ICalendarComponent, name: &str) -> Option<&'a str> {
+    component
+        .entries
+        .iter()
+        .find(|entry| entry.name.as_str().eq_ignore_ascii_case(name))
+        .and_then(first_text)
 }
 
 fn first_text(entry: &ICalendarEntry) -> Option<&str> {
