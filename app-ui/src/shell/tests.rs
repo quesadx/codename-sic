@@ -1121,7 +1121,7 @@ fn tab_labels_use_the_shortest_unique_name() {
 }
 
 #[gpui_kit::test]
-fn closing_tabs_selects_the_right_neighbour_and_refuses_a_dirty_close(cx: &mut TestAppContext) {
+fn closing_tabs_selects_the_right_neighbour(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1170,20 +1170,140 @@ fn closing_tabs_selects_the_right_neighbour_and_refuses_a_dirty_close(cx: &mut T
         cx.update(|cx| active_path(shell.read(cx))),
         Some("Home.md".to_owned())
     );
-
-    append_to_editor(handle, "!", cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-close:Home.md", cx);
-        window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("Home.md"));
-        assert!(window.try_find("note-message").is_some());
-    })
-    .expect("dirty close refused");
 }
 
 #[gpui_kit::test]
-fn any_dirty_tab_refuses_quit_and_background_writes(cx: &mut TestAppContext) {
+fn a_late_load_cannot_populate_a_replaced_or_closed_tab(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            // The alpha read is in flight when the tab is repointed.
+            shell.start_load(0, window, cx);
+            shell.tabs[0].path = "zeta.md".to_owned();
+        });
+    })
+    .expect("repoint a loading tab");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(shell.tabs[0].path, "zeta.md");
+        assert!(
+            matches!(shell.tabs[0].body, NoteBody::Loading),
+            "the alpha read must not land in zeta's tab"
+        );
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.start_load(0, window, cx);
+            shell.close_tab(0, window, cx);
+        });
+    })
+    .expect("close a loading tab");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+}
+
+#[gpui_kit::test]
+fn dirty_close_dialog_cancels_discards_and_saves(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let on_disk = fs::read_to_string(&alpha).expect("alpha");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        let prompt = window.find("close-prompt");
+        assert!(
+            prompt.label().is_some_and(|text| text.contains("alpha.md")),
+            "the dialog names the note"
+        );
+        assert_eq!(shell.read(cx).close_prompt.as_deref(), Some("alpha.md"));
+        window.click("close-cancel", cx);
+        window.render_frame(cx);
+    })
+    .expect("cancel a dirty close");
+    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+    assert!(cx.update(|cx| shell.read(cx).close_prompt.is_none()));
+    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+
+    // Escape is Cancel: it must clear the guard so the next close works.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("close-prompt").is_some());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("close-prompt").is_none());
+    })
+    .expect("escape a dirty close");
+    assert!(cx.update(|cx| shell.read(cx).close_prompt.is_none()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        window.click("close-discard", cx);
+    })
+    .expect("discard a dirty close");
+    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
+}
+
+#[gpui_kit::test]
+fn dirty_close_dialog_saves_and_keeps_a_conflict(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        window.click("close-save", cx);
+    })
+    .expect("save a dirty close");
+    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert!(
+        fs::read_to_string(&alpha).expect("alpha").ends_with('!'),
+        "Save writes before closing"
+    );
+
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "more", cx);
+    write(&alpha, "changed elsewhere\n");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        window.click("close-save", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).close_prompt.is_none());
+        assert_eq!(shell.read(cx).tabs.len(), 1, "the buffer stays open");
+        assert!(window.try_find("note-conflict").is_some());
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
+    })
+    .expect("conflicted save on close");
+    assert_eq!(
+        fs::read_to_string(&alpha).expect("alpha"),
+        "changed elsewhere\n"
+    );
+}
+
+#[gpui_kit::test]
+fn quit_dialog_and_background_writes_guard_every_dirty_tab(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let original = fs::read_to_string(temp.path().join("alpha.md")).expect("alpha fixture");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -1212,18 +1332,19 @@ fn any_dirty_tab_refuses_quit_and_background_writes(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-q", cx);
         window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
-        assert!(window.try_find("note-message").is_some());
-    })
-    .expect("quit refused");
-    assert_eq!(cx.update(|cx| shell.read(cx).active), Some(0));
-
-    cx.update_window(handle, |_, window, cx| {
+        assert!(shell.read(cx).quit_prompt_open);
+        assert!(window.try_find("quit-prompt").is_some());
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md"),
+            "opening the dialog does not activate the dirty tab"
+        );
+        window.click("quit-cancel", cx);
         window.render_frame(cx);
-        window.click("note-1", cx);
+        assert!(!shell.read(cx).quit_prompt_open);
+        assert!(window.try_find("quit-prompt").is_none());
     })
-    .expect("back to beta");
-    cx.run_until_parked();
+    .expect("quit dialog cancelled");
     assert_eq!(
         cx.update(|cx| active_path(shell.read(cx))),
         Some("folder/beta.md".to_owned())
@@ -1306,7 +1427,7 @@ fn closing_a_tab_under_the_calendar_keeps_focus_out_of_the_hidden_editor(cx: &mu
 }
 
 #[gpui_kit::test]
-fn quit_refusal_leaves_the_calendar_to_show_the_dirty_tab(cx: &mut TestAppContext) {
+fn quit_dialog_keeps_the_calendar_open(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1318,16 +1439,21 @@ fn quit_refusal_leaves_the_calendar_to_show_the_dirty_tab(cx: &mut TestAppContex
         window.press("ctrl-q", cx);
         window.render_frame(cx);
         assert!(shell.read(cx).calendar.is_some());
-        assert!(!shell.read(cx).showing_view);
+        assert!(shell.read(cx).showing_view);
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
-        assert!(window.try_find("note-message").is_some());
+        assert!(window.try_find("quit-prompt").is_some());
+
+        window.click("quit-cancel", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).calendar.is_some());
+        assert!(shell.read(cx).showing_view);
+        assert!(!shell.read(cx).quit_prompt_open);
     })
-    .expect("quit refusal from the calendar");
-    assert_eq!(cx.update(|cx| shell.read(cx).active), Some(0));
+    .expect("quit dialog over the calendar");
 }
 
 #[gpui_kit::test]
-fn quit_refusal_closes_the_palette_to_show_the_message(cx: &mut TestAppContext) {
+fn quit_dialog_closes_the_palette_and_cancel_returns_editor_focus(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1346,7 +1472,9 @@ fn quit_refusal_closes_the_palette_to_show_the_message(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(shell.read(cx).palette.is_none());
-        assert!(window.try_find("note-message").is_some());
+        assert!(window.try_find("quit-prompt").is_some());
+        window.click("quit-cancel", cx);
+        window.render_frame(cx);
         assert!(
             active_editor(shell.read(cx))
                 .read(cx)
@@ -1354,7 +1482,7 @@ fn quit_refusal_closes_the_palette_to_show_the_message(cx: &mut TestAppContext) 
                 .is_focused(window)
         );
     })
-    .expect("refusal visible");
+    .expect("cancel restores editor focus");
 }
 
 #[gpui_kit::test]
@@ -5654,32 +5782,126 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn quitting_refuses_an_unsaved_buffer(cx: &mut TestAppContext) {
+fn quit_dialog_cancels_discards_and_saves_all_dirty_tabs(cx: &mut TestAppContext) {
     let temp = note_fixture();
-    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let alpha = temp.path().join("alpha.md");
+    let beta = temp.path().join("folder/beta.md");
+    let alpha_on_disk = fs::read_to_string(&alpha).expect("alpha");
+    let beta_on_disk = fs::read_to_string(&beta).expect("beta");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    append_to_editor(handle, " quit", cx);
+    append_to_editor(handle, " one", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(
+            "note-1",
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            cx,
+        );
+    })
+    .expect("second dirty tab");
+    cx.run_until_parked();
+    append_to_editor(handle, " two", cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        let prompt = window.find("quit-prompt");
+        let label = prompt.label().expect("quit prompt text");
+        assert!(label.contains("2 notes"), "{label:?}");
+        assert!(label.contains("alpha.md"), "{label:?}");
+        window.click("quit-cancel", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).quit_prompt_open);
     })
-    .expect("refused quit");
-    cx.run_until_parked();
+    .expect("cancel quit");
+    assert_eq!(
+        fs::read_to_string(&alpha).expect("alpha"),
+        alpha_on_disk,
+        "cancel must not write"
+    );
+    assert_eq!(
+        fs::read_to_string(&beta).expect("beta"),
+        beta_on_disk,
+        "cancel must not write"
+    );
+
+    // Escape must clear the guard, or no later quit could prompt again.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("quit-prompt").is_some());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("quit-prompt").is_none());
+    })
+    .expect("escape quit");
+    assert!(!cx.update(|cx| shell.read(cx).quit_prompt_open));
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let message = window
-            .find("note-message")
-            .label()
-            .expect("quit message")
-            .to_owned();
-        assert!(message.contains("save before quitting"), "{message:?}");
+        window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        window.click("quit-discard", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).quit_prompt_open);
     })
-    .expect("quit refusal shown");
+    .expect("discard quit");
     assert_eq!(
-        fs::read_to_string(temp.path().join("alpha.md")).expect("disk note"),
-        "# Alpha\n\n- one\n- two"
+        fs::read_to_string(&alpha).expect("alpha"),
+        alpha_on_disk,
+        "discard must not write"
+    );
+    assert_eq!(
+        fs::read_to_string(&beta).expect("beta"),
+        beta_on_disk,
+        "discard must not write"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        window.click("quit-save", cx);
+    })
+    .expect("save and quit");
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| shell.read(cx).quit_prompt_open));
+    assert!(cx.update(|cx| shell.read(cx).tabs.iter().all(|tab| !tab.dirty)));
+    assert!(fs::read_to_string(&alpha).expect("alpha").ends_with(" one"));
+    assert!(fs::read_to_string(&beta).expect("beta").ends_with(" two"));
+}
+
+#[gpui_kit::test]
+fn quit_dialog_save_conflict_keeps_the_app_on_the_tab(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, " quit", cx);
+    write(&alpha, "changed elsewhere\n");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-q", cx);
+        window.render_frame(cx);
+        window.click("quit-save", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).quit_prompt_open);
+        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
+        assert!(window.try_find("note-conflict").is_some());
+        assert_eq!(shell.read(cx).tabs.len(), 1);
+    })
+    .expect("quit with a save conflict");
+    assert_eq!(
+        fs::read_to_string(&alpha).expect("disk note"),
+        "changed elsewhere\n"
     );
 }
 
@@ -5858,6 +6080,54 @@ fn reload_returns_focus_to_the_rebuilt_editor(cx: &mut TestAppContext) {
         );
     })
     .expect("reload keeps focus");
+}
+
+#[gpui_kit::test]
+fn reload_keeps_open_dirty_tabs_and_a_deleted_file_is_a_conflict(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let beta = temp.path().join("folder/beta.md");
+    let alpha_on_disk = fs::read_to_string(&alpha).expect("alpha");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, " kept", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_with_modifiers(
+            "note-1",
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            cx,
+        );
+    })
+    .expect("second dirty tab");
+    cx.run_until_parked();
+    append_to_editor(handle, " kept", cx);
+    fs::remove_file(&beta).expect("remove beta on disk");
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.reload(window, cx));
+    })
+    .expect("reload notes");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let shell = shell.read(cx);
+        assert_eq!(tab_paths(shell), ["alpha.md", "folder/beta.md"]);
+        assert_eq!(active_path(shell).as_deref(), Some("folder/beta.md"));
+        assert!(editor_value(shell, cx).ends_with(" kept"));
+        assert!(!beta.exists(), "reload must not recreate a deleted note");
+
+        window.press("ctrl-s", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-conflict").is_some());
+    })
+    .expect("deleted tab keeps its buffer and conflicts on save");
+    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), alpha_on_disk);
 }
 
 #[gpui_kit::test]

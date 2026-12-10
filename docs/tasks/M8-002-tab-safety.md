@@ -2,7 +2,7 @@
 id: M8-002
 title: Tab close, quit and reload safety
 phase: M8
-status: doing
+status: done
 depends_on: [M8-001]
 branch: task/M8-002-tab-safety
 ---
@@ -70,16 +70,16 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Dirty close prompts Save / Discard / Cancel; Save failure or conflict keeps the
-      tab and buffer, quitting refuses while any tab is dirty, and an inactive dirty tab
-      is activated for the prompt with Cancel restoring the previous tab.
-- [ ] Closing active/inactive tabs activates the correct neighbour and never loses an
+- [x] Dirty close opens a Save / Discard / Cancel dialog; Save failure or a conflict
+      keeps the tab and buffer, quitting opens the same choice, Save writes every dirty
+      tab, and a conflict keeps the app on that tab.
+- [x] Closing active/inactive tabs activates the correct neighbour and never loses an
       unsaved buffer.
-- [ ] Background task, capture and follow-up writes refuse a dirty tab for that path.
-- [ ] Reload notes keeps open tabs and reads; deleted files become a save conflict, not
+- [x] Background task, capture and follow-up writes refuse a dirty tab for that path.
+- [x] Reload notes keeps open tabs and reads; deleted files become a save conflict, not
       a silent recreate.
-- [ ] A late load cannot populate a closed or replaced tab.
-- [ ] `./scripts/check.sh` passes and UI evidence covers close, quit and reload.
+- [x] A late load cannot populate a closed or replaced tab.
+- [x] `./scripts/check.sh` passes and UI evidence covers close, quit and reload.
 
 ## Verification
 
@@ -99,12 +99,39 @@ screenshots.
 - 2026-12-08 agent: cut as the second post-v1 task. It owns dirty close, quit, reload
   and background-tab safety; M8-001 intentionally refuses a dirty close until this
   lands.
-- 2026-12-09 agent: started. The user asked for a small Save / Discard / Cancel dialog
-  for a dirty close and for quitting, replacing the red refusal messages; quit's Save
-  writes every dirty tab first. That supersedes the "keep the existing refusal
-  behaviour" scope line and the activate-then-prompt wording, which only existed to
-  make the old inline banner visible.
+- 2026-12-09 agent: implemented. `gpui-kit`'s Dialog (`Window::open_dialog`, focus trap,
+  Escape/backdrop cancel) replaces the red close/quit refusals. The close prompt carries
+  the tab path, not an index; Cancel keeps the tab and returns editor focus, Discard
+  removes it, Save runs `try_save_tab` and on conflict activates that tab's Reload /
+  Overwrite banner. The quit prompt lists the first three dirty paths and the count,
+  closes the palette, and writes every dirty tab on Save; a failed save activates that
+  tab and cancels the quit. One dialog at a time; repeated Ctrl-Q or the window close
+  button cannot stack prompts. Reload no longer refuses dirty tabs and keeps their
+  buffers. `close_prompt`/`quit_prompt_open` are the guards the tests inspect.
+- 2026-12-09 verification: `cargo test -p app-ui` (193 tests) green; new coverage for
+  close Cancel/Discard/Save, save conflict, quit Cancel/Discard/Save-all, quit save
+  conflict, reload with dirty tabs plus a deleted file, and a late load ignored after
+  the tab is repointed or closed. The first X11 run at 150% zoom showed the default
+  448 px dialog width overflowing under rem-scaled buttons (Cancel sat outside the
+  surface); both dialogs now use a 32 rem width, and the rerun fits. `./scripts/check.sh`
+  green. X11 screenshots: `/tmp/opencode/m8-002-close-dialog.png`,
+  `/tmp/opencode/m8-002-close-cancelled.png`,
+  `/tmp/opencode/m8-002-close-discarded.png`,
+  `/tmp/opencode/m8-002-quit-dialog-150.png`,
+  `/tmp/opencode/m8-002-quit-two-dirty.png`. Save-all wrote both dirty buffers and
+  closed the window; Discard left the file bytes alone. `xdotool windowclose` destroys
+  the X11 client without a WM close request, so the window-button path was not captured
+  visually; it enters the same `can_quit` as Ctrl-Q.
+- 2026-12-09 housekeeping: `graphify . --update` needs an LLM key for the 12 changed
+  doc/image files; ran `--code-only` so the code graph refreshed and the docs were
+  skipped.
 
 ## Result
 
-Not started.
+Done. Dirty note closes and quitting now use a small Save / Discard / Cancel dialog
+instead of the red inline refusals. Save is the primary action; Discard is destructive
+and never writes; Escape, the backdrop and Cancel all keep the buffer. Quit saves every
+dirty tab and only exits when all writes succeed; a conflict closes the dialog and
+brings that tab's Reload / Overwrite banner forward. Closing still selects the right
+neighbour, background writes still refuse a dirty path, reload keeps open buffers, and
+late reads cannot land in a repointed or closed tab. `./scripts/check.sh` green.

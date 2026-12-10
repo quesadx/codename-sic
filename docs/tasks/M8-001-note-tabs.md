@@ -175,6 +175,9 @@ keeps a dirty buffer, the tab strip state and the X11 screenshot paths.
   restored with its buffer), `/tmp/opencode/sic-m8-001-quit-refused.png` (any-dirty
   quit refusal). The app stayed responsive; the only log noise was the known fontdb
   metadata warnings.
+- 2026-12-09: M8-002 supersedes the intermediate refusals: a dirty close and any-dirty
+  quit now open a Save / Discard / Cancel dialog, and reload keeps dirty tabs instead
+  of refusing. See [M8-002](M8-002-tab-safety.md).
 - 2026-12-08 audit: hardened the first pass after review. Opening a tab now dismisses
   a stale replace prompt and a caret aimed at another note; the prompt and tab controls
   are real Buttons with names, the prompt states both paths and clears the previous
@@ -202,9 +205,10 @@ Done. The shell now keeps multiple note tabs with independent editor, undo, care
 mode and preview scroll. Plain opens replace the clean active tab or activate an open
 note; ctrl-click, `ctrl-shift-enter` and the palette command open a tab; new notes and
 new wikilink targets always open one. A dirty replace asks Save / Discard / Cancel and
-never writes or drops the buffer implicitly. Quit refuses any dirty tab, and task,
-capture and follow-up writes refuse a dirty tab for their path even when it is not
-active. Clean close selects the right neighbour, else left, else the empty state; dirty
-close is refused with a message until M8-002. Reload notes now keeps open tabs and
-refuses while any tab is dirty. Follow-up: M8-002 owns the dirty close prompt, the full
-quit/reload UX and late-load/background-tab hardening.
+never writes or drops the buffer implicitly. Quit asks Save / Discard / Cancel for any
+dirty tab, and task, capture and follow-up writes refuse a dirty tab for their path
+even when it is not
+active. Clean close selects the right neighbour, else left, else the empty state; the
+dirty-close refusal was replaced by M8-002's dialog. Reload notes keeps open tabs and
+was changed by M8-002 to keep dirty buffers too. Follow-up: M8-002 owns the dirty close
+prompt, the full quit/reload UX and late-load/background-tab hardening.

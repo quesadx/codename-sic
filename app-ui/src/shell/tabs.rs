@@ -186,7 +186,7 @@ impl Shell {
         true
     }
 
-    /// Close a tab; a dirty tab is refused until M8-002 adds the close prompt.
+    /// Close a tab, asking first when it holds unsaved changes.
     pub(super) fn close_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
@@ -206,9 +206,121 @@ impl Shell {
         };
         let path = tab.path.clone();
         if tab.is_dirty(cx) {
-            self.show_tab_message(index, "Unsaved changes: save before closing.", window, cx);
+            self.open_close_prompt(path, window, cx);
             return;
         }
+        self.remove_tab(index, window, cx);
+    }
+
+    /// Ask before closing a dirty tab; the answer saves, discards or keeps it.
+    fn open_close_prompt(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.close_prompt.is_some() {
+            return;
+        }
+        self.close_prompt = Some(path.clone());
+        let question = format!("Save changes to {path} before closing?");
+        // A fixed px width overflows when the buttons scale with rem.
+        let width = window.rem_size() * 32.;
+        let shell = cx.entity().downgrade();
+        let cancel = shell.clone();
+        let discard = shell.clone();
+        let save = shell.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let cancel = cancel.clone();
+            let discard = discard.clone();
+            let save = save.clone();
+            let closed = shell.clone();
+            let question = question.clone();
+            dialog
+                .w(width)
+                .title("Close note?")
+                .close_button(false)
+                .child(
+                    div()
+                        .id("close-prompt")
+                        .test_support()
+                        .aria_label(question.clone())
+                        .child(question),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(
+                            Button::new("close-cancel")
+                                .label("Cancel")
+                                .ghost()
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let _ = cancel.update(cx, |shell, cx| {
+                                        shell.cancel_close_prompt(window, cx);
+                                    });
+                                }),
+                        )
+                        .child(
+                            Button::new("close-discard")
+                                .label("Discard")
+                                .danger()
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let _ = discard.update(cx, |shell, cx| {
+                                        shell.discard_close_prompt(window, cx);
+                                    });
+                                }),
+                        )
+                        .child(Button::new("close-save").label("Save").primary().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = save.update(cx, |shell, cx| {
+                                    shell.save_close_prompt(window, cx);
+                                });
+                            },
+                        )),
+                )
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |shell, cx| {
+                        shell.close_prompt = None;
+                        cx.notify();
+                    });
+                })
+        });
+        cx.notify();
+    }
+
+    pub(super) fn cancel_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_prompt = None;
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn discard_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.close_prompt.take() else {
+            return;
+        };
+        if let Some(index) = self.tab_index(&path) {
+            self.remove_tab(index, window, cx);
+        }
+    }
+
+    pub(super) fn save_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.close_prompt.take() else {
+            return;
+        };
+        let Some(index) = self.tab_index(&path) else {
+            return;
+        };
+        if self.try_save_tab(index, cx) {
+            self.remove_tab(index, window, cx);
+        } else {
+            // The conflict banner lives on the tab, so bring it into view.
+            self.activate_tab(index, window, cx);
+        }
+    }
+
+    /// Remove a tab, activating its right neighbour, else the left, else nothing.
+    fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let path = tab.path.clone();
         let closed_active = self.active == Some(index);
         self.pending_replace = None;
         if self
@@ -236,23 +348,6 @@ impl Shell {
         self.sync_selection();
         if closed_active {
             self.focus_active_note(window, cx);
-        }
-        cx.notify();
-    }
-
-    /// Reveal a tab and put a message in its inline banner, leaving any dashboard.
-    pub(super) fn show_tab_message(
-        &mut self,
-        index: usize,
-        message: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.activate_tab(index, window, cx);
-        self.pending_replace = None;
-        self.pending_caret = None;
-        if let Some(tab) = self.tabs.get_mut(index) {
-            tab.message = Some(message.to_owned());
         }
         cx.notify();
     }
@@ -427,8 +522,11 @@ impl Shell {
                 );
             }
             let closing = item.suffix(
+                // Mirror the dirty dot's inset so the hover background keeps
+                // the same breathing room from the tab's right edge.
                 div()
                     .opacity(0.)
+                    .mr(rems(0.375))
                     .group_hover(group, |this| this.opacity(1.))
                     .child(
                         Button::new(format!("tab-close:{}", tab.path))
@@ -467,6 +565,7 @@ impl Shell {
             item = item.suffix(
                 div()
                     .opacity(0.)
+                    .mr(rems(0.375))
                     .group_hover("tab-hover:view", |this| this.opacity(1.))
                     .child(
                         Button::new("tab-close:view")

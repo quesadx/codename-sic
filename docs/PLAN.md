@@ -1,8 +1,7 @@
 # sic — development plan
 
-Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish in
-progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008, M8-009, M8-010,
-M8-011, M8-012, M8-013 and M8-014 done, M8-002 todo, gate not met); M9 Live Preview is planned post-v1 and
+Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish done
+(M8-001…M8-016, gate met 2026-12-09); M9 Live Preview is planned post-v1 and
 spike-gated (not started); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4
 done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
@@ -218,10 +217,9 @@ Preview is M9; both are post-v1, and M9 is spike-gated.
 
 ## M8 — Tabs (post-v1)
 
-Gate: **in progress (M8-001, M8-003, M8-004, M8-005, M8-006, M8-007, M8-008,
-M8-009, M8-010, M8-011, M8-012, M8-013 and M8-014 done, M8-002 todo).** Several notes open in tabs, replace and
-new-tab flows, dirty replace/close prompts, and a safe quit; `./scripts/check.sh` green.
-No tab persistence, drag-reorder or splits.
+Gate: **met on 2026-12-09 (M8-001…M8-016 done).** Several notes open in tabs, replace
+and new-tab flows, dirty close/quit dialogs, and a safe quit; `./scripts/check.sh`
+green. No tab persistence, drag-reorder or splits.
 
 | Task | Title |
 |---|---|
@@ -245,8 +243,10 @@ replaces the active tab's file when it is clean; an already-open note activates 
 a dirty replace asks Save / Discard / Cancel. Ctrl-click on a note row or
 `ctrl-shift-enter` opens a new tab; a new note always opens one. Each tab keeps its own
 editor, undo, caret, dirty state and reading mode. M8-001 also ships the safety floor:
-quit refuses while any tab is dirty, and background task/capture writes refuse the tab
-for that path. M8-002 adds the full close/quit/reload UX and tests. M8-003 completed an
+a dirty close asks before dropping a buffer, and background task/capture writes refuse
+the tab for that path. M8-002 adds the full close/quit/reload UX and tests: Save /
+Discard / Cancel dialogs for a dirty close and quit, save-all on quit, no dirty-tab
+reload refusal, and late-load guards. M8-003 completed an
 orthogonal polish pass over `app-ui`; it did not change tab ownership or the M8 gate.
 M8-004 split the shell into region modules and added the hideable/movable chrome panels,
 removed the on-screen shortcut hints and the note header, and added right-click menus;

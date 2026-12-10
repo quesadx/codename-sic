@@ -30,13 +30,16 @@ use gpui_kit::base::{
 };
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
+use gpui_kit::component::dialog::DialogFooter;
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
 };
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, IndexPath, Sizable, status_bar::StatusBar};
+use gpui_kit::component::{
+    ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt as _, status_bar::StatusBar,
+};
 use gpui_kit::{
     Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
     FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
@@ -63,8 +66,6 @@ gpui_kit::actions!(calendar, [ToggleCalendar]);
 const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
 /// Shown when capture would race an unsaved buffer in the capture note.
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
-/// Shown when quitting would lose an unsaved buffer or event draft.
-const UNSAVED_QUIT: &str = "Unsaved changes: save before quitting.";
 /// Shown when changing the vault would leave an unsaved buffer behind.
 const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
@@ -391,6 +392,10 @@ pub struct Shell {
     active: Option<usize>,
     /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
     pending_replace: Option<PendingReplace>,
+    /// Vault-relative path of the dirty tab whose close dialog is open.
+    close_prompt: Option<String>,
+    /// A quit dialog is open; another quit request must not stack one.
+    quit_prompt_open: bool,
     tab_scroll: ScrollHandle,
     /// Monotonic tab-read generation; a late result can never match a new tab.
     load_seq: u64,
@@ -1067,6 +1072,8 @@ impl Shell {
             tabs,
             active,
             pending_replace: None,
+            close_prompt: None,
+            quit_prompt_open: false,
             tab_scroll: ScrollHandle::new(),
             load_seq: 0,
             palette: None,

@@ -57,27 +57,147 @@ impl Shell {
 
     /// Whether the app may exit without losing an unsaved buffer or event draft.
     ///
-    /// Returns false after showing the reason, so both the Quit action and the window
-    /// close button use the same rule.
+    /// Dirty tabs open the quit dialog; the event form keeps its inline refusal.
+    /// Both the Quit action and the window close button use this rule.
     pub(crate) fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let mut allowed = true;
-        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
-            self.show_tab_message(index, UNSAVED_QUIT, window, cx);
-            allowed = false;
-        }
-        if let Some(editor) = self.calendar_editor.as_mut() {
-            editor.message = Some("Unsaved event: save or cancel before quitting.".to_owned());
-            allowed = false;
-        }
-        if !allowed {
-            // Do not leave the reason behind the command palette.
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
             self.palette = None;
-            if self.calendar_editor.is_none() {
-                self.focus_active_note(window, cx);
-            }
             cx.notify();
+            return false;
         }
-        allowed
+        if self.tabs.iter().any(|tab| tab.is_dirty(cx)) {
+            self.open_quit_prompt(window, cx);
+            return false;
+        }
+        true
+    }
+
+    /// Ask before quitting with dirty tabs; Save writes them all first.
+    fn open_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quit_prompt_open {
+            return;
+        }
+        let dirty: Vec<String> = self
+            .tabs
+            .iter()
+            .filter(|tab| tab.is_dirty(cx))
+            .map(|tab| tab.path.clone())
+            .collect();
+        let Some(first) = dirty.first().cloned() else {
+            return;
+        };
+        self.quit_prompt_open = true;
+        // The dialog owns the next key; do not strand the palette under it.
+        self.palette = None;
+        self.open_menu = None;
+        let question = if dirty.len() == 1 {
+            format!("Save changes to {first} before quitting?")
+        } else {
+            let mut names = dirty.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+            if dirty.len() > 3 {
+                names.push_str(", …");
+            }
+            format!(
+                "{} notes have unsaved changes: {names}. Save them all before quitting?",
+                dirty.len()
+            )
+        };
+        let shell = cx.entity().downgrade();
+        let cancel = shell.clone();
+        let discard = shell.clone();
+        let save = shell.clone();
+        // A fixed px width overflows when the buttons scale with rem.
+        let width = window.rem_size() * 32.;
+        window.open_dialog(cx, move |dialog, _, _| {
+            let cancel = cancel.clone();
+            let discard = discard.clone();
+            let save = save.clone();
+            let closed = shell.clone();
+            let question = question.clone();
+            dialog
+                .w(width)
+                .title("Quit sic?")
+                .close_button(false)
+                .child(
+                    div()
+                        .id("quit-prompt")
+                        .test_support()
+                        .aria_label(question.clone())
+                        .child(question),
+                )
+                .footer(
+                    DialogFooter::new()
+                        .child(Button::new("quit-cancel").label("Cancel").ghost().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = cancel.update(cx, |shell, cx| {
+                                    shell.cancel_quit_prompt(window, cx);
+                                });
+                            },
+                        ))
+                        .child(
+                            Button::new("quit-discard")
+                                .label("Discard")
+                                .danger()
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let _ = discard.update(cx, |shell, _| {
+                                        shell.quit_prompt_open = false;
+                                    });
+                                    cx.quit();
+                                }),
+                        )
+                        .child(Button::new("quit-save").label("Save").primary().on_click(
+                            move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = save.update(cx, |shell, cx| {
+                                    shell.save_quit_prompt(window, cx);
+                                });
+                            },
+                        )),
+                )
+                .on_close(move |_, _, cx| {
+                    let _ = closed.update(cx, |shell, cx| {
+                        shell.quit_prompt_open = false;
+                        cx.notify();
+                    });
+                })
+        });
+        cx.notify();
+    }
+
+    pub(super) fn cancel_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quit_prompt_open = false;
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn save_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.quit_prompt_open = false;
+        if self.save_all_dirty(window, cx) {
+            cx.quit();
+        }
+        cx.notify();
+    }
+
+    /// Write every dirty tab; a failed save activates that tab and stops.
+    fn save_all_dirty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let dirty: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| tab.is_dirty(cx))
+            .map(|(index, _)| index)
+            .collect();
+        for index in dirty {
+            if !self.try_save_tab(index, cx) {
+                // The conflict banner lives on the tab, so bring it into view.
+                self.activate_tab(index, window, cx);
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -323,10 +443,6 @@ impl Shell {
     }
 
     pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.is_dirty(cx)) {
-            self.show_tab_message(index, "Unsaved changes: save before reloading.", window, cx);
-            return;
-        }
         let Some(root) = self
             .vault
             .as_ref()
