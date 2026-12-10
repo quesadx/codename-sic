@@ -161,9 +161,67 @@ impl Render for Shell {
             .when(self.layout.status_bar, |root| {
                 root.child(self.status_bar(cx))
             })
+            .when_some(self.notice_toast(cx), |root, toast| root.child(toast))
             .when_some(self.open_menu, |root, menu| {
                 root.child(self.top_menu_panel(menu, cx))
             })
             .child(self.palette(cx))
+    }
+}
+
+impl Shell {
+    /// The Notes pane's action result as a bottom-right toast. It sits above
+    /// the status bar, square on the popover fill, and a confirmation drains a
+    /// hairline bar over the time it has left; a refusal has no bar and stays
+    /// until the next action.
+    fn notice_toast(&self, cx: &App) -> Option<AnyElement> {
+        let notice = self.notes_notice.as_ref()?;
+        let theme = cx.theme();
+        let (color, role) = match notice.tone {
+            NoticeTone::Info => (theme.muted_foreground, Role::Status),
+            NoticeTone::Danger => (theme.danger_foreground, Role::Alert),
+        };
+        let base = if self.layout.status_bar {
+            rems(2.375)
+        } else {
+            rems(0.75)
+        };
+        let mut toast = div()
+            .id("notice-toast")
+            .role(role)
+            .test_support()
+            .aria_label(notice.message.clone())
+            .absolute()
+            .right(rems(0.75))
+            .bottom(base)
+            .w(rems(20.))
+            .flex()
+            .flex_col()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(color)
+            .child(div().px_3().py_2().child(notice.message.clone()));
+        if notice.tone == NoticeTone::Info {
+            toast = toast.child(div().h(px(2.)).bg(color).with_animation(
+                ("notice-time", self.notice_seq),
+                Animation::new(NOTICE_DURATION),
+                |bar, delta| bar.w(relative(1.0 - delta)),
+            ));
+        }
+        Some(
+            toast
+                .with_animation(
+                    ("notice-enter", self.notice_seq),
+                    Animation::new(NOTICE_ENTER_DURATION).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                    move |toast, delta| {
+                        toast
+                            .opacity(delta)
+                            .bottom(base + rems(0.25 * (1.0 - delta)))
+                    },
+                )
+                .into_any_element(),
+        )
     }
 }

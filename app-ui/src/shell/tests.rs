@@ -351,7 +351,16 @@ fn trash_moves_the_note_into_the_bin_and_closes_its_tab(cx: &mut TestAppContext)
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        shell.update(cx, |shell, cx| shell.trash_entry("alpha.md", window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.trash_entry("alpha.md", window, cx);
+            let notice = shell.notes_notice.clone().expect("trash notice");
+            assert!(
+                notice.message.contains("Moved alpha.md"),
+                "{}",
+                notice.message
+            );
+            assert_eq!(notice.tone, NoticeTone::Info);
+        });
     })
     .expect("trash the note");
     cx.run_until_parked();
@@ -359,19 +368,10 @@ fn trash_moves_the_note_into_the_bin_and_closes_its_tab(cx: &mut TestAppContext)
     assert!(!temp.path().join("alpha.md").exists());
     assert!(temp.path().join(".trash/alpha.md").is_file());
     assert!(cx.update(|cx| tab_paths(shell.read(cx)).is_empty()));
-    let notice = cx
-        .update(|cx| shell.read(cx).notes_notice.clone())
-        .expect("trash notice");
-    assert!(
-        notice.message.contains("Moved alpha.md"),
-        "{}",
-        notice.message
-    );
-    assert_eq!(notice.tone, NoticeTone::Info);
 }
 
 #[gpui_kit::test]
-fn trash_notice_renders_when_the_tree_is_empty(cx: &mut TestAppContext) {
+fn trash_notice_renders_as_a_bottom_right_toast_when_the_tree_is_empty(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("only.md"), "body");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -381,13 +381,16 @@ fn trash_notice_renders_when_the_tree_is_empty(cx: &mut TestAppContext) {
         window.render_frame(cx);
         shell.update(cx, |shell, cx| shell.trash_entry("only.md", window, cx));
         window.render_frame(cx);
-        let notice = window.find("tree-message");
+        let notice = window.find("notice-toast");
         assert!(
             notice
                 .label()
                 .is_some_and(|label| label.contains("Moved only.md")),
             "{notice:?}"
         );
+        let bounds = notice.bounds();
+        assert!(bounds.origin.x > px(400.), "{bounds:?}");
+        assert!(bounds.origin.y > px(500.), "{bounds:?}");
     })
     .expect("trash the last note");
 }
@@ -412,6 +415,29 @@ fn trash_refuses_a_note_with_unsaved_changes(cx: &mut TestAppContext) {
         .expect("refusal notice");
     assert!(notice.message.contains("Unsaved"), "{}", notice.message);
     assert_eq!(notice.tone, NoticeTone::Danger);
+
+    // Refusals stay visible: no dismiss timer runs in the background.
+    cx.executor().advance_clock(NOTICE_DURATION * 2);
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_some()));
+}
+
+#[gpui_kit::test]
+fn info_notice_hides_after_its_time_bar_runs_out(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.trash_entry("alpha.md", window, cx));
+    })
+    .expect("trash the note");
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_some()));
+
+    cx.executor()
+        .advance_clock(NOTICE_DURATION + Duration::from_millis(1));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_none()));
 }
 
 #[gpui_kit::test]

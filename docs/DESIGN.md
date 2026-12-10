@@ -118,8 +118,12 @@ appearance.
 - A seam between two components is a 1px hairline that snaps to the shared edge and
   runs its full height. Inline prose and list metadata use `·`; never a `|` glyph.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
-- Action results use one inline notice: muted for a confirmation or status, danger for a
-  refusal or failure. A success never reads as an error.
+- Action results use one notice: muted for a confirmation or status, danger for a
+  refusal or failure; a success never reads as an error. Notes-pane results are a square
+  bottom-right toast on the popover fill, with a hairline border and 12px text. A
+  confirmation leaves after four seconds and drains a 2px bar for its remaining time; a
+  refusal stays until the next action and has no bar. Prompt footers keep the inline
+  form.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own

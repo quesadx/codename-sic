@@ -41,10 +41,10 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt as _, status_bar::StatusBar,
 };
 use gpui_kit::{
-    Action, AnyElement, App, AppContext, Axis, ClickEvent, Context, DragMoveEvent, Entity,
-    FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement,
-    Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled, Subscription, TestSupportExt,
-    WeakEntity, Window, div, prelude::*, px, relative, rems, size,
+    Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
+    DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
+    Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled,
+    Subscription, TestSupportExt, WeakEntity, Window, div, prelude::*, px, relative, rems, size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -161,6 +161,13 @@ const PALETTE_ROWS: usize = 100;
 /// Hover feedback should read as immediate; the kit's 500 ms default reads as
 /// a stall.
 const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(150);
+
+/// A confirmation toast leaves after this long; its time bar drains over the
+/// same span. Refusals stay until the next action, so they get no bar.
+const NOTICE_DURATION: Duration = Duration::from_secs(4);
+
+/// The toast's entrance: short enough to read as immediate rather than animated.
+const NOTICE_ENTER_DURATION: Duration = Duration::from_millis(140);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     let mut bindings = vec![
@@ -409,8 +416,10 @@ pub struct Shell {
     task_load_id: u64,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
-    /// Create, rename and trash results or refusals shown in the Notes pane.
+    /// Notes-pane and vault results or refusals shown as a bottom-right toast.
     notes_notice: Option<Notice>,
+    /// Bumped per notice so a stale dismiss timer cannot clear a newer one.
+    notice_seq: u64,
     /// New-note, new-folder and rename prompt error, shown under the prompt.
     entry_message: Option<String>,
     /// Import/export prompt error, shown under the prompt until the next attempt.
@@ -1084,6 +1093,7 @@ impl Shell {
             task_load_id: 0,
             capture_message: None,
             notes_notice: None,
+            notice_seq: 0,
             entry_message: None,
             ics_message: None,
             calendar: None,
@@ -1126,6 +1136,29 @@ impl Shell {
             follow_ups_message: None,
             forge: None,
         }
+    }
+
+    /// Show an action result as the window's one toast. A confirmation schedules
+    /// its own dismissal; a refusal stays until the next action clears it.
+    fn show_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        let dismisses = notice.tone == NoticeTone::Info;
+        self.notes_notice = Some(notice);
+        self.notice_seq = self.notice_seq.wrapping_add(1);
+        if !dismisses {
+            return;
+        }
+        let seq = self.notice_seq;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(NOTICE_DURATION).await;
+            this.update(cx, |this, cx| {
+                if this.notice_seq == seq {
+                    this.notes_notice = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn active_tab(&self) -> Option<&NoteView> {

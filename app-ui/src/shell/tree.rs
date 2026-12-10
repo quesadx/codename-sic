@@ -150,27 +150,11 @@ impl Shell {
     pub(super) fn notes_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let border = theme.sidebar_border;
         let Some(vault) = &self.vault else {
             return empty_state("No vault open", muted).into_any_element();
         };
 
-        let body = div()
-            .id("notes-body")
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .when_some(self.notes_notice.as_ref(), |body, notice| {
-                body.child(
-                    div()
-                        .px_3()
-                        .py_1()
-                        .border_b_1()
-                        .border_color(border)
-                        .child(inline_notice("tree-message", notice, cx)),
-                )
-            });
+        let body = div().id("notes-body").flex_1().min_h_0().flex().flex_col();
 
         if vault.notes.is_empty() && vault.folders.is_empty() {
             return body.child(Self::notes_empty_state(cx)).into_any_element();
@@ -509,8 +493,10 @@ impl Shell {
     ) {
         if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
             if self.calendar_editor.is_some() {
-                self.notes_notice =
-                    Some(Notice::danger("Save or cancel the event first.".to_owned()));
+                self.show_notice(
+                    Notice::danger("Save or cancel the event first.".to_owned()),
+                    cx,
+                );
                 cx.notify();
             }
             return;
@@ -804,7 +790,7 @@ impl Shell {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                self.notes_notice = Some(Notice::info(format!("Renamed {from} to {to}.")));
+                self.show_notice(Notice::info(format!("Renamed {from} to {to}.")), cx);
                 cx.notify();
             }
             Err(message) => {
@@ -817,14 +803,18 @@ impl Shell {
     /// Move an entry to `.trash/`; unsaved buffers block it, open tabs close.
     pub(super) fn trash_entry(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
-            self.notes_notice = Some(Notice::danger("Save or cancel the event first.".to_owned()));
+            self.show_notice(
+                Notice::danger("Save or cancel the event first.".to_owned()),
+                cx,
+            );
             cx.notify();
             return;
         }
         if self.dirty_tree_entry(path, cx) {
-            self.notes_notice = Some(Notice::danger(format!(
-                "Unsaved changes: save before removing {path}."
-            )));
+            self.show_notice(
+                Notice::danger(format!("Unsaved changes: save before removing {path}.")),
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -846,9 +836,9 @@ impl Shell {
                     self.close_tab(index, window, cx);
                 }
                 self.reload_tree();
-                self.notes_notice = Some(Notice::info(format!("Moved {path} to trash.")));
+                self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);
             }
-            Err(error) => self.notes_notice = Some(Notice::danger(error.to_string())),
+            Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),
         }
         cx.notify();
     }
