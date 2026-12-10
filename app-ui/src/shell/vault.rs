@@ -98,7 +98,9 @@ impl Shell {
         // loads still in flight for the previous vault.
         self.task_load_id = self.task_load_id.wrapping_add(1);
         self.tasks = TaskList::Loading;
+        self.task_message = None;
         self.task_groups.clear();
+        self.project_message = None;
         self.project_load_id = self.project_load_id.wrapping_add(1);
         self.projects = ProjectState::Loading;
         self.repo_load_id = self.repo_load_id.wrapping_add(1);

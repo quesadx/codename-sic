@@ -7185,6 +7185,8 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
         shell.tasks = TaskList::Loaded(Vec::new());
+        shell.task_message = Some("old task error".to_owned());
+        shell.project_message = Some("old project error".to_owned());
         cx.notify();
     });
     let old_load = shell.read_with(cx, |shell, _| shell.task_load_id);
@@ -7202,12 +7204,19 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
 
-    let (tasks_loading, load_id) = cx.update(|cx| {
+    let (tasks_loading, load_id, task_message, project_message) = cx.update(|cx| {
         let shell = shell.read(cx);
-        (matches!(shell.tasks, TaskList::Loading), shell.task_load_id)
+        (
+            matches!(shell.tasks, TaskList::Loading),
+            shell.task_load_id,
+            shell.task_message.clone(),
+            shell.project_message.clone(),
+        )
     });
     assert!(tasks_loading, "old vault tasks must not survive the switch");
     assert!(load_id > old_load, "in-flight loads must be invalidated");
+    assert_eq!(task_message, None);
+    assert_eq!(project_message, None);
 }
 
 #[gpui_kit::test]

@@ -78,10 +78,13 @@ nix develop -c ./scripts/check.sh
   --lib` (211), and `./scripts/check.sh` green (477 workspace tests).
 - 2026-12-10 agent: `graphify . --update` needs an LLM key for the doc corpus here;
   `graphify . --update --code-only` refreshed the code graph (2867 nodes).
+- 2026-12-10 agent: final audit: a vault switch also clears the visible task and project
+  error lines; `switching_vault_drops_old_tasks` asserts both are gone.
 
 ## Result
 
 Done. The M10 surfaces now handle root projects, legacy ordering, stale load results,
 capture races and normalized moves correctly. The new regression tests cover legacy
 row pairing, root-project capture from the page and palette, and the project list after
-trashing the open project; the full check is green. No follow-up tasks were needed.
+trashing the open project; the full check is green. A final audit also clears stale task
+and project messages when the vault changes. No follow-up tasks were needed.
