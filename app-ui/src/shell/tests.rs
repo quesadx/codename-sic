@@ -2358,10 +2358,10 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New project",
                 "Use folder as project",
                 "Capture task",
-                "Set due date",
-                "Clear due date",
                 "New calendar event",
-                "Go to calendar"
+                "Go to calendar",
+                "Go to tasks",
+                "Go to agenda"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -7735,4 +7735,23 @@ fn due_date_prompt_rejects_an_invalid_date_and_stays_open(cx: &mut TestAppContex
         assert_eq!(message.label(), Some(DUE_FORMAT));
     })
     .expect("invalid due date");
+}
+
+#[gpui_kit::test]
+fn due_commands_are_offered_only_with_a_task_in_reach(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell.read(cx).task_commands().is_empty()));
+
+    open_task_pane(handle, cx);
+    let commands = cx.update(|cx| {
+        shell
+            .read(cx)
+            .task_commands()
+            .into_iter()
+            .map(|(label, _)| label)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(commands, ["Set due date", "Clear due date"]);
 }

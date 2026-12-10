@@ -64,6 +64,9 @@ graphify . --update
   enough for a date and source note, and the Tasks group header uses `N open`. The
   context pass used `docs/PRODUCT.md` and `docs/DESIGN.md`; the X11 screenshots above
   were rechecked at the shipped window size.
+- 2026-12-10 agent: the palette offers Set/Clear due date only while a task pane or
+  project page has a selected task; outside that context the commands are absent rather
+  than no-ops. One app-ui test covers the presence rule.
 - 2026-12-10 agent: `./scripts/check.sh` green (472 tests across the workspace).
 - 2026-12-10 agent: `/graphify . --update` cannot run the doc/image semantic pass on
   this host: it needs an LLM API key and none is configured. `--code-only` rebuilt the

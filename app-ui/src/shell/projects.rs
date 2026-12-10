@@ -522,6 +522,17 @@ impl Shell {
         commands
     }
 
+    /// Commands that act on the selected task, only while one is in reach.
+    pub(super) fn task_commands(&self) -> Vec<(&'static str, CommandId)> {
+        if self.task_action_index().is_none() {
+            return Vec::new();
+        }
+        vec![
+            ("Set due date", CommandId::SetDueDate),
+            ("Clear due date", CommandId::ClearDueDate),
+        ]
+    }
+
     pub(super) fn toggle_projects(
         &mut self,
         _: &ToggleProjects,

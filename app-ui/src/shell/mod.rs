@@ -95,7 +95,7 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 19] = [
+const COMMANDS: [(&str, CommandId); 17] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -103,8 +103,6 @@ const COMMANDS: [(&str, CommandId); 19] = [
     ("New project", CommandId::NewProject),
     ("Use folder as project", CommandId::UseFolder),
     ("Capture task", CommandId::CaptureTask),
-    ("Set due date", CommandId::SetDueDate),
-    ("Clear due date", CommandId::ClearDueDate),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
     ("Go to tasks", CommandId::Tasks),

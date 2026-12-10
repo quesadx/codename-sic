@@ -284,7 +284,12 @@ impl Shell {
                 self.focus_shell_while_note_loads(window, cx);
             }
             PaletteMode::Commands => {
-                let Some((_, command)) = self.command_list().get(index.row).copied() else {
+                let commands: Vec<(&str, CommandId)> = self
+                    .command_list()
+                    .into_iter()
+                    .chain(self.task_commands())
+                    .collect();
+                let Some((_, command)) = commands.get(index.row).copied() else {
                     return;
                 };
                 match command {
@@ -563,6 +568,7 @@ impl Shell {
                 .items(
                     self.command_list()
                         .into_iter()
+                        .chain(self.task_commands())
                         .map(|(label, _)| CommandItem::new().label(label)),
                 ),
             PaletteMode::NewNote => {
