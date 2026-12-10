@@ -7549,13 +7549,13 @@ fn move_to_folder_keeps_the_name_and_remaps_tabs(cx: &mut TestAppContext) {
         Some("archive/alpha.md".to_owned()),
         "the open tab follows the move"
     );
-    assert!(
-        cx.update(|cx| shell
+    assert!(cx.update(|cx| {
+        shell
             .read(cx)
             .vault
             .as_ref()
-            .is_some_and(|view| view.notes.iter().any(|note| note == "archive/alpha.md")))
-    );
+            .is_some_and(|view| view.notes.iter().any(|note| note == "archive/alpha.md"))
+    }));
 }
 
 #[gpui_kit::test]

@@ -260,7 +260,10 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         };
-        if view.folders.binary_search_by(|f| f.as_str().cmp(folder)).is_err()
+        if view
+            .folders
+            .binary_search_by(|f| f.as_str().cmp(folder))
+            .is_err()
             && !view.vault.root().join(folder).is_dir()
         {
             self.entry_message = Some(format!("Folder {folder} was not found in the vault."));
@@ -294,7 +297,11 @@ impl Shell {
         let Some(view) = &self.vault else {
             return false;
         };
-        if view.folders.binary_search_by(|f| f.as_str().cmp(folder)).is_err() {
+        if view
+            .folders
+            .binary_search_by(|f| f.as_str().cmp(folder))
+            .is_err()
+        {
             return false;
         }
         let root = view.vault.root();

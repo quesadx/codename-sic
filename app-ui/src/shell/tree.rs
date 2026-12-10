@@ -397,7 +397,13 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> P
         PopupMenuItem::new("Move to folder…").on_click(move |_, window, cx| {
             let path = move_path.clone();
             let _ = move_to.update(cx, |this, cx| {
-                this.open_entry_prompt(PaletteMode::MoveEntry, Some(path.to_string()), None, window, cx);
+                this.open_entry_prompt(
+                    PaletteMode::MoveEntry,
+                    Some(path.to_string()),
+                    None,
+                    window,
+                    cx,
+                );
             });
         }),
     )
@@ -470,7 +476,9 @@ fn folder_menu(
         menu = menu.item(
             PopupMenuItem::new("Use as project").on_click(move |_, window, cx| {
                 let folder = mark_path.to_string();
-                let _ = mark.update(cx, |this, cx| this.use_folder_as_project(&folder, window, cx));
+                let _ = mark.update(cx, |this, cx| {
+                    this.use_folder_as_project(&folder, window, cx)
+                });
             }),
         );
     }
@@ -483,7 +491,13 @@ fn folder_menu(
         PopupMenuItem::new("Move to folder…").on_click(move |_, window, cx| {
             let path = move_path.clone();
             let _ = move_to.update(cx, |this, cx| {
-                this.open_entry_prompt(PaletteMode::MoveEntry, Some(path.to_string()), None, window, cx);
+                this.open_entry_prompt(
+                    PaletteMode::MoveEntry,
+                    Some(path.to_string()),
+                    None,
+                    window,
+                    cx,
+                );
             });
         }),
     )
