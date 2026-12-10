@@ -2,9 +2,9 @@
 id: M10-004
 title: Cut task metadata, follow-ups and GitHub token
 phase: M10
-status: todo
+status: doing
 depends_on: [M10-002a]
-branch:
+branch: task/M10-004-cut-metadata
 ---
 
 ## Goal
