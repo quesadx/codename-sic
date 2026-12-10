@@ -530,6 +530,17 @@ fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
         let strip = window.find("tab-strip").bounds();
         let mode = window.find("note-mode").bounds();
         assert_eq!(mode.right(), strip.right(), "the tab bar fills the strip");
+        // The kit sizes a Tab at 32px whatever the rem size; a rem-sized strip
+        // leaves bands of bar above and below the tab at any other zoom.
+        assert_eq!(
+            strip.size.height,
+            px(32.),
+            "the strip matches the kit's tab height"
+        );
+        assert_eq!(
+            mode.size.height, strip.size.height,
+            "the mode toggle fills the strip"
+        );
 
         let status = window.find("status").bounds();
         let vault = window.find("status-vault").bounds();

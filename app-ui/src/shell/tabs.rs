@@ -598,7 +598,7 @@ impl Shell {
                     .aria_label(mode)
                     .flex()
                     .items_center()
-                    .h(rems(2.125))
+                    .h(px(32.))
                     .px_3()
                     .border_l_1()
                     .border_color(border)
@@ -617,7 +617,11 @@ impl Shell {
             .menu(true)
             .max_width(rems(15.).to_pixels(window.rem_size()))
             .track_scroll(&self.tab_scroll)
-            .h(rems(2.125))
+            // The kit's Tab is a fixed 32px at every zoom; match it so the tab
+            // fills the strip instead of floating between two bands of bar.
+            // shortcut: tabs stay 32px while their text zooms; upgrade when
+            // gpui-kit sizes tabs in rem.
+            .h(px(32.))
             .bg(theme.sidebar)
             .children(tabs);
         if let Some(selected) = selected {
