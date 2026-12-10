@@ -2,9 +2,9 @@
 id: M10-003
 title: Repository link and status
 phase: M10
-status: todo
+status: doing
 depends_on: [M10-001, M10-002a]
-branch:
+branch: task/M10-003-repository-link
 ---
 
 ## Goal
