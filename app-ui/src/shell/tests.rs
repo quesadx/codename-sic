@@ -6217,3 +6217,240 @@ fn reloading_tasks_keeps_the_dashboard_rows(cx: &mut TestAppContext) {
     })
     .expect("reloaded dashboard");
 }
+
+// --- palette and content hardening (M8-016) ---
+
+#[gpui_kit::test]
+fn command_palette_new_folder_and_new_project_open_their_prompts(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    for (query, mode) in [
+        ("new folder", PaletteMode::NewFolder),
+        ("new project", PaletteMode::NewProject),
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.press("ctrl-shift-p", cx);
+            shell.update(cx, |shell, cx| {
+                if let Some(palette) = &shell.palette {
+                    palette
+                        .state
+                        .update(cx, |state, cx| state.set_query(query, window, cx));
+                }
+            });
+            window.render_frame(cx);
+            window.press("enter", cx);
+        })
+        .expect("run create command");
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode)),
+            Some(mode),
+            "{query} must open its prompt instead of staying in the command list"
+        );
+        cx.update_window(handle, |_, window, cx| window.press("escape", cx))
+            .expect("close prompt");
+        cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn a_new_search_query_drops_the_older_hits_before_enter(cx: &mut TestAppContext) {
+    let temp = search_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-f", cx);
+    })
+    .expect("open search");
+    settle_search(cx);
+    cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+        .expect("first query");
+    settle_search(cx);
+    let before = cx.update(|cx| active_path(shell.read(cx)));
+    assert_eq!(
+        cx.update(|cx| shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .map(|palette| palette.hits.len())),
+        Some(1),
+        "the first query finds a hit"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("another", window, cx));
+            }
+        });
+    })
+    .expect("second query");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            command_rows(window).is_empty(),
+            "old hits must not stay confirmable under the new query"
+        );
+        assert_eq!(window.find("search-empty").label(), Some("Searching…"));
+        window.press("enter", cx);
+    })
+    .expect("confirm before the new results arrive");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        before,
+        "enter on the empty waiting list must not open the old hit"
+    );
+    assert!(
+        cx.update(|cx| shell.read(cx).palette.is_some()),
+        "enter on the empty waiting list keeps the palette"
+    );
+
+    settle_search(cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(command_rows(window), ["Beta"]);
+        let snippet = shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .and_then(|palette| palette.hits.first().map(|hit| hit.snippet.clone()))
+            .expect("hit snippet");
+        assert!(
+            !snippet.contains('\n'),
+            "snippets are joined once: {snippet:?}"
+        );
+    })
+    .expect("new results");
+}
+
+#[gpui_kit::test]
+fn a_search_result_from_a_closed_palette_does_not_populate_the_next_one(cx: &mut TestAppContext) {
+    let temp = search_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-f", cx);
+    })
+    .expect("open search");
+    settle_search(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.run_search("needle", window, cx));
+        shell.update(cx, |shell, cx| shell.close_palette(window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.open_palette(PaletteMode::Search, window, cx)
+        });
+    })
+    .expect("reopen search before the query settles");
+    settle_search(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            command_rows(window).is_empty(),
+            "the previous palette's hits must be discarded"
+        );
+        assert_eq!(
+            window.find("search-empty").label(),
+            Some("Type to search notes")
+        );
+    })
+    .expect("fresh palette");
+}
+
+#[gpui_kit::test]
+fn search_without_an_index_reports_the_error_instead_of_indexing_forever(cx: &mut TestAppContext) {
+    let temp = search_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-f", cx);
+    })
+    .expect("open search");
+    cx.update_window(handle, |_, window, cx| window.input("needle", cx))
+        .expect("query");
+    settle_search(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("search-empty").label(),
+            Some("Search is unavailable: no index path."),
+            "a missing index path is an error, not an endless indexing notice"
+        );
+    })
+    .expect("error message");
+}
+
+#[gpui_kit::test]
+fn a_failed_note_open_from_the_palette_keeps_focus_on_the_shell(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            active_editor(shell.read(cx))
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "the editor starts focused"
+        );
+        fs::remove_file(temp.path().join("zeta.md")).expect("remove the note after scanning");
+        window.press("ctrl-p", cx);
+    })
+    .expect("open the palette from the editor");
+
+    cx.update_window(handle, |_, window, cx| window.input("zeta", cx))
+        .expect("type the missing note");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .map(|palette| palette.ranked.clone())),
+        Some(vec!["zeta.md".to_owned()]),
+        "the query ranks the missing note first"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open a note that is gone");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("note-error").is_some(),
+            "the failed read is shown in the content pane"
+        );
+        assert!(
+            shell.read(cx).focus.is_focused(window),
+            "keys must not keep going to the hidden buffer the failed note replaced"
+        );
+    })
+    .expect("error state");
+}

@@ -9,6 +9,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A search still in flight for the palette this replaces must not land here.
+        self.search_load_id = self.search_load_id.wrapping_add(1);
         match mode {
             PaletteMode::Capture => self.capture_message = None,
             PaletteMode::NewNote
@@ -126,19 +128,35 @@ impl Shell {
             cx.notify();
             return;
         }
-        if !self.index_ready {
-            palette.status = Some("Indexing…".to_owned());
-            cx.notify();
-            return;
-        }
+        // Rows from the previous query must not be confirmable under this one.
+        palette.hits.clear();
+        palette.status = Some("Searching…".to_owned());
         let Some(index_path) = self.index_path.clone() else {
             palette.status = Some("Search is unavailable: no index path.".to_owned());
             cx.notify();
             return;
         };
+        if !self.index_ready {
+            palette.status = Some("Indexing…".to_owned());
+            cx.notify();
+            return;
+        }
 
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SEARCH_DEBOUNCE).await;
+            // A newer query or a closed palette makes this search pointless work.
+            let current = this
+                .update(cx, |shell, _| {
+                    shell.search_load_id == load_id
+                        && shell
+                            .palette
+                            .as_ref()
+                            .is_some_and(|palette| palette.mode == PaletteMode::Search)
+                })
+                .unwrap_or(false);
+            if !current {
+                return;
+            }
             let result = cx
                 .background_spawn(async move {
                     Index::open(&index_path)
@@ -169,7 +187,11 @@ impl Shell {
             return;
         }
         match result {
-            Ok(hits) => {
+            Ok(mut hits) => {
+                // FTS snippets keep source newlines; join once here, not every frame.
+                for hit in &mut hits {
+                    hit.snippet = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                }
                 // The empty state already says "No results found."; the count is
                 // only worth a line when there are rows to count.
                 palette.status = (!hits.is_empty()).then(|| count_label(hits.len(), "match"));
@@ -194,6 +216,17 @@ impl Shell {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    /// Keep focus on the shell while a just-opened note loads, so keys cannot edit
+    /// the hidden buffer it replaced; a successful load focuses the editor itself.
+    fn focus_shell_while_note_loads(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !matches!(
+            self.active_tab().map(|tab| &tab.body),
+            Some(NoteBody::Loaded { .. })
+        ) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     pub(super) fn dismiss_palette(
@@ -233,11 +266,14 @@ impl Shell {
         let hit = palette.hits.get(index.row).cloned();
         match mode {
             PaletteMode::Notes => {
+                // A row that shrank away or was never resolved must not close the palette.
+                let Some(path) = path else {
+                    return;
+                };
                 self.close_palette(window, cx);
-                if let Some(path) = path {
-                    self.pane = SidebarPane::Notes;
-                    self.open_note(path, OpenMode::Replace, window, cx);
-                }
+                self.pane = SidebarPane::Notes;
+                self.open_note(path, OpenMode::Replace, window, cx);
+                self.focus_shell_while_note_loads(window, cx);
             }
             PaletteMode::Commands => {
                 let Some((_, command)) = COMMANDS.get(index.row) else {
@@ -266,12 +302,8 @@ impl Shell {
                         self.open_search(&OpenSearch, window, cx);
                     }
                     CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
-                    CommandId::NewFolder => {
-                        self.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx)
-                    }
-                    CommandId::NewProject => {
-                        self.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx)
-                    }
+                    CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
+                    CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
@@ -299,11 +331,12 @@ impl Shell {
                 }
             }
             PaletteMode::Search => {
-                let query = state.read(cx).query(cx).to_string();
-                self.close_palette(window, cx);
+                // Enter while the new query has no rows yet must not close the palette.
                 let Some(hit) = hit else {
                     return;
                 };
+                let query = state.read(cx).query(cx).to_string();
+                self.close_palette(window, cx);
                 self.pane = SidebarPane::Notes;
                 self.pending_caret = Some((hit.path.clone(), query));
                 if self.open_note(hit.path, OpenMode::Replace, window, cx) {
@@ -312,6 +345,7 @@ impl Shell {
                     // A dirty replace keeps the caret for when Save or Discard opens it.
                     self.pending_caret = None;
                 }
+                self.focus_shell_while_note_loads(window, cx);
             }
             PaletteMode::NewNote => {
                 let title = state.read(cx).query(cx).to_string();
@@ -408,8 +442,7 @@ impl Shell {
                 .items(palette.hits.iter().enumerate().map(|(row, hit)| {
                     let title = hit.title.clone();
                     let path = hit.path.clone();
-                    // FTS snippets keep source newlines; one line keeps the row compact.
-                    let snippet = hit.snippet.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let snippet = hit.snippet.clone();
                     let id = format!("search-hit-{row}");
                     CommandItem::new().label(title.clone()).child(move |_, cx| {
                         div()

@@ -18,7 +18,6 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
 
-        let can_open_settings = self.config_dir.as_ref().is_some_and(|dir| dir.is_dir());
         let body = if self.is_dashboard_open() {
             if self.calendar.is_some() {
                 self.calendar_content(cx)
@@ -28,6 +27,9 @@ impl Shell {
         } else {
             match (&self.vault, self.active_tab()) {
                 (None, _) => {
+                    // The button only exists here, so stat the dir only here too.
+                    let can_open_settings =
+                        self.config_dir.as_ref().is_some_and(|dir| dir.is_dir());
                     let mut actions = vec![
                         Button::new("content-choose-vault")
                             .label("Choose vault folder…")
