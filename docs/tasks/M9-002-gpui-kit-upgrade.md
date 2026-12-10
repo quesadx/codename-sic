@@ -2,7 +2,7 @@
 id: M9-002
 title: gpui-kit 0.13 and Rust 1.100 upgrade
 phase: M9
-status: blocked
+status: todo
 depends_on: [M9-001]
 branch: ""
 ---

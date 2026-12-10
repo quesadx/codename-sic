@@ -4,7 +4,7 @@ Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
-met 2026-12-09); M9 Live Preview is post-release and spike-gated (not started); M6 done
+met 2026-12-09); M9 Live Preview spike passed on 2026-12-10 (M9-002 is todo); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
 2026-11-25). Projects are folders with one optional repo path and Open, and events can
@@ -340,10 +340,10 @@ link navigation and validation edges; the gate stays met.
 
 ## M9 — Live Preview (post-release, spike-gated)
 
-Gate: **not started; conditional on M9-001.** True Obsidian-style Live Preview in the
-note tabs, with rendered Markdown while typing and source revealed under the caret.
-M9-002..004 stay blocked unless the spike passes; otherwise D-0012 remains and no pins
-change. M10 and M11 land before the first release, so M9 does not gate it.
+Gate: **M9-001 go on 2026-12-10.** True Obsidian-style Live Preview in the note tabs,
+with rendered Markdown while typing and source revealed under the caret. M9-002 is todo
+and lands the platform upgrade; M9-003/004 stay blocked until it does. M10 and M11 land
+before the first release, so M9 does not gate it.
 
 | Task | Title |
 |---|---|

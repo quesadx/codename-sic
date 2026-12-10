@@ -60,6 +60,66 @@ If it passes:
 No custom WYSIWYG engine is planned. That would be a much larger, higher-risk project
 with its own ADR.
 
+## Spike result — M9-001 (2026-12-10)
+
+**Go.** Measured on this NixOS host (Xwayland) with a release build: Rust 1.100.0,
+`gpui-kit 0.13.0`, `gpui-pre 0.3.16`, `zorite-editor 0.11.13`, `gpui-bidi 0.1.3`,
+`zorite-markdown 0.10.3`. No fork or patch. The whole workspace builds and the gate
+passes. The only app changes 0.13 required were the asynchronous `gpui_kit::open_window`
+call in `app-ui/src/lib.rs` and the test-window fixture; `TextMark`/`BlockNode`,
+tree-sitter and `InputMode` needed no app change.
+
+Typing latency (keystroke to editor paint), 35–45 samples per position:
+
+| Note | Position | p50 | p95 | Worst |
+| --- | --- | ---: | ---: | ---: |
+| 10 KB | start | 9.8 ms | 17.5 ms | 18.0 ms |
+| 10 KB | middle | 10.5 ms | 18.2 ms | 18.6 ms |
+| 10 KB | end | 10.3 ms | 17.9 ms | 18.1 ms |
+| 100 KB | start | 12.4 ms | 19.4 ms | 20.2 ms |
+| 100 KB | middle | 12.6 ms | 19.5 ms | 20.1 ms |
+| 100 KB | end | 12.4 ms | 19.6 ms | 20.4 ms |
+| 400 KB | start | 18.5 ms | 25.9 ms | 26.7 ms |
+| 400 KB | middle | 18.6 ms | 26.7 ms | 27.4 ms |
+| 400 KB | end | 19.3 ms | 26.3 ms | 27.3 ms |
+
+Method: a branch-local example (`app-ui/examples/live_preview.rs`) drives a real window
+under X11 with `xdotool type --delay 60`. The host stamps `EditorEvent::Changed`, then a
+zero-size `canvas` painted after the editor in the same frame records the elapsed time.
+The timer covers input handling through the editor's paint, not a microbenchmark. The
+100 KB gate (p95 under 50 ms) passes with margin; 400 KB stays usable.
+
+Reveal-on-caret, caret scroll-into-view, page scrolling, undo/redo (coalesced), selection,
+copy/paste and a save/external-change conflict were exercised in the real window. Two
+editors in a two-tab window retained text, caret and undo across tab and live/source
+switches. `clear_markdown_style` restores raw source. The host must scroll the editor's
+auto-growing element itself: `caret_screen_bounds` plus a tracked `ScrollHandle` works,
+but the offset is negative-down and the scroll needs an explicit notify afterwards; the
+example records the exact sequence for M9-003/004.
+
+Accessibility: this host has no AT-SPI bus (`GTK_A11Y=none`), so the live debug tree is
+unavailable. Zorite's custom element publishes no AccessKit role/value, and the app's
+current `EditorState` also leaves `InputAccessibility` unset, so there is no regression
+and no new exposure. PRODUCT.md keeps keyboard-first as the accessibility requirement;
+if a platform a11y API becomes required, M9-004 must add an accessible source editor or
+zorite must expose a tree. IME: no fcitx/ibus exists on this host; zorite implements
+`EntityInputHandler`, but no live IME round-trip was possible.
+
+Dependencies and licences: one `gpui-pre 0.3.16` in the graph, no `openssl-sys` or
+`aws-lc-sys`. `cargo deny` requires the permissive BSL-1.0 for `xxhash-rust` (notify 9
+through gpui-component 0.13); `cargo tree -d` shows the usual transitive duplicates but
+no duplicate GPUI. `cargo tree -d`, `cargo deny check` and `cargo audit` are recorded in
+the task result.
+
+M9-002 landing diff: `rust-toolchain.toml` to 1.100.0, `Cargo.toml`
+`rust-version = "1.100"`, `gpui-kit = "=0.13.0"`, regenerate `Cargo.lock`, update
+`flake.lock`/`flake.nix` to `rustPackages_1_100` (the current nixpkgs has no Rust 1.100
+default), update CI to 1.100.x, land the async `open_window` adaptation and test fixture,
+add BSL-1.0 to `deny.toml`, and update AGENTS/stack_revision_2. No zorite in M9-002.
+
+Evidence: `docs/tasks/M9-001-live-preview-spike.md` Result; latency logs and X11
+screenshots under `/tmp/opencode/sic-m9-001-evidence/` (untracked).
+
 ## Consequences
 
 The app takes a platform upgrade (Rust 1.100, `gpui-kit 0.13.0`, Nix/CI) before it can

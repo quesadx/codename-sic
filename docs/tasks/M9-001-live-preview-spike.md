@@ -2,10 +2,10 @@
 id: M9-001
 title: Live Preview stack and editor spike
 phase: M9
-status: todo
+status: done
 depends_on: []
 parallel: true
-branch: ""
+branch: task/M9-001-live-preview-spike
 ---
 
 ## Goal
@@ -85,16 +85,16 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The app compiles against `gpui-kit 0.13.0` / `gpui-pre 0.3.16` or the exact
+- [x] The app compiles against `gpui-kit 0.13.0` / `gpui-pre 0.3.16` or the exact
       compile failure is recorded; no fork or local patch is used.
-- [ ] Zorite 0.11.13 builds and renders a real note with Live Preview, or the exact
+- [x] Zorite 0.11.13 builds and renders a real note with Live Preview, or the exact
       failure is recorded.
-- [ ] 10/100/400 KB typing, caret reveal, scroll, undo, save/conflict and two-tab
+- [x] 10/100/400 KB typing, caret reveal, scroll, undo, save/conflict and two-tab
       evidence are recorded with the measurement method.
-- [ ] Dependency, licence, duplicate-crate and accessibility evidence is recorded.
-- [ ] The proposed ADR states go/no-go; on no-go D-0012 stays and M9-002..004 remain
+- [x] Dependency, licence, duplicate-crate and accessibility evidence is recorded.
+- [x] The proposed ADR states go/no-go; on no-go D-0012 stays and M9-002..004 remain
       blocked; on go M9-002 is marked todo.
-- [ ] The spike does not merge stack or editor changes; `main` stays green.
+- [x] The spike does not merge stack or editor changes; `main` stays green.
 
 ## Verification
 
@@ -118,4 +118,37 @@ accessibility result, ADR path and the branch diff summary.
 
 ## Result
 
-Not started.
+**Go on 2026-12-10.** Branch `task/M9-001-live-preview-spike`; the stack and zorite
+changes stay on that branch and are not merged.
+
+Build: Rust 1.100.0 (Nix `rustPackages_1_100`), `gpui-kit 0.13.0`, `gpui-pre 0.3.16`,
+`zorite-editor 0.11.13`, `gpui-bidi 0.1.3`, `zorite-markdown 0.10.3`. No fork or patch.
+`cargo test --workspace` and `./scripts/check.sh` pass on the branch. The only app-side
+0.13 changes were the asynchronous `gpui_kit::open_window` in `app-ui/src/lib.rs` and the
+test-window fixture in `app-ui/src/shell/tests.rs`.
+
+Typing latency (keystroke to paint) at 35–45 samples per position: 10 KB p95 17.5–18.2 ms
+(worst 18.6); 100 KB p95 19.4–19.6 ms (worst 20.4); 400 KB p95 25.9–26.7 ms (worst
+27.4). The 100 KB p95 target is under 50 ms. Method: release build under X11; `xdotool
+type --delay 60`; timestamp at `EditorEvent::Changed`, read by a zero-size `canvas`
+painted after the editor in the same frame.
+
+Live Preview renders headings, emphasis, inline code, links/wikilinks, tasks, alerts,
+code and tables; the heading marker reveals under the caret and hides again when it
+leaves. `End` in the 400 KB note scrolls to the last paragraphs. Undo removed the last
+coalesced run and redo restored it; Ctrl-A/C/V and the save/external-change conflict
+worked (a conflict copy was written, the external file was preserved). Two editors kept
+text, caret and undo across tab and live/source switches.
+
+Accessibility: no AT-SPI bus on this host (`GTK_A11Y=none`), so the live tree is
+unavailable. Zorite's element has no AccessKit role/value and the current app editor also
+leaves `InputAccessibility` unset: no regression, but no programmatic a11y either. IME:
+no fcitx/ibus on the host; `EntityInputHandler` is implemented but untested live.
+Dependencies: one `gpui-pre 0.3.16`, no `openssl-sys`/`aws-lc-sys`; BSL-1.0 was added to
+`deny.toml` for `xxhash-rust` (notify 9 via gpui-component). `cargo deny check` passes;
+`cargo audit` reports 10 allowed unmaintained warnings and no vulnerabilities; `cargo
+tree -d` has the usual transitive duplicates and no duplicate GPUI.
+
+D-0035 records the go and the exact M9-002 landing diff; M9-002 is `todo`, M9-003/004
+stay blocked. Evidence logs and screenshots: `/tmp/opencode/sic-m9-001-evidence/`
+(untracked).
