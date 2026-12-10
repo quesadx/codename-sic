@@ -1,4 +1,4 @@
-//! Shared formatting, ranking and empty-state helpers.
+//! Shared formatting, ranking, empty-state and notice helpers.
 
 use super::*;
 
@@ -247,6 +247,57 @@ pub(super) fn match_offset(text: &str, query: &str) -> Option<usize> {
 
 pub(super) fn note_count(count: usize) -> String {
     count_label(count, "note")
+}
+
+/// The meaning of an inline notice, which decides its colour and announcement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeTone {
+    /// A confirmation or explanation: supporting information, not a warning.
+    Info,
+    /// A refusal, conflict or failure.
+    Danger,
+}
+
+/// One action outcome. The caller places it; [`inline_notice`] owns how it reads.
+#[derive(Clone, Debug)]
+pub(super) struct Notice {
+    pub(super) message: String,
+    pub(super) tone: NoticeTone,
+}
+
+impl Notice {
+    pub(super) fn info(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            tone: NoticeTone::Info,
+        }
+    }
+
+    pub(super) fn danger(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            tone: NoticeTone::Danger,
+        }
+    }
+}
+
+/// The shared inline notice: 12px text in the tone's colour. Info is muted;
+/// Danger is the theme's error colour. The ARIA role follows the tone so the
+/// meaning is not carried by colour alone.
+pub(super) fn inline_notice(id: &'static str, notice: &Notice, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    let (color, role) = match notice.tone {
+        NoticeTone::Info => (theme.muted_foreground, Role::Status),
+        NoticeTone::Danger => (theme.danger_foreground, Role::Alert),
+    };
+    div()
+        .id(id)
+        .role(role)
+        .test_support()
+        .aria_label(notice.message.clone())
+        .text_xs()
+        .text_color(color)
+        .child(notice.message.clone())
 }
 
 pub(super) fn centered_message(id: &'static str, label: String, color: Hsla) -> impl IntoElement {

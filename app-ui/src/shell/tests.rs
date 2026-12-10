@@ -359,13 +359,37 @@ fn trash_moves_the_note_into_the_bin_and_closes_its_tab(cx: &mut TestAppContext)
     assert!(!temp.path().join("alpha.md").exists());
     assert!(temp.path().join(".trash/alpha.md").is_file());
     assert!(cx.update(|cx| tab_paths(shell.read(cx)).is_empty()));
-    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("trash notice");
     assert!(
-        message
-            .as_deref()
-            .is_some_and(|message| message.contains("Moved alpha.md")),
-        "{message:?}"
+        notice.message.contains("Moved alpha.md"),
+        "{}",
+        notice.message
     );
+    assert_eq!(notice.tone, NoticeTone::Info);
+}
+
+#[gpui_kit::test]
+fn trash_notice_renders_when_the_tree_is_empty(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("only.md"), "body");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.trash_entry("only.md", window, cx));
+        window.render_frame(cx);
+        let notice = window.find("tree-message");
+        assert!(
+            notice
+                .label()
+                .is_some_and(|label| label.contains("Moved only.md")),
+            "{notice:?}"
+        );
+    })
+    .expect("trash the last note");
 }
 
 #[gpui_kit::test]
@@ -383,13 +407,11 @@ fn trash_refuses_a_note_with_unsaved_changes(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(temp.path().join("alpha.md").is_file());
-    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
-    assert!(
-        message
-            .as_deref()
-            .is_some_and(|message| message.contains("Unsaved")),
-        "{message:?}"
-    );
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("refusal notice");
+    assert!(notice.message.contains("Unsaved"), "{}", notice.message);
+    assert_eq!(notice.tone, NoticeTone::Danger);
 }
 
 #[gpui_kit::test]
@@ -2652,8 +2674,11 @@ fn changing_vault_with_a_dirty_tab_is_refused(cx: &mut TestAppContext) {
     .expect("refuse vault change");
     assert!(!cx.did_prompt_for_paths(), "the picker must stay closed");
 
-    let message = cx.update(|cx| shell.read(cx).tree_message.clone());
-    assert_eq!(message.as_deref(), Some(UNSAVED_VAULT));
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("vault refusal notice");
+    assert_eq!(notice.message, UNSAVED_VAULT);
+    assert_eq!(notice.tone, NoticeTone::Danger);
 }
 
 #[gpui_kit::test]

@@ -552,38 +552,30 @@ impl Shell {
             | PaletteMode::RenameNote => self
                 .entry_message
                 .clone()
-                .map(|message| ("new-note-message", message, true)),
+                .map(|message| ("new-note-message", message, NoticeTone::Danger)),
             PaletteMode::Capture => self
                 .capture_message
                 .clone()
-                .map(|message| ("capture-message", message, true)),
+                .map(|message| ("capture-message", message, NoticeTone::Danger)),
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
-                .map(|message| ("ics-message", message, true)),
+                .map(|message| ("ics-message", message, NoticeTone::Danger)),
             PaletteMode::Search if !palette.hits.is_empty() => palette
                 .status
                 .clone()
-                .map(|status| ("search-status", status, false)),
+                .map(|status| ("search-status", status, NoticeTone::Info)),
             _ => None,
         };
-        let command = if let Some((id, message, danger)) = footer {
+        let command = if let Some((id, message, tone)) = footer {
+            let notice = Notice { message, tone };
             command.footer(move |_, _, cx| {
                 div()
-                    .id(id)
-                    .test_support()
-                    .aria_label(message.clone())
                     .border_t_1()
                     .border_color(cx.theme().border)
                     .px_3()
                     .py_2()
-                    .text_xs()
-                    .text_color(if danger {
-                        cx.theme().danger_foreground
-                    } else {
-                        cx.theme().muted_foreground
-                    })
-                    .child(message.clone())
+                    .child(inline_notice(id, &notice, cx))
             })
         } else {
             command

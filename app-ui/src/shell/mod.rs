@@ -410,7 +410,7 @@ pub struct Shell {
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
     /// Create, rename and trash results or refusals shown in the Notes pane.
-    tree_message: Option<String>,
+    notes_notice: Option<Notice>,
     /// New-note, new-folder and rename prompt error, shown under the prompt.
     entry_message: Option<String>,
     /// Import/export prompt error, shown under the prompt until the next attempt.
@@ -1083,7 +1083,7 @@ impl Shell {
             task_message: None,
             task_load_id: 0,
             capture_message: None,
-            tree_message: None,
+            notes_notice: None,
             entry_message: None,
             ics_message: None,
             calendar: None,

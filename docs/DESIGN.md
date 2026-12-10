@@ -118,6 +118,8 @@ appearance.
 - A seam between two components is a 1px hairline that snaps to the shared edge and
   runs its full height. Inline prose and list metadata use `·`; never a `|` glyph.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
+- Action results use one inline notice: muted for a confirmation or status, danger for a
+  refusal or failure. A success never reads as an error.
 - Lists are contiguous rows, 26px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own

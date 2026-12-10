@@ -150,69 +150,67 @@ impl Shell {
     pub(super) fn notes_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
+        let border = theme.sidebar_border;
         let Some(vault) = &self.vault else {
             return empty_state("No vault open", muted).into_any_element();
         };
-        if vault.notes.is_empty() && vault.folders.is_empty() {
-            return Self::notes_empty_state(cx);
-        }
 
-        let sizes = self.tree.sizes.clone();
-
-        div()
+        let body = div()
             .id("notes-body")
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
-            .when_some(self.tree_message.clone(), |body, message| {
+            .when_some(self.notes_notice.as_ref(), |body, notice| {
                 body.child(
                     div()
-                        .id("tree-message")
-                        .test_support()
-                        .aria_label(message.clone())
                         .px_3()
-                        .pb_1()
-                        .text_xs()
-                        .text_color(danger)
-                        .child(message),
+                        .py_1()
+                        .border_b_1()
+                        .border_color(border)
+                        .child(inline_notice("tree-message", notice, cx)),
                 )
-            })
-            .child(
-                div()
-                    .id("note-list")
-                    .test_support()
+            });
+
+        if vault.notes.is_empty() && vault.folders.is_empty() {
+            return body.child(Self::notes_empty_state(cx)).into_any_element();
+        }
+
+        let sizes = self.tree.sizes.clone();
+
+        body.child(
+            div()
+                .id("note-list")
+                .test_support()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .context_menu({
+                    let shell = cx.entity().downgrade();
+                    move |menu, _, _| new_entry_menu(menu, shell.clone(), None)
+                })
+                // Only the rows in view are built, so a 5,000-note vault costs
+                // the same per frame as a 50-note one.
+                .child(
+                    v_virtual_list(
+                        cx.entity(),
+                        "note-tree",
+                        sizes,
+                        move |shell, range, _, cx| {
+                            let selected = shell.vault.as_ref().and_then(|vault| vault.selected);
+                            shell.tree.rows[range]
+                                .iter()
+                                .map(|row| Self::tree_row(row, selected, cx))
+                                .collect()
+                        },
+                    )
+                    .track_scroll(&self.tree_scroll)
                     .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .context_menu({
-                        let shell = cx.entity().downgrade();
-                        move |menu, _, _| new_entry_menu(menu, shell.clone(), None)
-                    })
-                    // Only the rows in view are built, so a 5,000-note vault costs
-                    // the same per frame as a 50-note one.
-                    .child(
-                        v_virtual_list(
-                            cx.entity(),
-                            "note-tree",
-                            sizes,
-                            move |shell, range, _, cx| {
-                                let selected =
-                                    shell.vault.as_ref().and_then(|vault| vault.selected);
-                                shell.tree.rows[range]
-                                    .iter()
-                                    .map(|row| Self::tree_row(row, selected, cx))
-                                    .collect()
-                            },
-                        )
-                        .track_scroll(&self.tree_scroll)
-                        .flex_1()
-                        .min_h_0(),
-                    ),
-            )
-            .into_any_element()
+                    .min_h_0(),
+                ),
+        )
+        .into_any_element()
     }
 
     fn notes_empty_state(cx: &mut Context<Self>) -> AnyElement {
@@ -511,13 +509,14 @@ impl Shell {
     ) {
         if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
             if self.calendar_editor.is_some() {
-                self.tree_message = Some("Save or cancel the event first.".to_owned());
+                self.notes_notice =
+                    Some(Notice::danger("Save or cancel the event first.".to_owned()));
                 cx.notify();
             }
             return;
         }
         self.entry_message = None;
-        self.tree_message = None;
+        self.notes_notice = None;
         self.open_palette(mode, window, cx);
         let Some(palette) = self.palette.as_mut() else {
             return;
@@ -712,7 +711,7 @@ impl Shell {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                self.tree_message = None;
+                self.notes_notice = None;
                 cx.notify();
             }
             Err(message) => {
@@ -805,7 +804,7 @@ impl Shell {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                self.tree_message = Some(format!("Renamed {from} to {to}."));
+                self.notes_notice = Some(Notice::info(format!("Renamed {from} to {to}.")));
                 cx.notify();
             }
             Err(message) => {
@@ -818,12 +817,14 @@ impl Shell {
     /// Move an entry to `.trash/`; unsaved buffers block it, open tabs close.
     pub(super) fn trash_entry(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
-            self.tree_message = Some("Save or cancel the event first.".to_owned());
+            self.notes_notice = Some(Notice::danger("Save or cancel the event first.".to_owned()));
             cx.notify();
             return;
         }
         if self.dirty_tree_entry(path, cx) {
-            self.tree_message = Some(format!("Unsaved changes: save before removing {path}."));
+            self.notes_notice = Some(Notice::danger(format!(
+                "Unsaved changes: save before removing {path}."
+            )));
             cx.notify();
             return;
         }
@@ -832,7 +833,7 @@ impl Shell {
         };
         let result = view.vault.trash(path);
         match result {
-            Ok(moved) => {
+            Ok(_) => {
                 let victims: Vec<usize> = self
                     .tabs
                     .iter()
@@ -845,9 +846,9 @@ impl Shell {
                     self.close_tab(index, window, cx);
                 }
                 self.reload_tree();
-                self.tree_message = Some(format!("Moved {path} to {moved}."));
+                self.notes_notice = Some(Notice::info(format!("Moved {path} to trash.")));
             }
-            Err(error) => self.tree_message = Some(error.to_string()),
+            Err(error) => self.notes_notice = Some(Notice::danger(error.to_string())),
         }
         cx.notify();
     }

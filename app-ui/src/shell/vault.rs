@@ -9,7 +9,7 @@ impl Shell {
     pub(super) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.iter().any(|tab| tab.is_dirty(cx)) {
             self.pane = SidebarPane::Notes;
-            self.tree_message = Some(UNSAVED_VAULT.to_owned());
+            self.notes_notice = Some(Notice::danger(UNSAVED_VAULT.to_owned()));
             cx.notify();
             return;
         }
@@ -88,11 +88,11 @@ impl Shell {
         self.calendar_editor = None;
         self.backlinks = BacklinkLoad::Loaded(Vec::new());
         self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
-        self.tree_message = match saved {
-            Some(Err(error)) => Some(format!(
+        self.notes_notice = match saved {
+            Some(Err(error)) => Some(Notice::danger(format!(
                 "Vault opened, but settings.json was not updated: {error}"
-            )),
-            _ => Some(format!("Opened vault {name}.")),
+            ))),
+            _ => Some(Notice::info(format!("Opened vault {name}."))),
         };
         self.pane = SidebarPane::Notes;
         self.rebuild_tree();
@@ -108,7 +108,7 @@ impl Shell {
     fn vault_notice(&mut self, message: String, cx: &mut Context<Self>) {
         if self.vault.is_some() {
             self.pane = SidebarPane::Notes;
-            self.tree_message = Some(message);
+            self.notes_notice = Some(Notice::danger(message));
         } else {
             self.error = Some(message);
         }
