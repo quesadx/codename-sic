@@ -7634,3 +7634,30 @@ fn moving_the_open_project_folder_follows_it(cx: &mut TestAppContext) {
     })
     .expect("project followed the move");
 }
+
+#[gpui_kit::test]
+fn palette_use_folder_as_project_opens_the_path_prompt(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("notes/alpha.md"), "# Alpha\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("use folder", window, cx));
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+    })
+    .expect("open the use-as-project prompt");
+
+    let mode = cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode));
+    assert_eq!(mode, Some(PaletteMode::UseFolder));
+}
