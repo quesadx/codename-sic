@@ -2,7 +2,7 @@
 id: M8-018
 title: Tab strip fills its height at every zoom
 phase: M8
-status: doing
+status: done
 depends_on: []
 branch: task/M8-018-tab-strip-height
 ---

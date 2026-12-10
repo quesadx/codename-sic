@@ -311,6 +311,7 @@ in M11-006. The detailed plan is
 | [M11-004](tasks/M11-004-multi-day-spans.md) | Multi-day event spans |
 | [M11-005](tasks/M11-005-claims-copy.md) | Claims copy and the event editor's series line |
 | [M11-006](tasks/M11-006-hardening.md) | Hardening pass over M11 |
+| [M11-007](tasks/M11-007-hardening-followup.md) | Hardening follow-up over the M11 surfaces |
 
 ## M9 — Live Preview (post-release, spike-gated)
 

@@ -71,6 +71,8 @@ pub enum CreateError {
     Exists,
     #[error("folders do not nest: {folder} is inside project {ancestor}")]
     Nested { folder: String, ancestor: String },
+    #[error("folders do not nest: {folder} already contains project {nested}")]
+    Contains { folder: String, nested: String },
     #[error("use a folder name without empty or dot-prefixed segments")]
     InvalidName,
 }
@@ -216,6 +218,20 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
                 ancestor: folder_label(ancestor).to_owned(),
             });
         }
+    }
+    // A marker below this folder would become nested and be ignored; refuse before
+    // writing so marking a parent cannot demote an existing project.
+    let entries = vault.list_entries()?;
+    let nested = entries
+        .notes
+        .iter()
+        .filter_map(|path| marker_folder(path))
+        .find(|marked| is_under(marked, &folder));
+    if let Some(nested) = nested {
+        return Err(CreateError::Contains {
+            folder,
+            nested: folder_label(nested).to_owned(),
+        });
     }
 
     let mut prefix = String::new();
@@ -395,6 +411,18 @@ mod tests {
             create(&vault, "notes"),
             Err(CreateError::Nested { ancestor, .. }) if ancestor.contains("vault root")
         ));
+    }
+
+    #[test]
+    fn create_refuses_a_folder_that_already_contains_a_project() {
+        let (directory, vault, _index) = indexed(&[(
+            "Projects/alpha/_project.md",
+            "---\nrepo: ../sic\n---\n# Alpha\n",
+        )]);
+
+        let error = create(&vault, "Projects").expect_err("nested marker");
+        assert!(matches!(error, CreateError::Contains { .. }), "{error}");
+        assert!(!directory.path().join("Projects/_project.md").exists());
     }
 
     #[test]

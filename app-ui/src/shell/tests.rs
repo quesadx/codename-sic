@@ -4433,8 +4433,63 @@ fn calendar_day_empty_state_covers_tasks_and_events(cx: &mut TestAppContext) {
             window.find("calendar-day-empty").label(),
             Some("Nothing on this day")
         );
+        let header = calendar_view::day_label(empty, today);
+        assert_eq!(
+            window.find("calendar-day-header").label(),
+            Some(header.as_str()),
+            "an empty day names only the day"
+        );
     })
     .expect("empty day");
+}
+
+#[gpui_kit::test]
+fn calendar_reentry_reloads_tasks_from_disk(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_task_fixture();
+    let tasks = temp.path().join("tasks.md");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    // Write behind the pane's back, as an editor save in the Notes pane would.
+    write(
+        &tasks,
+        &format!(
+            "- [ ] added later 📅 {today}\n\
+             - [ ] today task 📅 {today}\n\
+             - [ ] second task 📅 {today}\n\
+             - [x] done task 📅 {today}\n\
+             - [ ] tomorrow task 📅 {}\n",
+            today.tomorrow().expect("tomorrow")
+        ),
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-notes", cx);
+        window.render_frame(cx);
+        window.click("tab-calendar", cx);
+    })
+    .expect("leave and re-enter the calendar");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("3 open tasks"), "{header:?}");
+        assert!(
+            window
+                .find("calendar-day-task-0")
+                .label()
+                .is_some_and(|row| row.contains("added later")),
+            "the newly written task is the first row"
+        );
+    })
+    .expect("refreshed day list");
 }
 
 #[gpui_kit::test]
@@ -6360,7 +6415,10 @@ fn deleting_a_multi_event_resource_is_refused(cx: &mut TestAppContext) {
             .label()
             .expect("delete refusal")
             .to_owned();
-        assert!(message.contains("several events"), "{message:?}");
+        assert!(
+            message.contains("more than one event or task"),
+            "{message:?}"
+        );
     })
     .expect("refused delete");
     cx.run_until_parked();
@@ -7829,6 +7887,27 @@ fn use_as_project_marks_an_existing_folder_in_place(cx: &mut TestAppContext) {
         assert_eq!(window.find("project-path").label(), Some("notes"));
     })
     .expect("project page");
+}
+
+#[gpui_kit::test]
+fn a_folder_holding_a_project_cannot_become_one(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Projects/alpha/_project.md"), "# Alpha\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    assert!(
+        !cx.update(|cx| shell.read(cx).can_use_as_project("Projects")),
+        "an inner project would be nested"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.use_folder_as_project("Projects", window, cx));
+    })
+    .expect("refused mark");
+    assert!(
+        !temp.path().join("Projects/_project.md").exists(),
+        "the refusal writes no marker"
+    );
 }
 
 #[gpui_kit::test]

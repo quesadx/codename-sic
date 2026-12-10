@@ -489,8 +489,8 @@ impl Shell {
         };
         if source.calendar.component_count() != 1 {
             editor.message = Some(
-                "This .ics file holds several events; deleting it would remove them all. \
-                 Edit the file directly."
+                "This .ics file holds more than one event or task; deleting it would remove \
+                 them all. Edit the file directly."
                     .to_owned(),
             );
             self.calendar_editor = Some(editor);

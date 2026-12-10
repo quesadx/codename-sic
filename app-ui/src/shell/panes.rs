@@ -43,8 +43,10 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // An open dashboard keeps its rows while the reload runs; swapping in the
-        // loading row would blank the board mid-refresh.
-        if !(self.showing_view && self.project_open.is_some()) {
+        // loading row would blank the board or the Day list mid-refresh.
+        let dashboard_open = self.showing_view
+            && (self.project_open.is_some() || self.pane == SidebarPane::Calendar);
+        if !dashboard_open {
             self.tasks = TaskList::Loading;
         }
         cx.spawn_in(window, async move |this, cx| {
@@ -291,13 +293,11 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        let opening = self.calendar.is_none();
         self.pane = SidebarPane::Calendar;
         self.show_calendar_view(window, cx);
-        if opening {
-            // The Day list pairs the events with the tasks due that day.
-            self.load_tasks(window, cx);
-        }
+        // The Day list and the month dots pair events with the tasks due that day;
+        // reload on every entry so edits made in another pane are reflected.
+        self.load_tasks(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }

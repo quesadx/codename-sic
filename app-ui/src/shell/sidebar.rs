@@ -895,10 +895,15 @@ impl Shell {
             counts.push(count_label(event_count, "event"));
         }
         let count = counts.join(" · ");
+        let header_label = if count.is_empty() {
+            label.clone()
+        } else {
+            format!("{label} · {count}")
+        };
         let day_header = div()
             .id("calendar-day-header")
             .test_support()
-            .aria_label(format!("{label} · {count}"))
+            .aria_label(header_label)
             .flex()
             .items_center()
             .gap_2()

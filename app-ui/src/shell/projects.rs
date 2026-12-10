@@ -264,6 +264,12 @@ impl Shell {
         {
             return false;
         }
+        // A marker below this folder would be nested and ignored by the loader.
+        if view.notes.iter().any(|note| {
+            app_projects::marker_folder(note).is_some_and(|marked| in_entry(marked, folder))
+        }) {
+            return false;
+        }
         let root = view.vault.root();
         let mut ancestor = folder;
         loop {
