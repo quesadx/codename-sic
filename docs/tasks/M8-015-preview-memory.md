@@ -29,7 +29,7 @@ In: `app-ui/src/shell/editor.rs`, `app-ui/src/shell/format.rs`,
 `app-ui/src/shell/top_bar.rs`, `app-ui/src/shell/tests.rs`, `app-ui/Cargo.toml`,
 `Cargo.lock`, `PERFORMANCE.md`, this task file.
 
-Out: replacing the syntax highlighter (`MARKDOWN_HIGHLIGHTER.md` is a proposal, not
+Out: replacing the syntax highlighter (`docs/spikes/markdown-highlighter.md` is a proposal, not
 scheduled), virtualized preview, preview features, any visual redesign.
 
 ## Acceptance criteria

@@ -41,7 +41,7 @@ this task file.
 
 Out: `mod.rs` state, keymap and settings, new dependencies, theme tokens, new features
 or shortcuts, visual redesign, the pinned `gpui-kit` internals, replacing the syntax
-highlighter (`MARKDOWN_HIGHLIGHTER.md` stays proposed).
+highlighter (`docs/spikes/markdown-highlighter.md` stays proposed).
 
 ## Acceptance criteria
 
@@ -160,4 +160,4 @@ Follow-ups that need shared state, a signature or a product decision (not done h
 - A tab whose body is `Error` never retries the read; a transient read error is
   terminal until restart.
 - Calendar import/export still parse and write on the UI thread.
-- The syntax-highlighter replacement remains proposed in `MARKDOWN_HIGHLIGHTER.md`.
+- The syntax-highlighter replacement remains proposed in `docs/spikes/markdown-highlighter.md`.
