@@ -55,9 +55,9 @@ impl Shell {
                                     self.project_task_indices().len(),
                                     "open task",
                                 )];
-                                let done = self.project_done_count();
-                                if done > 0 {
-                                    facts.push(count_label(done, "done task"));
+                                let closed = self.project_closed_count();
+                                if closed > 0 {
+                                    facts.push(count_label(closed, "closed task"));
                                 }
                                 facts
                             }

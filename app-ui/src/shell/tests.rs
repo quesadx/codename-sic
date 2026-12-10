@@ -3985,7 +3985,7 @@ fn project_fixture() -> TempDir {
     );
     write(
         &temp.path().join("Projects/Sic/alpha.md"),
-        "- [ ] model task 📅 2026-12-01\n- [x] old task\n",
+        "- [ ] model task 📅 2026-12-01\n- [x] old task\n- [-] cancelled task\n",
     );
     write(
         &temp.path().join("Projects/Sic/notes/parser.md"),
@@ -5711,8 +5711,8 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         );
         assert_eq!(window.find("task-0").selected(), Some(true));
         assert_eq!(
-            window.find("project-done-count").label(),
-            Some("1 done task")
+            window.find("project-closed-count").label(),
+            Some("2 closed tasks")
         );
         assert!(
             window.try_find("project-note-0").is_none(),
@@ -5918,11 +5918,11 @@ fn project_page_title_opens_the_marker_and_tasks_act(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("project-done-count").label(),
-            Some("2 done tasks")
+            window.find("project-closed-count").label(),
+            Some("3 closed tasks")
         );
     })
-    .expect("done count follows");
+    .expect("closed count follows");
 }
 
 #[gpui_kit::test]
@@ -7681,6 +7681,10 @@ fn quick_capture_stays_closed_while_an_event_draft_is_open(cx: &mut TestAppConte
 fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     let first = fixture_vault();
     let second = tempfile::tempdir().expect("second vault");
+    write(
+        &second.path().join(".sic/workspace.json"),
+        r#"{"task_grouping":"project"}"#,
+    );
     let config = tempfile::tempdir().expect("config dir");
     let data = tempfile::tempdir().expect("data dir");
     let state = tempfile::tempdir().expect("state dir");
@@ -7702,8 +7706,14 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
         shell.tasks = TaskList::Loaded(Vec::new());
         shell.task_message = Some("old task error".to_owned());
         shell.project_message = Some("old project error".to_owned());
+        shell.set_task_grouping(TaskGrouping::Due, cx);
         cx.notify();
     });
+    assert_eq!(
+        Workspace::load(first.path()).task_grouping,
+        TaskGrouping::Due,
+        "the first vault keeps its grouping"
+    );
     let old_load = shell.read_with(cx, |shell, _| shell.task_load_id);
 
     cx.update_window(handle, |_, window, cx| {
@@ -7732,6 +7742,11 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     assert!(load_id > old_load, "in-flight loads must be invalidated");
     assert_eq!(task_message, None);
     assert_eq!(project_message, None);
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).task_grouping),
+        TaskGrouping::Project,
+        "the new vault's grouping replaces the old one"
+    );
 }
 
 #[gpui_kit::test]

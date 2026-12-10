@@ -66,16 +66,16 @@ appearance.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent
-  per level, a chevron that folds a folder (the folded set persists in the state
-  directory) and the Markdown suffix hidden. A note row is its name only; folders and
-  notes share one text column so the eye scans one edge. A project folder carries a
-  small muted square marker after its name. Tasks and Projects pin one primary action at
-  the bottom of the list (Capture task, New project); the Calendar Day list has none.
+  per level, a chevron that folds a folder (the folded set persists in the workspace
+  state) and the Markdown suffix hidden. A note row is its name only; folders and notes
+  share one text column so the eye scans one edge. A project folder carries a small
+  muted square marker after its name. Tasks and Projects pin one primary action at the
+  bottom of the list (Capture task, New project); the Calendar Day list has none.
   Right-click a note for Open / Open in new tab / Rename / Reveal / Move to trash, a
   folder for Open project (when marked) / New note / New folder / Use as project /
   Rename / Reveal / Move to trash, and the empty list for the two create actions; the
-  File menu repeats them for keyboard
-  users. Moving to trash renames the entry into `.trash/` in the vault and closes its
+  File menu repeats them for keyboard users. Moving to trash renames the entry into
+  `.trash/` in the vault and closes its
   tabs; a dirty buffer refuses it. The View menu can hide the sidebar or move it to
   the right edge; the choice persists. The status bar counts the active pane; the
   rail's filled cell marks which one.
@@ -107,10 +107,10 @@ appearance.
 - Project page: a 34px header that wraps when narrow, with back, the folder-name title
   (opens the project note), the muted folder path, New note, New task and close; then one
   repository row with a muted status line, the declared path and an **Open** action, the
-  project's open tasks in the Tasks row style, and a muted done count. Closed tasks are
-  not rows and there is no notes list: the tree is the index. Escape returns to the
-  previous note; back returns to the project list. There is no status, board, timeline,
-  milestones or owners surface.
+  project's open tasks in the Tasks row style, and a muted closed-task count. Closed
+  tasks are not rows and there is no notes list: the tree is the index. Escape returns to
+  the previous note; back returns to the project list. There is no status, board,
+  timeline, milestones or owners surface.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
   darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character

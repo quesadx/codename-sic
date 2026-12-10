@@ -1,7 +1,7 @@
 //! Read-only calendar data for the month and week views.
 //!
 //! One vdir collection at `<vault>/calendar` is loaded into flat, sorted items. The view
-//! only needs a start date, an optional wall time and a label; it never writes the store.
+//! needs the covered range, an optional wall time and a label; it never writes the store.
 
 use std::path::Path;
 

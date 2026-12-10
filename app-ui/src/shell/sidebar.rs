@@ -783,6 +783,8 @@ impl Shell {
 
     /// The Calendar Day list: open tasks due the selected day, then all-day
     /// events, then timed events. Task and event loads fail independently.
+    // shortcut: the Day list is pointer-first, add a focus model when it becomes a
+    // primary task surface.
     pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;

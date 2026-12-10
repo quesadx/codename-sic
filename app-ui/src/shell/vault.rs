@@ -77,6 +77,7 @@ impl Shell {
         self.pending_replace = None;
         self.load_seq = self.load_seq.wrapping_add(1);
         let workspace = Workspace::load(&root);
+        self.task_grouping = workspace.task_grouping;
         self.collapsed = workspace
             .collapsed
             .iter()

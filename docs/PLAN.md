@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M11 markdown-first surfaces done (M11-001…M11-005, gate met 2026-12-10); M10
+Status: M11 markdown-first surfaces done (M11-001…M11-006, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview is post-release and spike-gated (not started); M6 done
@@ -299,7 +299,8 @@ Gate: **met on 2026-12-10.** One Tasks pane with By project / By due; the projec
 the folder's work surface; the Calendar Day list shows events and open due tasks;
 selecting a lens never changes the open calendar/project content; multi-day events render
 on every covered day and PRODUCT stops claiming recurrence. `./scripts/check.sh` is green.
-Evidence: task logs M11-001…M11-005 and their app-ui tests. The detailed plan is
+Evidence: task logs M11-001…M11-006, their app-ui tests and the X11 screenshots recorded
+in M11-006. The detailed plan is
 [plans/markdown-first.md](plans/markdown-first.md).
 
 | Task | Title |

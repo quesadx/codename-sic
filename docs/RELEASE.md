@@ -36,8 +36,8 @@ surface instead of a second copy of the tree.
 - The project page is the work surface: the title opens the project note, New note and
   New task create work, one repository row shows branch, changes and the latest commit
   with an **Open** action, and the open tasks use the same rows and actions as Tasks. A
-  muted done count is the only trace of closed tasks; there is no notes list because the
-  tree is the index.
+  muted closed-task count is the only trace of done and cancelled work; there is no notes
+  list because the tree is the index.
 - Capture goes to the open project's `Inbox.md`, the active note's project inbox, or the
   vault `Inbox.md`.
 

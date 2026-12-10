@@ -565,7 +565,8 @@ impl Shell {
             .collect()
     }
 
-    pub(super) fn project_done_count(&self) -> usize {
+    /// Every closed task in the open project; done and cancelled both count.
+    pub(super) fn project_closed_count(&self) -> usize {
         let Some(project) = self.open_project_ref() else {
             return 0;
         };
@@ -575,7 +576,7 @@ impl Shell {
         tasks
             .iter()
             .filter(|task| {
-                task.status == TaskStatus::Done.as_str() && task_in_project(task, project)
+                task.status != TaskStatus::Todo.as_str() && task_in_project(task, project)
             })
             .count()
     }
@@ -1064,15 +1065,15 @@ impl Shell {
             }
         }
         if matches!(self.tasks, TaskList::Loaded(_)) {
-            let done = count_label(self.project_done_count(), "done task");
+            let closed = count_label(self.project_closed_count(), "closed task");
             rows.push(
                 div()
-                    .id("project-done-count")
+                    .id("project-closed-count")
                     .test_support()
-                    .aria_label(done.clone())
+                    .aria_label(closed.clone())
                     .text_xs()
                     .text_color(muted)
-                    .child(done)
+                    .child(closed)
                     .into_any_element(),
             );
         }

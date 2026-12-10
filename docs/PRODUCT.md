@@ -74,9 +74,9 @@ captured under X11.
   ICS import/export. Recurrence is marked, not expanded: only the stored occurrence is
   shown. CalDAV sync is deferred (D-0034).
 - **Projects:** a vault folder with a `_project.md` marker and one optional `repo:`
-  path; the page is the folder's work surface — repository status, open tasks, a done
-  count and the actions to add work. The Notes tree is the index and marks project
-  folders.
+  path; the page is the folder's work surface — repository status, open tasks, a
+  closed-task count and the actions to add work. The Notes tree is the index and marks
+  project folders.
 - **Command palette:** every command reachable by keyboard.
 
 ### Data rules
