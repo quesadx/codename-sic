@@ -51,7 +51,8 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
         // One family everywhere; bundle version 2.700 (OFL-1.1, see app-ui/assets/fonts).
         theme.font_family = "Lilex".into();
         theme.mono_font_family = "Lilex".into();
-        theme.mono_font_size = px(14.);
+        // Matches shell::BASE_MONO_SIZE; the shell rescales both sizes for zoom.
+        theme.mono_font_size = px(13.);
         // Sharp corners everywhere; a rounded control would break the world.
         theme.radius = px(0.);
         theme.radius_lg = px(0.);

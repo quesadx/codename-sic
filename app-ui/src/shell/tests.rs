@@ -6848,3 +6848,222 @@ fn a_link_open_of_an_unreadable_note_keeps_focus_off_the_hidden_editor(cx: &mut 
     })
     .expect("readable note focused");
 }
+
+// --- shell hardening (M8-016) ---
+
+#[gpui_kit::test]
+fn task_pane_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let mut body = String::new();
+    for task in 0..400 {
+        body.push_str(&format!("- [ ] task {task}\n"));
+    }
+    write(&temp.path().join("tasks.md"), &body);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("end", cx);
+        // The virtual list applies its deferred scroll on the next prepaint.
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("task-399").is_some(),
+            "End must bring the last task into view"
+        );
+    })
+    .expect("task pane end");
+}
+
+#[gpui_kit::test]
+fn agenda_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let today = jiff::ZonedDateTime::now().date();
+    let mut body = String::new();
+    for task in 0..400 {
+        let due = today
+            .checked_add(jiff::Span::new().days(task + 1))
+            .expect("due date");
+        body.push_str(&format!("- [ ] agenda {task} 📅 {due}\n"));
+    }
+    write(&temp.path().join("agenda.md"), &body);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_agenda_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("end", cx);
+        window.render_frame(cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("task-399").is_some(),
+            "End must bring the last agenda task into view"
+        );
+    })
+    .expect("agenda end");
+}
+
+#[gpui_kit::test]
+fn agenda_routes_calendar_keys_to_the_grid_and_keeps_task_navigation(cx: &mut TestAppContext) {
+    let (temp, _, _, _) = agenda_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_agenda_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("right", cx);
+        window.press("down", cx);
+    })
+    .expect("agenda keys");
+    let (anchor, selected) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (
+            shell.calendar.as_ref().map(|view| view.anchor),
+            shell.task_selected,
+        )
+    });
+    assert_eq!(
+        anchor,
+        Some(
+            jiff::ZonedDateTime::now()
+                .date()
+                .tomorrow()
+                .expect("tomorrow")
+        )
+    );
+    assert_eq!(selected, 1, "up/down still move the task selection");
+}
+
+#[gpui_kit::test]
+fn quick_capture_stays_closed_while_an_event_draft_is_open(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.input("Draft", cx);
+        window.press("ctrl-n", cx);
+        window.render_frame(cx);
+        assert!(
+            shell.read(cx).palette.is_none(),
+            "capture must not open over the event form"
+        );
+        assert!(window.try_find("calendar-editor").is_some());
+    })
+    .expect("capture blocked");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn switching_vault_drops_old_tasks_and_follow_up_states(cx: &mut TestAppContext) {
+    let first = fixture_vault();
+    let second = tempfile::tempdir().expect("second vault");
+    let config = tempfile::tempdir().expect("config dir");
+    let data = tempfile::tempdir().expect("data dir");
+    let state = tempfile::tempdir().expect("state dir");
+    let paths = app_runtime::AppPaths::from_dirs(
+        config.path().to_path_buf(),
+        data.path().to_path_buf(),
+        state.path().to_path_buf(),
+    );
+    let (handle, shell) = open_shell_with_paths(
+        Some(first.path().to_path_buf()),
+        ShellPaths {
+            app: Some(paths),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    shell.update(cx, |shell, cx| {
+        shell.tasks = TaskList::Loaded(Vec::new());
+        shell.follow_ups = FollowUpLoad::Loading;
+        shell.follow_ups_message = Some("old vault follow-ups".to_owned());
+        cx.notify();
+    });
+    let old_load = shell.read_with(cx, |shell, _| shell.task_load_id);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-settings", cx);
+        window.render_frame(cx);
+        window.click("menu-settings-vault", cx);
+    })
+    .expect("choose vault");
+    cx.simulate_path_prompt_response({
+        let chosen = second.path().to_path_buf();
+        move |_| Some(vec![chosen])
+    });
+    cx.run_until_parked();
+
+    let (tasks_loading, load_id, follow_up_idle, follow_up_message) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (
+            matches!(shell.tasks, TaskList::Loading),
+            shell.task_load_id,
+            matches!(shell.follow_ups, FollowUpLoad::Idle),
+            shell.follow_ups_message.clone(),
+        )
+    });
+    assert!(tasks_loading, "old vault tasks must not survive the switch");
+    assert!(load_id > old_load, "in-flight loads must be invalidated");
+    assert!(follow_up_idle, "old vault follow-up states must be dropped");
+    assert_eq!(follow_up_message, None);
+}
+
+#[gpui_kit::test]
+fn a_stale_backlink_context_menu_opens_the_note_it_shows(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    write(&temp.path().join("gamma.md"), "# Gamma\n");
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-1", cx);
+    })
+    .expect("open beta");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-links", cx);
+    })
+    .expect("open links pane");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
+        window.right_click("backlink-0", cx);
+    })
+    .expect("open backlink menu");
+    // Simulate a refresh renumbering the list while the menu is still open.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.backlinks =
+                BacklinkLoad::Loaded(vec!["gamma.md".to_owned(), "alpha.md".to_owned()]);
+        });
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(menu_rows(window), ["Open", "Open in new tab"]);
+        let mut menu = window.within("backlink-0");
+        let open = menu
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|row| row.label() == Some("Open"))
+            .and_then(|row| row.path().last().cloned())
+            .expect("Open item");
+        menu.click(open, cx);
+    })
+    .expect("open from stale menu");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+}

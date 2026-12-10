@@ -76,6 +76,12 @@ impl Shell {
         self.active = None;
         self.pending_replace = None;
         self.load_seq = self.load_seq.wrapping_add(1);
+        // Drop the old vault's task rows and follow-up states; the bumped id
+        // invalidates a task load still in flight for the previous vault.
+        self.task_load_id = self.task_load_id.wrapping_add(1);
+        self.tasks = TaskList::Loading;
+        self.follow_ups = FollowUpLoad::Idle;
+        self.follow_ups_message = None;
         self.showing_view = false;
         self.project_open = None;
         self.calendar = None;

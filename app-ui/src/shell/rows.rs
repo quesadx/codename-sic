@@ -521,6 +521,9 @@ pub(super) fn backlink_row(
     let foreground = theme.sidebar_foreground;
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
+    // Resolve the captured path, not the row index: a refresh can renumber the
+    // backlink list between this frame and a click.
+    let target = path.to_owned();
     div()
         .id(format!("backlink-{index}"))
         .role(Role::ListItem)
@@ -537,23 +540,28 @@ pub(super) fn backlink_row(
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
         .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.open_backlink(index, window, cx);
-        }))
+        .on_click({
+            let target = target.clone();
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_vault_note(&target, window, cx);
+            })
+        })
         .context_menu({
             let shell = cx.entity().downgrade();
-            let target = path.to_owned();
             move |menu, _, _| {
                 let open = shell.clone();
                 let new_tab = shell.clone();
-                let target_new = target.clone();
+                let open_target = target.clone();
+                let new_tab_target = target.clone();
                 menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
-                    let _ = open.update(cx, |this, cx| this.open_backlink(index, window, cx));
+                    let _ = open.update(cx, |this, cx| {
+                        this.open_vault_note(&open_target, window, cx);
+                    });
                 }))
                 .item(
                     PopupMenuItem::new("Open in new tab").on_click(move |_, window, cx| {
                         let _ = new_tab.update(cx, |this, cx| {
-                            this.open_note(target_new.clone(), OpenMode::NewTab, window, cx);
+                            this.open_note(new_tab_target.clone(), OpenMode::NewTab, window, cx);
                         });
                     }),
                 )

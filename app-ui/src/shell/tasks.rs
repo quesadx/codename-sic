@@ -1,5 +1,7 @@
 //! Task selection, toggling, capture and note-writing actions.
 
+use gpui_kit::ScrollStrategy;
+
 use super::*;
 
 impl Shell {
@@ -61,8 +63,38 @@ impl Shell {
         };
         if next != self.task_selected {
             self.task_selected = next;
+            // The lists are virtualised; a selection moved past the viewport
+            // would otherwise be invisible and Enter would open an unseen row.
+            match self.pane {
+                SidebarPane::Tasks => self
+                    .task_scroll
+                    .scroll_to_item(next, ScrollStrategy::Nearest),
+                SidebarPane::Agenda => {
+                    if let Some(row) = self.agenda_row(next) {
+                        self.agenda_scroll
+                            .scroll_to_item(row, ScrollStrategy::Nearest);
+                    }
+                }
+                _ => {}
+            }
             cx.notify();
         }
+    }
+
+    /// Flat row index of a task in the agenda's interleaved group headers.
+    fn agenda_row(&self, task: usize) -> Option<usize> {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return None;
+        };
+        let mut row = 0;
+        for group in agenda_groups(tasks, jiff::ZonedDateTime::now().date()) {
+            row += 1;
+            if let Some(offset) = group.tasks.iter().position(|&index| index == task) {
+                return Some(row + offset);
+            }
+            row += group.tasks.len();
+        }
+        None
     }
 
     /// Task indices visible in the current pane. The agenda hides closed tasks.

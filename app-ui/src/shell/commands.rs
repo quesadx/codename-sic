@@ -10,7 +10,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.is_some() || self.vault.is_none() {
+        if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
             return;
         }
         self.open_palette(PaletteMode::Capture, window, cx);
