@@ -225,6 +225,41 @@ impl Task {
         }
     }
 
+    /// Set or clear this task's `📅` due date in `text`, preserving every other byte.
+    ///
+    /// Returns `None` unless `text` still holds this task's checkbox state, so a stale
+    /// offset can never rewrite unrelated text. Setting the same date twice is a no-op.
+    pub fn set_due(&self, text: &str, due: Option<Date>) -> Option<String> {
+        if !matches!(text.get(self.state_range.clone())?, " " | "x" | "X" | "-") {
+            return None;
+        }
+        text.get(self.title_range.clone())?;
+        match (&self.metadata.due, due) {
+            (Some(field), Some(date)) if field.value == date => Some(text.to_owned()),
+            (Some(field), Some(date)) => {
+                let token = format!("📅 {date}");
+                Some(splice(text, field.range.clone(), &token))
+            }
+            (Some(field), None) => {
+                let mut start = field.range.start;
+                if text
+                    .get(start.saturating_sub(1)..start)
+                    .is_some_and(|space| matches!(space, " " | "\t"))
+                {
+                    start -= 1;
+                }
+                Some(splice(text, start..field.range.end, ""))
+            }
+            (None, Some(date)) => {
+                let content = text.get(self.title_range.clone())?;
+                let end =
+                    self.title_range.start + content.trim_end_matches([' ', '\t', '\r']).len();
+                Some(splice(text, end..end, &format!(" 📅 {date}")))
+            }
+            (None, None) => Some(text.to_owned()),
+        }
+    }
+
     /// Replace this task's checkbox state in `text`, preserving every other byte.
     ///
     /// Returns `None` unless `text` contains this task's state byte, so a stale offset
@@ -245,6 +280,15 @@ impl Task {
         updated.push_str(&text[self.state_range.end..]);
         Some(updated)
     }
+}
+
+/// Replace `range` in `text` with `with`.
+fn splice(text: &str, range: Range<usize>, with: &str) -> String {
+    let mut updated = String::with_capacity(text.len() + with.len());
+    updated.push_str(&text[..range.start]);
+    updated.push_str(with);
+    updated.push_str(&text[range.end..]);
+    updated
 }
 
 fn checkbox(input: &str) -> Option<(TaskStatus, usize)> {
@@ -653,6 +697,45 @@ mod tests {
     }
 
     #[test]
+    fn set_due_inserts_replaces_and_clears_only_the_token() {
+        let original = "- [ ] Ship parser ⏫ project: M3\r\n* [x] done\n";
+        let task = &parse(original)[0];
+        let set = task
+            .set_due(original, Some(Date::constant(2026, 12, 1)))
+            .expect("set due");
+        assert_eq!(
+            set,
+            "- [ ] Ship parser ⏫ project: M3 📅 2026-12-01\r\n* [x] done\n"
+        );
+        assert_eq!(
+            parse(&set)[0]
+                .set_due(&set, Some(Date::constant(2026, 12, 1)))
+                .as_deref(),
+            Some(set.as_str()),
+            "setting the same date twice is a no-op"
+        );
+        let replaced = parse(&set)[0]
+            .set_due(&set, Some(Date::constant(2026, 12, 2)))
+            .expect("replace due");
+        assert_eq!(
+            replaced,
+            "- [ ] Ship parser ⏫ project: M3 📅 2026-12-02\r\n* [x] done\n"
+        );
+        assert_eq!(
+            parse(&replaced)[0].set_due(&replaced, None).as_deref(),
+            Some("- [ ] Ship parser ⏫ project: M3\r\n* [x] done\n")
+        );
+    }
+
+    #[test]
+    fn set_due_keeps_following_metadata_and_rejects_stale_ranges() {
+        let text = "- [ ] task 📅 2026-12-01 ⏫\n";
+        let cleared = parse(text)[0].set_due(text, None).expect("clear");
+        assert_eq!(cleared, "- [ ] task ⏫\n");
+        assert_eq!(parse(&cleared)[0].set_due("", None), None);
+    }
+
+    #[test]
     fn append_capture_preserves_bytes_and_line_endings() {
         assert_eq!(
             append_capture("", "buy milk").as_deref(),
@@ -719,6 +802,21 @@ mod tests {
     }
 
     proptest! {
+        #[test]
+        fn due_set_then_clear_restores_the_line(title in "[A-Za-z]+( [A-Za-z]+){0,3}") {
+            let original = format!("- [ ] {title}\n");
+            let task = &parse(&original)[0];
+            let set = task
+                .set_due(&original, Some(Date::constant(2026, 12, 1)))
+                .expect("set due");
+            let cleared = parse(&set)[0].set_due(&set, None).expect("clear due");
+            prop_assert_eq!(cleared, original);
+            let twice = parse(&set)[0]
+                .set_due(&set, Some(Date::constant(2026, 12, 1)))
+                .expect("set again");
+            prop_assert_eq!(twice, set);
+        }
+
         #[test]
         fn task_offsets_stay_inside_the_source(text in arbitrary_text()) {
             let tasks = parse(&text);

@@ -38,7 +38,13 @@ impl Shell {
                         cells
                     }
                     SidebarPane::Tasks => vec![match &self.tasks {
-                        TaskList::Loaded(tasks) => count_label(tasks.len(), "task"),
+                        TaskList::Loaded(tasks) => count_label(
+                            tasks
+                                .iter()
+                                .filter(|task| task.status == TaskStatus::Todo.as_str())
+                                .count(),
+                            "open task",
+                        ),
                         _ => self.pane.label().to_owned(),
                     }],
                     SidebarPane::Agenda => vec![match &self.tasks {

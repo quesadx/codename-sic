@@ -2358,10 +2358,10 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New project",
                 "Use folder as project",
                 "Capture task",
+                "Set due date",
+                "Clear due date",
                 "New calendar event",
-                "Go to calendar",
-                "Go to tasks",
-                "Go to agenda"
+                "Go to calendar"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -4661,13 +4661,16 @@ fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
             overdue.starts_with("[ ] overdue task · due "),
             "label was {overdue:?}"
         );
-        let today_task = format!("[ ] today task · due {today}");
+        let today_task = format!("[ ] today task · due {today} · alpha");
         assert_eq!(window.find("task-1").label(), Some(today_task.as_str()));
-        let tomorrow_task = format!("[ ] tomorrow task · due {tomorrow}");
+        let tomorrow_task = format!("[ ] tomorrow task · due {tomorrow} · beta");
         assert_eq!(window.find("task-2").label(), Some(tomorrow_task.as_str()));
-        let later_task = format!("[ ] later task · due {later}");
+        let later_task = format!("[ ] later task · due {later} · beta");
         assert_eq!(window.find("task-3").label(), Some(later_task.as_str()));
-        assert_eq!(window.find("task-4").label(), Some("[ ] no due task"));
+        assert_eq!(
+            window.find("task-4").label(),
+            Some("[ ] no due task · beta")
+        );
         assert!(window.try_find("task-5").is_none(), "done task is hidden");
         assert!(
             window.try_find("task-6").is_none(),
@@ -4800,7 +4803,7 @@ fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let today_task = format!("[ ] saved task · due {today}");
+        let today_task = format!("[ ] saved task · due {today} · alpha");
         let labels: Vec<String> = (0..8)
             .filter_map(|index| {
                 window
@@ -4852,21 +4855,24 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] alpha task · due 2026-11-20")
+            Some("[ ] alpha task · due 2026-11-20 · alpha")
         );
-        assert_eq!(window.find("task-1").label(), Some("[ ] later task · high"));
+        assert_eq!(
+            window.find("task-1").label(),
+            Some("[ ] later task · high · alpha")
+        );
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21")
+            Some("[ ] beta task · scheduled 2026-11-21 · beta")
         );
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] done task · due 2026-11-19")
+            Some("[x] done task · due 2026-11-19 · alpha")
         );
         assert_eq!(window.find("task-0").selected(), Some(true));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
-        assert!(status.contains("4 tasks"), "status was {status:?}");
+        assert!(status.contains("3 open tasks"), "status was {status:?}");
     })
     .expect("render tasks");
 }
@@ -4933,7 +4939,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] beta task · scheduled 2026-11-21")
+            Some("[x] beta task · scheduled 2026-11-21 · beta")
         );
         window.press("end", cx);
         window.press("space", cx);
@@ -4946,7 +4952,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21")
+            Some("[ ] beta task · scheduled 2026-11-21 · beta")
         );
     })
     .expect("beta open again");
@@ -5046,7 +5052,7 @@ fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
         // The refresh dropped alpha's tasks; only beta's task remains.
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] beta task · scheduled 2026-11-21")
+            Some("[ ] beta task · scheduled 2026-11-21 · beta")
         );
         assert!(window.try_find("task-1").is_none());
     })
@@ -5157,7 +5163,7 @@ fn quick_capture_refreshes_the_tasks_pane(cx: &mut TestAppContext) {
         );
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
-        assert!(status.contains("5 tasks"), "status was {status:?}");
+        assert!(status.contains("4 open tasks"), "status was {status:?}");
     })
     .expect("captured task listed");
 }
@@ -5254,10 +5260,10 @@ fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("sidebar-empty").label(), Some("No tasks"));
+        assert_eq!(window.find("sidebar-empty").label(), Some("No open tasks"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
-        assert!(status.contains("0 tasks"), "status was {status:?}");
+        assert!(status.contains("0 open tasks"), "status was {status:?}");
     })
     .expect("empty tasks");
 
@@ -5343,13 +5349,13 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert!(commit.contains("initial"), "{commit:?}");
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] model task · due 2026-12-01")
+            Some("[ ] model task · due 2026-12-01 · alpha")
         );
         assert!(
             window.try_find("task-1").is_none(),
             "another project's task is hidden"
         );
-        assert_eq!(window.find("task-2").label(), Some("[x] old task"));
+        assert_eq!(window.find("task-2").label(), Some("[x] old task · alpha"));
         assert_eq!(window.find("task-0").selected(), Some(true));
         assert_eq!(window.find("project-note-0").label(), Some("alpha.md"));
         assert_eq!(window.find("project-note-1").label(), Some("parser.md"));
@@ -5411,7 +5417,7 @@ fn legacy_project_page_shows_the_banner_and_hides_folder_actions(cx: &mut TestAp
             window.find("project-repo-status").label(),
             Some("main · clean")
         );
-        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task"));
+        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task · Zed"));
         assert_eq!(window.find("task-1").selected(), Some(true));
 
         window.press("space", cx);
@@ -7523,4 +7529,210 @@ fn project_repository_refuses_a_non_git_folder_without_writing(cx: &mut TestAppC
         assert!(message.contains("Not a git repository"), "{message:?}");
     })
     .expect("inline refusal");
+}
+
+#[gpui_kit::test]
+fn tasks_pane_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("task-group-Projects/Sic/_project.md").label(),
+            Some("Sic · 1 open")
+        );
+        assert_eq!(
+            window.find("task-group-Projects/Zed.md").label(),
+            Some("Zed · 1 open")
+        );
+        assert_eq!(
+            window.find("task-0").label(),
+            Some("[ ] model task · due 2026-12-01 · alpha")
+        );
+        assert_eq!(window.find("task-1").label(), Some("[ ] legacy task · Zed"));
+        assert_eq!(window.find("task-2").label(), Some("[x] old task · alpha"));
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("2 open tasks"), "status was {status:?}");
+
+        window.press("down", cx);
+        assert_eq!(window.find("task-1").selected(), Some(true));
+        window.press("down", cx);
+        assert_eq!(
+            window.find("task-2").selected(),
+            Some(true),
+            "the Zed header is skipped"
+        );
+    })
+    .expect("grouped tasks");
+}
+
+#[gpui_kit::test]
+fn capture_target_follows_the_page_and_the_active_note(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).capture_target()),
+        "Projects/Broken/Inbox.md",
+        "the restored first note is inside the Broken project folder"
+    );
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).capture_target()),
+        "Projects/Sic/Inbox.md"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-n", cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .palette
+                .as_ref()
+                .and_then(|palette| palette.target.clone()),
+            Some("Projects/Sic/Inbox.md".to_owned())
+        );
+        window.input("ship it", cx);
+        window.press("enter", cx);
+    })
+    .expect("capture from the page");
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Projects/Sic/Inbox.md")).expect("inbox"),
+        "- [ ] ship it\n"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_vault_note("Projects/Sic/alpha.md", window, cx);
+        });
+    })
+    .expect("open a project note");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).capture_target()),
+        "Projects/Sic/Inbox.md",
+        "the active note's folder wins when no page is open"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_vault_note("Projects/Zed.md", window, cx);
+        });
+    })
+    .expect("open the legacy note");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).capture_target()),
+        "Projects/Zed.md"
+    );
+}
+
+#[gpui_kit::test]
+fn due_date_prompt_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let before = fs::read_to_string(&alpha).expect("alpha");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("d", cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::DueDate)
+        );
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("2026-12-15", window, cx));
+            }
+        });
+        window.press("enter", cx);
+    })
+    .expect("set the due date");
+    cx.run_until_parked();
+
+    let text = fs::read_to_string(&alpha).expect("alpha");
+    assert!(
+        text.contains("- [ ] alpha task 📅 2026-12-15 project: app\n"),
+        "{text:?}"
+    );
+    assert!(text.contains("- [x] done task 📅 2026-11-19\n"), "{text:?}");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("shift-d", cx);
+    })
+    .expect("clear the due date");
+    cx.run_until_parked();
+
+    let cleared = fs::read_to_string(&alpha).expect("alpha");
+    assert!(
+        cleared.contains("- [ ] alpha task project: app\n"),
+        "{cleared:?}"
+    );
+    assert!(!cleared.contains("2026-12-15"), "{cleared:?}");
+    assert_eq!(
+        before.matches("📅").count(),
+        cleared.matches("📅").count() + 1,
+        "only the selected token changed"
+    );
+}
+
+#[gpui_kit::test]
+fn due_date_prompt_rejects_an_invalid_date_and_stays_open(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("d", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("soon", window, cx));
+            }
+        });
+        window.press("enter", cx);
+    })
+    .expect("invalid due date");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::DueDate)
+        );
+        assert_eq!(
+            shell.read(cx).due_message.as_deref(),
+            Some(DUE_FORMAT),
+            "the parse error is stored"
+        );
+        let message = window.find("due-message");
+        assert_eq!(message.label(), Some(DUE_FORMAT));
+    })
+    .expect("invalid due date");
 }

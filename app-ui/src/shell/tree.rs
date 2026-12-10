@@ -839,7 +839,7 @@ impl Shell {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                if self.project_open.is_some() {
+                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
                     self.load_projects(window, cx);
                 }
                 self.show_notice(Notice::info(format!("Renamed {from} to {to}.")), cx);
@@ -991,6 +991,9 @@ impl Shell {
                     self.clear_repos();
                 }
                 self.reload_tree();
+                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
+                    self.load_projects(window, cx);
+                }
                 self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);
             }
             Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),

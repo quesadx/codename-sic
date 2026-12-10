@@ -13,6 +13,7 @@ impl Shell {
         self.search_load_id = self.search_load_id.wrapping_add(1);
         match mode {
             PaletteMode::Capture => self.capture_message = None,
+            PaletteMode::DueDate => self.due_message = None,
             PaletteMode::NewNote
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
@@ -208,10 +209,15 @@ impl Shell {
     }
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let return_to_editor = self
-            .palette
-            .take()
-            .is_some_and(|palette| palette.return_to_editor);
+        let palette = self.palette.take();
+        if palette
+            .as_ref()
+            .is_some_and(|palette| palette.mode == PaletteMode::DueDate)
+        {
+            self.due_prompt = None;
+            self.due_message = None;
+        }
+        let return_to_editor = palette.is_some_and(|palette| palette.return_to_editor);
         if return_to_editor {
             self.focus_active_note(window, cx);
         } else {
@@ -338,6 +344,18 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.remove_repository(window, cx);
                     }
+                    CommandId::SetDueDate => {
+                        self.close_palette(window, cx);
+                        if let Some(index) = self.task_action_index() {
+                            self.open_due_prompt(index, window, cx);
+                        }
+                    }
+                    CommandId::ClearDueDate => {
+                        self.close_palette(window, cx);
+                        if let Some(index) = self.task_action_index() {
+                            self.clear_task_due(index, window, cx);
+                        }
+                    }
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
@@ -416,6 +434,10 @@ impl Shell {
             PaletteMode::Capture => {
                 let title = state.read(cx).query(cx).to_string();
                 self.capture_task(&title, target.as_deref(), window, cx);
+            }
+            PaletteMode::DueDate => {
+                let date = state.read(cx).query(cx).to_string();
+                self.confirm_due(&date, window, cx);
             }
             PaletteMode::ImportIcs => {
                 let path = state.read(cx).query(cx).to_string();
@@ -579,11 +601,34 @@ impl Shell {
                 };
                 prompt_command(&palette.state, placeholder, "Rename")
             }
-            PaletteMode::Capture => prompt_command(
-                &palette.state,
-                "Capture a task in Inbox.md",
-                "Add to Inbox.md",
-            ),
+            PaletteMode::Capture => {
+                let target = palette.target.as_deref().unwrap_or(CAPTURE_NOTE);
+                if target == CAPTURE_NOTE {
+                    prompt_command(
+                        &palette.state,
+                        "Capture a task in Inbox.md",
+                        "Add to Inbox.md",
+                    )
+                } else {
+                    prompt_command(
+                        &palette.state,
+                        format!("Capture task in {target}"),
+                        format!("Add to {target}"),
+                    )
+                }
+            }
+            PaletteMode::DueDate => {
+                let title = self
+                    .due_prompt
+                    .as_ref()
+                    .map(|prompt| prompt.title.clone())
+                    .unwrap_or_else(|| "the selected task".to_owned());
+                prompt_command(
+                    &palette.state,
+                    format!("Due date for \"{title}\""),
+                    "Set due date",
+                )
+            }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,
                 "Path to an .ics file to import",
@@ -617,6 +662,10 @@ impl Shell {
                 .capture_message
                 .clone()
                 .map(|message| ("capture-message", message, NoticeTone::Danger)),
+            PaletteMode::DueDate => self
+                .due_message
+                .clone()
+                .map(|message| ("due-message", message, NoticeTone::Danger)),
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
@@ -669,7 +718,7 @@ impl Shell {
 fn prompt_command(
     state: &Entity<CommandState>,
     placeholder: impl Into<SharedString>,
-    label: &'static str,
+    label: impl Into<SharedString>,
 ) -> Command {
     Command::new(state)
         .filterable(false)

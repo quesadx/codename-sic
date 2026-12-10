@@ -66,9 +66,12 @@ impl Shell {
             // The lists are virtualised; a selection moved past the viewport
             // would otherwise be invisible and Enter would open an unseen row.
             match self.pane {
-                SidebarPane::Tasks => self
-                    .task_scroll
-                    .scroll_to_item(next, ScrollStrategy::Nearest),
+                SidebarPane::Tasks => {
+                    if let Some(row) = self.task_row_of(next) {
+                        self.task_scroll
+                            .scroll_to_item(row, ScrollStrategy::Nearest);
+                    }
+                }
                 SidebarPane::Agenda => {
                     if let Some(row) = self.agenda_row(next) {
                         self.agenda_scroll
@@ -79,6 +82,164 @@ impl Shell {
             }
             cx.notify();
         }
+    }
+
+    /// Flat row index of a task in the Tasks pane's project headers.
+    fn task_row_of(&self, task: usize) -> Option<usize> {
+        if self.task_groups.is_empty() {
+            return Some(task);
+        }
+        let mut row = 0;
+        for group in &self.task_groups {
+            row += 1;
+            if let Some(offset) = group.tasks.iter().position(|&index| index == task) {
+                return Some(row + offset);
+            }
+            row += group.tasks.len();
+        }
+        None
+    }
+
+    /// The task a pane action targets: the Tasks/Agenda selection or the project page's.
+    pub(super) fn task_action_index(&self) -> Option<usize> {
+        match self.pane {
+            SidebarPane::Tasks | SidebarPane::Agenda => Some(self.task_selected),
+            SidebarPane::Projects if self.showing_view && self.project_open.is_some() => {
+                Some(self.project_task_selected)
+            }
+            _ => None,
+        }
+    }
+
+    /// `d`: open the one-line due-date prompt for a task.
+    pub(super) fn open_due_prompt(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks.get(index),
+            _ => None,
+        }) else {
+            return;
+        };
+        let prefill = task
+            .due
+            .clone()
+            .unwrap_or_else(|| jiff::ZonedDateTime::now().date().to_string());
+        self.due_prompt = Some(DuePrompt {
+            path: task.path.clone(),
+            start: task.start,
+            title: task.title.clone(),
+        });
+        self.due_message = None;
+        self.open_entry_prompt(PaletteMode::DueDate, None, Some(prefill), window, cx);
+        if self.palette.is_none() {
+            self.due_prompt = None;
+        }
+    }
+
+    /// `shift-d`: remove a task's due date without opening the prompt.
+    pub(super) fn clear_task_due(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks.get(index),
+            _ => None,
+        }) else {
+            return;
+        };
+        let prompt = DuePrompt {
+            path: task.path.clone(),
+            start: task.start,
+            title: task.title.clone(),
+        };
+        self.write_task_due(&prompt, None, window, cx);
+    }
+
+    /// Enter in the due-date prompt: rewrite only that task's `📅` token.
+    pub(super) fn confirm_due(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.due_prompt.clone() else {
+            self.close_palette(window, cx);
+            return;
+        };
+        let Ok(date) = value.trim().parse::<jiff::civil::Date>() else {
+            self.due_message = Some(DUE_FORMAT.to_owned());
+            cx.notify();
+            return;
+        };
+        self.write_task_due(&prompt, Some(date), window, cx);
+    }
+
+    fn write_task_due(
+        &mut self,
+        prompt: &DuePrompt,
+        due: Option<jiff::civil::Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let in_prompt = self
+            .palette
+            .as_ref()
+            .is_some_and(|palette| palette.mode == PaletteMode::DueDate);
+        if self.dirty_tab(&prompt.path, cx).is_some() {
+            self.refuse_due(UNSAVED_DUE.to_owned(), in_prompt, cx);
+            return;
+        }
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let disk = match vault.read_note(&prompt.path) {
+            Ok(content) => content,
+            Err(error) => {
+                self.refuse_due(error.to_string(), in_prompt, cx);
+                return;
+            }
+        };
+        let task = app_core::task::parse(&disk.text)
+            .into_iter()
+            .find(|task| task.range.start == prompt.start && task.title == prompt.title);
+        let Some(task) = task else {
+            self.refuse_due(STALE_TASK.to_owned(), in_prompt, cx);
+            self.load_tasks(window, cx);
+            return;
+        };
+        let Some(text) = task.set_due(&disk.text, due) else {
+            self.refuse_due(STALE_TASK.to_owned(), in_prompt, cx);
+            self.load_tasks(window, cx);
+            return;
+        };
+        if text == disk.text {
+            self.due_message = None;
+            self.task_message = None;
+            self.close_palette(window, cx);
+            return;
+        }
+        match vault.write_note(&prompt.path, &text) {
+            Ok(hash) => {
+                self.due_message = None;
+                self.task_message = None;
+                let content = NoteContent { text, hash };
+                self.apply_tab_text(&prompt.path, content, window, cx);
+                self.close_palette(window, cx);
+                self.refresh_tasks_if_visible(window, cx);
+            }
+            Err(error) => self.refuse_due(error.to_string(), in_prompt, cx),
+        }
+        cx.notify();
+    }
+
+    fn refuse_due(&mut self, message: String, in_prompt: bool, cx: &mut Context<Self>) {
+        if in_prompt {
+            self.due_message = Some(message);
+        } else {
+            self.task_message = Some(message);
+        }
+        cx.notify();
     }
 
     /// Flat row index of a task in the agenda's interleaved group headers.
@@ -203,6 +364,61 @@ impl Shell {
         self.load_tasks(window, cx);
     }
 
+    /// Where ctrl-n captures: the open project, the active note's project, or the
+    /// vault Inbox. The prompt names this path.
+    pub(super) fn capture_target(&self) -> String {
+        if let Some(path) = self.project_open.as_deref() {
+            return project_capture_path(path);
+        }
+        if let Some(path) = self.active_tab().map(|tab| tab.path.clone())
+            && let Some(target) = self.note_capture_target(&path)
+        {
+            return target;
+        }
+        CAPTURE_NOTE.to_owned()
+    }
+
+    /// A note's project inbox, or the note itself for a legacy project.
+    fn note_capture_target(&self, path: &str) -> Option<String> {
+        if let ProjectState::Loaded(projects) = &self.projects {
+            for index in 0..projects.len() {
+                let Some(project) = projects.get(index) else {
+                    continue;
+                };
+                if project.is_legacy() && project.path() == path {
+                    return Some(path.to_owned());
+                }
+                if let Some(folder) = project.folder()
+                    && in_entry(path, folder)
+                {
+                    return Some(join_path(Some(folder), CAPTURE_NOTE));
+                }
+            }
+        }
+        // The Projects pane may not have run yet; the marker file is the source of
+        // truth and one capture action can afford a few stats.
+        let view = self.vault.as_ref()?;
+        let root = view.vault.root();
+        let mut folder = path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
+        loop {
+            if root.join(folder).join(app_projects::MARKER).is_file() {
+                return Some(join_path(Some(folder), CAPTURE_NOTE));
+            }
+            let Some((parent, _)) = folder.rsplit_once('/') else {
+                break;
+            };
+            folder = parent;
+        }
+        let note = view.vault.read_note(path).ok()?;
+        app_projects::parse(path, &note.text)
+            .ok()
+            .flatten()
+            .map(|_| path.to_owned())
+    }
+
     /// Enter in the capture prompt: append one task to the target note, or the
     /// vault's Inbox when the prompt has no target.
     ///
@@ -298,4 +514,15 @@ impl Shell {
             SidebarPane::Notes | SidebarPane::Calendar | SidebarPane::Links => {}
         }
     }
+}
+
+/// The capture note for an open project: its `Inbox.md`, or a legacy note itself.
+fn project_capture_path(path: &str) -> String {
+    if path == app_projects::MARKER || path.ends_with(&format!("/{}", app_projects::MARKER)) {
+        let folder = path
+            .strip_suffix(&format!("/{}", app_projects::MARKER))
+            .unwrap_or("");
+        return join_path(Some(folder), CAPTURE_NOTE);
+    }
+    path.to_owned()
 }

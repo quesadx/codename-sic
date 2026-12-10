@@ -182,6 +182,68 @@ impl Projects {
     }
 }
 
+/// One group of tasks in the Tasks pane: a project folder, a legacy note or the
+/// ungrouped remainder.
+pub(super) struct TaskGroup {
+    pub id: String,
+    pub label: String,
+    pub open: usize,
+    pub tasks: Vec<usize>,
+}
+
+impl Projects {
+    /// Assign each task to its project folder or legacy note, in list order.
+    ///
+    /// Tasks outside every project form one "No project" group at the end. Grouping is
+    /// computed once per task load, never per frame.
+    pub(super) fn task_groups(&self, tasks: &[TaskRecord]) -> Vec<TaskGroup> {
+        let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); self.len()];
+        let mut ungrouped = Vec::new();
+        for (index, task) in tasks.iter().enumerate() {
+            let owner = (0..self.len()).find(|&slot| {
+                self.get(slot)
+                    .is_some_and(|project| task_in_project(task, project))
+            });
+            match owner {
+                Some(slot) => buckets[slot].push(index),
+                None => ungrouped.push(index),
+            }
+        }
+        let mut groups = Vec::new();
+        for (slot, indices) in buckets.into_iter().enumerate() {
+            if indices.is_empty() {
+                continue;
+            }
+            let Some(project) = self.get(slot) else {
+                continue;
+            };
+            groups.push(TaskGroup {
+                id: project.path().to_owned(),
+                label: project.title().to_owned(),
+                open: open_count(tasks, &indices),
+                tasks: indices,
+            });
+        }
+        if !ungrouped.is_empty() {
+            let open = open_count(tasks, &ungrouped);
+            groups.push(TaskGroup {
+                id: "no-project".to_owned(),
+                label: "No project".to_owned(),
+                open,
+                tasks: ungrouped,
+            });
+        }
+        groups
+    }
+}
+
+fn open_count(tasks: &[TaskRecord], indices: &[usize]) -> usize {
+    indices
+        .iter()
+        .filter(|&&index| tasks[index].status == TaskStatus::Todo.as_str())
+        .count()
+}
+
 pub(super) fn task_in_project(task: &TaskRecord, project: ProjectRef<'_>) -> bool {
     match project {
         ProjectRef::Folder(project) => {
@@ -1024,7 +1086,20 @@ impl Shell {
     fn project_tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
         let mut rows = vec![section_label("Tasks", muted)];
+        if let Some(message) = &self.task_message {
+            rows.push(
+                div()
+                    .id("project-task-message")
+                    .test_support()
+                    .aria_label(message.clone())
+                    .text_xs()
+                    .text_color(danger)
+                    .child(message.clone())
+                    .into_any_element(),
+            );
+        }
         match &self.tasks {
             TaskList::Loading => rows.push(line("project-tasks-loading", "Loading tasks…", muted)),
             TaskList::Error(error) => rows.push(sidebar_error(

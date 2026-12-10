@@ -68,6 +68,9 @@ const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
 const UNSAVED_REPO: &str = "Unsaved changes: save before changing the repository.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
+/// Shown when a due-date write would race an unsaved buffer.
+const UNSAVED_DUE: &str = "Unsaved changes: save before changing a due date.";
+const DUE_FORMAT: &str = "Use a due date like 2026-12-01.";
 const RAW_MODE: &str = "Raw";
 const PREVIEW_MODE: &str = "Preview";
 /// The pinned renderer keeps roughly 45 KB per rendered block; past this many
@@ -92,7 +95,7 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 17] = [
+const COMMANDS: [(&str, CommandId); 19] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -100,6 +103,8 @@ const COMMANDS: [(&str, CommandId); 17] = [
     ("New project", CommandId::NewProject),
     ("Use folder as project", CommandId::UseFolder),
     ("Capture task", CommandId::CaptureTask),
+    ("Set due date", CommandId::SetDueDate),
+    ("Clear due date", CommandId::ClearDueDate),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
     ("Go to tasks", CommandId::Tasks),
@@ -130,6 +135,8 @@ enum CommandId {
     ChangeRepository,
     RemoveRepository,
     CaptureTask,
+    SetDueDate,
+    ClearDueDate,
     NewEvent,
     OpenInNewTab,
     ReloadNotes,
@@ -411,6 +418,12 @@ pub struct Shell {
     task_message: Option<String>,
     /// Like `load_id`, but for the task query.
     task_load_id: u64,
+    /// Tasks grouped by project for the Tasks pane, rebuilt on each task load.
+    task_groups: Vec<TaskGroup>,
+    /// The task a due-date prompt is editing; None in every other mode.
+    due_prompt: Option<DuePrompt>,
+    /// Due-date parse error, shown under the prompt until the next attempt.
+    due_message: Option<String>,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
     /// Notes-pane and vault results or refusals shown as a bottom-right toast.
@@ -497,6 +510,13 @@ pub struct ShellPaths {
     pub sidebar_width: Option<PathBuf>,
     /// Config and data directories; without them the shell cannot switch vaults.
     pub app: Option<AppPaths>,
+}
+
+#[derive(Clone)]
+struct DuePrompt {
+    path: String,
+    start: usize,
+    title: String,
 }
 
 struct CalendarView {
@@ -966,6 +986,7 @@ enum PaletteMode {
     MoveEntry,
     RenameNote,
     Capture,
+    DueDate,
     ImportIcs,
     ExportIcs,
 }
@@ -1073,6 +1094,9 @@ impl Shell {
             task_selected: 0,
             task_message: None,
             task_load_id: 0,
+            task_groups: Vec::new(),
+            due_prompt: None,
+            due_message: None,
             capture_message: None,
             notes_notice: None,
             notice_seq: 0,
@@ -1334,5 +1358,6 @@ mod vault;
 use dialogs::UnsavedPrompt;
 use format::*;
 use layout::*;
+use projects::TaskGroup;
 use rows::*;
 use tree::*;

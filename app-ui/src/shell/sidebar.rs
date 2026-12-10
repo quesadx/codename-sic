@@ -464,8 +464,8 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .child(empty_state_hint(
-                    "No tasks",
-                    "Write - [ ] in a note.",
+                    "No open tasks",
+                    "Capture a task or write - [ ] in a note.",
                     muted,
                 ))
                 .child(div().flex_1())
@@ -477,9 +477,32 @@ impl Shell {
                 ))
                 .into_any_element(),
             TaskList::Loaded(tasks) => {
-                // Only the rows in view become elements; the task list can hold
-                // thousands of rows in a large vault.
-                let sizes = Rc::new(vec![size(px(0.), tree_row_height(self.zoom)); tasks.len()]);
+                // The row model interleaves project headers and tasks once; the
+                // virtual list still builds only the rows in view.
+                let row_height = tree_row_height(self.zoom);
+                let header_height = px(BASE_FONT_SIZE * self.zoom * AGENDA_HEADER_REMS);
+                let mut rows = Vec::new();
+                let mut sizes = Vec::new();
+                if self.task_groups.is_empty() {
+                    for index in 0..tasks.len() {
+                        rows.push(AgendaRow::Task(index));
+                        sizes.push(size(px(0.), row_height));
+                    }
+                } else {
+                    for group in &self.task_groups {
+                        rows.push(AgendaRow::Group {
+                            id: format!("task-group-{}", group.id),
+                            label: format!("{} · {} open", group.label, group.open),
+                        });
+                        sizes.push(size(px(0.), header_height));
+                        for &index in &group.tasks {
+                            rows.push(AgendaRow::Task(index));
+                            sizes.push(size(px(0.), row_height));
+                        }
+                    }
+                }
+                let rows = Rc::new(rows);
+                let list_rows = rows.clone();
                 let list = div()
                     .id("task-list")
                     .flex_1()
@@ -490,27 +513,51 @@ impl Shell {
                         v_virtual_list(
                             cx.entity(),
                             "task-rows",
-                            sizes,
+                            Rc::new(sizes),
                             move |shell, range, _, cx| {
                                 let TaskList::Loaded(tasks) = &shell.tasks else {
                                     return Vec::new();
                                 };
                                 let selected = shell.task_selected;
-                                let mut rows = Vec::with_capacity(range.len());
+                                let mut children = Vec::with_capacity(range.len());
                                 for index in range {
-                                    let Some(task) = tasks.get(index) else {
+                                    let Some(row) = list_rows.get(index) else {
                                         continue;
                                     };
-                                    rows.push(task_row(index, task, selected == index, cx));
+                                    match row {
+                                        AgendaRow::Group { id, label } => {
+                                            children.push(
+                                                div()
+                                                    .id(id.clone())
+                                                    .test_support()
+                                                    .aria_label(label.clone())
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .px_3()
+                                                    .pt_2()
+                                                    .pb_1()
+                                                    .child(label.clone())
+                                                    .into_any_element(),
+                                            );
+                                        }
+                                        AgendaRow::Task(index) => {
+                                            if let Some(task) = tasks.get(*index) {
+                                                children.push(
+                                                    task_row(*index, task, selected == *index, cx)
+                                                        .into_any_element(),
+                                                );
+                                            }
+                                        }
+                                    }
                                 }
-                                rows
+                                children
                             },
                         )
                         .track_scroll(&self.task_scroll)
                         .flex_1()
                         .min_h_0(),
                     );
-                let message = self.task_message.as_ref().map(|message| {
+                let task_message = self.task_message.as_ref().map(|message| {
                     div()
                         .id("task-message")
                         .test_support()
@@ -521,12 +568,27 @@ impl Shell {
                         .text_color(danger)
                         .child(message.clone())
                 });
+                let no_open = tasks
+                    .iter()
+                    .all(|task| task.status != TaskStatus::Todo.as_str())
+                    .then(|| {
+                        div()
+                            .id("task-no-open")
+                            .test_support()
+                            .aria_label("No open tasks")
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("No open tasks · closed tasks shown")
+                    });
                 div()
                     .flex_1()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .when_some(message, |body, message| body.child(message))
+                    .when_some(task_message, |body, message| body.child(message))
+                    .when_some(no_open, |body, line| body.child(line))
                     .child(list)
                     .child(pane_action(
                         "task-capture",

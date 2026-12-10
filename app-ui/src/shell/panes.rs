@@ -66,6 +66,7 @@ impl Shell {
                     }
                     Err(error) => TaskList::Error(error.to_string()),
                 };
+                shell.rebuild_task_groups();
                 shell.clamp_task_selection();
                 shell.clamp_project_task_selection();
                 cx.notify();
@@ -73,6 +74,21 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Recompute the Tasks-pane grouping from the current tasks and projects.
+    ///
+    /// Grouping maps each task to its nearest project folder or legacy note once per
+    /// load, so the render path never walks the project list per row.
+    pub(super) fn rebuild_task_groups(&mut self) {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            self.task_groups.clear();
+            return;
+        };
+        self.task_groups = match &self.projects {
+            ProjectState::Loaded(projects) => projects.task_groups(tasks),
+            _ => Vec::new(),
+        };
     }
 
     /// Build the index once and load both project data and tasks.
@@ -131,6 +147,7 @@ impl Shell {
                     shell.clamp_task_selection();
                     shell.clamp_project_task_selection();
                 }
+                shell.rebuild_task_groups();
                 // A link, change or remove writes the marker and reloads the list;
                 // the page's status line must follow the reloaded declaration.
                 if shell.showing_view && shell.project_open.is_some() {
@@ -227,7 +244,9 @@ impl Shell {
         self.showing_view = false;
         self.task_message = None;
         window.focus(&self.focus, cx);
-        self.load_tasks(window, cx);
+        // The Tasks pane groups by project, so it needs the same combined pass as
+        // the Projects pane; Agenda reuses it without changing shape.
+        self.load_projects(window, cx);
     }
 
     pub(super) fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {

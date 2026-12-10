@@ -13,7 +13,11 @@ impl Shell {
         if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
             return;
         }
+        let target = self.capture_target();
         self.open_palette(PaletteMode::Capture, window, cx);
+        if let Some(palette) = &mut self.palette {
+            palette.target = Some(target);
+        }
     }
 
     pub(super) fn new_note_prompt(

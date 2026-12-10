@@ -18,6 +18,7 @@ pub(super) fn task_row(
     let hover_background = theme.list_hover;
     let details_color = theme.muted_foreground;
     let details = task_details(task);
+    let has_due = task.due.is_some();
     let title = format!("{} {}", task_marker(&task.status), task.title);
     let mut label = title.clone();
     if !details.is_empty() {
@@ -49,16 +50,37 @@ pub(super) fn task_row(
             move |menu, _, _| {
                 let open = shell.clone();
                 let toggle = shell.clone();
-                menu.item(
-                    PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
-                        let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
-                    }),
-                )
-                .item(
-                    PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
-                        let _ = toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
-                    }),
-                )
+                let due = shell.clone();
+                let clear = shell.clone();
+                let menu = menu
+                    .item(
+                        PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
+                            let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
+                        }),
+                    )
+                    .item(
+                        PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
+                            let _ =
+                                toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
+                        }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new("Set due date…").on_click(move |_, window, cx| {
+                            let _ =
+                                due.update(cx, |this, cx| this.open_due_prompt(index, window, cx));
+                        }),
+                    );
+                if has_due {
+                    menu.item(PopupMenuItem::new("Clear due date").on_click(
+                        move |_, window, cx| {
+                            let _ =
+                                clear.update(cx, |this, cx| this.clear_task_due(index, window, cx));
+                        },
+                    ))
+                } else {
+                    menu
+                }
             }
         })
         .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
@@ -66,7 +88,7 @@ pub(super) fn task_row(
             row.child(
                 div()
                     .flex_none()
-                    .max_w(rems(6.875))
+                    .max_w(rems(11.5))
                     .truncate()
                     .text_xs()
                     .text_color(details_color)
@@ -93,6 +115,10 @@ pub(super) fn task_details(task: &TaskRecord) -> String {
     }
     if let Some(priority) = &task.priority {
         details.push(priority.clone());
+    }
+    let source = task.path.rsplit('/').next().unwrap_or(&task.path);
+    if source != "Inbox.md" {
+        details.push(source.strip_suffix(".md").unwrap_or(source).to_owned());
     }
     details.join(" · ")
 }

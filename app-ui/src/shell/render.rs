@@ -66,6 +66,19 @@ impl Render for Shell {
                                     this.toggle_task(index, window, cx);
                                 }
                             }
+                            key if key.eq_ignore_ascii_case("d") => {
+                                if this
+                                    .project_task_indices()
+                                    .contains(&this.project_task_selected)
+                                {
+                                    let index = this.project_task_selected;
+                                    if event.keystroke.modifiers.shift {
+                                        this.clear_task_due(index, window, cx);
+                                    } else {
+                                        this.open_due_prompt(index, window, cx);
+                                    }
+                                }
+                            }
                             "r" => this.load_repos(window, cx),
                             key => this.move_project_task_selection(key, cx),
                         }
@@ -96,6 +109,12 @@ impl Render for Shell {
                         this.toggle_task(this.task_selected, window, cx);
                     } else if event.keystroke.key == "enter" {
                         this.open_task(this.task_selected, window, cx);
+                    } else if event.keystroke.key.eq_ignore_ascii_case("d") {
+                        if event.keystroke.modifiers.shift {
+                            this.clear_task_due(this.task_selected, window, cx);
+                        } else {
+                            this.open_due_prompt(this.task_selected, window, cx);
+                        }
                     } else {
                         this.move_task_selection(&event.keystroke.key, cx);
                     }
