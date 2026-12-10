@@ -2,7 +2,7 @@
 id: M8-015
 title: Preview memory guard and clean-tab rope sharing
 phase: M8
-status: doing
+status: done
 depends_on: [M8-014]
 branch: task/M8-015-preview-memory
 ---
@@ -34,16 +34,16 @@ scheduled), virtualized preview, preview features, any visual redesign.
 
 ## Acceptance criteria
 
-- [ ] Switching a note over 1,000 non-empty lines into preview keeps the raw editor and
+- [x] Switching a note over 1,000 non-empty lines into preview keeps the raw editor and
       shows `Preview is limited to 1,000 lines (this note has N); edit it raw.`
-- [ ] A preview tab that reloads into an oversized note returns to raw with the same
+- [x] A preview tab that reloads into an oversized note returns to raw with the same
       notice; a 1,000-line note still previews.
-- [ ] A clean loaded tab stores the saved text as the editor's rope (shared chunks), not
+- [x] A clean loaded tab stores the saved text as the editor's rope (shared chunks), not
       a second `String`; save, reload, overwrite and external-write paths refresh it.
-- [ ] The tab dirty dot sits beside the title and the top-bar jump control keeps its
+- [x] The tab dirty dot sits beside the title and the top-bar jump control keeps its
       bordered hover treatment.
-- [ ] `nix develop -c cargo test -p app-ui` passes (154 lib tests).
-- [ ] `nix develop -c ./scripts/check.sh` passes.
+- [x] `nix develop -c cargo test -p app-ui` passes (154 lib tests).
+- [x] `nix develop -c ./scripts/check.sh` passes.
 
 ## Verification
 
