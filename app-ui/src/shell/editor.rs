@@ -103,68 +103,7 @@ impl Shell {
                 dirty.len()
             )
         };
-        let shell = cx.entity().downgrade();
-        let cancel = shell.clone();
-        let discard = shell.clone();
-        let save = shell.clone();
-        // A fixed px width overflows when the buttons scale with rem.
-        let width = window.rem_size() * 32.;
-        window.open_dialog(cx, move |dialog, _, _| {
-            let cancel = cancel.clone();
-            let discard = discard.clone();
-            let save = save.clone();
-            let closed = shell.clone();
-            let question = question.clone();
-            dialog
-                .w(width)
-                .entrance(DialogEntrance::None)
-                .title("Quit sic?")
-                .close_button(false)
-                .child(
-                    div()
-                        .id("quit-prompt")
-                        .test_support()
-                        .aria_label(question.clone())
-                        .child(question),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(Button::new("quit-cancel").label("Cancel").ghost().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = cancel.update(cx, |shell, cx| {
-                                    shell.cancel_quit_prompt(window, cx);
-                                });
-                            },
-                        ))
-                        .child(
-                            Button::new("quit-discard")
-                                .label("Discard")
-                                .danger()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = discard.update(cx, |shell, _| {
-                                        shell.quit_prompt_open = false;
-                                    });
-                                    cx.quit();
-                                }),
-                        )
-                        .child(Button::new("quit-save").label("Save").primary().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = save.update(cx, |shell, cx| {
-                                    shell.save_quit_prompt(window, cx);
-                                });
-                            },
-                        )),
-                )
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |shell, cx| {
-                        shell.quit_prompt_open = false;
-                        cx.notify();
-                    });
-                })
-        });
+        self.open_unsaved_prompt(UnsavedPrompt::Quit, question, window, cx);
         cx.notify();
     }
 

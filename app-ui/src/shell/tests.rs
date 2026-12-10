@@ -1024,7 +1024,7 @@ fn dirty_replace_cancel_and_discard_keep_their_contract(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-fn opening_a_tab_dismisses_a_pending_replace_prompt(cx: &mut TestAppContext) {
+fn replace_prompt_is_modal_and_escape_cancels(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1045,6 +1045,39 @@ fn opening_a_tab_dismisses_a_pending_replace_prompt(cx: &mut TestAppContext) {
             "the prompt replaces the previous message"
         );
 
+        // The dialog owns the window: a ctrl-click behind it cannot open a tab.
+        window.click_with_modifiers(
+            "note-1",
+            Modifiers {
+                control: true,
+                ..Default::default()
+            },
+            cx,
+        );
+        window.render_frame(cx);
+        assert_eq!(tab_paths(shell.read(cx)), ["alpha.md"]);
+        // The backdrop is Cancel, so the prompt is gone without opening anything.
+        assert!(window.try_find("replace-prompt").is_none());
+
+        // Reopen it and cancel with Escape.
+        window.click("note-1", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("replace-prompt").is_some());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("replace-prompt").is_none());
+    })
+    .expect("modal replace prompt");
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(shell.pending_replace.is_none());
+        assert_eq!(tab_paths(shell), ["alpha.md"]);
+        assert_eq!(active_path(shell).as_deref(), Some("alpha.md"));
+    });
+
+    // Cancelling is not a lock: the same row still opens in a new tab.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
         window.click_with_modifiers(
             "note-1",
             Modifiers {
@@ -1054,17 +1087,10 @@ fn opening_a_tab_dismisses_a_pending_replace_prompt(cx: &mut TestAppContext) {
             cx,
         );
     })
-    .expect("prompt then new tab");
+    .expect("new tab after cancel");
     cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("replace-prompt").is_none());
-    })
-    .expect("prompt dismissed");
     cx.update(|cx| {
         let shell = shell.read(cx);
-        assert!(shell.pending_replace.is_none());
         assert_eq!(tab_paths(shell), ["alpha.md", "folder/beta.md"]);
         assert_eq!(active_path(shell).as_deref(), Some("folder/beta.md"));
     });
@@ -1333,6 +1359,31 @@ fn dirty_close_dialog_saves_and_keeps_a_conflict(cx: &mut TestAppContext) {
         fs::read_to_string(&alpha).expect("alpha"),
         "changed elsewhere\n"
     );
+}
+
+#[gpui_kit::test]
+fn unsaved_dialog_enter_saves_the_primary_action(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("close-prompt").is_some());
+        window.press("enter", cx);
+        window.render_frame(cx);
+    })
+    .expect("enter saves");
+    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert!(
+        fs::read_to_string(&alpha).expect("alpha").ends_with('!'),
+        "Enter takes the primary Save action"
+    );
+    assert!(cx.update(|cx| shell.read(cx).close_prompt.is_none()));
 }
 
 #[gpui_kit::test]
@@ -5766,6 +5817,10 @@ fn project_actions_refuse_a_dirty_buffer(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("replace-prompt").is_some());
+        // A second open cannot stack a prompt behind the modal; cancel it first.
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("replace-prompt").is_none());
     })
     .expect("task prompt");
 

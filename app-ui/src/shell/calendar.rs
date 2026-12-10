@@ -539,8 +539,6 @@ impl Shell {
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let border = theme.border;
-        let foreground = theme.foreground;
-        let accent = crate::theme::accent(theme);
         let overlay = theme.overlay;
 
         let label = |text: &'static str| {
@@ -551,46 +549,34 @@ impl Shell {
                 .into_any_element()
         };
 
-        // Buttons, not clickable text: a draft must be savable and cancellable
-        // from the keyboard.
-        let mut buttons = vec![
-            Button::new("calendar-editor-save")
-                .ghost()
-                .small()
-                .label("Save")
-                .text_color(accent)
-                .accessibility_label("Save")
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.save_calendar_event(window, cx);
-                }))
-                .into_any_element(),
-        ];
+        let mut footer = DialogFooter::new();
         if editor.source.is_some() {
-            buttons.push(
+            footer = footer.child(
                 Button::new("calendar-editor-delete")
-                    .ghost()
-                    .small()
                     .label("Delete")
-                    .text_color(danger)
-                    .accessibility_label("Delete")
+                    .danger()
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.delete_calendar_event(window, cx);
-                    }))
-                    .into_any_element(),
+                    })),
             );
         }
-        buttons.push(
-            Button::new("calendar-editor-cancel")
-                .ghost()
-                .small()
-                .label("Cancel")
-                .text_color(foreground)
-                .accessibility_label("Cancel")
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.close_calendar_editor(window, cx);
-                }))
-                .into_any_element(),
-        );
+        footer = footer
+            .child(
+                Button::new("calendar-editor-cancel")
+                    .label("Cancel")
+                    .ghost()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_calendar_editor(window, cx);
+                    })),
+            )
+            .child(
+                Button::new("calendar-editor-save")
+                    .label("Save")
+                    .primary()
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save_calendar_event(window, cx);
+                    })),
+            );
 
         div()
             .id("calendar-editor-overlay")
@@ -615,7 +601,7 @@ impl Shell {
                 div()
                     .id("calendar-editor")
                     .test_support()
-                    .w(rems(28.75))
+                    .w(rems(32.))
                     .max_w_full()
                     .flex()
                     .flex_col()
@@ -624,14 +610,12 @@ impl Shell {
                     .border_1()
                     .border_color(border)
                     .bg(theme.popover)
-                    .text_color(foreground)
-                    .child(div().id("calendar-editor-heading").text_sm().child(
-                        if editor.source.is_some() {
-                            "Edit event"
-                        } else {
-                            "New event"
-                        },
-                    ))
+                    .text_color(theme.foreground)
+                    .child(DialogTitle::new().child(if editor.source.is_some() {
+                        "Edit event"
+                    } else {
+                        "New event"
+                    }))
                     .child(label("Title"))
                     .child(
                         div().id("calendar-editor-title").test_support().child(
@@ -665,14 +649,7 @@ impl Shell {
                                 .child(message),
                         )
                     })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .gap_2()
-                            .child(div().flex().gap_2().children(buttons)),
-                    ),
+                    .child(footer),
             )
             .into_any_element()
     }

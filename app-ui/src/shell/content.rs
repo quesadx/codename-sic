@@ -159,13 +159,6 @@ impl Shell {
                                 .child(message),
                         );
                     }
-                    if self
-                        .pending_replace
-                        .as_ref()
-                        .is_some_and(|pending| Some(pending.tab) == self.active)
-                    {
-                        pane = pane.child(self.pending_replace_prompt(cx));
-                    }
                     if conflict {
                         pane = pane.child(
                             div()

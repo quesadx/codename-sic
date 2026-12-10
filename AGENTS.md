@@ -142,6 +142,30 @@ Never run two agents in the same working tree.
 - Comment the why, not the what. Mark deliberate limits with
   `shortcut: <limit>, upgrade when <condition>`.
 
+## UI conventions
+
+Visual tokens, type and the flat, square, one-accent world live in
+[docs/DESIGN.md](docs/DESIGN.md). These behavior rules are binding for `app-ui` dialogs:
+
+- **Dialogs.** Window-scoped decisions use `gpui-kit`'s `Dialog` through
+  `app-ui/src/shell/dialogs.rs`: 32 rem wide, 4.5 rem from the window top, popover
+  fill, square, `DialogEntrance::None`. One title names the object and decision; the
+  body adds only the consequence. Footer order is `Cancel` (ghost), destructive result
+  (danger), primary result (primary) at the trailing edge. Enter commits the primary;
+  Escape and the backdrop cancel; focus returns where it came from.
+- **Unsaved changes.** Close, quit and dirty replace share the one Save / Discard /
+  Cancel dialog; a flow owns a state flag and never stacks a second dialog.
+- **Copy.** Sentence case. Name the result on buttons (`Save`, `Discard`, `Delete`),
+  never `Yes` or `OK` for a decision. Titles name the object; bodies say only what
+  changes.
+- **One-line entry stays in the palette** (new note/folder/project, rename, capture,
+  ICS path): top-aligned command surface, Enter commits, Escape cancels, errors in its
+  footer. Do not turn these into dialogs.
+- **Pane-scoped forms** (the calendar event form) follow the same width, title style,
+  footer order and button variants, but keep their pane backdrop and do not dismiss on
+  backdrop click, because that would drop a draft.
+- **Native dialogs** (the vault folder picker) are platform-owned; never restyle them.
+
 ## Definition of done
 
 - Acceptance criteria met and evidenced in the task log.

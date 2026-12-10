@@ -153,14 +153,16 @@ impl Shell {
         let index = match mode {
             OpenMode::Replace => match self.active {
                 Some(index) if self.tabs.get(index).is_some_and(|tab| tab.is_dirty(cx)) => {
+                    let from = self.tabs[index].path.clone();
                     if let Some(tab) = self.tabs.get_mut(index) {
                         tab.message = None;
                     }
+                    let question = format!("Save changes to {from} before opening {path}?");
                     self.pending_replace = Some(PendingReplace {
                         tab: index,
                         target: path,
                     });
-                    cx.notify();
+                    self.open_unsaved_prompt(UnsavedPrompt::Replace, question, window, cx);
                     return false;
                 }
                 Some(index) => {
@@ -219,71 +221,7 @@ impl Shell {
         }
         self.close_prompt = Some(path.clone());
         let question = format!("Save changes to {path} before closing?");
-        // A fixed px width overflows when the buttons scale with rem.
-        let width = window.rem_size() * 32.;
-        let shell = cx.entity().downgrade();
-        let cancel = shell.clone();
-        let discard = shell.clone();
-        let save = shell.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
-            let cancel = cancel.clone();
-            let discard = discard.clone();
-            let save = save.clone();
-            let closed = shell.clone();
-            let question = question.clone();
-            dialog
-                .w(width)
-                .entrance(DialogEntrance::None)
-                .title("Close note?")
-                .close_button(false)
-                .child(
-                    div()
-                        .id("close-prompt")
-                        .test_support()
-                        .aria_label(question.clone())
-                        .child(question),
-                )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new("close-cancel")
-                                .label("Cancel")
-                                .ghost()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = cancel.update(cx, |shell, cx| {
-                                        shell.cancel_close_prompt(window, cx);
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new("close-discard")
-                                .label("Discard")
-                                .danger()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = discard.update(cx, |shell, cx| {
-                                        shell.discard_close_prompt(window, cx);
-                                    });
-                                }),
-                        )
-                        .child(Button::new("close-save").label("Save").primary().on_click(
-                            move |_, window, cx| {
-                                window.close_dialog(cx);
-                                let _ = save.update(cx, |shell, cx| {
-                                    shell.save_close_prompt(window, cx);
-                                });
-                            },
-                        )),
-                )
-                .on_close(move |_, _, cx| {
-                    let _ = closed.update(cx, |shell, cx| {
-                        shell.close_prompt = None;
-                        cx.notify();
-                    });
-                })
-        });
-        cx.notify();
+        self.open_unsaved_prompt(UnsavedPrompt::Close, question, window, cx);
     }
 
     pub(super) fn cancel_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -679,62 +617,6 @@ impl Shell {
                     )
                 }
             })
-            .into_any_element()
-    }
-
-    pub(super) fn pending_replace_prompt(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(pending) = &self.pending_replace else {
-            return div().into_any_element();
-        };
-        let theme = cx.theme();
-        let question = format!(
-            "Save changes to {} before opening {}?",
-            self.tabs
-                .get(pending.tab)
-                .map_or("the active note", |tab| tab.path.as_str()),
-            pending.target
-        );
-        div()
-            .id("replace-prompt")
-            .test_support()
-            .aria_label(question.clone())
-            .flex()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .py_1()
-            .border_b_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.foreground)
-            .child(div().flex_1().min_w_0().child(question))
-            .child(
-                Button::new("replace-save")
-                    .label("Save")
-                    .xsmall()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.save_dirty_prompt(window, cx);
-                    })),
-            )
-            .child(
-                Button::new("replace-discard")
-                    .label("Discard")
-                    .xsmall()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.discard_dirty_prompt(window, cx);
-                    })),
-            )
-            .child(
-                Button::new("replace-cancel")
-                    .label("Cancel")
-                    .xsmall()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.cancel_dirty_prompt(window, cx);
-                    })),
-            )
             .into_any_element()
     }
 }

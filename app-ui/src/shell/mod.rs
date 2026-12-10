@@ -30,7 +30,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
+use gpui_kit::component::dialog::{DialogEntrance, DialogFooter, DialogTitle};
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
 };
@@ -1258,6 +1258,7 @@ pub(super) struct OpenedVault {
 mod calendar;
 mod commands;
 mod content;
+mod dialogs;
 mod editor;
 mod format;
 mod layout;
@@ -1276,6 +1277,7 @@ mod top_bar;
 mod tree;
 mod vault;
 
+use dialogs::UnsavedPrompt;
 use format::*;
 use layout::*;
 use rows::*;
