@@ -125,6 +125,9 @@ screenshots.
 - 2026-12-09 housekeeping: `graphify . --update` needs an LLM key for the 12 changed
   doc/image files; ran `--code-only` so the code graph refreshed and the docs were
   skipped.
+- 2026-12-09 follow-up: the user asked for zero animation. Both dialogs pass
+  `DialogEntrance::None`, so the surface and backdrop appear and disappear in one
+  frame; the Close/Quit and Escape/backdrop paths are unchanged.
 
 ## Result
 

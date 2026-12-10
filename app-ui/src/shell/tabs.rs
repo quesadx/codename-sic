@@ -233,6 +233,7 @@ impl Shell {
             let question = question.clone();
             dialog
                 .w(width)
+                .entrance(DialogEntrance::None)
                 .title("Close note?")
                 .close_button(false)
                 .child(

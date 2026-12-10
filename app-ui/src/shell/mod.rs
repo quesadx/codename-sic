@@ -30,7 +30,7 @@ use gpui_kit::base::{
 };
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::dialog::DialogFooter;
+use gpui_kit::component::dialog::{DialogEntrance, DialogFooter};
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
 };

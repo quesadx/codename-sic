@@ -117,6 +117,7 @@ impl Shell {
             let question = question.clone();
             dialog
                 .w(width)
+                .entrance(DialogEntrance::None)
                 .title("Quit sic?")
                 .close_button(false)
                 .child(
