@@ -288,9 +288,10 @@ M10-001…M10-008 and the X11 screenshots recorded there.
 
 A project is a vault folder containing `_project.md`; the folder is the identity, the
 folder name is the title, and every note under it belongs to the project. The marker
-reads one optional `repo:` and the page shows the folder's repository status, tasks and
-notes. The task `project:`, `repo:` and `follow-up:` metadata, board, timeline,
-milestones, owners, forge follow-ups and GitHub token are removed (D-0036, D-0037);
+reads one optional `repo:` and the page shows the folder's upcoming linked events, open
+tasks and the repository path with Open. The task `project:`, `repo:` and `follow-up:`
+metadata, board, timeline, milestones, owners, forge follow-ups and GitHub token are
+removed (D-0036, D-0037);
 legacy `type: project` notes stay readable (M11 removes that path). The Tasks pane groups
 by project and edits due dates; capture names its target. `.sic/workspace.json` carries
 tabs, the active note and folded folders. The full direction and release walkthrough live
