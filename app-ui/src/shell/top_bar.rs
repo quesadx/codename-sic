@@ -94,7 +94,7 @@ impl Shell {
                                 .aria_label(vault.name.clone())
                                 .min_w_0()
                                 .truncate()
-                                .text_xs()
+                                .text_sm()
                                 .text_color(muted)
                                 .child(vault.name.clone()),
                         )
