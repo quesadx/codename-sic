@@ -843,6 +843,38 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn switching_notes_paints_the_new_note_without_a_loading_frame(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("up", cx);
+        window.press("enter", cx);
+        // No `run_until_parked`: the very next frame must already be the new note.
+        window.render_frame(cx);
+
+        assert!(
+            window.try_find("note-loading").is_none(),
+            "the switch showed the loading state"
+        );
+        assert!(window.try_find("note-editor").is_some());
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("2 words"), "status was {status:?}");
+        assert!(status.contains("10 chars"), "status was {status:?}");
+        assert!(window.try_find("status-caret").is_some());
+    })
+    .expect("render switched note");
+
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("folder/beta.md".to_owned())
+    );
+}
+
+#[gpui_kit::test]
 fn plain_opens_replace_and_activate_without_duplicating(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

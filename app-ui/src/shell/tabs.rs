@@ -150,6 +150,7 @@ impl Shell {
         }
         self.showing_view = false;
         self.pane = SidebarPane::Notes;
+        let mut replace_now = false;
         let index = match mode {
             OpenMode::Replace => match self.active {
                 Some(index) if self.tabs.get(index).is_some_and(|tab| tab.is_dirty(cx)) => {
@@ -169,6 +170,7 @@ impl Shell {
                     if let Some(tab) = self.tabs.get_mut(index) {
                         tab.path = path;
                     }
+                    replace_now = true;
                     index
                 }
                 None => {
@@ -184,8 +186,41 @@ impl Shell {
         self.active = Some(index);
         self.tab_scroll.scroll_to_item(index);
         self.sync_selection();
-        self.start_load(index, window, cx);
+        if replace_now {
+            self.load_replace(index, window, cx);
+        } else {
+            self.start_load(index, window, cx);
+        }
         true
+    }
+
+    /// Read a replaced note on the UI thread so the old body swaps straight to the
+    /// new one; a frame never shows `Loading note…` or an empty status bar.
+    // shortcut: the replace read blocks the UI thread like save/reload; a local
+    // read is ~20 µs, upgrade if vaults move to slow mounts.
+    fn load_replace(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
+        self.load_seq = self.load_seq.wrapping_add(1);
+        let load_id = self.load_seq;
+        if let Some(tab) = self.tabs.get_mut(index) {
+            // A read still in flight for this tab must not land after this one.
+            tab.load_id = load_id;
+        }
+        let result = vault.read_note(&path);
+        if let Some(tab) = self.tabs.get_mut(index) {
+            tab.set_loaded(result, window, cx);
+        }
+        if self.active == Some(index) {
+            self.focus_active_note(window, cx);
+        }
+        self.apply_pending_caret(window, cx);
+        self.refresh_links_if_visible(window, cx);
+        cx.notify();
     }
 
     /// Close a tab, asking first when it holds unsaved changes.
@@ -355,7 +390,7 @@ impl Shell {
             tab.path = pending.target;
         }
         self.sync_selection();
-        self.start_load(pending.tab, window, cx);
+        self.load_replace(pending.tab, window, cx);
         self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
     }
@@ -369,7 +404,7 @@ impl Shell {
             tab.path = pending.target;
         }
         self.sync_selection();
-        self.start_load(pending.tab, window, cx);
+        self.load_replace(pending.tab, window, cx);
     }
 
     pub(super) fn cancel_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
