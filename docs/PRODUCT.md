@@ -42,6 +42,10 @@ Obsidian-compatible Markdown files, with tasks, calendar and projects kept as pl
 files in the same vault. Local-first: works offline, no account, no telemetry; SQLite
 is a disposable index and the files stay the truth.
 
+The twist is the combination: project folders group their notes and tasks and can point
+at a repository that stays outside the vault, while tasks and calendar events share one
+date axis. The files remain portable even when the code does not move.
+
 ## Operating Context
 
 Developers work in existing git repositories of `.md` files, often created in Obsidian

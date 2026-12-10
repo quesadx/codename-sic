@@ -1,14 +1,15 @@
 # sic — development plan
 
-Status: M10 folder projects and tasks done (M10-001…M10-008, gate met 2026-12-10); M7
-editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate met 2026-12-09); M9
-Live Preview is post-release and spike-gated (not started); M6 done (M6-001–M6-006, gate
-met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26; board/timeline and forge
-follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met 2026-11-25). Projects
-are folders with one optional repo and a read-only git status line. Remote sync
-(WebDAV/Nextcloud, Google Drive and CalDAV) is disabled in the app and deferred post-v1
-(D-0034); its code stays dormant in the workspace. Product: [PRODUCT.md](PRODUCT.md).
-Stack: [../stack_revision_2.md](../stack_revision_2.md).
+Status: M11 markdown-first surfaces in progress (plan accepted 2026-12-10; ADRs 0038/0039
+accepted; M11-001…M11-005 todo); M10 folder projects and tasks done (M10-001…M10-008, gate
+met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
+met 2026-12-09); M9 Live Preview is post-release and spike-gated (not started); M6 done
+(M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
+board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
+2026-11-25). Projects are folders with one optional repo and a read-only git status line.
+Remote sync (WebDAV/Nextcloud, Google Drive and CalDAV) is disabled in the app and
+deferred post-v1 (D-0034); its code stays dormant in the workspace. Product:
+[PRODUCT.md](PRODUCT.md). Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
 ## How this plan works
@@ -43,13 +44,14 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
 | **M8 Tabs** | Multiple note tabs, replace-active/new-tab flows, dirty prompts | Open, replace and close several notes without losing an edit; check green |
 | **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo status, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
+| **M11 Markdown-first surfaces** | One Tasks pane with By project / By due, project work surface, Calendar Day list with open due tasks, multi-day spans | The surface rule holds; groupings survive restart; the project page and Day list pass their checks; check green |
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
-**v1.0** = M7 + M10 (editor, folder projects, grouped tasks). M8 (tabs) is post-v1; M9
-(Live Preview) is post-release and conditional on its spike. M6 remote sync stays
-dormant until after v1. Exports, updater and non-editor packaging move to a post-v1
-backlog.
+**v1.0** = M7 + M10 + M11 (editor, folder projects, grouped tasks, one task pane and
+shared date axis). M8 (tabs) is post-v1; M9 (Live Preview) is post-release and conditional
+on its spike. M6 remote sync stays dormant until after v1. Exports, updater and non-editor
+packaging move to a post-v1 backlog.
 
 ## M0 — Foundation
 
@@ -258,7 +260,7 @@ M8-006 made every view reachable and complete: the calendar is a sixth pane with
 day list and a New event path, pane switches own the content surface, the palette covers
 all panes, and errors retry. M8-007 makes the vault a folder tree with create, rename
 and trash actions, highlights Markdown in the editor, and keeps the calendar and project
-surfaces as tabs beside notes. M9 follows M10 and the first release; the editor swap
+surfaces as tabs beside notes. M9 follows M10, M11 and the first release; the editor swap
 depends on M8's tab model.
 
 ## M10 — Projects as folders (release)
@@ -286,17 +288,34 @@ folder name is the title, and every note under it belongs to the project. The ma
 reads one optional `repo:` and the page shows the folder's repository status, tasks and
 notes. The task `project:`, `repo:` and `follow-up:` metadata, board, timeline,
 milestones, owners, forge follow-ups and GitHub token are removed (D-0036, D-0037);
-legacy `type: project` notes stay readable. The Tasks pane groups by project and edits
-due dates; capture names its target. `.sic/workspace.json` carries tabs, the active note
-and folded folders. The full direction and release walkthrough live in
-[plans/tasks-projects.md](plans/tasks-projects.md).
+legacy `type: project` notes stay readable (M11 removes that path). The Tasks pane groups
+by project and edits due dates; capture names its target. `.sic/workspace.json` carries
+tabs, the active note and folded folders. The full direction and release walkthrough live
+in [plans/tasks-projects.md](plans/tasks-projects.md).
+
+## M11 — Markdown-first surfaces (release)
+
+Gate: **in progress; plan accepted 2026-12-10; ADRs 0038/0039 accepted.** One Tasks pane
+with By project / By due; the project page is the folder's work surface; the Calendar Day
+list shows events and open due tasks; selecting a lens never changes the open
+calendar/project content. Multi-day events render on every covered day, and PRODUCT stops
+claiming recurrence. The detailed plan is
+[plans/markdown-first.md](plans/markdown-first.md).
+
+| Task | Title |
+|---|---|
+| [M11-001](tasks/M11-001-surface-rule.md) | Surface rule and one Tasks pane |
+| [M11-002](tasks/M11-002-project-diet.md) | Project diet, one identity and the work surface |
+| [M11-003](tasks/M11-003-calendar-day-list.md) | Calendar Day list with due tasks and month dots |
+| [M11-004](tasks/M11-004-multi-day-spans.md) | Multi-day event spans |
+| [M11-005](tasks/M11-005-claims-copy.md) | Claims copy and the event editor's series line |
 
 ## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **not started; conditional on M9-001.** True Obsidian-style Live Preview in the
 note tabs, with rendered Markdown while typing and source revealed under the caret.
 M9-002..004 stay blocked unless the spike passes; otherwise D-0012 remains and no pins
-change. M10 lands before the first release, so M9 does not gate it.
+change. M10 and M11 land before the first release, so M9 does not gate it.
 
 | Task | Title |
 |---|---|
