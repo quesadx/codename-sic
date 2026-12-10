@@ -28,7 +28,7 @@ use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
     v_virtual_list,
 };
-use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::input::{
     Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
@@ -71,6 +71,11 @@ const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "Raw";
 const PREVIEW_MODE: &str = "Preview";
+/// The pinned renderer keeps roughly 45 KB per rendered block; past this many
+/// non-empty lines a preview can cost hundreds of MB, so the raw editor stays.
+// shortcut: a flat line limit, upgrade when the pinned renderer's per-block cost
+// drops or a virtualized preview lands.
+const PREVIEW_MAX_LINES: usize = 1_000;
 /// Base sizes the zoom level multiplies; keep in step with `theme::init`.
 const BASE_FONT_SIZE: f32 = 16.0;
 const BASE_MONO_SIZE: f32 = 13.0;
@@ -836,15 +841,17 @@ impl NoteView {
         window: &mut Window,
         cx: &mut Context<Shell>,
     ) {
+        let mut preview_refused = None;
         let (body, editor_events, words) = match result {
             Ok(content) => {
+                let NoteContent { text, hash } = content;
                 let editor = cx.new(|cx| {
                     EditorState::new(window, cx)
                         // syntect: Markdown headings, emphasis, code and links.
                         .language("markdown")
                         .line_number(false)
                         .folding(false)
-                        .default_value(content.text.clone())
+                        .default_value(text)
                 });
                 let events = vec![
                     cx.subscribe(&editor, |shell, editor, event: &InputEditsEvent, cx| {
@@ -861,11 +868,28 @@ impl NoteView {
                 // Only a tab in reading mode renders the preview, and switching to
                 // it re-syncs from the editor, so opening a note parses no Markdown.
                 if self.preview {
-                    self.preview_state
-                        .update(cx, |state, cx| state.set_text(&content.text, cx));
+                    let text = editor.read(cx).value();
+                    let lines = preview_line_count(&text);
+                    if lines > PREVIEW_MAX_LINES {
+                        self.preview = false;
+                        preview_refused = Some(preview_limit_message(lines));
+                    } else {
+                        self.preview_state.update(cx, |state, cx| {
+                            state.set_text(preview_body(&text), cx);
+                        });
+                    }
                 }
                 let words = WordCount::new(editor.read(cx).text());
-                (NoteBody::Loaded { content, editor }, events, words)
+                let saved = editor.read(cx).text().clone();
+                (
+                    NoteBody::Loaded {
+                        saved,
+                        hash,
+                        editor,
+                    },
+                    events,
+                    words,
+                )
             }
             Err(error) => (
                 NoteBody::Error(error.to_string()),
@@ -880,7 +904,7 @@ impl NoteView {
         self.edits_applied = false;
         self.dirty = false;
         self.conflict = false;
-        self.message = None;
+        self.message = preview_refused;
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
@@ -893,9 +917,9 @@ impl NoteView {
         match &self.body {
             // A different length is dirty without a buffer pass; deleting back to
             // the saved length needs the compare.
-            NoteBody::Loaded { content, editor } => {
+            NoteBody::Loaded { saved, editor, .. } => {
                 let text = editor.read(cx).text();
-                text.len() != content.text.len() || text != content.text.as_str()
+                text.len() != saved.len() || text != saved
             }
             _ => false,
         }
@@ -903,9 +927,9 @@ impl NoteView {
 
     fn compute_dirty(&self, cx: &App) -> bool {
         match &self.body {
-            NoteBody::Loaded { content, editor } => {
+            NoteBody::Loaded { saved, editor, .. } => {
                 let text = editor.read(cx).text();
-                text.len() != content.text.len() || text != content.text.as_str()
+                text.len() != saved.len() || text != saved
             }
             _ => false,
         }
@@ -925,7 +949,10 @@ impl NoteView {
 enum NoteBody {
     Loading,
     Loaded {
-        content: NoteContent,
+        /// The bytes last read or written, shared with the editor's rope so a tab
+        /// keeps one copy of its note rather than a `String` and a rope.
+        saved: Rope,
+        hash: blake3::Hash,
         editor: Entity<EditorState>,
     },
     Error(String),
@@ -1126,9 +1153,9 @@ impl Shell {
         // A different length is dirty without a buffer pass; an edit back to the
         // saved length needs the compare so deleting what was typed clears it.
         note.dirty = match &note.body {
-            NoteBody::Loaded { content, editor } => {
+            NoteBody::Loaded { saved, editor, .. } => {
                 let text = editor.read(cx).text();
-                text.len() != content.text.len() || text != content.text.as_str()
+                text.len() != saved.len() || text != saved
             }
             _ => false,
         };
@@ -1167,11 +1194,11 @@ impl Shell {
             // A delete can return a dirty buffer to the saved length without an
             // edit batch; the compare is one pass only in that same-length case.
             if note.dirty
-                && let NoteBody::Loaded { content, editor } = &note.body
+                && let NoteBody::Loaded { saved, editor, .. } = &note.body
             {
                 let text = editor.read(cx).text();
-                if text.len() == content.text.len() {
-                    note.dirty = text != content.text.as_str();
+                if text.len() == saved.len() {
+                    note.dirty = text != saved;
                 }
             }
         }

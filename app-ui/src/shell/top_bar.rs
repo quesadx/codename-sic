@@ -57,13 +57,21 @@ impl Shell {
                     ),
             )
             .when(self.vault.is_some(), |bar| {
+                // A quiet field, not bare text: the bar's one navigation
+                // control should read as a control before it is hovered.
+                let jump = ButtonCustomVariant::new(cx)
+                    .color(border)
+                    .foreground(cx.theme().foreground)
+                    .hover(cx.theme().list_hover)
+                    .active(cx.theme().list_active);
                 bar.child(
                     Button::new("top-bar-jump")
                         .label("Go to note")
                         .icon(Icon::new(IconName::Search))
-                        .ghost()
+                        .custom(jump)
                         .small()
-                        .compact()
+                        .gap_2()
+                        .px_3()
                         .tooltip("Jump to a note in this vault")
                         .accessibility_label("Go to note")
                         .on_click(cx.listener(|this, _, window, cx| {

@@ -676,7 +676,13 @@ fn tab_dirty(window: &Window, shell: &Shell, _cx: &App) -> bool {
 fn loaded_note(shell: &Shell) -> (String, NoteContent) {
     let note = active_note(shell);
     match &note.body {
-        NoteBody::Loaded { content, .. } => (note.path.clone(), content.clone()),
+        NoteBody::Loaded { saved, hash, .. } => (
+            note.path.clone(),
+            NoteContent {
+                text: saved.to_string(),
+                hash: *hash,
+            },
+        ),
         other => panic!("note is not loaded: {other:?}"),
     }
 }
@@ -3360,6 +3366,73 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
     })
     .expect("toggle modes");
+}
+
+#[gpui_kit::test]
+fn preview_refuses_a_note_over_the_line_limit(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("long.md"),
+        &"- item\n".repeat(PREVIEW_MAX_LINES + 1),
+    );
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("f5", cx);
+        window.render_frame(cx);
+
+        assert!(window.try_find("note-preview").is_none());
+        assert!(window.try_find("note-editor").is_some());
+        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        let message = window.find("note-message");
+        let message = message.label().expect("message");
+        assert!(
+            message.contains("Preview is limited"),
+            "unexpected message: {message:?}"
+        );
+    })
+    .expect("refused preview");
+}
+
+#[gpui_kit::test]
+fn a_preview_that_reloads_over_the_line_limit_returns_to_raw(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("f5", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-preview").is_some());
+
+        let text = "- item\n".repeat(PREVIEW_MAX_LINES + 1);
+        fs::write(temp.path().join("alpha.md"), &text).expect("write long note");
+        let content = Vault::open(temp.path())
+            .expect("reopen vault")
+            .read_note("alpha.md")
+            .expect("read long note");
+        shell.update(cx, |shell, cx| {
+            let tab = shell.tabs.get_mut(0).expect("first tab");
+            assert!(tab.preview);
+            tab.set_loaded(Ok(content), window, cx);
+        });
+
+        window.render_frame(cx);
+        assert!(window.try_find("note-preview").is_none());
+        assert!(window.try_find("note-editor").is_some());
+        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        let message = window.find("note-message");
+        assert!(
+            message
+                .label()
+                .is_some_and(|message| message.contains("Preview is limited")),
+            "preview was not refused after reload"
+        );
+    })
+    .expect("reload over the limit");
 }
 
 #[gpui_kit::test]

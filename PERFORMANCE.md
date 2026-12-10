@@ -1,7 +1,7 @@
 # sic — performance log
 
-Append-only record of measured performance work. This is Run 2 (2026-12-09); Run 1
-entries are kept below. Each run starts by re-measuring, verifies ideas against the
+Append-only record of measured performance work. This is Run 4 (2026-12-09); earlier
+run entries are kept below. Each run starts by re-measuring, verifies ideas against the
 current code, and never deletes an entry.
 
 ## Environment
@@ -15,6 +15,11 @@ current code, and never deletes an entry.
   of 100 frames over 400 notes with 25 tasks each (10,000 task rows). Run 2 also used
   one-off probes: the same harness for the agenda, and a release full-frame probe over
   a 1 MB note. One-off probes are not kept in the tree.
+- Memory (Run 4): release `app-ui` under X11 with clean `XDG_*` directories, reading
+  `RssAnon` from `/proc/<pid>/status` after startup settles, then after the action
+  (preview, pane switch or note open). These are single-host measurements, not medians;
+  the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
+  first key now and then, so a run is only accepted once the UI change is visible.
 
 ## Essential parts
 
@@ -46,12 +51,19 @@ current code, and never deletes an entry.
 | Active-note frame, 1 MB (release, full UI frame) | — | 2.982 ms (Run 2 start) | 1.572 ms | −47.3% |
 | Active-note frame, 1 MB (test profile, full UI frame) | — | 49.93 ms (Run 2 start) | 15.09 ms | −69.8% |
 | Word passes per idle 1 MB frame | 1 | 1 | 0 | −100% |
+| App `RssAnon`, idle small vault (release) | — | 45.3 MB | 45.3 MB | 0% (no regression) |
+| App `RssAnon`, one 5 MB note tab (release) | — | 162.8 MB | 156.4 MB | −3.9% |
+| Preview, 280 KB / 10,000-item list note (release) | — | 493.1 MB | 43.8 MB | −91.1% |
+| Preview, 1.06 MB / 38,000-item list note (release) | — | 1764.6 MB | 53.3 MB | −97.0% |
 
 Run 2 re-baselined the new metrics before changing code; for those rows the "Previous
-run" column holds the Run 2 starting measurement. The 100 KB/1 MB Run 1 rows model the
-per-frame work for one active tab: the status bar word and char counts, the caret
-line/column, and the status-bar plus tab-strip dirty checks. Each additional open tab
-removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(1).
+run" column holds the Run 2 starting measurement. Run 4 does the same for memory: the
+"Previous run" column is the Run 4 starting measurement, and `RssAnon` is the app's
+private resident set (the idle baseline is fonts, the GPU stack and GPUI caches, not
+vault data). The 100 KB/1 MB Run 1 rows model the per-frame work for one active tab:
+the status bar word and char counts, the caret line/column, and the status-bar plus
+tab-strip dirty checks. Each additional open tab removes one more full-buffer pass;
+Run 2 makes the word count and dirty reads O(1).
 
 ## Optimizations applied
 
@@ -173,6 +185,44 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
   337.9 ms → 10.0 ms; frame after ranking `"n"` 185.9 ms → 6.4 ms.
 - **Commit:** M8-014.
 
+### PERF-008 — bound preview memory by block count
+
+- **Run:** 4. **Area:** reading preview, memory and startup of large notes.
+- **What:** `toggle_preview` counts the note's non-empty lines before switching. Above
+  `PREVIEW_MAX_LINES` (1,000) it stays in the raw editor and shows
+  `Preview is limited to 1,000 lines (this note has N); edit it raw.` The count runs only
+  on the toggle, never per frame, and two tests cover refusing the toggle and a preview
+  tab that reloads an oversized note.
+- **Why it works:** the pinned `TextView` keeps roughly 45 KB of state per rendered
+  block (measured linear from 1,000 to 38,000 list items). A 1.06 MB note made of 38,000
+  list items reached 1.76 GB `RssAnon` in preview. Refusing above 1,000 non-empty lines
+  bounds a preview at about 45 MB while leaving normal notes unchanged.
+- **Files:** `app-ui/src/shell/editor.rs`, `app-ui/src/shell/mod.rs`,
+  `app-ui/src/shell/tests.rs`.
+- **Measured (release, X11):** 280 KB / 10,000-item list note 493.1 MB → 43.8 MB;
+  1.06 MB / 38,000-item note 1764.6 MB → 53.3 MB. A 1,000-item note still previews
+  (about +45 MB), so the path is not disabled wholesale.
+- **Commit:** working tree.
+
+### PERF-009 — share a clean tab's saved text with the editor rope
+
+- **Run:** 4. **Area:** every open note tab, memory.
+- **What:** `NoteBody::Loaded` now stores the last read or written text as a `Rope`
+  cloned from the editor (O(1), shared chunks) plus the content hash, instead of a
+  separate `NoteContent` `String`. Save, reload, overwrite and external writes refresh
+  the rope from the editor. Dirty checks keep the length shortcut and compare rope to
+  rope without materializing a string.
+- **Why it works:** a clean tab used to keep a `String` copy of the note beside the
+  editor's rope. The clone shares chunks until the first edit; after that the editor
+  diverges as it did before, so this is a clean-tab saving with no dirty-tab regression.
+- **Files:** `app-ui/Cargo.toml`, `app-ui/src/shell/mod.rs`,
+  `app-ui/src/shell/editor.rs`, `app-ui/src/shell/tabs.rs`,
+  `app-ui/src/shell/tests.rs`.
+- **Measured (release, X11):** one 5 MB note tab 162.8 MB → 156.4 MB `RssAnon` (−6.3 MB,
+  −3.9%); idle small vault unchanged at 45.3 MB. The existing dirty, undo, save and
+  reload tests pass.
+- **Commit:** working tree.
+
 ## Tried and rejected
 
 | Idea | Run | Why not |
@@ -182,6 +232,7 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
 | Dirty flag fed by `InputEvent::Change` | 1 | Changes undo-to-clean semantics; M8-008 assigned that coordination to M8-002. The allocation-free rope compare keeps today's semantics. Run 2 revisited this as PERF-006 with an explicit undo/redo capture; the plain Change latch is still rejected. |
 | Cache the task list's `Rc<Vec<Size>>` between frames | 1 | Building 10,000 sizes per frame stayed inside the 11.8 ms total; extra state is not justified yet. |
 | Parallelize the parse phase of `Index::rebuild` | prior (M8-008) | The parse phase was 308 ms of a 2,212 ms rebuild; the ceiling is too low for the complexity. |
+| Clear the preview state when leaving preview | 4 | `set_text("")` freed the parsed document, but the allocator kept the blocks resident: 85.9 MB before and after leaving preview, and re-entry would reparse instead of hitting `set_text`'s unchanged-text early return. The line guard bounds the state instead. |
 
 ## Backlog
 
@@ -208,6 +259,13 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
 - **Cache the task pane's row-size vector** once per task load instead of rebuilding
   10,000 `Size` values per frame; Run 1 left it inside the 11.8 ms total, but the
   agenda now shows the same pattern is worth revisiting if the task pane gets busier.
+- **Compact the retained task list.** Opening Tasks/Agenda keeps 10,000 `TaskRecord`s
+  after the pane closes (measured +6.2 MB `RssAnon` on the 5,000-note fixture); status
+  strings and repeated paths/dates dominate. Only worth it if the cache has to shrink;
+  dropping it on pane switch trades the measured 30 ms reopen time for memory.
+- **Revisit the preview line limit** when the pinned `TextView` stops costing about
+  45 KB per block (a gpui-kit upgrade or a virtualized preview renderer). Then the
+  guard can go or move much higher.
 
 ## Run log
 
@@ -267,4 +325,27 @@ removes one more full-buffer pass; Run 2 makes the word count and dirty reads O(
   against the 5,000-note vault.
 - **Why stop:** the measured stall (palette row layout) and the two artificial waits are
   gone. Remaining context-menu latency is one frame of kit-owned deferral.
+
+### Run 4 — 2026-12-09
+
+- **Starting state:** `main` at `1a3a7b8` plus the user's uncommitted top-bar and tab
+  polish.
+- **Baseline measured:** idle 45.3 MB `RssAnon`; one 5 MB note tab 162.8 MB; `f5` preview
+  of a 280 KB / 10,000-item list note 493.1 MB and a 1.06 MB / 38,000-item note
+  1764.6 MB. Opening Tasks kept +6.2 MB and Projects +7.9 MB after the pane load.
+- **Applied:** PERF-008 (preview line guard), PERF-009 (saved text shares the editor
+  rope).
+- **Skipped as already applied:** tree and task virtualization, persistent-index rescan,
+  O(1) word/char/caret reads, the palette row cap (Runs 1–3).
+- **Verification:** `scripts/check.sh` green; `cargo test -p app-ui --lib` 154 passed
+  (new: an oversized note stays raw and shows the limit message; a preview tab that
+  reloads an oversized note returns to raw). X11 runs against the list fixtures: preview
+  attempts stay at 43.8 MB (10,000 items) and 53.3 MB (38,000 items) instead of hundreds
+  of MB to 1.7 GB; a 1,000-item note still previews. The 5 MB note tab measured 156.4 MB
+  after the rope share.
+- **Why stop:** the largest unbounded allocation found (preview blocks) is now capped,
+  and a clean tab no longer copies its note twice. The remaining resident memory is the
+  pinned editor/preview renderer (hundreds of bytes per editor line and about 45 KB
+  per preview block) plus deliberate pane caches; both are in the backlog with measured
+  ceilings.
 

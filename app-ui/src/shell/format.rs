@@ -23,6 +23,16 @@ pub(super) fn preview_body(text: &str) -> &str {
     text
 }
 
+/// Non-empty source lines, the proxy for the preview's rendered block count.
+pub(super) fn preview_line_count(text: &str) -> usize {
+    text.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// The inline notice shown when a note is too large to render as Markdown.
+pub(super) fn preview_limit_message(lines: usize) -> String {
+    format!("Preview is limited to {PREVIEW_MAX_LINES} lines (this note has {lines}); edit it raw.")
+}
+
 /// Count words in a byte range of a rope without materializing it.
 pub(super) fn words_in_range(text: &Rope, range: std::ops::Range<usize>) -> usize {
     let mut count = 0;

@@ -61,7 +61,7 @@ impl Shell {
                 return false;
             }
             match &tab.body {
-                NoteBody::Loaded { content, .. } => match_offset(&content.text, &query),
+                NoteBody::Loaded { saved, .. } => match_offset(&saved.to_string(), &query),
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,
                 NoteBody::Error(_) => None,
@@ -252,18 +252,20 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = content.text.clone();
+        let text = content.text;
+        let hash = content.hash;
         let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == path) else {
             return;
         };
         if let NoteBody::Loaded {
-            content: loaded,
+            saved,
+            hash: loaded_hash,
             editor,
         } = &mut tab.body
         {
             editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-            loaded.text.clone_from(&content.text);
-            loaded.hash = content.hash;
+            *saved = editor.read(cx).text().clone();
+            *loaded_hash = hash;
             tab.words = WordCount::new(editor.read(cx).text());
             tab.pending_change = false;
             tab.edits_applied = false;
@@ -383,15 +385,18 @@ impl Shell {
                     this.activate_tab(index, window, cx);
                 }));
             if dirty {
+                // The kit pads the label 12px inside; pull it back so the dot
+                // sits beside the title instead of hanging off the tab's edge.
                 item = item.prefix(
                     div()
                         .id(format!("tab-dirty:{}", tab.path))
                         .test_support()
                         .aria_label("unsaved")
+                        .ml(rems(0.375))
+                        .mr(-rems(0.5))
                         .size(rems(0.375))
                         .flex_shrink_0()
                         .rounded_full()
-                        .mr_1()
                         .bg(accent),
                 );
             }

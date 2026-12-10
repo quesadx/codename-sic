@@ -392,6 +392,7 @@ dependencies = [
  "app-projects",
  "app-runtime",
  "app-sync",
+ "blake3",
  "gpui-kit",
  "jiff 1.0.3",
  "notify-rust",

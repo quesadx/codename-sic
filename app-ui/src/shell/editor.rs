@@ -145,14 +145,26 @@ impl Shell {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        tab.preview = !tab.preview;
-        if tab.preview {
-            if let NoteBody::Loaded { editor, .. } = &tab.body {
-                let text = editor.read(cx).value().to_string();
-                tab.sync_preview(&text, cx);
+        let entering = !tab.preview;
+        if entering && let NoteBody::Loaded { editor, .. } = &tab.body {
+            let text = editor.read(cx).value().to_string();
+            let lines = preview_line_count(&text);
+            if lines > PREVIEW_MAX_LINES {
+                tab.message = Some(preview_limit_message(lines));
+                cx.notify();
+                return;
             }
+            tab.preview = true;
+            tab.message = None;
+            tab.sync_preview(&text, cx);
+            window.focus(&self.focus, cx);
+        } else if entering {
+            tab.preview = true;
+            tab.message = None;
             window.focus(&self.focus, cx);
         } else {
+            tab.preview = false;
+            tab.message = None;
             self.focus_editor(window, cx);
         }
         cx.notify();
@@ -187,11 +199,9 @@ impl Shell {
             return false;
         }
         let (loaded_hash, editor, text) = match &note.body {
-            NoteBody::Loaded { content, editor } => (
-                content.hash,
-                editor.clone(),
-                editor.read(cx).value().to_string(),
-            ),
+            NoteBody::Loaded { hash, editor, .. } => {
+                (*hash, editor.clone(), editor.read(cx).value().to_string())
+            }
             _ => return false,
         };
         match vault.read_note(&note.path) {
@@ -205,8 +215,10 @@ impl Shell {
         }
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
+                let saved = editor.read(cx).text().clone();
                 note.body = NoteBody::Loaded {
-                    content: NoteContent { text, hash },
+                    saved,
+                    hash,
                     editor,
                 };
                 note.dirty = false;
@@ -284,11 +296,10 @@ impl Shell {
         };
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
+                let saved = editor.read(cx).text().clone();
                 note.body = NoteBody::Loaded {
-                    content: NoteContent {
-                        text: text.clone(),
-                        hash,
-                    },
+                    saved,
+                    hash,
                     editor,
                 };
                 note.dirty = false;
