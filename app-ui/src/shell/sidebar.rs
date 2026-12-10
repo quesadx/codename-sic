@@ -139,7 +139,13 @@ impl Shell {
         }) else {
             return;
         };
-        self.open_vault_note(&path, window, cx);
+        // The index that produced the row can outlive the vault listing; the
+        // new-tab path opens it anyway, so Enter must reach the same note
+        // instead of doing nothing. A note deleted since indexing shows its
+        // read error in the tab.
+        if !self.open_vault_note(&path, window, cx) {
+            self.open_note(path, OpenMode::Replace, window, cx);
+        }
     }
 
     /// ctrl-enter: open or create the `[[wikilink]]` under the caret.
@@ -340,12 +346,6 @@ impl Shell {
                         .text_sm()
                         .text_color(danger)
                         .child(error.clone()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .child("Pass a vault folder as the first argument."),
                 )
                 .into_any_element()
         } else if self.vault.is_some() {

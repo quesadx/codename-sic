@@ -4,15 +4,20 @@
 use super::*;
 
 /// One visible row of the Notes tree.
+///
+/// `name` is the label the row shows, precomputed because the virtual list
+/// rebuilds every visible row each frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TreeRow {
     Folder {
-        path: String,
+        path: SharedString,
+        name: SharedString,
         depth: usize,
         expanded: bool,
     },
     Note {
-        path: String,
+        path: SharedString,
+        name: SharedString,
         index: usize,
         depth: usize,
     },
@@ -106,9 +111,11 @@ fn push_rows(
     rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
-        let expanded = !collapsed.contains(*path);
+        let path = SharedString::from(*path);
+        let expanded = !collapsed.contains(path.as_str());
         rows.push(TreeRow::Folder {
-            path: (*path).to_owned(),
+            name: row_name(&path),
+            path,
             depth,
             expanded,
         });
@@ -117,12 +124,20 @@ fn push_rows(
         }
     }
     for (path, index) in &branch.notes {
+        let path = SharedString::from(*path);
         rows.push(TreeRow::Note {
-            path: (*path).to_owned(),
+            name: row_name(&path),
+            path,
             index: *index,
             depth,
         });
     }
+}
+
+/// The label a row shows: the path's last segment without its Markdown suffix.
+fn row_name(path: &str) -> SharedString {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    SharedString::from(display_name(name))
 }
 
 /// The note name as the tree shows it: without the Markdown suffix.
@@ -244,14 +259,14 @@ impl Shell {
         match row {
             TreeRow::Folder {
                 path,
+                name,
                 depth,
                 expanded,
             } => {
                 let depth = *depth;
                 let expanded = *expanded;
-                let name = path.rsplit('/').next().unwrap_or(path);
-                let target = path.to_owned();
-                let menu_target = target.clone();
+                let target = path.clone();
+                let menu_target = path.clone();
                 div()
                     .id(format!("folder-{path}"))
                     .role(Role::Button)
@@ -286,20 +301,24 @@ impl Shell {
                         .size(rems(0.75))
                         .text_color(muted),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(name.to_owned()))
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     .into_any_element()
             }
-            TreeRow::Note { path, index, depth } => {
+            TreeRow::Note {
+                path,
+                name,
+                index,
+                depth,
+            } => {
                 let index = *index;
                 let depth = *depth;
-                let name = path.rsplit('/').next().unwrap_or(path);
-                let target = path.to_owned();
-                let menu_target = target.clone();
+                let target = path.clone();
+                let menu_target = path.clone();
                 div()
                     .id(format!("note-{index}"))
                     .role(Role::ListItem)
                     .aria_selected(selected == Some(index))
-                    .aria_label(path.to_owned())
+                    .aria_label(path.clone())
                     .test_support()
                     .flex_shrink_0()
                     .flex()
@@ -317,61 +336,66 @@ impl Shell {
                         row.hover(move |row| row.bg(hover_background))
                     })
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        // A refresh can renumber the vault under the frame the
+                        // pointer sees, so a row acts on its own path, never its
+                        // old index.
                         if event.modifiers().secondary(cx) {
-                            if let Some(path) = this
-                                .vault
-                                .as_ref()
-                                .and_then(|vault| vault.notes.get(index).cloned())
-                            {
-                                this.open_note(path, OpenMode::NewTab, window, cx);
+                            if note_listed(this, &target) {
+                                this.open_note(target.to_string(), OpenMode::NewTab, window, cx);
                             }
                         } else {
-                            this.select(index, window, cx);
+                            this.open_vault_note(&target, window, cx);
                         }
                     }))
                     .context_menu({
                         let shell = cx.entity().downgrade();
-                        move |menu, _, _| note_menu(menu, shell.clone(), menu_target.clone(), index)
+                        move |menu, _, _| note_menu(menu, shell.clone(), menu_target.clone())
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(display_name(name).to_owned()),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     .into_any_element()
             }
         }
     }
 }
 
+/// Whether the vault still lists `path`; a stale row must not open a tab for a
+/// note that has left the listing.
+fn note_listed(shell: &Shell, path: &str) -> bool {
+    shell.vault.as_ref().is_some_and(|vault| {
+        vault
+            .notes
+            .binary_search_by(|note| note.as_str().cmp(path))
+            .is_ok()
+    })
+}
+
 /// Commands on a note row: open, rename, remove and reveal in place.
-fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String, index: usize) -> PopupMenu {
+///
+/// The actions follow the row's captured path: a refresh can renumber the
+/// vault while the menu is open, so an index would name a different note.
+fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
     let open = shell.clone();
     let new_tab = shell.clone();
     let rename = shell.clone();
     let trash = shell.clone();
     let reveal = shell.clone();
+    let open_path = path.clone();
+    let new_tab_path = path.clone();
     let rename_path = path.clone();
     let trash_path = path.clone();
     let reveal_path = path.clone();
     menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
         let _ = open.update(cx, |this, cx| {
-            this.select(index, window, cx);
+            this.open_vault_note(&open_path, window, cx);
         });
     }))
     .item(
         PopupMenuItem::new("Open in new tab").on_click(move |_, window, cx| {
-            let path = new_tab
-                .upgrade()
-                .and_then(|shell| shell.read(cx).vault.as_ref())
-                .and_then(|view| view.notes.get(index).cloned());
-            if let Some(path) = path {
-                let _ = new_tab.update(cx, |this, cx| {
-                    this.open_note(path, OpenMode::NewTab, window, cx);
-                });
-            }
+            let _ = new_tab.update(cx, |this, cx| {
+                if note_listed(this, &new_tab_path) {
+                    this.open_note(new_tab_path.to_string(), OpenMode::NewTab, window, cx);
+                }
+            });
         }),
     )
     .separator()
@@ -394,7 +418,7 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String, index: usi
 }
 
 /// Commands on a folder row: create inside it, rename it, remove it.
-fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String) -> PopupMenu {
+fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
     let new_note = shell.clone();
     let new_folder = shell.clone();
     let rename = shell.clone();
@@ -409,7 +433,13 @@ fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String) -> Popup
         PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
             let folder = note_folder.clone();
             let _ = new_note.update(cx, |this, cx| {
-                this.open_entry_prompt(PaletteMode::NewNote, Some(folder), None, window, cx);
+                this.open_entry_prompt(
+                    PaletteMode::NewNote,
+                    Some(folder.to_string()),
+                    None,
+                    window,
+                    cx,
+                );
             });
         }),
     )
@@ -417,7 +447,13 @@ fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: String) -> Popup
         PopupMenuItem::new("New folder…").on_click(move |_, window, cx| {
             let folder = folder_parent.clone();
             let _ = new_folder.update(cx, |this, cx| {
-                this.open_entry_prompt(PaletteMode::NewFolder, Some(folder), None, window, cx);
+                this.open_entry_prompt(
+                    PaletteMode::NewFolder,
+                    Some(folder.to_string()),
+                    None,
+                    window,
+                    cx,
+                );
             });
         }),
     )
@@ -531,9 +567,26 @@ impl Shell {
         let Ok(entries) = view.vault.list_entries() else {
             return;
         };
+        // The selected row is a note, not a position: keep it on the same note
+        // when a removal or rename shifts the indexes under it.
+        let selected = view
+            .selected
+            .and_then(|index| view.notes.get(index).cloned());
         view.notes = entries.notes;
         view.folders = entries.folders;
-        view.selected = view.selected.filter(|&index| index < view.notes.len());
+        view.selected = selected.and_then(|path| {
+            view.notes
+                .binary_search_by(|note| note.as_str().cmp(&path))
+                .ok()
+        });
+        // Fold state for a folder that no longer exists would silently apply to
+        // a later folder with the same path; drop it with the folder.
+        let before = self.collapsed.len();
+        self.collapsed
+            .retain(|folder| view.folders.binary_search(folder).is_ok());
+        if self.collapsed.len() != before {
+            save_collapsed(self.collapsed_path.as_deref(), &self.collapsed);
+        }
         self.rebuild_tree();
         self.sync_selection();
     }
@@ -609,6 +662,9 @@ impl Shell {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
+                // A note created inside a folded folder would open in a tab the
+                // tree does not show; unfold its ancestors first.
+                self.expand_to(&relative);
                 self.open_note(relative, OpenMode::NewTab, window, cx);
                 cx.notify();
             }

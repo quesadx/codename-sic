@@ -6613,3 +6613,157 @@ fn an_external_write_refuses_an_over_limit_preview_and_clears_conflict(cx: &mut 
     })
     .expect("external write");
 }
+
+// --- nav hardening (M8-016) ---
+
+#[gpui_kit::test]
+fn a_note_menu_opens_the_note_it_was_opened_on(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Right-click the alpha row.
+        window.right_click("note-0", cx);
+    })
+    .expect("open the note menu");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("popup-menu").is_some());
+        // Refresh the listing under the open menu: its old index no longer
+        // names alpha.
+        shell.update(cx, |shell, _| {
+            if let Some(vault) = &mut shell.vault {
+                vault.notes.retain(|note| note != "alpha.md");
+            }
+        });
+        window.within("popup-menu").click(0usize, cx);
+    })
+    .expect("run Open from a stale note menu");
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("alpha.md".to_owned()),
+        "the menu must not open the note now holding alpha's old index"
+    );
+}
+
+#[gpui_kit::test]
+fn a_tree_refresh_keeps_the_cursor_on_its_note(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // No tabs: the tree cursor, not the open note, owns the highlight.
+        shell.update(cx, |shell, cx| shell.close_tab(0, window, cx));
+        window.press("down", cx);
+        let selected = shell
+            .read(cx)
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.selected_path().map(str::to_owned));
+        assert_eq!(selected.as_deref(), Some("zeta.md"));
+        fs::remove_file(temp.path().join("alpha.md")).expect("remove note");
+        shell.update(cx, |shell, _| shell.reload_tree());
+    })
+    .expect("refresh with a cursor");
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| {
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.selected_path().map(str::to_owned))
+        }),
+        Some("zeta.md".to_owned()),
+        "the cursor follows its note when a removal shifts the indexes"
+    );
+}
+
+#[gpui_kit::test]
+fn creating_a_note_in_a_folded_folder_unfolds_it(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.toggle_folder("folder", cx);
+            shell.create_note("gamma", Some("folder"), window, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("note-2").label(), Some("folder/gamma.md"));
+    })
+    .expect("create a note in a folded folder");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn trashing_a_folder_forgets_its_folded_state(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.toggle_folder("folder", cx);
+            assert!(shell.collapsed.contains("folder"));
+            shell.trash_entry("folder", window, cx);
+        });
+    })
+    .expect("trash a folded folder");
+    cx.run_until_parked();
+
+    assert!(!temp.path().join("folder").exists());
+    assert!(
+        !cx.update(|cx| shell.read(cx).collapsed.contains("folder")),
+        "fold state for the removed folder must not apply to a later folder"
+    );
+}
+
+#[gpui_kit::test]
+fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-1", cx);
+    })
+    .expect("open beta");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-links", cx);
+    })
+    .expect("open links pane");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
+        // The index can name a note the vault listing does not carry yet.
+        shell.update(cx, |shell, _| {
+            if let Some(vault) = &mut shell.vault {
+                vault.notes.retain(|note| note != "alpha.md");
+            }
+        });
+        window.press("enter", cx);
+    })
+    .expect("open a backlink missing from the listing");
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+}
