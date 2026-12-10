@@ -309,6 +309,7 @@ Evidence: task logs M11-001…M11-005 and their app-ui tests. The detailed plan 
 | [M11-003](tasks/M11-003-calendar-day-list.md) | Calendar Day list with due tasks and month dots |
 | [M11-004](tasks/M11-004-multi-day-spans.md) | Multi-day event spans |
 | [M11-005](tasks/M11-005-claims-copy.md) | Claims copy and the event editor's series line |
+| [M11-006](tasks/M11-006-hardening.md) | Hardening pass over M11 |
 
 ## M9 — Live Preview (post-release, spike-gated)
 
