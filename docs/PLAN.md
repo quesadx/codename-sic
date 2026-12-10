@@ -1,7 +1,8 @@
 # sic — development plan
 
-Status: M11 markdown-first surfaces done (M11-001…M11-006, gate met 2026-12-10;
-follow-up hardening M11-007); M10
+Status: M12 course workspace in progress (M12-001 event links, M12-002 project events,
+M12-003 docs); M11 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10);
+M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview is post-release and spike-gated (not started); M6 done
@@ -46,6 +47,7 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M8 Tabs** | Multiple note tabs, replace-active/new-tab flows, dirty prompts | Open, replace and close several notes without losing an edit; check green |
 | **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo status, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
 | **M11 Markdown-first surfaces** | One Tasks pane with By project / By due, project work surface, Calendar Day list with open due tasks, multi-day spans | The surface rule holds; groupings survive restart; the project page and Day list pass their checks; check green |
+| **M12 Course workspace** | Events link to one vault path, project pages list their events, repositories are a path and Open | A semester folder with two course projects links an event to one course; the Day list and course page both show it; check green |
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
@@ -313,6 +315,23 @@ in M11-006. The detailed plan is
 | [M11-005](tasks/M11-005-claims-copy.md) | Claims copy and the event editor's series line |
 | [M11-006](tasks/M11-006-hardening.md) | Hardening pass over M11 |
 | [M11-007](tasks/M11-007-hardening-followup.md) | Hardening follow-up over the M11 surfaces |
+
+## M12 — Course workspace
+
+Gate: **not started.** An event links to one vault path. A semester is a plain folder and
+a course is a project folder inside it; no semester entity and no nested projects. The
+Calendar Day list shows the link chip, the project page lists the project's upcoming
+events and pre-fills New event, and the repository row is path plus Open. Exit when the
+fixture vault shows one event in both the Day list and its course page and the check is
+green.
+
+| Task | Title |
+|---|---|
+| [M12-001](tasks/M12-001-event-links.md) | Event link model and Day list link |
+| [M12-002](tasks/M12-002-project-page-events.md) | Project page events and a link-only repository row |
+| [M12-003](tasks/M12-003-docs.md) | Course workspace docs and the repository decision |
+
+D-0040 records the one-link event model; D-0041 records the link-only repository row.
 
 ## M9 — Live Preview (post-release, spike-gated)
 
