@@ -278,7 +278,7 @@ impl Shell {
                 self.focus_shell_while_note_loads(window, cx);
             }
             PaletteMode::Commands => {
-                let Some((_, command)) = COMMANDS.get(index.row) else {
+                let Some((_, command)) = self.command_list().get(index.row).copied() else {
                     return;
                 };
                 match command {
@@ -307,6 +307,37 @@ impl Shell {
                     CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
                     CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
                     CommandId::UseFolder => self.open_palette(PaletteMode::UseFolder, window, cx),
+                    CommandId::ProjectNewNote => {
+                        let folder = self
+                            .open_project_ref()
+                            .and_then(|project| project.folder().map(str::to_owned));
+                        if let Some(folder) = folder {
+                            self.open_palette(PaletteMode::NewNote, window, cx);
+                            if let Some(palette) = &mut self.palette {
+                                palette.target = Some(folder);
+                            }
+                        }
+                    }
+                    CommandId::ProjectNewTask => {
+                        let inbox = self
+                            .open_project_ref()
+                            .and_then(|project| project.folder().map(str::to_owned))
+                            .map(|folder| format!("{folder}/Inbox.md"));
+                        if let Some(inbox) = inbox {
+                            self.open_palette(PaletteMode::Capture, window, cx);
+                            if let Some(palette) = &mut self.palette {
+                                palette.target = Some(inbox);
+                            }
+                        }
+                    }
+                    CommandId::LinkRepository | CommandId::ChangeRepository => {
+                        self.close_palette(window, cx);
+                        self.link_repository(window, cx);
+                    }
+                    CommandId::RemoveRepository => {
+                        self.close_palette(window, cx);
+                        self.remove_repository(window, cx);
+                    }
                     CommandId::CaptureTask => self.open_palette(PaletteMode::Capture, window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
@@ -508,9 +539,9 @@ impl Shell {
             PaletteMode::Commands => Command::new(&palette.state)
                 .placeholder("Run a command")
                 .items(
-                    COMMANDS
-                        .iter()
-                        .map(|(label, _)| CommandItem::new().label(*label)),
+                    self.command_list()
+                        .into_iter()
+                        .map(|(label, _)| CommandItem::new().label(label)),
                 ),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {

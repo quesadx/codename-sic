@@ -112,7 +112,7 @@ impl Shell {
                     (projects, tasks)
                 })
                 .await;
-            let _ = this.update_in(cx, |shell, _, cx| {
+            let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.project_load_id == project_id {
                     shell.projects = match projects {
                         Ok(projects) => ProjectState::Loaded(Projects::new(projects)),
@@ -130,6 +130,11 @@ impl Shell {
                     };
                     shell.clamp_task_selection();
                     shell.clamp_project_task_selection();
+                }
+                // A link, change or remove writes the marker and reloads the list;
+                // the page's status line must follow the reloaded declaration.
+                if shell.showing_view && shell.project_open.is_some() {
+                    shell.load_repos(window, cx);
                 }
                 cx.notify();
             });
@@ -196,6 +201,7 @@ impl Shell {
     pub(super) fn clear_repos(&mut self) {
         self.repo_load = RepoLoad::Idle;
         self.repo_project = None;
+        self.repo_message = None;
     }
 
     /// ctrl-shift-r: resolve every `follow-up:` link, show states and complete closed

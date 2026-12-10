@@ -2,6 +2,8 @@
 
 use super::*;
 
+use gpui_kit::PathPromptOptions;
+
 /// Where a new project folder goes; created on demand.
 const PROJECTS_DIR: &str = "Projects";
 
@@ -316,6 +318,146 @@ impl Shell {
             ancestor = parent;
         }
         true
+    }
+
+    /// Open the native folder picker and write the chosen repository into the marker.
+    pub(super) fn link_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(project) = self.open_project_ref() else {
+            self.repo_message = Some("Open a folder project first.".to_owned());
+            cx.notify();
+            return;
+        };
+        if project.folder().is_none() {
+            self.repo_message = Some("Legacy project notes cannot link a repository.".to_owned());
+            cx.notify();
+            return;
+        }
+        self.repo_message = None;
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use this repository".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update_in(cx, |shell, window, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(path) = paths.into_iter().next() {
+                        shell.set_project_repo(Some(path), window, cx);
+                    }
+                }
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => {
+                    shell.repo_message = Some(format!("Could not choose a repository: {error}"));
+                    cx.notify();
+                }
+                Err(_) => {
+                    shell.repo_message = Some("The folder picker closed unexpectedly.".to_owned());
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Remove the `repo:` key and reload the status.
+    pub(super) fn remove_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_project_repo(None, window, cx);
+    }
+
+    /// Write or clear `repo:` in the open folder project's marker.
+    ///
+    /// A picked folder must resolve to a git repository before anything is written.
+    // shortcut: git discovery runs on the UI thread for one picker result; move it
+    // to the background executor if linking a huge repository becomes noticeable.
+    pub(super) fn set_project_repo(
+        &mut self,
+        repo: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.open_project_ref() else {
+            self.repo_message = Some("Open a folder project first.".to_owned());
+            cx.notify();
+            return;
+        };
+        if project.folder().is_none() {
+            self.repo_message =
+                Some("Legacy project notes cannot change their repository.".to_owned());
+            cx.notify();
+            return;
+        }
+        let marker = project.path().to_owned();
+        if self.dirty_tab(&marker, cx).is_some() {
+            self.repo_message = Some(UNSAVED_REPO.to_owned());
+            cx.notify();
+            return;
+        }
+        let value = match repo {
+            Some(path) => {
+                if app_git::snapshot(&path, 1).is_err() {
+                    self.repo_message = Some(format!("Not a git repository: {}", path.display()));
+                    cx.notify();
+                    return;
+                }
+                let Some(root) = self
+                    .vault
+                    .as_ref()
+                    .map(|view| view.vault.root().to_path_buf())
+                else {
+                    return;
+                };
+                Some(app_projects::repo_value(&root, &path))
+            }
+            None => None,
+        };
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let disk = match vault.read_note(&marker) {
+            Ok(content) => content,
+            Err(error) => {
+                self.repo_message = Some(error.to_string());
+                cx.notify();
+                return;
+            }
+        };
+        let text = app_core::frontmatter::set_string(&disk.text, "repo", value.as_deref());
+        if text == disk.text {
+            self.repo_message = None;
+            cx.notify();
+            return;
+        }
+        match vault.write_note(&marker, &text) {
+            Ok(hash) => {
+                self.repo_message = None;
+                self.apply_tab_text(&marker, NoteContent { text, hash }, window, cx);
+                self.load_projects(window, cx);
+            }
+            Err(error) => self.repo_message = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// Every command, plus the actions the open folder project adds.
+    pub(super) fn command_list(&self) -> Vec<(&'static str, CommandId)> {
+        let mut commands = COMMANDS.to_vec();
+        let Some(project) = self.open_project_ref() else {
+            return commands;
+        };
+        if project.folder().is_none() {
+            return commands;
+        }
+        commands.push(("New note in project", CommandId::ProjectNewNote));
+        commands.push(("New task in project", CommandId::ProjectNewTask));
+        if project.repo().is_none() {
+            commands.push(("Link repository", CommandId::LinkRepository));
+        } else {
+            commands.push(("Change repository", CommandId::ChangeRepository));
+            commands.push(("Remove repository", CommandId::RemoveRepository));
+        }
+        commands
     }
 
     pub(super) fn toggle_projects(
@@ -727,12 +869,12 @@ impl Shell {
             .into_any_element()
     }
 
-    fn project_repo_row(&self, project: ProjectRef<'_>, cx: &App) -> AnyElement {
+    fn project_repo_row(&self, project: ProjectRef<'_>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let foreground = theme.foreground;
-        let section = div()
+        let mut section = div()
             .id("project-repository")
             .test_support()
             .flex()
@@ -741,16 +883,40 @@ impl Shell {
             .child(div().text_xs().text_color(muted).child("Repository"));
 
         let Some(declared) = project.repo() else {
-            return section
-                .child(
+            section = section.child(
+                div()
+                    .id("project-no-repo")
+                    .test_support()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("No repository linked"),
+            );
+            if project.folder().is_some() {
+                section = section.child(
+                    div().flex().child(
+                        Button::new("project-link-repo")
+                            .ghost()
+                            .xsmall()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("Link repository")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.link_repository(window, cx);
+                            })),
+                    ),
+                );
+            }
+            if let Some(message) = &self.repo_message {
+                section = section.child(
                     div()
-                        .id("project-no-repo")
+                        .id("project-repo-message")
                         .test_support()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("No repository linked"),
-                )
-                .into_any_element();
+                        .aria_label(message.clone())
+                        .text_xs()
+                        .text_color(danger)
+                        .child(message.clone()),
+                );
+            }
+            return section.into_any_element();
         };
 
         let mut row = div()
@@ -822,7 +988,37 @@ impl Shell {
                 .text_color(muted)
                 .child(declared.to_owned()),
         );
-        section.child(row).into_any_element()
+        if let Some(message) = &self.repo_message {
+            row = row.child(
+                div()
+                    .id("project-repo-message")
+                    .test_support()
+                    .aria_label(message.clone())
+                    .text_xs()
+                    .text_color(danger)
+                    .child(message.clone()),
+            );
+        }
+        if project.folder().is_some() {
+            let shell = cx.entity().downgrade();
+            let row = row.context_menu(move |menu, _, _| {
+                let change = shell.clone();
+                let remove = shell.clone();
+                menu.item(PopupMenuItem::new("Change repository…").on_click(
+                    move |_, window, cx| {
+                        let _ = change.update(cx, |this, cx| this.link_repository(window, cx));
+                    },
+                ))
+                .item(
+                    PopupMenuItem::new("Remove repository").on_click(move |_, window, cx| {
+                        let _ = remove.update(cx, |this, cx| this.remove_repository(window, cx));
+                    }),
+                )
+            });
+            section.child(row).into_any_element()
+        } else {
+            section.child(row).into_any_element()
+        }
     }
 
     fn project_tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

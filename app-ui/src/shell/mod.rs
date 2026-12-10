@@ -69,6 +69,8 @@ const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks."
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when changing the vault would leave an unsaved buffer behind.
 const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
+/// Shown when a repository write would race an unsaved project marker.
+const UNSAVED_REPO: &str = "Unsaved changes: save before changing the repository.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 const RAW_MODE: &str = "Raw";
@@ -127,6 +129,11 @@ enum CommandId {
     NewFolder,
     NewProject,
     UseFolder,
+    ProjectNewNote,
+    ProjectNewTask,
+    LinkRepository,
+    ChangeRepository,
+    RemoveRepository,
     CaptureTask,
     NewEvent,
     OpenInNewTab,
@@ -488,6 +495,8 @@ pub struct Shell {
     repo_load: RepoLoad,
     /// Project path the snapshot belongs to.
     repo_project: Option<String>,
+    /// Inline repository refusal or write error on the open page.
+    repo_message: Option<String>,
     /// Like `load_id`, but for the repo snapshot read.
     repo_load_id: u64,
     /// Resolved states for task `follow-up:` links, keyed by the raw URL.
@@ -1147,6 +1156,7 @@ impl Shell {
             project_load_id: 0,
             repo_load: RepoLoad::Idle,
             repo_project: None,
+            repo_message: None,
             repo_load_id: 0,
             follow_ups: FollowUpLoad::Idle,
             follow_ups_message: None,

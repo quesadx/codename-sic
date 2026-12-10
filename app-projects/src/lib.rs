@@ -457,6 +457,29 @@ fn ancestor_folders(folder: &str) -> Vec<String> {
     ancestors
 }
 
+/// The form a picked repository path is stored in.
+///
+/// A path inside the vault is relative to the vault root using `/` separators; any
+/// other path stays absolute. The vault root itself is `.` so the empty value does
+/// not read as "no repository".
+pub fn repo_value(vault_root: &Path, path: &Path) -> String {
+    let Ok(relative) = path.strip_prefix(vault_root) else {
+        return path.to_string_lossy().into_owned();
+    };
+    let parts: Vec<String> = relative
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
 /// Resolve a project's `repos:` entry against the vault root.
 ///
 /// Absolute entries are kept; relative entries are joined to the vault. An empty
@@ -846,6 +869,14 @@ Body text.
         );
         assert_eq!(repo_path(root, "/opt/sic"), Some(PathBuf::from("/opt/sic")));
         assert_eq!(repo_path(root, "  "), None);
+    }
+
+    #[test]
+    fn picked_repo_paths_store_relative_inside_the_vault() {
+        let root = Path::new("/vault");
+        assert_eq!(repo_value(root, Path::new("/vault/code/sic")), "code/sic");
+        assert_eq!(repo_value(root, Path::new("/vault")), ".");
+        assert_eq!(repo_value(root, Path::new("/opt/sic")), "/opt/sic");
     }
 
     proptest! {

@@ -127,6 +127,95 @@ fn next_line(text: &str, start: usize) -> Option<usize> {
     text[start..].find('\n').map(|newline| start + newline + 1)
 }
 
+/// Insert, replace or remove one top-level frontmatter string, preserving the rest.
+///
+/// Only the named key's own line (and an indented value below it) changes; every
+/// other key, comment, blank line and the body stay byte-identical. `value` is
+/// written as a quoted YAML string. A note without frontmatter gains a block that
+/// uses the note's existing line ending.
+pub fn set_string(text: &str, key: &str, value: Option<&str>) -> String {
+    let split_text = split(text);
+    let Some(block) = split_text.frontmatter else {
+        let Some(value) = value else {
+            return text.to_owned();
+        };
+        let newline = line_ending(text);
+        let bom = if text.starts_with('\u{feff}') {
+            '\u{feff}'.len_utf8()
+        } else {
+            0
+        };
+        return format!(
+            "{}---{newline}{key}: {}{newline}---{newline}{}",
+            &text[..bom],
+            quote(value),
+            &text[bom..]
+        );
+    };
+
+    let newline = line_ending(&text[..block.range.end]);
+    let yaml = &text[block.yaml.clone()];
+    let mut kept = String::with_capacity(yaml.len());
+    let mut skipping = false;
+    for line in yaml.split_inclusive('\n') {
+        let body = line.strip_suffix('\n').unwrap_or(line);
+        let body = body.strip_suffix('\r').unwrap_or(body);
+        if !body.starts_with([' ', '\t']) {
+            skipping = body
+                .strip_prefix(key)
+                .is_some_and(|rest| rest.starts_with(':'));
+            if skipping {
+                continue;
+            }
+        } else if skipping {
+            continue;
+        }
+        kept.push_str(line);
+    }
+    if let Some(value) = value {
+        if !kept.is_empty() && !kept.ends_with('\n') {
+            kept.push_str(newline);
+        }
+        kept.push_str(&format!("{key}: {}", quote(value)));
+        kept.push_str(newline);
+    }
+
+    let mut updated = String::with_capacity(text.len() + kept.len());
+    updated.push_str(&text[..block.yaml.start]);
+    updated.push_str(&kept);
+    updated.push_str(&text[block.yaml.end..]);
+    updated
+}
+
+/// A YAML double-quoted string, escaped so a path with quotes or backslashes parses.
+fn quote(value: &str) -> String {
+    let mut quoted = String::with_capacity(value.len() + 2);
+    quoted.push('"');
+    for character in value.chars() {
+        match character {
+            '\\' => quoted.push_str("\\\\"),
+            '"' => quoted.push_str("\\\""),
+            '\n' => quoted.push_str("\\n"),
+            '\r' => quoted.push_str("\\r"),
+            '\t' => quoted.push_str("\\t"),
+            character if character.is_control() => {
+                quoted.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The note's first line ending, or `\n` when it has none yet.
+fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(newline) if newline > 0 && text.as_bytes()[newline - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum StringOrList {
@@ -248,6 +337,78 @@ nested:
         let split = split(text);
         let block = split.frontmatter.expect("frontmatter");
         assert!(parse(&text[block.yaml.clone()]).is_err());
+    }
+
+    #[test]
+    fn set_string_adds_a_block_and_keeps_the_body() {
+        let text = "# Project\nBody\n";
+        let updated = set_string(text, "repo", Some("/vault/repo"));
+        assert_eq!(
+            updated,
+            "---\nrepo: \"/vault/repo\"\n---\n# Project\nBody\n"
+        );
+        let split_note = split(&updated);
+        let block = split_note.frontmatter.expect("frontmatter");
+        assert_eq!(
+            parse(&updated[block.yaml.clone()]).expect("yaml").extra["repo"],
+            serde_json::json!("/vault/repo")
+        );
+    }
+
+    #[test]
+    fn set_string_replaces_only_its_key_and_keeps_unknown_keys() {
+        let text = "---\ntitle: Sic\nrepo: old\nstatus: active\n---\n# Sic\n";
+        let updated = set_string(text, "repo", Some("new"));
+        assert_eq!(
+            updated,
+            "---\ntitle: Sic\nstatus: active\nrepo: \"new\"\n---\n# Sic\n"
+        );
+        assert_eq!(set_string(&updated, "repo", Some("new")), updated);
+    }
+
+    #[test]
+    fn set_string_removes_only_the_key_and_its_indented_value() {
+        let text = "---\ntitle: Sic\nrepo:\n  - old\nstatus: active\n---\nBody\n";
+        let updated = set_string(text, "repo", None);
+        assert_eq!(updated, "---\ntitle: Sic\nstatus: active\n---\nBody\n");
+        assert_eq!(set_string(&updated, "repo", None), updated);
+    }
+
+    #[test]
+    fn set_string_leaves_nested_keys_alone() {
+        let text = "---\nmeta:\n  repo: nested\nrepo: outer\n---\n";
+        let updated = set_string(text, "repo", None);
+        assert_eq!(updated, "---\nmeta:\n  repo: nested\n---\n");
+    }
+
+    #[test]
+    fn set_string_quotes_and_preserves_crlf() {
+        let text = "---\r\ntitle: Sic\r\n---\r\nBody\r\n";
+        let updated = set_string(text, "repo", Some("C:\\Code\\\"sic\""));
+        assert_eq!(
+            updated,
+            "---\r\ntitle: Sic\r\nrepo: \"C:\\\\Code\\\\\\\"sic\\\"\"\r\n---\r\nBody\r\n"
+        );
+        let split_note = split(&updated);
+        let block = split_note.frontmatter.expect("frontmatter");
+        assert_eq!(
+            parse(&updated[block.yaml.clone()]).expect("yaml").extra["repo"],
+            serde_json::json!("C:\\Code\\\"sic\"")
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn set_string_round_trips_any_plain_value(value in "[^\\n\\r]{0,40}") {
+            let text = "---\ntitle: T\n---\nBody\n";
+            let updated = set_string(text, "repo", Some(&value));
+            let split_note = split(&updated);
+            let block = split_note.frontmatter.expect("frontmatter");
+            let frontmatter = parse(&updated[block.yaml.clone()]).expect("yaml");
+            prop_assert_eq!(frontmatter.extra["repo"].as_str(), Some(value.as_str()));
+            prop_assert_eq!(set_string(&updated, "repo", Some(&value)), updated);
+            prop_assert_eq!(set_string(text, "repo", None), text.to_owned());
+        }
     }
 
     proptest! {

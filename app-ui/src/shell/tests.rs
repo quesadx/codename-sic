@@ -7661,3 +7661,92 @@ fn palette_use_folder_as_project_opens_the_path_prompt(cx: &mut TestAppContext) 
     let mode = cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode));
     assert_eq!(mode, Some(PaletteMode::UseFolder));
 }
+
+#[gpui_kit::test]
+fn project_repository_link_writes_and_removes_only_repo(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    init_repo(&temp.path().join("repo"));
+    write(
+        &temp.path().join("Projects/Sic/_project.md"),
+        "---\ntitle: Sic\nnote: keep\n---\n# Sic\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_project_repo(Some(temp.path().join("repo")), window, cx);
+        });
+    })
+    .expect("link repository");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Projects/Sic/_project.md")).expect("marker"),
+        "---\ntitle: Sic\nnote: keep\nrepo: \"repo\"\n---\n# Sic\n",
+        "only repo is written and the vault path is relative"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.find("project-repo-status").label() == Some("main · clean"),
+            "{:?}",
+            window.find("project-repo-status").label()
+        );
+    })
+    .expect("status reloaded");
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.remove_repository(window, cx);
+        });
+    })
+    .expect("remove repository");
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Projects/Sic/_project.md")).expect("marker"),
+        "---\ntitle: Sic\nnote: keep\n---\n# Sic\n"
+    );
+}
+
+#[gpui_kit::test]
+fn project_repository_refuses_a_non_git_folder_without_writing(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    fs::create_dir_all(temp.path().join("plain")).expect("plain folder");
+    let marker = temp.path().join("Projects/Sic/_project.md");
+    write(&marker, "---\ntitle: Sic\n---\n# Sic\n");
+    let before = fs::read_to_string(&marker).expect("marker");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.set_project_repo(Some(temp.path().join("plain")), window, cx);
+        });
+    })
+    .expect("refuse the folder");
+    cx.run_until_parked();
+
+    assert_eq!(fs::read_to_string(&marker).expect("marker"), before);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let message = window.find("project-repo-message");
+        let message = message.label().expect("message");
+        assert!(message.contains("Not a git repository"), "{message:?}");
+    })
+    .expect("inline refusal");
+}
