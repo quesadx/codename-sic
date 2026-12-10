@@ -297,18 +297,23 @@ pub(super) fn calendar_task_row(
 pub(super) fn calendar_event_row(
     index: usize,
     item: &crate::calendar_view::CalendarItem,
+    day: jiff::civil::Date,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
     let foreground = theme.sidebar_foreground;
     let muted = theme.muted_foreground;
     let hover_background = theme.list_hover;
-    let label = calendar_view::item_text(item);
+    let label = item.day_text_on(day);
     let name = item.name.clone();
     let uid = item.uid.clone();
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
-    let time = item.time.clone().unwrap_or_else(|| "all-day".to_owned());
+    let time = if day == item.start {
+        item.time.clone().unwrap_or_else(|| "all-day".to_owned())
+    } else {
+        String::new()
+    };
     div()
         .id(format!("calendar-day-event-{index}"))
         .role(Role::ListItem)

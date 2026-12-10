@@ -999,6 +999,7 @@ impl Shell {
                 children.push(calendar_pill(
                     format!("calendar-event-{date}-{index}-{item_index}"),
                     item,
+                    date,
                     cx,
                 ));
             }
@@ -1139,6 +1140,7 @@ impl Shell {
             children.push(calendar_pill(
                 format!("calendar-event-{date}-{index}"),
                 item,
+                date,
                 cx,
             ));
         }
@@ -1248,18 +1250,24 @@ pub(super) fn new_calendar_editor(
 pub(super) fn calendar_pill(
     id: String,
     item: &crate::calendar_view::CalendarItem,
+    date: jiff::civil::Date,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(theme);
     // Timed and all-day events share one colour: the accent marks state, and
-    // the leading time already says which kind of event this is.
-    let color = theme.foreground;
+    // the leading time already says which kind of event this is. A continuation
+    // day is muted so the start day stays the anchor.
+    let color = if date == item.start {
+        theme.foreground
+    } else {
+        theme.muted_foreground
+    };
     let name = item.name.clone();
     let uid = item.uid.clone();
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
-    let text = calendar_view::item_text(item);
+    let text = item.text_on(date);
     div()
         .id(id)
         .test_support()

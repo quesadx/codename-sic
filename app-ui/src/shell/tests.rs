@@ -4350,6 +4350,73 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
+    let today = jiff::ZonedDateTime::now().date();
+    let next = today.tomorrow().expect("tomorrow");
+    let after = next.tomorrow().expect("day after tomorrow");
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:offsite\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nDTEND;VALUE=DATE:{after}\r\n\
+             SUMMARY:Offsite\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+            after = after.strftime("%Y%m%d"),
+        ),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(format!("calendar-event-{today}-0")).label(),
+            Some("Offsite")
+        );
+        assert_eq!(
+            window.find(format!("calendar-event-{next}-0")).label(),
+            Some("↳ Offsite")
+        );
+        assert!(
+            window
+                .try_find(format!("calendar-event-{after}-0"))
+                .is_none(),
+            "the exclusive end day has no event"
+        );
+
+        // The Day list shows the full title on both covered days.
+        assert_eq!(window.find("calendar-day-event-0").label(), Some("Offsite"));
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("calendar-day-event-0").label(), Some("Offsite"));
+        window.press("right", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-day-event-0").is_none());
+        assert_eq!(
+            window.find("calendar-day-empty").label(),
+            Some("Nothing on this day")
+        );
+
+        // The week grid agrees with the month grid.
+        window.press("t", cx);
+        window.press("w", cx);
+        window.render_frame(cx);
+        // Start day: the week pill and the Day list row; continuation: week only.
+        assert_eq!(window.find_all_by_label("Offsite").len(), 2);
+        assert_eq!(window.find_all_by_label("↳ Offsite").len(), 1);
+        assert_eq!(
+            shell.read(cx).calendar.as_ref().map(|view| view.span),
+            Some(CalendarSpan::Week)
+        );
+    })
+    .expect("multi-day span");
+}
+
+#[gpui_kit::test]
 fn calendar_day_empty_state_covers_tasks_and_events(cx: &mut TestAppContext) {
     let (temp, today) = calendar_task_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

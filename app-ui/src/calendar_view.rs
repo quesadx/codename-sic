@@ -5,9 +5,9 @@
 
 use std::path::Path;
 
-use app_calendar::{CalendarEvent, CalendarStore, EventStatus, EventTime, StoreError};
+use app_calendar::{CalendarEvent, CalendarStore, EventEnd, EventStatus, EventTime, StoreError};
 use jiff::Span;
-use jiff::civil::Date;
+use jiff::civil::{Date, Time};
 
 /// Local calendar collection inside the vault.
 ///
@@ -22,11 +22,39 @@ pub(crate) struct CalendarItem {
     /// Resource that holds this event, needed to edit it.
     pub name: String,
     pub uid: String,
-    pub date: Date,
+    /// The first day the stored occurrence covers.
+    pub start: Date,
+    /// The last day it covers; equal to `start` for a one-day event.
+    pub last: Date,
     /// `HH:MM` as written in the `.ics`; `None` for all-day events.
     pub time: Option<String>,
     pub summary: String,
     pub recurring: bool,
+}
+
+impl CalendarItem {
+    fn is_multi_day(&self) -> bool {
+        self.last > self.start
+    }
+
+    /// The grid label for one covered day: the start day carries the time and the
+    /// recurrence marker; later days point back at the start.
+    pub(crate) fn text_on(&self, date: Date) -> String {
+        if self.is_multi_day() && date != self.start {
+            format!("↳ {}", self.summary)
+        } else {
+            item_text(self)
+        }
+    }
+
+    /// The Day list label: the full title on every covered day.
+    pub(crate) fn day_text_on(&self, date: Date) -> String {
+        if self.is_multi_day() && date != self.start {
+            self.summary.clone()
+        } else {
+            item_text(self)
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -40,7 +68,9 @@ pub(crate) struct CalendarData {
 
 impl CalendarData {
     pub(crate) fn events_on(&self, date: Date) -> impl Iterator<Item = &CalendarItem> {
-        self.items.iter().filter(move |item| item.date == date)
+        self.items
+            .iter()
+            .filter(move |item| item.start <= date && date <= item.last)
     }
 }
 
@@ -86,8 +116,8 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
         }
     }
     data.items.sort_by(|a, b| {
-        a.date
-            .cmp(&b.date)
+        a.start
+            .cmp(&b.start)
             .then_with(|| a.time.cmp(&b.time))
             .then_with(|| a.summary.cmp(&b.summary))
     });
@@ -98,7 +128,7 @@ fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
     if event.status == Some(EventStatus::Cancelled) {
         return;
     }
-    let (date, time) = match &event.start {
+    let (start, time) = match &event.start {
         EventTime::Date(date) => (*date, None),
         EventTime::DateTime { local, .. } => {
             (local.date(), Some(local.strftime("%H:%M").to_string()))
@@ -112,11 +142,48 @@ fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
     data.items.push(CalendarItem {
         name: name.to_owned(),
         uid: event.uid.clone(),
-        date,
+        start,
+        last: last_day(&event.start, event.end.as_ref()),
         time,
         summary,
         recurring: event.recurring,
     });
+}
+
+/// The last civil day an event covers.
+///
+/// All-day `DTEND` is exclusive (RFC 5545), a timed end exactly at midnight does not
+/// cover the next day, and `DURATION` is resolved from the start.
+fn last_day(start: &EventTime, end: Option<&EventEnd>) -> Date {
+    let start_date = start.date();
+    let Some(end) = end else {
+        return start_date;
+    };
+    let last = match end {
+        EventEnd::Date(end) => end.checked_sub(Span::new().days(1)).unwrap_or(*end),
+        EventEnd::DateTime { local, .. } => last_timed_day(*local),
+        EventEnd::Duration(span) => match start {
+            EventTime::Date(date) => date
+                .to_datetime(Time::midnight())
+                .checked_add(*span)
+                .map(last_timed_day)
+                .unwrap_or(start_date),
+            EventTime::DateTime { local, .. } => local
+                .checked_add(*span)
+                .map(last_timed_day)
+                .unwrap_or(start_date),
+        },
+    };
+    last.max(start_date)
+}
+
+fn last_timed_day(end: jiff::civil::DateTime) -> Date {
+    let date = end.date();
+    if end.time() == Time::midnight() {
+        date.yesterday().unwrap_or(date)
+    } else {
+        date
+    }
 }
 
 /// The six Monday-first weeks covering the anchor month.
@@ -255,7 +322,8 @@ mod tests {
                 CalendarItem {
                     name: "one.ics".to_owned(),
                     uid: "all-day".to_owned(),
-                    date: date(2026, 11, 25),
+                    start: date(2026, 11, 25),
+                    last: date(2026, 11, 25),
                     time: None,
                     summary: "Release".to_owned(),
                     recurring: false,
@@ -263,7 +331,8 @@ mod tests {
                 CalendarItem {
                     name: "one.ics".to_owned(),
                     uid: "timed".to_owned(),
-                    date: date(2026, 11, 25),
+                    start: date(2026, 11, 25),
+                    last: date(2026, 11, 25),
                     time: Some("09:00".to_owned()),
                     summary: "Standup".to_owned(),
                     recurring: false,
@@ -271,7 +340,8 @@ mod tests {
                 CalendarItem {
                     name: "one.ics".to_owned(),
                     uid: "recurring".to_owned(),
-                    date: date(2026, 11, 26),
+                    start: date(2026, 11, 26),
+                    last: date(2026, 11, 26),
                     time: Some("10:00".to_owned()),
                     summary: "Weekly".to_owned(),
                     recurring: true,
@@ -345,11 +415,145 @@ mod tests {
         let item = CalendarItem {
             name: "one.ics".to_owned(),
             uid: "one".to_owned(),
-            date: date(2026, 11, 25),
+            start: date(2026, 11, 25),
+            last: date(2026, 11, 25),
             time: Some("09:05".to_owned()),
             summary: "Standup".to_owned(),
             recurring: true,
         };
         assert_eq!(item_text(&item), "09:05 ↻ Standup");
+        assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
+
+        let multi = CalendarItem {
+            last: date(2026, 11, 26),
+            ..item
+        };
+        assert_eq!(multi.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
+        assert_eq!(multi.text_on(date(2026, 11, 26)), "↳ Standup");
+        assert_eq!(multi.day_text_on(date(2026, 11, 26)), "Standup");
+    }
+
+    #[test]
+    fn all_day_dtend_is_exclusive() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "one.ics",
+            &calendar(&vevent(
+                "offsite",
+                "20261125",
+                "Offsite",
+                "DTEND;VALUE=DATE:20261127\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+
+        assert_eq!(data.items[0].start, date(2026, 11, 25));
+        assert_eq!(data.items[0].last, date(2026, 11, 26));
+        assert!(data.events_on(date(2026, 11, 24)).next().is_none());
+        assert!(data.events_on(date(2026, 11, 25)).next().is_some());
+        assert!(data.events_on(date(2026, 11, 26)).next().is_some());
+        assert!(data.events_on(date(2026, 11, 27)).next().is_none());
+    }
+
+    #[test]
+    fn timed_spans_exclude_an_end_at_midnight() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "cross.ics",
+            &calendar(&vevent(
+                "cross",
+                "20261125T220000",
+                "Cross",
+                "DTEND:20261126T020000\r\n",
+            )),
+        );
+        write_calendar(
+            &root,
+            "midnight.ics",
+            &calendar(&vevent(
+                "midnight",
+                "20261125T220000",
+                "Midnight",
+                "DTEND:20261126T000000\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+
+        assert_eq!(data.items[0].last, date(2026, 11, 26));
+        assert_eq!(data.items[1].last, date(2026, 11, 25));
+        assert_eq!(data.events_on(date(2026, 11, 26)).count(), 1);
+        assert_eq!(
+            data.events_on(date(2026, 11, 26))
+                .next()
+                .expect("cross event")
+                .uid,
+            "cross"
+        );
+    }
+
+    #[test]
+    fn open_ended_and_duration_spans_resolve_from_the_start() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "spans.ics",
+            &calendar(&format!(
+                "{}{}{}",
+                vevent("open", "20261125", "Open", ""),
+                vevent(
+                    "timed-duration",
+                    "20261125T220000",
+                    "Timed",
+                    "DURATION:PT4H\r\n"
+                ),
+                vevent("day-duration", "20261125", "Days", "DURATION:P2D\r\n"),
+            )),
+        );
+        let data = load(&root).expect("load");
+
+        let item = |uid: &str| data.items.iter().find(|item| item.uid == uid).expect(uid);
+        assert_eq!(
+            item("open").last,
+            date(2026, 11, 25),
+            "no end covers one day"
+        );
+        assert_eq!(item("timed-duration").last, date(2026, 11, 26));
+        assert_eq!(
+            item("day-duration").last,
+            date(2026, 11, 26),
+            "P2D is exclusive"
+        );
+    }
+
+    #[test]
+    fn a_recurring_multi_day_event_keeps_its_stored_span() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "series.ics",
+            &calendar(&vevent(
+                "series",
+                "20261125",
+                "Series",
+                "DTEND;VALUE=DATE:20261127\r\nRRULE:FREQ=WEEKLY\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+
+        let item = &data.items[0];
+        assert!(item.recurring);
+        assert_eq!(item.start, date(2026, 11, 25));
+        assert_eq!(item.last, date(2026, 11, 26));
+        assert_eq!(data.events_on(date(2026, 11, 25)).count(), 1);
+        assert_eq!(data.events_on(date(2026, 11, 26)).count(), 1);
+        assert_eq!(data.events_on(date(2026, 12, 2)).count(), 0, "not expanded");
+        assert_eq!(item.text_on(date(2026, 11, 25)), "↻ Series");
+        assert_eq!(item.text_on(date(2026, 11, 26)), "↳ Series");
     }
 }

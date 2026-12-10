@@ -881,7 +881,7 @@ impl Shell {
                     );
                 }
                 for (index, item) in all_day.into_iter().chain(timed).enumerate() {
-                    body.push(calendar_event_row(index, item, cx).into_any_element());
+                    body.push(calendar_event_row(index, item, day, cx).into_any_element());
                 }
             }
         }
