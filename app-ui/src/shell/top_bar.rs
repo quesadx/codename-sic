@@ -251,12 +251,14 @@ impl Shell {
     }
 
     fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let has_note = self.active_tab().is_some();
-        let notes = self.pane == SidebarPane::Notes && self.calendar.is_none();
-        let tasks = self.pane == SidebarPane::Tasks && self.calendar.is_none();
-        let agenda = self.pane == SidebarPane::Agenda && self.calendar.is_none();
+        // A calendar tab can stay open while another pane shows; only the pane
+        // decides which of these destination items is checked.
+        let has_note = self.active_tab().is_some() && !self.is_dashboard_open();
+        let notes = self.pane == SidebarPane::Notes;
+        let tasks = self.pane == SidebarPane::Tasks;
+        let agenda = self.pane == SidebarPane::Agenda;
         let calendar = self.pane == SidebarPane::Calendar;
-        let projects = self.pane == SidebarPane::Projects && self.calendar.is_none();
+        let projects = self.pane == SidebarPane::Projects;
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
@@ -473,6 +475,8 @@ pub(super) fn top_menu_item(
         .role(Role::MenuItem)
         .test_support()
         .aria_label(label)
+        // The check mark is visual only otherwise; expose it as the item state.
+        .aria_selected(checked)
         .flex()
         .items_center()
         .gap_4()

@@ -61,7 +61,11 @@ impl Shell {
                 return false;
             }
             match &tab.body {
-                NoteBody::Loaded { saved, .. } => match_offset(&saved.to_string(), &query),
+                // Match the visible buffer, not `saved`: a dirty tab may have
+                // moved the hit, and a saved offset can be past its end.
+                NoteBody::Loaded { editor, .. } => {
+                    match_offset(&editor.read(cx).text().to_string(), &query)
+                }
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,
                 NoteBody::Error(_) => None,
@@ -188,6 +192,15 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
+        // The strip's last index is the calendar or project view tab.
+        if index == self.tabs.len() {
+            if self.calendar.is_some() {
+                self.close_calendar(window, cx);
+            } else if self.project_open.is_some() {
+                self.close_project(window, cx);
+            }
+            return;
+        }
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
@@ -270,6 +283,17 @@ impl Shell {
             tab.pending_change = false;
             tab.edits_applied = false;
             tab.dirty = false;
+            // The applied bytes are the new disk truth, so any conflict is over.
+            tab.conflict = false;
+            // An external write can push a preview past the same limit the open
+            // and toggle paths enforce.
+            if tab.preview {
+                let lines = preview_line_count(&text);
+                if lines > PREVIEW_MAX_LINES {
+                    tab.preview = false;
+                    tab.message = Some(preview_limit_message(lines));
+                }
+            }
         }
         tab.sync_preview(&text, cx);
     }
@@ -369,7 +393,9 @@ impl Shell {
         };
         let mut tabs: Vec<Tab> = Vec::with_capacity(self.tabs.len() + 1);
         for (index, tab) in self.tabs.iter().enumerate() {
-            let dirty = tab.is_dirty(cx);
+            // `refresh_word_counts` settles `dirty` at frame start; calling
+            // `is_dirty` here would repeat its rope compare for every dirty tab.
+            let dirty = tab.dirty;
             let label = labels[index].clone();
             let group = format!("tab-hover:{}", tab.path);
             let mut item = Tab::new()
@@ -514,6 +540,9 @@ impl Shell {
         }
         bar = bar.suffix(suffix);
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
+        // Save and Preview act on a note, so they are meaningless while the
+        // calendar/project view tab is the selected one.
+        let view_selected = selected == Some(self.tabs.len()) && view.is_some();
         // shortcut: one menu for the strip, acting on the active tab; the kit
         // TabBar only accepts Tab children, upgrade when per-tab menus matter.
         div()
@@ -532,11 +561,13 @@ impl Shell {
                     let save = shell.clone();
                     let close = shell.clone();
                     let preview_shell = shell.clone();
-                    menu.item(PopupMenuItem::new("Save").on_click(move |_, _, cx| {
-                        let _ = save.update(cx, |this, cx| {
-                            this.try_save_tab(index, cx);
-                        });
-                    }))
+                    menu.item(PopupMenuItem::new("Save").disabled(view_selected).on_click(
+                        move |_, window, cx| {
+                            let _ = save.update(cx, |this, cx| {
+                                this.save_note(&SaveNote, window, cx);
+                            });
+                        },
+                    ))
                     .item(
                         PopupMenuItem::new("Close tab").on_click(move |_, window, cx| {
                             let _ = close.update(cx, |this, cx| {
@@ -546,13 +577,14 @@ impl Shell {
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new("Preview").checked(preview).on_click(
-                            move |_, window, cx| {
+                        PopupMenuItem::new("Preview")
+                            .disabled(view_selected)
+                            .checked(preview)
+                            .on_click(move |_, window, cx| {
                                 let _ = preview_shell.update(cx, |this, cx| {
                                     this.toggle_preview(&TogglePreview, window, cx);
                                 });
-                            },
-                        ),
+                            }),
                     )
                 }
             })

@@ -6,8 +6,8 @@ impl Shell {
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
-        let today = jiff::ZonedDateTime::now().date();
         let mut cells = if self.pane == SidebarPane::Calendar {
+            let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
             match self.calendar.as_ref().map(|view| &view.data) {
                 Some(CalendarLoad::Loaded(data)) => {
@@ -74,7 +74,9 @@ impl Shell {
                 None => vec!["No vault open".to_owned()],
             }
         };
-        let dirty_tabs = self.tabs.iter().filter(|tab| tab.is_dirty(cx)).count();
+        // `refresh_word_counts` settles each tab's `dirty` at frame start, so
+        // this scan does not repeat a rope compare per dirty tab.
+        let dirty_tabs = self.tabs.iter().filter(|tab| tab.dirty).count();
         if dirty_tabs == 1 {
             cells.push("unsaved".to_owned());
         } else if dirty_tabs > 1 {

@@ -6454,3 +6454,162 @@ fn a_failed_note_open_from_the_palette_keeps_focus_on_the_shell(cx: &mut TestApp
     })
     .expect("error state");
 }
+
+// --- chrome hardening (M8-016) ---
+
+#[gpui_kit::test]
+fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    open_task_pane(handle, cx);
+    assert!(
+        cx.update(|cx| shell.read(cx).calendar.is_some()),
+        "the calendar tab stays open"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("menu-view-tasks").selected(), Some(true));
+        assert_eq!(window.find("menu-view-calendar").selected(), Some(false));
+
+        window.click("menu-view-notes", cx);
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("menu-view-notes").selected(), Some(true));
+    })
+    .expect("view menu checks");
+}
+
+#[gpui_kit::test]
+fn pending_caret_matches_the_edited_buffer(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("focus the editor");
+    set_caret(&shell, 0, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("ZZ ", cx);
+    })
+    .expect("edit before the saved match");
+
+    let text = cx.update(|cx| editor_value(shell.read(cx), cx));
+    let expected = text.find("Alpha").expect("match in the edited buffer");
+    assert_eq!(expected, 5, "the unsaved prefix moved the match");
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.pending_caret = Some(("alpha.md".to_owned(), "Alpha".to_owned()));
+            assert!(shell.apply_pending_caret(window, cx));
+        });
+    })
+    .expect("apply the pending caret");
+
+    let selected = cx.update(|cx| active_editor(shell.read(cx)).read(cx).selected_range());
+    assert_eq!(selected, expected..expected);
+}
+
+#[gpui_kit::test]
+fn closing_the_view_tab_index_closes_the_dashboard(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("tab-close:view").is_some());
+        let view_index = shell.read(cx).tabs.len();
+        shell.update(cx, |shell, cx| shell.close_tab(view_index, window, cx));
+        window.render_frame(cx);
+        assert!(shell.read(cx).calendar.is_none());
+        assert!(!shell.read(cx).showing_view);
+        assert!(window.try_find("tab-close:view").is_none());
+        assert!(window.try_find("note-editor").is_some());
+    })
+    .expect("close the view tab");
+}
+
+#[gpui_kit::test]
+fn a_same_length_edit_still_marks_the_tab_and_status_unsaved(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("focus the editor");
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+    cx.update(|cx| {
+        editor.update(cx, |state, cx| state.set_selected_range(0..1, cx));
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("X", cx);
+    })
+    .expect("replace one character");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let value = editor_value(shell.read(cx), cx);
+        assert!(tab_dirty(window, shell.read(cx), cx), "value was {value:?}");
+        let status = window
+            .find("status-vault")
+            .label()
+            .expect("status label")
+            .to_owned();
+        assert!(status.contains("unsaved"), "status was {status:?}");
+    })
+    .expect("same-length edit");
+}
+
+#[gpui_kit::test]
+fn an_external_write_refuses_an_over_limit_preview_and_clears_conflict(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let text = "line\n".repeat(PREVIEW_MAX_LINES + 1);
+    let hash = blake3::hash(text.as_bytes());
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            {
+                let tab = shell.active_tab_mut().expect("active tab");
+                tab.preview = true;
+                tab.conflict = true;
+            }
+            shell.apply_tab_text(
+                "alpha.md",
+                NoteContent {
+                    text: text.clone(),
+                    hash,
+                },
+                window,
+                cx,
+            );
+            let tab = shell.active_tab().expect("active tab");
+            assert!(!tab.preview, "the over-limit preview returns to raw");
+            assert!(!tab.conflict, "the applied bytes resolve the conflict");
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        let message = window
+            .find("note-message")
+            .label()
+            .expect("limit message")
+            .to_owned();
+        assert!(message.contains("Preview is limited"), "{message:?}");
+    })
+    .expect("external write");
+}
