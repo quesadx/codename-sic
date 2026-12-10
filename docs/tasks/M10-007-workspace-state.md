@@ -2,7 +2,7 @@
 id: M10-007
 title: Workspace state
 phase: M10
-status: doing
+status: done
 depends_on: []
 branch: task/M10-007-workspace-state
 ---
