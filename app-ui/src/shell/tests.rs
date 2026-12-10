@@ -4218,8 +4218,8 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
             "{header:?}"
         );
 
-        // The pane's own action starts an event on the selected day.
-        window.click("calendar-sidebar-new", cx);
+        // The header's one New event action starts an event on the selected day.
+        window.click("calendar-new", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         window.click("calendar-editor-cancel", cx);
@@ -4238,6 +4238,196 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         assert!(window.try_find("note-editor").is_some());
     })
     .expect("calendar pane from the toolbar");
+}
+
+/// Two open tasks and one done task due today, one open tomorrow, plus two
+/// events today.
+fn calendar_task_fixture() -> (TempDir, jiff::civil::Date) {
+    let today = jiff::ZonedDateTime::now().date();
+    let tomorrow = today.tomorrow().expect("tomorrow");
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("tasks.md"),
+        &format!(
+            "- [ ] today task 📅 {today}\n- [ ] second task 📅 {today}\n\
+             - [x] done task 📅 {today}\n- [ ] tomorrow task 📅 {tomorrow}\n"
+        ),
+    );
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:all-day\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Release day\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:timed\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:{today}T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+        ),
+    );
+    (temp, today)
+}
+
+#[gpui_kit::test]
+fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_task_fixture();
+    let tasks = temp.path().join("tasks.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let task = window.find("calendar-day-task-0").bounds().origin.y;
+        let all_day = window.find("calendar-day-event-0").bounds().origin.y;
+        let timed = window.find("calendar-day-event-1").bounds().origin.y;
+        assert!(
+            task < all_day && all_day < timed,
+            "open tasks, all-day, then timed: {task:?} {all_day:?} {timed:?}"
+        );
+        assert_eq!(
+            window.find("calendar-day-task-0").label(),
+            Some(format!("[ ] today task · due {today} · tasks").as_str())
+        );
+        assert_eq!(
+            window.find("calendar-day-event-0").label(),
+            Some("Release day")
+        );
+        assert_eq!(
+            window.find("calendar-day-event-1").label(),
+            Some("09:00 Standup")
+        );
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("2 open tasks"), "{header:?}");
+        assert!(header.contains("2 events"), "{header:?}");
+        assert!(window.try_find(format!("calendar-due-{today}")).is_some());
+        assert!(
+            window.try_find("calendar-sidebar-new").is_none(),
+            "the duplicate sidebar New event is gone"
+        );
+        window.click("calendar-day-task-toggle-0", cx);
+    })
+    .expect("day list and marker");
+    cx.run_until_parked();
+
+    assert!(
+        fs::read_to_string(&tasks)
+            .expect("tasks")
+            .contains("- [x] today task"),
+        "the marker toggled the source note"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("calendar").is_some(),
+            "the marker must not open the note"
+        );
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("1 open task"), "{header:?}");
+        // The refresh re-sorted the open task to the first slot.
+        assert_eq!(
+            window.find("calendar-day-task-0").label(),
+            Some(format!("[ ] second task · due {today} · tasks").as_str())
+        );
+        window.click("calendar-day-task-0", cx);
+    })
+    .expect("row opens the source note");
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("tasks.md".to_owned())
+    );
+    assert!(!cx.update(|cx| shell.read(cx).is_dashboard_open()));
+}
+
+#[gpui_kit::test]
+fn calendar_day_empty_state_covers_tasks_and_events(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let empty = today
+            .checked_add(jiff::Span::new().days(3))
+            .expect("empty day");
+        shell.update(cx, |shell, cx| shell.select_calendar_day(empty, cx));
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-day-empty").label(),
+            Some("Nothing on this day")
+        );
+    })
+    .expect("empty day");
+}
+
+#[gpui_kit::test]
+fn calendar_events_render_when_tasks_fail(cx: &mut TestAppContext) {
+    let (temp, _today) = calendar_task_fixture();
+    fs::write(temp.path().join("bad.md"), [0xff, 0xfe]).expect("invalid note");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let error = window.find("calendar-task-error");
+        assert!(
+            error.label().is_some_and(|error| error.contains("UTF-8")),
+            "the task error is inline"
+        );
+        assert_eq!(
+            window.find("calendar-day-event-0").label(),
+            Some("Release day")
+        );
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("2 events"), "{header:?}");
+        assert!(!header.contains("open task"), "{header:?}");
+    })
+    .expect("events survive a task failure");
+}
+
+#[gpui_kit::test]
+fn calendar_tasks_render_when_events_fail(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let today = jiff::ZonedDateTime::now().date();
+    write(
+        &temp.path().join("tasks.md"),
+        &format!("- [ ] today task 📅 {today}\n"),
+    );
+    write(&temp.path().join("calendar"), "not a directory");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-sidebar-error").is_some());
+        assert_eq!(
+            window.find("calendar-day-task-0").label(),
+            Some(format!("[ ] today task · due {today} · tasks").as_str())
+        );
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(header.contains("1 open task"), "{header:?}");
+    })
+    .expect("tasks survive an event failure");
 }
 
 #[gpui_kit::test]

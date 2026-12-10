@@ -291,8 +291,13 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
+        let opening = self.calendar.is_none();
         self.pane = SidebarPane::Calendar;
         self.show_calendar_view(window, cx);
+        if opening {
+            // The Day list pairs the events with the tasks due that day.
+            self.load_tasks(window, cx);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }

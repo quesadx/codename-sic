@@ -945,12 +945,21 @@ impl Shell {
                     .child(label),
             );
         }
+        let due_dates: BTreeSet<String> = match &self.tasks {
+            TaskList::Loaded(tasks) => tasks
+                .iter()
+                .filter(|task| task.status == TaskStatus::Todo.as_str())
+                .filter_map(|task| task.due.clone())
+                .collect(),
+            _ => BTreeSet::new(),
+        };
         let days = calendar_view::month_days(view.anchor);
         let mut weeks = Vec::with_capacity(6);
         for week in days.chunks(7) {
             let mut cells = Vec::with_capacity(7);
-            for (column, date) in week.iter().enumerate() {
-                cells.push(self.calendar_day(*date, data, view, today, column > 0, cx));
+            for date in week {
+                let due = due_dates.contains(&date.to_string());
+                cells.push(self.calendar_day(*date, data, view, today, due, cx));
             }
             weeks.push(div().flex_1().min_h_0().flex().children(cells));
         }
@@ -1072,13 +1081,13 @@ impl Shell {
             .into_any_element()
     }
 
-    pub(super) fn calendar_day(
+    fn calendar_day(
         &self,
         date: jiff::civil::Date,
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
-        left_border: bool,
+        due: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -1092,13 +1101,17 @@ impl Shell {
         let is_today = date == today;
         let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
         let total = data.events_on(date).count();
+        // The Monday-first grid: only the columns after the first draw a hairline.
+        let left_border = date.weekday().to_monday_zero_offset() != 0;
 
         let mut children: Vec<AnyElement> = Vec::new();
         children.push(
             div()
                 .flex()
                 .flex_shrink_0()
+                .items_center()
                 .justify_end()
+                .gap_1()
                 .child(
                     div()
                         .text_xs()
@@ -1106,6 +1119,17 @@ impl Shell {
                         .when(is_today, move |number| number.text_color(accent))
                         .child(date.day().to_string()),
                 )
+                .when(due, |row| {
+                    row.child(
+                        div()
+                            .id(format!("calendar-due-{date}"))
+                            .test_support()
+                            .aria_label("Tasks due")
+                            .w(px(4.))
+                            .h(px(4.))
+                            .bg(accent),
+                    )
+                })
                 .into_any_element(),
         );
         // A month cell has room for two event lines plus the day number; when

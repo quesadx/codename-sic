@@ -226,6 +226,73 @@ pub(super) fn repo_summary(snapshot: &RepoSnapshot) -> String {
     parts.join(" · ")
 }
 
+/// One open task due in the Calendar Day list: the marker toggles, the row opens
+/// the source note.
+pub(super) fn calendar_task_row(
+    index: usize,
+    task: &TaskRecord,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + 'static + use<> {
+    let theme = cx.theme();
+    let foreground = theme.sidebar_foreground;
+    let muted = theme.muted_foreground;
+    let hover_background = theme.list_hover;
+    let marker = task_marker(&task.status);
+    let title = task.title.clone();
+    let details = task_details(task);
+    let mut label = format!("{marker} {title}");
+    if !details.is_empty() {
+        label.push_str(" · ");
+        label.push_str(&details);
+    }
+    div()
+        .id(format!("calendar-day-task-{index}"))
+        .role(Role::ListItem)
+        .aria_label(label)
+        .test_support()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_2()
+        .h(rems(1.625))
+        .px_3()
+        .cursor_pointer()
+        .overflow_hidden()
+        .text_color(foreground)
+        .hover(move |row| row.bg(hover_background))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.open_task(index, window, cx);
+        }))
+        .child(
+            div()
+                .id(format!("calendar-day-task-toggle-{index}"))
+                .role(Role::Button)
+                .aria_label("Toggle task")
+                .test_support()
+                .flex_none()
+                .cursor_pointer()
+                .text_xs()
+                .text_color(muted)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.toggle_task(index, window, cx);
+                }))
+                .child(marker),
+        )
+        .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
+        .when(!details.is_empty(), |row| {
+            row.child(
+                div()
+                    .flex_none()
+                    .max_w(rems(11.5))
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(details),
+            )
+        })
+}
+
 /// One event in the calendar sidebar's day list, at the shared 26px row height.
 pub(super) fn calendar_event_row(
     index: usize,

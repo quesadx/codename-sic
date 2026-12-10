@@ -781,8 +781,8 @@ impl Shell {
         }
     }
 
-    /// The sidebar companion to the calendar grid: the selected day's events
-    /// and the one action that makes an empty day useful.
+    /// The Calendar Day list: open tasks due the selected day, then all-day
+    /// events, then timed events. Task and event loads fail independently.
     pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -792,9 +792,53 @@ impl Shell {
         let today = jiff::ZonedDateTime::now().date();
         let day = view.anchor;
         let label = calendar_view::day_label(day, today);
+        let day_text = day.to_string();
 
         let mut body: Vec<AnyElement> = Vec::new();
-        let mut count = String::new();
+        let due_tasks: Vec<usize> = match &self.tasks {
+            TaskList::Loaded(tasks) => tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| {
+                    task.status == TaskStatus::Todo.as_str()
+                        && task.due.as_deref() == Some(day_text.as_str())
+                })
+                .map(|(index, _)| index)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let task_count = due_tasks.len();
+        match &self.tasks {
+            TaskList::Loading => body.push(
+                div()
+                    .id("calendar-tasks-loading")
+                    .test_support()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading tasks…")
+                    .into_any_element(),
+            ),
+            TaskList::Error(error) => body.push(
+                div()
+                    .id("calendar-task-error")
+                    .test_support()
+                    .aria_label(error.clone())
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(error.clone())
+                    .into_any_element(),
+            ),
+            TaskList::Loaded(tasks) => {
+                for index in due_tasks {
+                    body.push(calendar_task_row(index, &tasks[index], cx).into_any_element());
+                }
+            }
+        }
+        let mut event_count = 0;
         match &view.data {
             CalendarLoad::Loading => {
                 body.push(empty_state("Loading calendar…", muted).into_any_element());
@@ -808,30 +852,47 @@ impl Shell {
                 ));
             }
             CalendarLoad::Loaded(data) => {
-                let items: Vec<_> = data.events_on(day).collect();
-                count = count_label(items.len(), "event");
-                if items.is_empty() {
+                let all_day: Vec<_> = data
+                    .events_on(day)
+                    .filter(|item| item.time.is_none())
+                    .collect();
+                let timed: Vec<_> = data
+                    .events_on(day)
+                    .filter(|item| item.time.is_some())
+                    .collect();
+                event_count = all_day.len() + timed.len();
+                if event_count == 0 && task_count == 0 && !matches!(self.tasks, TaskList::Error(_))
+                {
+                    let message = if data.missing {
+                        "No events yet. The calendar folder appears with the first one."
+                    } else {
+                        "Nothing on this day"
+                    };
                     body.push(
                         div()
                             .id("calendar-day-empty")
                             .test_support()
+                            .aria_label(message)
                             .p_3()
                             .text_sm()
                             .text_color(muted)
-                            .child(if data.missing {
-                                "No events yet. The calendar folder appears with the first one."
-                            } else {
-                                "No events on this day."
-                            })
+                            .child(message)
                             .into_any_element(),
                     );
                 }
-                for (index, item) in items.into_iter().enumerate() {
+                for (index, item) in all_day.into_iter().chain(timed).enumerate() {
                     body.push(calendar_event_row(index, item, cx).into_any_element());
                 }
             }
         }
-
+        let mut counts = Vec::new();
+        if task_count > 0 {
+            counts.push(count_label(task_count, "open task"));
+        }
+        if event_count > 0 {
+            counts.push(count_label(event_count, "event"));
+        }
+        let count = counts.join(" · ");
         let day_header = div()
             .id("calendar-day-header")
             .test_support()
@@ -860,7 +921,7 @@ impl Shell {
             .child(day_header)
             .child(
                 div()
-                    .id("calendar-sidebar-events")
+                    .id("calendar-day-list")
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -868,12 +929,6 @@ impl Shell {
                     .overflow_y_scroll()
                     .children(body),
             )
-            .child(pane_action(
-                "calendar-sidebar-new",
-                "New event",
-                cx,
-                |this, window, cx| this.new_calendar_event(window, cx),
-            ))
             .into_any_element()
     }
 }
