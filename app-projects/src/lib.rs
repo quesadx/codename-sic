@@ -1,7 +1,9 @@
-//! Project notes: a Markdown note with `type: project` frontmatter.
+//! Project folders: a folder containing `_project.md`, plus legacy `type: project`
+//! notes.
 //!
-//! The note stays the source of truth. This crate only reads and validates the
-//! frontmatter into the shape the views need; it never writes the note.
+//! The folder is the identity of a project: the marker note is a normal note with an
+//! optional `repo:` key, and every Markdown note under the folder belongs to it. The
+//! files stay the source of truth; this crate only reads and creates them.
 
 use std::path::{Path, PathBuf};
 
@@ -12,7 +14,25 @@ use app_core::vault::{Vault, VaultError};
 use jiff::civil::Date;
 use serde_json::Value;
 
-/// A project note's typed frontmatter.
+/// The note that makes a folder a project. The exact filename is the marker.
+pub const MARKER: &str = "_project.md";
+
+/// A project identified by its folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderProject {
+    /// Vault-relative folder path; empty for the vault root.
+    pub folder: String,
+    /// Vault-relative path of the marker note.
+    pub path: String,
+    /// The folder name; the vault directory name for the root.
+    pub title: String,
+    /// The optional `repo:` string, verbatim.
+    pub repo: Option<String>,
+    /// Every indexed `.md` under the folder, including the marker, sorted.
+    pub notes: Vec<String>,
+}
+
+/// A legacy project note's typed frontmatter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     /// Frontmatter title, else the first heading, else the file stem.
@@ -195,10 +215,13 @@ pub struct ProjectRecord {
     pub project: Project,
 }
 
-/// Projects found in a vault plus the files that failed to parse.
+/// Projects found in a vault plus the files that failed to load.
 #[derive(Debug, Default)]
 pub struct ProjectList {
+    /// Legacy `type: project` notes outside any project folder.
     pub projects: Vec<ProjectRecord>,
+    /// Folder projects, sorted by title (case-insensitive) then path.
+    pub folders: Vec<FolderProject>,
     pub errors: Vec<ProjectFileError>,
 }
 
@@ -214,36 +237,224 @@ pub enum ProjectLoadError {
     Vault(#[from] VaultError),
     #[error(transparent)]
     Project(#[from] ProjectError),
+    #[error("nested project marker ignored; belongs to project {ancestor}")]
+    Nested { ancestor: String },
 }
 
-/// Load every indexed `type: project` note.
+/// Why a project folder could not be created.
+#[derive(Debug, thiserror::Error)]
+pub enum CreateError {
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+    #[error("a project marker already exists in this folder")]
+    Exists,
+    #[error("folders do not nest: {folder} is inside project {ancestor}")]
+    Nested { folder: String, ancestor: String },
+    #[error("use a folder name without empty or dot-prefixed segments")]
+    InvalidName,
+}
+
+/// Load folder projects and legacy project notes.
 pub fn load(vault: &Vault, index: &Index) -> Result<ProjectList, IndexError> {
-    let paths = index.notes_with_frontmatter("type", "project")?;
-    Ok(load_paths(vault, &paths))
+    let paths = index.note_paths()?;
+    let legacy = index.notes_with_frontmatter("type", "project")?;
+    Ok(load_indexed(vault, &paths, &legacy))
 }
 
-/// Load the given paths, skipping notes that are not projects.
-///
-/// One unreadable or malformed file becomes an entry in `errors`; the other
-/// projects still load.
-pub fn load_paths(vault: &Vault, paths: &[String]) -> ProjectList {
-    let mut sorted = paths.to_vec();
-    sorted.sort();
-    sorted.dedup();
-
+fn load_indexed(vault: &Vault, paths: &[String], legacy: &[String]) -> ProjectList {
     let mut list = ProjectList::default();
-    for path in sorted {
-        let parsed = vault
-            .read_note(&path)
+    let mut markers: Vec<(&str, &str)> = paths
+        .iter()
+        .filter_map(|path| marker_folder(path).map(|folder| (folder, path.as_str())))
+        .collect();
+    // Shallow folders first, so a parent is known before its nested markers.
+    markers.sort_by_key(|(folder, path)| (folder.matches('/').count(), *path));
+
+    for (folder, path) in markers {
+        if let Some(ancestor) = list
+            .folders
+            .iter()
+            .find(|project| is_under(folder, &project.folder))
+        {
+            list.errors.push(ProjectFileError {
+                path: path.to_owned(),
+                error: ProjectLoadError::Nested {
+                    ancestor: ancestor.folder.clone(),
+                },
+            });
+            continue;
+        }
+        let loaded = vault
+            .read_note(path)
             .map_err(ProjectLoadError::from)
-            .and_then(|content| parse(&path, &content.text).map_err(ProjectLoadError::from));
+            .and_then(|content| parse_marker(&content.text).map_err(ProjectLoadError::from));
+        match loaded {
+            Ok(repo) => list.folders.push(FolderProject {
+                folder: folder.to_owned(),
+                path: path.to_owned(),
+                title: folder_title(vault, folder),
+                repo,
+                notes: notes_under(paths, folder),
+            }),
+            Err(error) => list.errors.push(ProjectFileError {
+                path: path.to_owned(),
+                error,
+            }),
+        }
+    }
+    list.folders.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
+
+    for path in legacy {
+        if marker_folder(path).is_some()
+            || list
+                .folders
+                .iter()
+                .any(|project| is_under(path, &project.folder))
+        {
+            continue;
+        }
+        let parsed = vault
+            .read_note(path)
+            .map_err(ProjectLoadError::from)
+            .and_then(|content| parse(path, &content.text).map_err(ProjectLoadError::from));
         match parsed {
-            Ok(Some(project)) => list.projects.push(ProjectRecord { path, project }),
+            Ok(Some(project)) => list.projects.push(ProjectRecord {
+                path: path.clone(),
+                project,
+            }),
             Ok(None) => {}
-            Err(error) => list.errors.push(ProjectFileError { path, error }),
+            Err(error) => list.errors.push(ProjectFileError {
+                path: path.clone(),
+                error,
+            }),
         }
     }
     list
+}
+
+/// The folder a marker path marks, or `None` for another note.
+fn marker_folder(path: &str) -> Option<&str> {
+    if path == MARKER {
+        return Some("");
+    }
+    path.strip_suffix(MARKER)?.strip_suffix('/')
+}
+
+/// Read the marker's only reserved key; every other key is ignored.
+fn parse_marker(text: &str) -> Result<Option<String>, ProjectError> {
+    let parsed = note::parse(text)?;
+    let Some(frontmatter) = &parsed.frontmatter else {
+        return Ok(None);
+    };
+    match frontmatter.extra.get("repo") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(repo)) => {
+            let repo = repo.trim();
+            Ok((!repo.is_empty()).then(|| repo.to_owned()))
+        }
+        Some(_) => Err(ProjectError::FieldType { field: "repo" }),
+    }
+}
+
+/// True when `path` is strictly below `folder`; the root folder holds every note.
+fn is_under(path: &str, folder: &str) -> bool {
+    if path == folder {
+        return false;
+    }
+    if folder.is_empty() {
+        return true;
+    }
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn notes_under(paths: &[String], folder: &str) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| is_under(path, folder))
+        .cloned()
+        .collect()
+}
+
+fn folder_title(vault: &Vault, folder: &str) -> String {
+    if let Some(name) = folder.rsplit('/').next().filter(|name| !name.is_empty()) {
+        return name.to_owned();
+    }
+    vault
+        .root()
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Vault")
+        .to_owned()
+}
+
+/// Create `folder/_project.md`, and the folder chain when it is missing.
+///
+/// Existing notes are never moved. An existing marker, a folder below another project
+/// and an invalid name are refused before any note is written.
+pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
+    let folder = normalize_folder(folder)?;
+    let ancestors = ancestor_folders(&folder);
+    for ancestor in &ancestors {
+        if vault.root().join(ancestor).join(MARKER).is_file() {
+            return Err(CreateError::Nested {
+                folder,
+                ancestor: ancestor.clone(),
+            });
+        }
+    }
+
+    let mut prefix = String::new();
+    for part in folder.split('/') {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        match vault.create_folder(&prefix) {
+            Ok(()) | Err(VaultError::AlreadyExists(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    let marker = format!("{folder}/{MARKER}");
+    let title = folder.rsplit('/').next().unwrap_or(&folder);
+    let body = format!("# {title}\n");
+    match vault.create_note(&marker, &body) {
+        Ok(_) => Ok(marker),
+        Err(VaultError::AlreadyExists(_)) => Err(CreateError::Exists),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn normalize_folder(folder: &str) -> Result<String, CreateError> {
+    let folder = folder.trim().trim_matches('/');
+    if folder.is_empty()
+        || folder
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == ".." || part.starts_with('.'))
+    {
+        return Err(CreateError::InvalidName);
+    }
+    Ok(folder.to_owned())
+}
+
+fn ancestor_folders(folder: &str) -> Vec<String> {
+    let parts: Vec<&str> = folder.split('/').collect();
+    let mut ancestors = Vec::with_capacity(parts.len().saturating_sub(1));
+    let mut prefix = String::new();
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        if !prefix.is_empty() {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        ancestors.push(prefix.clone());
+    }
+    ancestors
 }
 
 /// Resolve a project's `repos:` entry against the vault root.
@@ -272,6 +483,176 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    /// Write the files, open the vault and build its in-memory index.
+    fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault, Index) {
+        let directory = tempdir().expect("temp dir");
+        for (path, text) in files {
+            let full = directory.path().join(path);
+            if let Some(parent) = full.parent() {
+                fs::create_dir_all(parent).expect("parent");
+            }
+            fs::write(full, text).expect("write");
+        }
+        let vault = Vault::open(directory.path()).expect("vault");
+        let mut index = Index::open_in_memory().expect("index");
+        index.rebuild(&vault).expect("rebuild");
+        (directory, vault, index)
+    }
+
+    #[test]
+    fn folder_projects_list_their_notes_and_repo() {
+        let (_directory, vault, index) = indexed(&[
+            (
+                "Projects/sic/_project.md",
+                "---\nrepo: ../sic\n---\n# Sic\n",
+            ),
+            ("Projects/sic/Inbox.md", "- [ ] parser\n"),
+            ("Projects/sic/parser.md", "# Parser\n"),
+            ("Projects/sic/sub/_project.md", "# Nested\n"),
+            ("Projects/alpha/_project.md", "# Alpha\n"),
+        ]);
+        let list = load(&vault, &index).expect("projects");
+
+        assert_eq!(
+            list.folders
+                .iter()
+                .map(|project| (project.folder.as_str(), project.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("Projects/alpha", "alpha"), ("Projects/sic", "sic")]
+        );
+        let sic = &list.folders[1];
+        assert_eq!(sic.path, "Projects/sic/_project.md");
+        assert_eq!(sic.repo.as_deref(), Some("../sic"));
+        assert_eq!(
+            sic.notes,
+            [
+                "Projects/sic/Inbox.md",
+                "Projects/sic/_project.md",
+                "Projects/sic/parser.md",
+                "Projects/sic/sub/_project.md",
+            ],
+            "the marker counts, and a nested marker stays with its ancestor"
+        );
+        assert!(list.projects.is_empty());
+        assert_eq!(list.errors.len(), 1);
+        assert_eq!(list.errors[0].path, "Projects/sic/sub/_project.md");
+        assert!(
+            list.errors[0].error.to_string().contains("nested"),
+            "{}",
+            list.errors[0].error
+        );
+    }
+
+    #[test]
+    fn a_root_marker_lists_every_note() {
+        let (directory, vault, index) =
+            indexed(&[("_project.md", "# Root\n"), ("note.md", "# Note\n")]);
+        let list = load(&vault, &index).expect("projects");
+
+        assert_eq!(list.folders.len(), 1);
+        assert_eq!(list.folders[0].folder, "");
+        let vault_name = directory
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("vault folder name");
+        assert_eq!(list.folders[0].title, vault_name);
+        assert_eq!(list.folders[0].notes, ["_project.md", "note.md"]);
+    }
+
+    #[test]
+    fn marker_reads_only_repo_and_reports_a_bad_value() {
+        let (_directory, vault, index) = indexed(&[
+            ("plain/_project.md", "# Plain\n"),
+            ("empty/_project.md", "---\nrepo: \"  \"\n---\n"),
+            ("bad/_project.md", "---\nrepo: [../sic]\n---\n"),
+            ("broken/_project.md", "---\nrepo: [broken\n---\n"),
+        ]);
+        let list = load(&vault, &index).expect("projects");
+
+        assert_eq!(list.folders.len(), 2);
+        assert!(list.folders.iter().all(|project| project.repo.is_none()));
+        assert_eq!(list.errors.len(), 2);
+        assert!(list.errors.iter().any(
+            |error| error.path == "bad/_project.md" && error.error.to_string().contains("repo")
+        ));
+        assert!(
+            list.errors
+                .iter()
+                .any(|error| error.path == "broken/_project.md"
+                    && error.error.to_string().contains("YAML"))
+        );
+    }
+
+    #[test]
+    fn legacy_notes_outside_projects_still_load() {
+        let (_directory, vault, index) = indexed(&[
+            ("Projects/sic/_project.md", "# Sic\n"),
+            (
+                "Projects/sic/old.md",
+                "---\ntype: project\ntitle: Old\n---\n",
+            ),
+            (
+                "Old/alpha.md",
+                "---\ntype: project\ntitle: Alpha\nrepos: [../sic, /opt/sic]\n---\n",
+            ),
+        ]);
+        let list = load(&vault, &index).expect("projects");
+
+        assert_eq!(list.folders.len(), 1);
+        assert_eq!(list.projects.len(), 1, "the folder wins inside its folder");
+        assert_eq!(list.projects[0].path, "Old/alpha.md");
+        assert_eq!(list.projects[0].project.title, "Alpha");
+        assert_eq!(list.projects[0].project.repos[0], "../sic");
+    }
+
+    #[test]
+    fn folder_projects_sort_by_title_then_path() {
+        let (_directory, vault, index) =
+            indexed(&[("z/_project.md", "# z\n"), ("A/_project.md", "# A\n")]);
+        let list = load(&vault, &index).expect("projects");
+        assert_eq!(
+            list.folders
+                .iter()
+                .map(|project| project.folder.as_str())
+                .collect::<Vec<_>>(),
+            ["A", "z"]
+        );
+    }
+
+    #[test]
+    fn create_makes_the_folder_chain_and_keeps_existing_notes() {
+        let (directory, vault, _index) = indexed(&[("notes/existing.md", "# Existing\n")]);
+
+        let marker = create(&vault, "Projects/alpha").expect("create");
+        assert_eq!(marker, "Projects/alpha/_project.md");
+        assert_eq!(
+            fs::read_to_string(directory.path().join(&marker)).expect("marker"),
+            "# alpha\n"
+        );
+
+        create(&vault, "notes").expect("mark an existing folder");
+        assert_eq!(
+            fs::read_to_string(directory.path().join("notes/existing.md")).expect("note"),
+            "# Existing\n",
+            "marking a folder moves no notes"
+        );
+        assert!(matches!(
+            create(&vault, "Projects/alpha"),
+            Err(CreateError::Exists)
+        ));
+        assert!(matches!(
+            create(&vault, "Projects/alpha/sub"),
+            Err(CreateError::Nested { .. })
+        ));
+        for invalid in ["", "/", "a//b", ".hidden", "../escape"] {
+            assert!(
+                matches!(create(&vault, invalid), Err(CreateError::InvalidName)),
+                "{invalid:?} should be refused"
+            );
+        }
+    }
 
     const PROJECT: &str = "\
 ---
@@ -471,6 +852,11 @@ Body text.
         #[test]
         fn arbitrary_text_never_panics(text in any::<String>()) {
             let _ = parse("p.md", &text);
+        }
+
+        #[test]
+        fn arbitrary_marker_text_never_panics(text in any::<String>()) {
+            let _ = parse_marker(&text);
         }
 
         #[test]

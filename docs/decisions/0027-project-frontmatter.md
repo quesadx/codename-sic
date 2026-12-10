@@ -1,6 +1,6 @@
 # D-0027: Project frontmatter schema
 
-- Status: accepted
+- Status: superseded by D-0036
 - Date: 2026-11-25
 - Task: M5-001
 

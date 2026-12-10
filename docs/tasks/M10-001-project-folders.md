@@ -36,22 +36,22 @@ metadata and the Tasks pane (M10-005), docs and release note (M10-006).
 
 ## Acceptance criteria
 
-- [ ] A folder with `_project.md` is discovered through one index query; the folder path
+- [x] A folder with `_project.md` is discovered through one index query; the folder path
       is the identity, the folder name is the title, and every indexed `.md` under it
       (including the marker) is a project note, sorted.
-- [ ] The marker parses only `repo:`; missing, empty or null is no repo, a non-string
+- [x] The marker parses only `repo:`; missing, empty or null is no repo, a non-string
       value or invalid YAML is a per-file error, and other keys are ignored.
-- [ ] A vault-root marker is a project whose title is the vault folder name.
-- [ ] Legacy `type: project` notes outside project folders still load; inside a folder
+- [x] A vault-root marker is a project whose title is the vault folder name.
+- [x] Legacy `type: project` notes outside project folders still load; inside a folder
       project the folder wins; the legacy repo is the first `repos:` entry.
-- [ ] A marker below another project is reported as nested, ignored, and its files stay
+- [x] A marker below another project is reported as nested, ignored, and its files stay
       with the nearest ancestor project.
-- [ ] `create` makes the folder chain and `# <folder name>` marker, moves no notes,
+- [x] `create` makes the folder chain and `# <folder name>` marker, moves no notes,
       and refuses an existing marker, a nested folder and an invalid name.
-- [ ] Folder projects sort by title case-insensitively, then path.
-- [ ] D-0036 is accepted and D-0027 is marked superseded; tests cover discovery, repo
+- [x] Folder projects sort by title case-insensitively, then path.
+- [x] D-0036 is accepted and D-0027 is marked superseded; tests cover discovery, repo
       parsing, creation, legacy fallback, nesting and note counts.
-- [ ] `nix develop -c cargo test -p app-projects` and `./scripts/check.sh` pass.
+- [x] `nix develop -c cargo test -p app-projects` and `./scripts/check.sh` pass.
 
 ## Verification
 
@@ -63,3 +63,30 @@ nix develop -c ./scripts/check.sh
 ## Log
 
 - 2026-12-10 agent: branch `task/M10-001-project-folders`.
+- 2026-12-10 agent: `FolderProject` and `ProjectList::folders` join the legacy
+  `ProjectRecord` list. `load` takes the sorted note paths from the index, finds
+  `_project.md` markers in memory, parses only `repo:`, and keeps the legacy
+  `type: project` query for notes outside project folders. Nested markers are checked
+  shallow-first and reported with the nearest accepted ancestor.
+- 2026-12-10 agent: `create` builds each missing folder level, checks ancestor markers
+  before writing, and creates the `# <folder name>` marker without touching notes.
+- 2026-12-10 agent: D-0036 accepted; D-0027 status set to superseded.
+- 2026-12-10 agent: `cargo test -p app-projects`: 18 passed (discovery, notes, root
+  marker, repo errors, legacy fallback, ordering, creation, proptests).
+- 2026-12-10 agent: `./scripts/check.sh` green (fmt, clippy, nextest, doctests, machete,
+  deny, audit, task board, dependency policy).
+
+## Result
+
+Done. `app-projects` now models a project as a folder with `_project.md`: the folder
+path is the identity, the folder name is the title, and every indexed note under it is a
+project note (marker included, sorted). Only `repo:` is read from the marker; other keys
+are ignored and a non-string or bad YAML is a per-file error. Root markers are supported,
+markers below another project are reported and ignored, and legacy `type: project` notes
+outside project folders still load while the folder wins inside. `create` makes the
+folder chain and marker in place, refuses an existing marker, a nested folder or an
+invalid name, and moves no notes. Discovery stays on the existing index (`note_paths`
+plus the legacy frontmatter query); no new table, walk or dependency. The UI still uses
+the legacy list until M10-002 consumes `ProjectList::folders`. Verification: 18 crate
+tests pass and the full `scripts/check.sh` is green.
+
