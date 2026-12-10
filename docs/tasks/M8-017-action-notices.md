@@ -90,4 +90,5 @@ refusals, conflicts and failures are red. The notice stays visible when the tree
 empty. The palette footer uses the same renderer for prompt errors and search status,
 and `DESIGN.md` records the rule. Verification: app-ui tests 194 pass, full
 `scripts/check.sh` green, X11 dark and light screenshots show the muted notice with no
-danger red.
+danger red. M8-024 later supersedes the inline placement and the toast/auto-dismiss
+exclusions above: the same notice is now a bottom-right toast.
