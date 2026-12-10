@@ -3,29 +3,24 @@
 use super::*;
 
 /// The reading view shows the note body, not the YAML envelope that carries its
-/// metadata. Only a leading, closed `---` block is removed; the buffer and the
-/// bytes saved stay exactly as the editor holds them.
+/// metadata. Recognise the envelope exactly as the rest of the app does (BOM,
+/// closed leading `---`, no `...` closer); the buffer stays as the editor holds it.
 pub(super) fn preview_body(text: &str) -> &str {
-    let Some(rest) = text
-        .strip_prefix("---\n")
-        .or_else(|| text.strip_prefix("---\r\n"))
-    else {
-        return text;
-    };
-    let mut end = 0;
-    for line in rest.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\r', '\n']);
-        end += line.len();
-        if content == "---" || content == "..." {
-            return &rest[end..];
-        }
+    let split = app_core::frontmatter::split(text);
+    if split.frontmatter.is_some() {
+        split.body
+    } else {
+        text
     }
-    text
 }
 
-/// Non-empty source lines, the proxy for the preview's rendered block count.
+/// Non-empty lines of the body the preview actually renders, the proxy for its
+/// block count. The frontmatter never reaches the renderer, so it must not count.
 pub(super) fn preview_line_count(text: &str) -> usize {
-    text.lines().filter(|line| !line.trim().is_empty()).count()
+    preview_body(text)
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .count()
 }
 
 /// The inline notice shown when a note is too large to render as Markdown.

@@ -136,7 +136,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.is_some() || self.is_dashboard_open() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
             return;
         }
         let Some(index) = self.active else {
@@ -174,7 +174,9 @@ impl Shell {
     // shortcut: the guard read and the save run on the UI thread; move them to the
     // background executor when notes grow large.
     pub(super) fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        // The event form is modal; saving the note behind it would write a file
+        // the user cannot see instead of the event they are editing.
+        if self.palette.is_some() || self.calendar_editor.is_some() {
             return;
         }
         if self.active.is_none() {
@@ -260,6 +262,9 @@ impl Shell {
                 if let Some(note) = self.tabs.get_mut(index) {
                     note.set_loaded(Ok(content), window, cx);
                 }
+                // Reload replaces the editor entity, taking the focused buffer with
+                // it; hand focus to the new buffer so typing keeps working.
+                self.focus_active_note(window, cx);
             }
             Err(error) => {
                 if let Some(note) = self.tabs.get_mut(index) {

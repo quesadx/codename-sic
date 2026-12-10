@@ -5816,3 +5816,79 @@ fn the_task_pane_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
     })
     .expect("frame");
 }
+
+// --- editor hardening (M8-016) ---
+
+#[test]
+fn preview_helpers_use_the_note_frontmatter_split_and_count_the_body() {
+    // app-core sees a BOM'd block as frontmatter, so the preview must hide it too.
+    let bom = "\u{feff}---\ntitle: Hidden\n---\n\n# Body\n";
+    assert_eq!(preview_body(bom), "\n# Body\n");
+    // Only rendered body lines count, not the envelope the preview strips.
+    assert_eq!(preview_line_count("---\na: 1\n\nb: 2\n---\n\n# Body\n"), 1);
+    // `...` does not close frontmatter anywhere else in the app; the preview agrees.
+    assert_eq!(
+        preview_body("---\ntitle: Hidden\n...\n# Body\n"),
+        "---\ntitle: Hidden\n...\n# Body\n"
+    );
+}
+
+#[gpui_kit::test]
+fn reload_returns_focus_to_the_rebuilt_editor(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    write(&temp.path().join("alpha.md"), "changed elsewhere\n");
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-s", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-conflict").is_some());
+        window.click("note-reload", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-conflict").is_none());
+        assert!(
+            active_editor(shell.read(cx))
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window),
+            "reload must return focus to the rebuilt editor"
+        );
+    })
+    .expect("reload keeps focus");
+}
+
+#[gpui_kit::test]
+fn note_shortcuts_ignore_a_hidden_note_while_the_event_form_is_open(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-editor").is_some());
+        window.press("ctrl-s", cx);
+        window.press("f5", cx);
+        window.render_frame(cx);
+    })
+    .expect("note shortcuts in the event form");
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("alpha.md")).expect("alpha note"),
+        "# Alpha\n\n- one\n- two",
+        "ctrl-s must not save the note behind the event form"
+    );
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(shell.calendar_editor.is_some());
+        let tab = shell.tabs.first().expect("note tab");
+        assert!(!tab.preview, "f5 must not flip the hidden note to preview");
+        assert!(tab.is_dirty(cx), "the hidden note keeps its unsaved buffer");
+    });
+}
