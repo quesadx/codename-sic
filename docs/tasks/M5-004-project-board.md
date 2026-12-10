@@ -7,6 +7,9 @@ depends_on: [M5-002, M5-003]
 branch: task/M5-004-project-board
 ---
 
+> Superseded by M10-002a: the List/Board/Timeline switch, milestones and the timeline
+> are removed; the project page lists the folder's tasks and notes.
+
 ## Goal
 
 Give the project dashboard the list, board and timeline views the product promises: the

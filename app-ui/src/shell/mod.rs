@@ -639,7 +639,7 @@ impl SidebarPane {
             Self::Tasks => "Every task in the vault",
             Self::Agenda => "Open tasks by date",
             Self::Calendar => "Events by day and month",
-            Self::Projects => "Milestones, repos and follow-ups",
+            Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
         }
     }

@@ -22,18 +22,18 @@ projects share one vault. Success for v1 is an installable editor with full-text
 and wikilink navigation; tasks, calendar and projects ship before it.
 
 **Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
-line into a task → see it in the agenda/calendar → track it in a project linked to a
-repo.
+line into a task → see it in the agenda/calendar → keep the note and its tasks in a
+project folder with an optional repository.
 
 ### Release cuts
 
 - **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
 - **v0.2:** M3–M4 — tasks, agenda, local calendar, ICS.
-- **v0.3:** M5 — projects, git/forge. Remote sync (CalDAV, WebDAV/Nextcloud, Google
-  Drive) is deferred until after v1 (D-0034).
-- **v1.0:** M7 — installable editor, full-text search, wikilink navigation/backlinks.
-  Projects and forge are frozen; exports, updater, extra packaging and remote sync are
-  post-v1.
+- **v0.3:** M5 — read-only git status for linked repositories, then M10 rebuilds
+  projects as vault folders before the first public release.
+- **v1.0:** M7 + M10 — installable editor with search and wikilinks, plus folder
+  projects, grouped tasks and due-date editing. Live Preview (M9) is post-release;
+  exports, updater, extra packaging and remote sync are post-v1.
 
 ## Positioning
 
@@ -62,19 +62,22 @@ captured under X11.
 - **Editor:** raw/code mode and an Obsidian-style live preview; quick, no webview.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
-- **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority,
-  project, repo, follow-up); agenda and filtered views; VTODO mapping for export.
+- **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority);
+  grouped by project folder with due-date editing; agenda view; VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars, month/week/agenda views, recurring events,
   reminders while the app runs, subscriptions, ICS import/export. CalDAV sync is
   deferred (D-0034).
-- **Projects:** a note with frontmatter (status, milestones, owners, linked repos);
-  list, kanban and timeline views; GitHub/GitLab follow-ups.
+- **Projects:** a vault folder with a `_project.md` marker and one optional `repo:`
+  path; the page lists the folder's notes and tasks, its repository status and the
+  actions to add work. Legacy `type: project` notes still open read-only as single-note
+  projects.
 - **Command palette:** every command reachable by keyboard.
 
 ### Data rules
 
 - Markdown and iCalendar files are the truth; the SQLite index is disposable.
-- Tasks and project metadata live in the files, not only in the database.
+- Tasks and project membership live in the files, not only in the database; a project
+  is a folder, so moving a note changes its project.
 - Remote sync, when it returns, must produce conflict copies rather than silent
   overwrites.
 - No telemetry; no account required.

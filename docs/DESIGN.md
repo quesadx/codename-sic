@@ -89,10 +89,11 @@ appearance.
   preview reads in a 760px column centred in the pane so long lines stay readable.
   The buffer is highlighted with syntect: headings, emphasis, code, links and lists
   take the theme's syntax colours, while the caret and selection keep the one accent.
-- Project dashboard: a 34px header with a back control, the title, status and source
-  path, List/Board/Timeline switches and close; then the owners, milestones,
-  repositories and tasks sections. An empty board is one line, not three empty columns.
-  Escape returns to the note; back returns to the project list.
+- Project page: a 34px header that wraps when narrow, with back, the folder-name title,
+  the muted folder path, New note, New task and close; then one repository row, the
+  project's tasks and its notes, each with a one-line empty state. Escape returns to the
+  previous note; back returns to the project list. There is no status, board, timeline,
+  milestones or owners surface.
 - Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
   darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character

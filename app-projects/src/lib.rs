@@ -11,7 +11,6 @@ use app_core::frontmatter::{Frontmatter, FrontmatterError};
 use app_core::index::{Index, IndexError};
 use app_core::note;
 use app_core::vault::{Vault, VaultError};
-use jiff::civil::Date;
 use serde_json::Value;
 
 /// The note that makes a folder a project. The exact filename is the marker.
@@ -32,24 +31,16 @@ pub struct FolderProject {
     pub notes: Vec<String>,
 }
 
-/// A legacy project note's typed frontmatter.
+/// A legacy project note: a title and the first repository entry.
+///
+/// Status, owners and milestones are no longer part of the model; they are ordinary
+/// frontmatter and never rendered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     /// Frontmatter title, else the first heading, else the file stem.
     pub title: String,
-    /// Trimmed and lowercased; `active`, `paused` and `done` are documented.
-    pub status: String,
-    pub owners: Vec<String>,
-    /// Kept verbatim; resolving paths or URLs is the caller's job.
-    pub repos: Vec<String>,
-    pub milestones: Vec<Milestone>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Milestone {
-    pub name: String,
-    pub due: Option<Date>,
-    pub done: bool,
+    /// The first non-empty `repos:` entry, verbatim.
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,16 +49,6 @@ pub enum ProjectError {
     Frontmatter(#[from] FrontmatterError),
     #[error("frontmatter field `{field}` must be a string or a list of strings")]
     FieldType { field: &'static str },
-    #[error("frontmatter field `milestones` must be a list")]
-    MilestoneList,
-    #[error("milestone {index} must be a name or a mapping with a name")]
-    MilestoneShape { index: usize },
-    #[error("milestone {index} needs a non-empty name")]
-    MilestoneName { index: usize },
-    #[error("milestone {index} has an invalid due date {value:?}; use YYYY-MM-DD")]
-    MilestoneDue { index: usize, value: String },
-    #[error("milestone {index} field `done` must be true or false")]
-    MilestoneDone { index: usize },
 }
 
 /// Parse one note. `path` supplies the title fallback.
@@ -100,21 +81,11 @@ pub fn parse(path: &str, text: &str) -> Result<Option<Project>, ProjectError> {
                 .unwrap_or(path)
                 .to_owned()
         });
-    let status = frontmatter
-        .extra
-        .get("status")
-        .and_then(Value::as_str)
-        .map(|status| status.trim().to_lowercase())
-        .filter(|status| !status.is_empty())
-        .unwrap_or_else(|| "active".to_owned());
+    let repo = string_list(frontmatter.extra.get("repos"), "repos")?
+        .into_iter()
+        .next();
 
-    Ok(Some(Project {
-        title,
-        status,
-        owners: string_list(frontmatter.extra.get("owners"), "owners")?,
-        repos: string_list(frontmatter.extra.get("repos"), "repos")?,
-        milestones: milestones(frontmatter.extra.get("milestones"))?,
-    }))
+    Ok(Some(Project { title, repo }))
 }
 
 fn is_project(frontmatter: &Frontmatter) -> bool {
@@ -145,67 +116,6 @@ fn string_list(value: Option<&Value>, field: &'static str) -> Result<Vec<String>
         }
     }
     Ok(strings)
-}
-
-fn milestones(value: Option<&Value>) -> Result<Vec<Milestone>, ProjectError> {
-    let Some(value) = value else {
-        return Ok(Vec::new());
-    };
-    let Some(items) = value.as_array() else {
-        return Err(ProjectError::MilestoneList);
-    };
-
-    let mut milestones = Vec::with_capacity(items.len());
-    for (offset, item) in items.iter().enumerate() {
-        let index = offset + 1;
-        let milestone = match item {
-            Value::String(name) => Milestone {
-                name: name.trim().to_owned(),
-                due: None,
-                done: false,
-            },
-            Value::Object(fields) => {
-                let name = fields
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .ok_or(ProjectError::MilestoneName { index })?;
-                let due =
-                    match fields.get("due") {
-                        None | Some(Value::Null) => None,
-                        Some(Value::String(value)) => Some(value.parse::<Date>().map_err(
-                            |_| ProjectError::MilestoneDue {
-                                index,
-                                value: value.clone(),
-                            },
-                        )?),
-                        Some(other) => {
-                            return Err(ProjectError::MilestoneDue {
-                                index,
-                                value: other.to_string(),
-                            });
-                        }
-                    };
-                let done = match fields.get("done") {
-                    None | Some(Value::Null) => false,
-                    Some(Value::Bool(done)) => *done,
-                    Some(_) => return Err(ProjectError::MilestoneDone { index }),
-                };
-                Milestone {
-                    name: name.to_owned(),
-                    due,
-                    done,
-                }
-            }
-            _ => return Err(ProjectError::MilestoneShape { index }),
-        };
-        if milestone.name.is_empty() {
-            return Err(ProjectError::MilestoneName { index });
-        }
-        milestones.push(milestone);
-    }
-    Ok(milestones)
 }
 
 /// One project note and its parsed frontmatter.
@@ -627,7 +537,7 @@ mod tests {
         assert_eq!(list.projects.len(), 1, "the folder wins inside its folder");
         assert_eq!(list.projects[0].path, "Old/alpha.md");
         assert_eq!(list.projects[0].project.title, "Alpha");
-        assert_eq!(list.projects[0].project.repos[0], "../sic");
+        assert_eq!(list.projects[0].project.repo.as_deref(), Some("../sic"));
     }
 
     #[test]
@@ -698,29 +608,12 @@ Body text.
 ";
 
     #[test]
-    fn parses_full_project_frontmatter() {
+    fn legacy_notes_read_a_title_and_the_first_repo() {
         let project = parse("projects/sic.md", PROJECT)
             .expect("project")
             .expect("some");
         assert_eq!(project.title, "Sic");
-        assert_eq!(project.status, "active");
-        assert_eq!(project.owners, ["alice", "bob"]);
-        assert_eq!(project.repos, ["../sic", "https://github.com/example/sic"]);
-        assert_eq!(
-            project.milestones,
-            [
-                Milestone {
-                    name: "Ship the model".to_owned(),
-                    due: None,
-                    done: false,
-                },
-                Milestone {
-                    name: "Parser".to_owned(),
-                    due: Some(Date::constant(2026, 12, 1)),
-                    done: true,
-                },
-            ]
-        );
+        assert_eq!(project.repo.as_deref(), Some("../sic"));
     }
 
     #[test]
@@ -742,10 +635,7 @@ Body text.
             .expect("project")
             .expect("some");
         assert_eq!(project.title, "Alpha");
-        assert_eq!(project.status, "active");
-        assert!(project.owners.is_empty());
-        assert!(project.repos.is_empty());
-        assert!(project.milestones.is_empty());
+        assert_eq!(project.repo, None);
 
         let project = parse("projects/beta.md", "---\ntype: project\n---\n")
             .expect("project")
@@ -758,58 +648,23 @@ Body text.
         )
         .expect("project")
         .expect("some");
-        assert_eq!(project.status, "paused");
+        assert_eq!(project.title, "gamma");
+        assert_eq!(project.repo, None);
     }
 
     #[test]
     fn scalar_and_list_forms_agree() {
-        let scalar = parse(
-            "p.md",
-            "---\ntype: project\nowners: alice\nrepos: ../sic\n---\n",
-        )
-        .expect("project")
-        .expect("some");
-        let listed = parse(
-            "p.md",
-            "---\ntype: project\nowners: [alice]\nrepos: [../sic]\n---\n",
-        )
-        .expect("project")
-        .expect("some");
+        let scalar = parse("p.md", "---\ntype: project\nrepos: ../sic\n---\n")
+            .expect("project")
+            .expect("some");
+        let listed = parse("p.md", "---\ntype: project\nrepos: [../sic]\n---\n")
+            .expect("project")
+            .expect("some");
         assert_eq!(scalar, listed);
     }
 
     #[test]
-    fn malformed_milestones_name_the_entry() {
-        let error = parse(
-            "p.md",
-            "---\ntype: project\nmilestones:\n  - name: ok\n  - name: Bad\n    due: 2026-02-30\n---\n",
-        )
-        .expect_err("bad date");
-        assert!(error.to_string().contains("milestone 2"), "{error}");
-
-        let error = parse(
-            "p.md",
-            "---\ntype: project\nmilestones:\n  - name: ok\n  - due: 2026-12-01\n---\n",
-        )
-        .expect_err("missing name");
-        assert!(error.to_string().contains("milestone 2"), "{error}");
-
-        let error = parse(
-            "p.md",
-            "---\ntype: project\nmilestones:\n  - name: ok\n    done: soon\n---\n",
-        )
-        .expect_err("bad done");
-        assert!(error.to_string().contains("milestone 1"), "{error}");
-
-        let error =
-            parse("p.md", "---\ntype: project\nmilestones: soon\n---\n").expect_err("not a list");
-        assert!(error.to_string().contains("must be a list"), "{error}");
-    }
-
-    #[test]
     fn field_types_are_checked() {
-        let error = parse("p.md", "---\ntype: project\nowners: 3\n---\n").expect_err("bad owners");
-        assert!(error.to_string().contains("owners"), "{error}");
         let error =
             parse("p.md", "---\ntype: project\nrepos: [true]\n---\n").expect_err("bad repos");
         assert!(error.to_string().contains("repos"), "{error}");
@@ -823,7 +678,7 @@ Body text.
         fs::write(root.join("alpha.md"), "---\ntype: project\n---\n# Alpha\n").expect("alpha");
         fs::write(
             root.join("broken.md"),
-            "---\ntype: project\nmilestones:\n  - name: x\n    due: nope\n---\n",
+            "---\ntype: project\nrepos: 3\n---\n",
         )
         .expect("broken");
         fs::write(root.join("note.md"), "---\ntype: note\n---\n# Note\n").expect("note");
@@ -837,7 +692,7 @@ Body text.
         assert_eq!(list.projects[0].path, "alpha.md");
         assert_eq!(list.errors.len(), 1);
         assert_eq!(list.errors[0].path, "broken.md");
-        assert!(list.errors[0].error.to_string().contains("milestone 1"));
+        assert!(list.errors[0].error.to_string().contains("repos"));
     }
 
     #[test]

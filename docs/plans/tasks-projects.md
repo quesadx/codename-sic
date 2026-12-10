@@ -1,6 +1,6 @@
 # Tasks and projects: diagnosis and rebuild plan
 
-Status: proposal for review · 2026-12-10 · release-blocking for the first public
+Status: accepted and shipped as M10 · 2026-12-10 · release-blocking for the first public
 release. This re-sequences the plan: M10 lands before the first release and before M9
 (Live Preview); M9 stays a post-release spike. It does not change M0–M8 history.
 Scope: `app-core` task parsing and index, `app-projects`, `app-git` snapshots, and the

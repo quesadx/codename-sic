@@ -39,7 +39,7 @@ impl ProjectRef<'_> {
     pub(super) fn repo(&self) -> Option<&str> {
         match self {
             Self::Folder(project) => project.repo.as_deref(),
-            Self::Legacy(record) => record.project.repos.first().map(String::as_str),
+            Self::Legacy(record) => record.project.repo.as_deref(),
         }
     }
 
@@ -1236,7 +1236,7 @@ impl Shell {
         let mut parts = Vec::new();
         // A failed task load omits the count instead of claiming zero.
         if matches!(self.tasks, TaskList::Loaded(_)) {
-            parts.push(count_label(self.project_task_count(index), "open"));
+            parts.push(format!("{} open", self.project_task_count(index)));
         }
         parts.push(match self.note_count(index) {
             Some(notes) => count_label(notes, "note"),

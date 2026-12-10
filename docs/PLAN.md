@@ -1,13 +1,13 @@
 # sic — development plan
 
-Status: M7 editor v1 done (M7-001…M7-003, gate met 2026-12-07); M8 tabs and polish done
-(M8-001…M8-016, gate met 2026-12-09); M9 Live Preview is planned post-v1 and
-spike-gated (not started); M6 done
-(M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26), M4
-done (M4-001–M4-009, gate met 2026-11-25). Projects, linked-repo git status, board/timeline
-views and GitHub follow-up resolution shipped in M5. Remote sync (WebDAV/Nextcloud,
-Google Drive and CalDAV) is disabled in the app and deferred post-v1 (D-0034); its code
-stays dormant in the workspace. Product: [PRODUCT.md](PRODUCT.md).
+Status: M10 folder projects and tasks done (M10-001…M10-007, gate met 2026-12-10); M7
+editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate met 2026-12-09); M9
+Live Preview is post-release and spike-gated (not started); M6 done (M6-001–M6-006, gate
+met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26; board/timeline and forge
+follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met 2026-11-25). Projects
+are folders with one optional repo and a read-only git status line. Remote sync
+(WebDAV/Nextcloud, Google Drive and CalDAV) is disabled in the app and deferred post-v1
+(D-0034); its code stays dormant in the workspace. Product: [PRODUCT.md](PRODUCT.md).
 Stack: [../stack_revision_2.md](../stack_revision_2.md).
 Rules and workflow: [../AGENTS.md](../AGENTS.md).
 
@@ -42,12 +42,14 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M6 Sync + OAuth** | RemoteStore/OpenDAL WebDAV + Drive, conflict merge, PKCE loopback, keyring (dormant) | Nextcloud two-way sync verified in M6; disabled in v1 (D-0034) |
 | **M7 Editor v1** | Installable build, full-text search, wikilink navigation/backlinks | Install and use the editor daily; search and links work without data loss |
 | **M8 Tabs** | Multiple note tabs, replace-active/new-tab flows, dirty prompts | Open, replace and close several notes without losing an edit; check green |
-| **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
+| **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo status, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
+| **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
-**v1.0** = M7 (editor). M8 (tabs) and M9 (Live Preview) are post-v1; M9 is conditional
-on its spike. M6 remote sync stays dormant until after v1. Exports, updater and
-non-editor packaging move to a post-v1 backlog.
+**v1.0** = M7 + M10 (editor, folder projects, grouped tasks). M8 (tabs) is post-v1; M9
+(Live Preview) is post-release and conditional on its spike. M6 remote sync stays
+dormant until after v1. Exports, updater and non-editor packaging move to a post-v1
+backlog.
 
 ## M0 — Foundation
 
@@ -205,15 +207,15 @@ work. Evidence: M7-001, M7-002 and M7-003 task logs.
 
 The editor itself shipped in M2: raw editing, atomic save, external-change refusal,
 fuzzy quick switcher, command palette and the `f5` preview toggle. M7 makes it a daily
-driver instead of adding tabs, plugins or a second rendering engine. Projects and forge
-follow-ups are frozen: they stay in the tree and must keep their tests green, but they
-are not on the v1.0 path. Remote sync (CalDAV, WebDAV/Nextcloud, Google Drive) is
-disabled and deferred (D-0034).
+driver instead of adding tabs, plugins or a second rendering engine. Projects are
+rebuilt as folders by M10 before the first release (D-0036); the old board, timeline,
+milestones and forge follow-ups are gone (D-0037). Remote sync (CalDAV,
+WebDAV/Nextcloud, Google Drive) is disabled and deferred (D-0034).
 
 Deferred until after v1.0: remote sync (WebDAV/Nextcloud, Google Drive, CalDAV),
 HTML/ICS/CSV export, Typst PDF, DOCX, updater, AppImage and platform installers,
-accessibility/performance hardening, splits and a graph view. Tabs are M8 and true Live
-Preview is M9; both are post-v1, and M9 is spike-gated.
+accessibility/performance hardening, splits and a graph view. Tabs are M8 (post-v1);
+true Live Preview is M9, post-release and spike-gated.
 
 ## M8 — Tabs (post-v1)
 
@@ -256,15 +258,44 @@ M8-006 made every view reachable and complete: the calendar is a sixth pane with
 day list and a New event path, pane switches own the content surface, the palette covers
 all panes, and errors retry. M8-007 makes the vault a folder tree with create, rename
 and trash actions, highlights Markdown in the editor, and keeps the calendar and project
-surfaces as tabs beside notes. M9 can start in parallel only as the explicitly marked
-spike; the editor swap depends on M8's tab model.
+surfaces as tabs beside notes. M9 follows M10 and the first release; the editor swap
+depends on M8's tab model.
 
-## M9 — Live Preview (post-v1, spike-gated)
+## M10 — Projects as folders (release)
+
+Gate: **met on 2026-12-10.** A new user can create a project, add a note and a task
+from its page, capture into the project's `Inbox.md`, set and clear a due date, toggle a
+task, link a repository, move and rename the folder, and open a legacy project note
+without hand-editing metadata. `./scripts/check.sh` is green. Evidence: task logs
+M10-001…M10-007 and the X11 screenshots recorded there.
+
+| Task | Title |
+|---|---|
+| [M10-001](tasks/M10-001-project-folders.md) | Project folder model |
+| [M10-002a](tasks/M10-002a-project-page.md) | Project page for folder and legacy projects |
+| [M10-002b](tasks/M10-002b-folder-actions.md) | Use as project and Move to folder |
+| [M10-003](tasks/M10-003-repository-link.md) | Repository link and status |
+| [M10-004](tasks/M10-004-cut-metadata.md) | Cut task metadata, follow-ups and GitHub token |
+| [M10-005](tasks/M10-005-tasks-pane.md) | Tasks pane, capture and due dates |
+| [M10-006](tasks/M10-006-docs-release.md) | Docs, release note and cleanup |
+| [M10-007](tasks/M10-007-workspace-state.md) | Workspace state |
+
+A project is a vault folder containing `_project.md`; the folder is the identity, the
+folder name is the title, and every note under it belongs to the project. The marker
+reads one optional `repo:` and the page shows the folder's repository status, tasks and
+notes. The task `project:`, `repo:` and `follow-up:` metadata, board, timeline,
+milestones, owners, forge follow-ups and GitHub token are removed (D-0036, D-0037);
+legacy `type: project` notes stay readable. The Tasks pane groups by project and edits
+due dates; capture names its target. `.sic/workspace.json` carries tabs, the active note
+and folded folders. The full direction and release walkthrough live in
+[plans/tasks-projects.md](plans/tasks-projects.md).
+
+## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **not started; conditional on M9-001.** True Obsidian-style Live Preview in the
 note tabs, with rendered Markdown while typing and source revealed under the caret.
 M9-002..004 stay blocked unless the spike passes; otherwise D-0012 remains and no pins
-change.
+change. M10 lands before the first release, so M9 does not gate it.
 
 | Task | Title |
 |---|---|

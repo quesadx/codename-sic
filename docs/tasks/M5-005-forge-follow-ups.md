@@ -7,6 +7,9 @@ depends_on: [M5-001, M5-003]
 branch: task/M5-005-forge-follow-ups
 ---
 
+> Superseded by M10-004 and D-0037: forge follow-ups, the `Forge` trait, `octocrab` and
+> the GitHub secret are removed; old `follow-up:` tokens are stripped from titles.
+
 ## Goal
 
 Resolve developer follow-ups through a forge: a task whose `follow-up:` metadata links a
