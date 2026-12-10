@@ -5791,6 +5791,46 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn project_view_tab_refreshes_tasks_after_a_note_edit(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("project page");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("task note");
+    cx.run_until_parked();
+
+    let note = temp.path().join("Projects/Sic/alpha.md");
+    let text = fs::read_to_string(&note).expect("task note");
+    write(&note, &format!("{text}- [x] closed later\n"));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(1usize, cx);
+    })
+    .expect("project view tab");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("project-closed-count").label(),
+            Some("3 closed tasks")
+        );
+    })
+    .expect("refreshed project page");
+}
+
+#[gpui_kit::test]
 fn a_type_project_note_is_an_ordinary_note(cx: &mut TestAppContext) {
     let temp = typed_project_note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -7901,7 +7941,9 @@ fn a_folder_holding_a_project_cannot_become_one(cx: &mut TestAppContext) {
     );
 
     cx.update_window(handle, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.use_folder_as_project("Projects", window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.use_folder_as_project("Projects", window, cx)
+        });
     })
     .expect("refused mark");
     assert!(

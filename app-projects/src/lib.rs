@@ -221,6 +221,8 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     }
     // A marker below this folder would become nested and be ignored; refuse before
     // writing so marking a parent cannot demote an existing project.
+    // shortcut: one vault walk per creation; pass the index in when creating projects
+    // in very large vaults becomes noticeable.
     let entries = vault.list_entries()?;
     let nested = entries
         .notes
