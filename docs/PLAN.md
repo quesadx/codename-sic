@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M12 course workspace done (M12-001…M12-004, gate met 2026-12-10); M11
+Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
@@ -51,10 +51,10 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
-**v1.0** = M7 + M10 + M11 (editor, folder projects, grouped tasks, one task pane and
-shared date axis). M8 (tabs) is post-v1; M9 (Live Preview) is post-release and conditional
-on its spike. M6 remote sync stays dormant until after v1. Exports, updater and non-editor
-packaging move to a post-v1 backlog.
+**v1.0** = M7 + M10 + M11 + M12 (editor, folder projects, grouped tasks, one task pane,
+shared date axis and course workspace). M8 (tabs) is post-v1; M9 (Live Preview) is
+post-release and conditional on its spike. M6 remote sync stays dormant until after v1.
+Exports, updater and non-editor packaging move to a post-v1 backlog.
 
 ## M0 — Foundation
 
@@ -332,6 +332,7 @@ Evidence: M12-001/M12-002 logs, their app-ui tests, the X11 screenshots under
 | [M12-002](tasks/M12-002-project-page-events.md) | Project page events and a link-only repository row |
 | [M12-003](tasks/M12-003-docs.md) | Course workspace docs and the repository decision |
 | [M12-004](tasks/M12-004-hardening.md) | Hardening pass over the M12 changes |
+| [M12-005](tasks/M12-005-release-cut.md) | Release cuts name the course workspace |
 
 D-0040 records the one-link event model; D-0041 records the link-only repository row.
 M12-003 updates PRODUCT, README and this plan. M12-004 audits the series and closes the

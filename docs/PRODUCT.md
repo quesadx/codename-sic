@@ -32,10 +32,10 @@ in a project folder with an optional repository link.
 - **v0.2:** M3–M4 — tasks, due-date groupings, local calendar, ICS.
 - **v0.3:** M5 — linked repositories, then M10 rebuilds projects as vault folders
   before the first public release.
-- **v1.0:** M7 + M10 + M11 — installable editor with search and wikilinks, folder
-  projects, one Tasks pane with By project / By due, and a Calendar Day list on the same
-  date axis. Live Preview (M9) is post-release; exports, updater, extra packaging and
-  remote sync are post-v1.
+- **v1.0:** M7 + M10 + M11 + M12 — installable editor with search and wikilinks, folder
+  projects, one Tasks pane with By project / By due, a Calendar Day list on the same date
+  axis, and a course workspace where events link to a vault path. Live Preview (M9) is
+  post-release; exports, updater, extra packaging and remote sync are post-v1.
 
 ## Positioning
 
