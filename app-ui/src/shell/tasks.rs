@@ -16,7 +16,6 @@ impl Shell {
         }
         match self.pane {
             SidebarPane::Notes
-            | SidebarPane::Agenda
             | SidebarPane::Calendar
             | SidebarPane::Projects
             | SidebarPane::Links => self.show_tasks(window, cx),
@@ -24,7 +23,8 @@ impl Shell {
         }
     }
 
-    /// ctrl-g: toggle the agenda, which groups open tasks by due date.
+    /// ctrl-g: from another pane open Tasks by due; inside Tasks toggle the
+    /// grouping. It never opens the calendar.
     pub(super) fn toggle_agenda(
         &mut self,
         _: &ToggleAgenda,
@@ -34,14 +34,15 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        match self.pane {
-            SidebarPane::Agenda => self.show_notes(window, cx),
-            SidebarPane::Notes
-            | SidebarPane::Tasks
-            | SidebarPane::Calendar
-            | SidebarPane::Projects
-            | SidebarPane::Links => self.show_agenda(window, cx),
+        if self.pane != SidebarPane::Tasks {
+            self.show_tasks_by_due(window, cx);
+            return;
         }
+        let next = match self.task_grouping {
+            TaskGrouping::Project => TaskGrouping::Due,
+            TaskGrouping::Due => TaskGrouping::Project,
+        };
+        self.set_task_grouping(next, cx);
     }
 
     pub(super) fn move_task_selection(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -63,22 +64,13 @@ impl Shell {
         };
         if next != self.task_selected {
             self.task_selected = next;
-            // The lists are virtualised; a selection moved past the viewport
-            // would otherwise be invisible and Enter would open an unseen row.
-            match self.pane {
-                SidebarPane::Tasks => {
-                    if let Some(row) = self.task_row_of(next) {
-                        self.task_scroll
-                            .scroll_to_item(row, ScrollStrategy::Nearest);
-                    }
-                }
-                SidebarPane::Agenda => {
-                    if let Some(row) = self.agenda_row(next) {
-                        self.agenda_scroll
-                            .scroll_to_item(row, ScrollStrategy::Nearest);
-                    }
-                }
-                _ => {}
+            // The list is virtualised; a selection moved past the viewport would
+            // otherwise be invisible and Enter would open an unseen row.
+            if self.pane == SidebarPane::Tasks
+                && let Some(row) = self.task_row_of(next)
+            {
+                self.task_scroll
+                    .scroll_to_item(row, ScrollStrategy::Nearest);
             }
             cx.notify();
         }
@@ -100,10 +92,10 @@ impl Shell {
         None
     }
 
-    /// The task a pane action targets: the Tasks/Agenda selection or the project page's.
+    /// The task a pane action targets: the Tasks selection or the project page's.
     pub(super) fn task_action_index(&self) -> Option<usize> {
         match self.pane {
-            SidebarPane::Tasks | SidebarPane::Agenda => match &self.tasks {
+            SidebarPane::Tasks => match &self.tasks {
                 TaskList::Loaded(tasks) if tasks.get(self.task_selected).is_some() => {
                     Some(self.task_selected)
                 }
@@ -248,32 +240,25 @@ impl Shell {
         cx.notify();
     }
 
-    /// Flat row index of a task in the agenda's interleaved group headers.
-    fn agenda_row(&self, task: usize) -> Option<usize> {
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return None;
-        };
-        let mut row = 0;
-        for group in agenda_groups(tasks, jiff::ZonedDateTime::now().date()) {
-            row += 1;
-            if let Some(offset) = group.tasks.iter().position(|&index| index == task) {
-                return Some(row + offset);
-            }
-            row += group.tasks.len();
-        }
-        None
-    }
-
-    /// Task indices visible in the current pane. The agenda hides closed tasks.
+    /// Task indices visible in the current grouping, in rendered order.
     pub(super) fn visible_task_indices(&self) -> Vec<usize> {
         let TaskList::Loaded(tasks) = &self.tasks else {
             return Vec::new();
         };
+        if !self.task_groups.is_empty() {
+            return self
+                .task_groups
+                .iter()
+                .flat_map(|group| group.tasks.iter().copied())
+                .collect();
+        }
+        // Projects have not loaded yet, or there are no tasks to group.
         tasks
             .iter()
             .enumerate()
             .filter(|(_, task)| {
-                self.pane != SidebarPane::Agenda || task.status == TaskStatus::Todo.as_str()
+                self.task_grouping == TaskGrouping::Project
+                    || task.status == TaskStatus::Todo.as_str()
             })
             .map(|(index, _)| index)
             .collect()
@@ -518,9 +503,9 @@ impl Shell {
 
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.pane {
-            SidebarPane::Tasks | SidebarPane::Agenda => self.load_tasks(window, cx),
+            SidebarPane::Tasks | SidebarPane::Calendar => self.load_tasks(window, cx),
             SidebarPane::Projects => self.load_projects(window, cx),
-            SidebarPane::Notes | SidebarPane::Calendar | SidebarPane::Links => {}
+            SidebarPane::Notes | SidebarPane::Links => {}
         }
     }
 }

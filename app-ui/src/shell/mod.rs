@@ -19,7 +19,7 @@ use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_git::RepoSnapshot;
 use app_projects::{self, FolderProject, ProjectFileError, ProjectList, ProjectRecord};
-use app_runtime::workspace::Workspace;
+use app_runtime::workspace::{TaskGrouping, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
@@ -95,7 +95,7 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 17] = [
+const COMMANDS: [(&str, CommandId); 19] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -106,7 +106,9 @@ const COMMANDS: [(&str, CommandId); 17] = [
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
     ("Go to tasks", CommandId::Tasks),
-    ("Go to agenda", CommandId::Agenda),
+    ("Tasks by due", CommandId::TasksByDue),
+    ("Group tasks by project", CommandId::GroupByProject),
+    ("Group tasks by due", CommandId::GroupByDue),
     ("Go to projects", CommandId::Projects),
     ("Open in new tab", CommandId::OpenInNewTab),
     ("Reload notes", CommandId::ReloadNotes),
@@ -119,7 +121,9 @@ const COMMANDS: [(&str, CommandId); 17] = [
 enum CommandId {
     Notes,
     Tasks,
-    Agenda,
+    TasksByDue,
+    GroupByProject,
+    GroupByDue,
     Calendar,
     Projects,
     SearchNotes,
@@ -476,8 +480,8 @@ pub struct Shell {
     tree_scroll: VirtualListScrollHandle,
     /// The task pane renders only the rows in view, like the tree.
     task_scroll: VirtualListScrollHandle,
-    /// The agenda keeps its own scroll position; it shares only the task data.
-    agenda_scroll: VirtualListScrollHandle,
+    /// By project or By due; the last choice is saved with the workspace.
+    task_grouping: TaskGrouping,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
@@ -575,7 +579,6 @@ enum TopMenu {
 enum SidebarPane {
     Notes,
     Tasks,
-    Agenda,
     Calendar,
     Projects,
     Links,
@@ -584,10 +587,9 @@ enum SidebarPane {
 impl SidebarPane {
     /// Every pane in toolbar order. One list keeps the buttons, the labels and
     /// the info lines in step.
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Notes,
         Self::Tasks,
-        Self::Agenda,
         Self::Calendar,
         Self::Projects,
         Self::Links,
@@ -597,7 +599,6 @@ impl SidebarPane {
         match self {
             Self::Notes => "Notes",
             Self::Tasks => "Tasks",
-            Self::Agenda => "Agenda",
             Self::Calendar => "Calendar",
             Self::Projects => "Projects",
             Self::Links => "Links",
@@ -609,7 +610,6 @@ impl SidebarPane {
         match self {
             Self::Notes => "tab-notes",
             Self::Tasks => "tab-tasks",
-            Self::Agenda => "tab-agenda",
             Self::Calendar => "tab-calendar",
             Self::Projects => "tab-projects",
             Self::Links => "tab-links",
@@ -622,7 +622,6 @@ impl SidebarPane {
         let path = match self {
             Self::Notes => "icons/file-text.svg",
             Self::Tasks => "icons/circle-check.svg",
-            Self::Agenda => "icons/list-todo.svg",
             Self::Calendar => "icons/calendar.svg",
             Self::Projects => "icons/folder.svg",
             Self::Links => "icons/external-link.svg",
@@ -635,8 +634,7 @@ impl SidebarPane {
         match self {
             Self::Notes => "All notes in the vault",
             Self::Tasks => "Every task in the vault",
-            Self::Agenda => "Open tasks by date",
-            Self::Calendar => "Events by day and month",
+            Self::Calendar => "Events and due tasks by day",
             Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
         }
@@ -1042,6 +1040,7 @@ impl Shell {
                 .cloned()
                 .collect()
         });
+        let task_grouping = workspace.task_grouping;
         let (mut tabs, mut active) = vault.as_ref().map_or_else(
             || (Vec::new(), None),
             |view| restore_tabs(view, &workspace, window, cx),
@@ -1123,7 +1122,7 @@ impl Shell {
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
             task_scroll: VirtualListScrollHandle::new(),
-            agenda_scroll: VirtualListScrollHandle::new(),
+            task_grouping,
             projects: ProjectState::Loading,
             project_selected: 0,
             project_message: None,
@@ -1174,6 +1173,7 @@ impl Shell {
             tabs: self.tabs.iter().map(|tab| tab.path.clone()).collect(),
             active: self.active_tab().map(|tab| tab.path.clone()),
             collapsed: self.collapsed.clone(),
+            task_grouping: self.task_grouping,
         };
         if let Err(error) = workspace.save(view.vault.root()) {
             tracing::warn!(%error, "could not save workspace state");
@@ -1356,6 +1356,5 @@ mod vault;
 use dialogs::UnsavedPrompt;
 use format::*;
 use layout::*;
-use projects::TaskGroup;
 use rows::*;
 use tree::*;

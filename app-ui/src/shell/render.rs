@@ -38,19 +38,6 @@ impl Render for Shell {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     return;
                 }
-                // The agenda shows the calendar grid beside the task list. The
-                // list owns its navigation and activation keys; the grid's
-                // horizontal and page navigation stays live beside it.
-                if this.is_dashboard_open()
-                    && this.pane == SidebarPane::Agenda
-                    && matches!(
-                        event.keystroke.key.as_str(),
-                        "left" | "right" | "pageup" | "pagedown"
-                    )
-                {
-                    this.calendar_key(&event.keystroke.key, window, cx);
-                    return;
-                }
                 if this.pane == SidebarPane::Projects {
                     if this.showing_view && this.project_open.is_some() {
                         match event.keystroke.key.as_str() {
@@ -102,7 +89,7 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if matches!(this.pane, SidebarPane::Tasks | SidebarPane::Agenda) {
+                if this.pane == SidebarPane::Tasks {
                     if event.keystroke.key == "escape" {
                         this.show_notes(window, cx);
                     } else if event.keystroke.key == "space" {

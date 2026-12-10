@@ -17,7 +17,7 @@ impl Shell {
             return;
         }
         if self.is_dashboard_open() && self.calendar.is_some() {
-            self.show_notes(window, cx);
+            self.close_calendar(window, cx);
             return;
         }
         self.show_calendar(window, cx);

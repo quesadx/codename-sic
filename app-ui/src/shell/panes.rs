@@ -1,5 +1,7 @@
 //! Loading the task, project and repository data behind the panes.
 
+use gpui_kit::ScrollStrategy;
+
 use super::*;
 
 /// Open the shared index and reconcile it with the vault.
@@ -78,17 +80,34 @@ impl Shell {
 
     /// Recompute the Tasks-pane grouping from the current tasks and projects.
     ///
-    /// Grouping maps each task to its nearest project folder or legacy note once per
-    /// load, so the render path never walks the project list per row.
+    /// Grouping maps each task to its nearest project folder once per load, so the
+    /// render path never walks the project list per row. By due needs only the task
+    /// list.
     pub(super) fn rebuild_task_groups(&mut self) {
         let TaskList::Loaded(tasks) = &self.tasks else {
             self.task_groups.clear();
             return;
         };
-        self.task_groups = match &self.projects {
-            ProjectState::Loaded(projects) => projects.task_groups(tasks),
-            _ => Vec::new(),
+        self.task_groups = match self.task_grouping {
+            TaskGrouping::Project => match &self.projects {
+                ProjectState::Loaded(projects) => projects.task_groups(tasks),
+                _ => Vec::new(),
+            },
+            TaskGrouping::Due => due_groups(tasks, jiff::ZonedDateTime::now().date()),
         };
+    }
+
+    /// Switch the Tasks grouping, reset the list scroll and keep the selection on a
+    /// visible row.
+    pub(super) fn set_task_grouping(&mut self, grouping: TaskGrouping, cx: &mut Context<Self>) {
+        if self.task_grouping != grouping {
+            self.task_grouping = grouping;
+            self.save_workspace();
+            self.task_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.rebuild_task_groups();
+            self.clamp_task_selection();
+            cx.notify();
+        }
     }
 
     /// Build the index once and load both project data and tasks.
@@ -222,31 +241,21 @@ impl Shell {
     }
 
     pub(super) fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_task_pane(SidebarPane::Tasks, window, cx);
-    }
-
-    pub(super) fn show_agenda(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let blocked = self.calendar_editor.is_some();
-        self.show_task_pane(SidebarPane::Agenda, window, cx);
-        // The agenda is the calendar read by due date: keep the grid beside it.
-        if !blocked {
-            self.show_calendar_view(window, cx);
-        }
-    }
-
-    /// The task and agenda panes share their load and focus rules.
-    fn show_task_pane(&mut self, pane: SidebarPane, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = pane;
-        self.showing_view = false;
+        self.pane = SidebarPane::Tasks;
         self.task_message = None;
         window.focus(&self.focus, cx);
-        // The Tasks pane groups by project, so it needs the same combined pass as
-        // the Projects pane; Agenda reuses it without changing shape.
+        // The project grouping needs the same combined pass as the Projects pane.
         self.load_projects(window, cx);
+    }
+
+    /// ctrl-g from another pane: open Tasks grouped by due date.
+    pub(super) fn show_tasks_by_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_task_grouping(TaskGrouping::Due, cx);
+        self.show_tasks(window, cx);
     }
 
     pub(super) fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -255,19 +264,23 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Projects;
-        self.showing_view = false;
         window.focus(&self.focus, cx);
         self.load_projects(window, cx);
     }
 
+    /// The Notes lens. A dashboard stays open; focus goes to the tree, not the
+    /// editor hidden behind it.
     pub(super) fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return;
         }
         self.pane = SidebarPane::Notes;
-        self.showing_view = false;
-        self.focus_editor(window, cx);
+        if self.is_dashboard_open() {
+            window.focus(&self.focus, cx);
+        } else {
+            self.focus_editor(window, cx);
+        }
         cx.notify();
     }
 

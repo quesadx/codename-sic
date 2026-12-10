@@ -47,16 +47,6 @@ impl Shell {
                         ),
                         _ => self.pane.label().to_owned(),
                     }],
-                    SidebarPane::Agenda => vec![match &self.tasks {
-                        TaskList::Loaded(tasks) => {
-                            let open = tasks
-                                .iter()
-                                .filter(|task| task.status == TaskStatus::Todo.as_str())
-                                .count();
-                            count_label(open, "open task")
-                        }
-                        _ => self.pane.label().to_owned(),
-                    }],
                     SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Projects if self.project_open.is_some() => {
                         match self.open_project_ref() {

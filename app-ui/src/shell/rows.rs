@@ -147,20 +147,24 @@ pub(super) fn status_rank(status: &str) -> u8 {
     }
 }
 
-/// Open tasks grouped for the agenda. The input must be in `sort_tasks` order.
-///
-/// Due dates come from the index as ISO strings, so lexicographic comparison is
-/// chronological (D-0014). Closed tasks are never part of the agenda.
-pub(super) struct AgendaGroup {
+/// One group in the Tasks pane: a project or a due-date bucket, plus the task
+/// indices it shows in `sort_tasks` order.
+pub(super) struct TaskGroup {
     pub(super) id: String,
     pub(super) label: String,
+    /// Open tasks in the group, for the project header's count.
+    pub(super) open: usize,
     pub(super) tasks: Vec<usize>,
 }
 
-pub(super) fn agenda_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<AgendaGroup> {
+/// Open tasks grouped for By due. The input must be in `sort_tasks` order.
+///
+/// Due dates come from the index as ISO strings, so lexicographic comparison is
+/// chronological (D-0014). Closed tasks are never part of By due.
+pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<TaskGroup> {
     let tomorrow = today.tomorrow().unwrap_or(today).to_string();
     let today = today.to_string();
-    let mut groups: Vec<AgendaGroup> = Vec::new();
+    let mut groups: Vec<TaskGroup> = Vec::new();
     for (index, task) in tasks.iter().enumerate() {
         if task.status != TaskStatus::Todo.as_str() {
             continue;
@@ -174,12 +178,16 @@ pub(super) fn agenda_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> V
         };
         match groups.last_mut() {
             Some(group) if group.id == id => group.tasks.push(index),
-            _ => groups.push(AgendaGroup {
+            _ => groups.push(TaskGroup {
                 id,
                 label,
+                open: 0,
                 tasks: vec![index],
             }),
         }
+    }
+    for group in &mut groups {
+        group.open = group.tasks.len();
     }
     groups
 }

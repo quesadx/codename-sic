@@ -155,7 +155,7 @@ fn word_windows_include_words_on_both_sides_of_an_edit() {
 }
 
 #[test]
-fn agenda_groups_open_tasks_by_due_date() {
+fn due_groups_open_tasks_by_due_date() {
     let today = jiff::civil::date(2026, 11, 25);
     let tasks = vec![
         task_record("alpha.md", "todo", "overdue task", Some("2026-11-20"), 0),
@@ -173,7 +173,7 @@ fn agenda_groups_open_tasks_by_due_date() {
         task_record("gamma.md", "todo", "no due task", None, 0),
     ];
 
-    let groups = agenda_groups(&tasks, today);
+    let groups = due_groups(&tasks, today);
     let summary: Vec<_> = groups
         .iter()
         .map(|group| (group.id.as_str(), group.label.as_str(), group.tasks.clone()))
@@ -496,21 +496,63 @@ fn the_calendar_is_a_tab_that_survives_note_switches(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_agenda_shows_the_calendar_surface(cx: &mut TestAppContext) {
+fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    for pane in [
+        SidebarPane::Notes,
+        SidebarPane::Tasks,
+        SidebarPane::Projects,
+        SidebarPane::Links,
+    ] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| shell.select_pane(pane, window, cx));
+            window.render_frame(cx);
+            assert!(
+                window.try_find("calendar-title").is_some(),
+                "{pane:?} hid the calendar"
+            );
+            assert!(
+                window.try_find("tab-close:view").is_some(),
+                "{pane:?} dropped the view tab"
+            );
+            assert_eq!(window.find(pane.tab_id()).selected(), Some(true));
+            assert_eq!(shell.read(cx).pane, pane);
+            assert!(shell.read(cx).is_dashboard_open(), "{pane:?} closed it");
+            assert_eq!(
+                active_path(shell.read(cx)).as_deref(),
+                Some("note.md"),
+                "{pane:?} replaced the note"
+            );
+        })
+        .expect("lens switch");
+        cx.run_until_parked();
+    }
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        shell.update(cx, |shell, cx| shell.show_agenda(window, cx));
+        window.press("escape", cx);
         window.render_frame(cx);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
+        assert!(
+            shell.read(cx).is_dashboard_open(),
+            "Escape closed the calendar"
+        );
         assert!(window.try_find("calendar-title").is_some());
-    })
-    .expect("agenda shows the calendar");
 
-    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Agenda);
-    assert!(cx.update(|cx| shell.read(cx).showing_view));
+        window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
+        assert!(
+            !shell.read(cx).is_dashboard_open(),
+            "ctrl-shift-c must close it"
+        );
+        assert!(window.try_find("calendar-title").is_none());
+    })
+    .expect("escape and close");
 }
 
 #[gpui_kit::test]
@@ -2359,9 +2401,10 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "Use folder as project",
                 "Capture task",
                 "New calendar event",
+                // The palette shows the rows that fit; grouping commands follow.
                 "Go to calendar",
                 "Go to tasks",
-                "Go to agenda"
+                "Tasks by due"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -2601,7 +2644,6 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
             [
                 "Notes",
                 "Tasks",
-                "Agenda",
                 "Calendar",
                 "Projects",
                 "Toggle preview",
@@ -3883,8 +3925,8 @@ fn open_task_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// A vault with one open task per agenda group, plus a done and a cancelled task.
-fn agenda_fixture() -> (TempDir, String, String, String) {
+/// A vault with one open task per due group, plus a done and a cancelled task.
+fn due_fixture() -> (TempDir, String, String, String) {
     let today = jiff::ZonedDateTime::now().date();
     let yesterday = today.yesterday().expect("yesterday");
     let tomorrow = today.tomorrow().expect("tomorrow");
@@ -3915,12 +3957,12 @@ fn agenda_fixture() -> (TempDir, String, String, String) {
     )
 }
 
-fn open_agenda_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+fn open_due_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-g", cx);
     })
-    .expect("open agenda");
+    .expect("open by due");
     cx.run_until_parked();
 }
 
@@ -4179,10 +4221,14 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_none());
 
-        // The next pane owns the content again.
+        // Selecting a lens keeps the calendar surface; the explicit close does not.
         window.click("tab-tasks", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
+        assert!(window.try_find("calendar").is_some());
+        assert!(window.try_find("tab-close:view").is_some());
+        window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
         assert!(window.try_find("calendar").is_none());
         assert!(window.try_find("note-editor").is_some());
     })
@@ -4630,29 +4676,26 @@ fn task_pane_capture_action_opens_the_prompt(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
-    let (temp, today, tomorrow, later) = agenda_fixture();
+fn tasks_by_due_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
+    let (temp, today, tomorrow, later) = due_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        assert_eq!(window.find("tab-agenda").selected(), Some(true));
-        assert_eq!(window.find("tab-tasks").selected(), Some(false));
-        assert_eq!(window.find("agenda-group-overdue").label(), Some("Overdue"));
-        assert_eq!(window.find("agenda-group-today").label(), Some("Today"));
+        assert_eq!(window.find("tab-tasks").selected(), Some(true));
+        assert_eq!(window.find("tab-notes").selected(), Some(false));
+        assert_eq!(window.find("task-group-overdue").label(), Some("Overdue"));
+        assert_eq!(window.find("task-group-today").label(), Some("Today"));
+        assert_eq!(window.find("task-group-tomorrow").label(), Some("Tomorrow"));
         assert_eq!(
-            window.find("agenda-group-tomorrow").label(),
-            Some("Tomorrow")
-        );
-        assert_eq!(
-            window.find(format!("agenda-group-{later}")).label(),
+            window.find(format!("task-group-{later}")).label(),
             Some(later.as_str())
         );
         assert_eq!(
-            window.find("agenda-group-no-due").label(),
+            window.find("task-group-no-due").label(),
             Some("No due date")
         );
         let overdue_row = window.find("task-0");
@@ -4695,7 +4738,7 @@ fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
         window.press("down", cx);
         window.press("enter", cx);
     })
-    .expect("agenda navigation");
+    .expect("by due navigation");
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -4706,16 +4749,16 @@ fn agenda_tab_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
         );
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
-    .expect("opened agenda note");
+    .expect("opened due note");
 }
 
 #[gpui_kit::test]
-fn agenda_toggle_removes_the_done_task_and_keeps_selection_visible(cx: &mut TestAppContext) {
-    let (temp, _, _, _) = agenda_fixture();
+fn by_due_toggle_removes_the_done_task_and_keeps_selection_visible(cx: &mut TestAppContext) {
+    let (temp, _, _, _) = due_fixture();
     let alpha = temp.path().join("alpha.md");
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -4731,7 +4774,7 @@ fn agenda_toggle_removes_the_done_task_and_keeps_selection_visible(cx: &mut Test
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(
-            window.try_find("agenda-group-today").is_none(),
+            window.try_find("task-group-today").is_none(),
             "today group should be empty"
         );
         assert_eq!(window.find("task-1").selected(), Some(true));
@@ -4739,15 +4782,15 @@ fn agenda_toggle_removes_the_done_task_and_keeps_selection_visible(cx: &mut Test
         let status = status.label().expect("status label");
         assert!(status.contains("4 open tasks"), "status was {status:?}");
     })
-    .expect("agenda refreshed");
+    .expect("by due refreshed");
 }
 
 #[gpui_kit::test]
-fn agenda_refreshes_after_capture(cx: &mut TestAppContext) {
-    let (temp, _, _, _) = agenda_fixture();
+fn by_due_refreshes_after_capture(cx: &mut TestAppContext) {
+    let (temp, _, _, _) = due_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -4755,7 +4798,7 @@ fn agenda_refreshes_after_capture(cx: &mut TestAppContext) {
         window.input("captured task", cx);
         window.press("enter", cx);
     })
-    .expect("capture from agenda");
+    .expect("capture from by due");
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -4772,23 +4815,23 @@ fn agenda_refreshes_after_capture(cx: &mut TestAppContext) {
             "captured task missing from {labels:?}"
         );
         assert_eq!(
-            window.find("agenda-group-no-due").label(),
+            window.find("task-group-no-due").label(),
             Some("No due date")
         );
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("6 open tasks"), "status was {status:?}");
     })
-    .expect("captured task in agenda");
+    .expect("captured task in by due");
 }
 
 #[gpui_kit::test]
-fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
-    let (temp, today, _, _) = agenda_fixture();
+fn by_due_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
+    let (temp, today, _, _) = due_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     append_to_editor(handle, &format!("- [ ] saved task 📅 {today}"), cx);
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -4798,7 +4841,7 @@ fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
 
         window.press("ctrl-s", cx);
     })
-    .expect("save from agenda");
+    .expect("save from by due");
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -4815,12 +4858,12 @@ fn agenda_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
             labels.iter().any(|label| label == &today_task),
             "saved task missing from {labels:?}"
         );
-        assert_eq!(window.find("agenda-group-today").label(), Some("Today"));
+        assert_eq!(window.find("task-group-today").label(), Some("Today"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("6 open tasks"), "status was {status:?}");
     })
-    .expect("saved task in agenda");
+    .expect("saved task in by due");
 }
 
 #[gpui_kit::test]
@@ -5260,23 +5303,25 @@ fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("sidebar-empty").label(), Some("No open tasks"));
+        assert_eq!(window.find("sidebar-empty").label(), Some("No tasks"));
+        assert_eq!(window.find("task-group-project").selected(), Some(true));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("0 open tasks"), "status was {status:?}");
     })
     .expect("empty tasks");
 
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("tab-agenda").selected(), Some(true));
-        assert_eq!(window.find("sidebar-empty").label(), Some("No tasks"));
+        assert_eq!(window.find("tab-tasks").selected(), Some(true));
+        assert_eq!(window.find("task-group-due").selected(), Some(true));
+        assert_eq!(window.find("sidebar-empty").label(), Some("No open tasks"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("0 open tasks"), "status was {status:?}");
     })
-    .expect("empty agenda");
+    .expect("empty due grouping");
 
     open_project_pane(handle, cx);
     cx.update_window(handle, |_, window, cx| {
@@ -5288,6 +5333,27 @@ fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
         assert!(status.contains("0 projects"), "status was {status:?}");
     })
     .expect("empty projects");
+}
+
+#[gpui_kit::test]
+fn empty_by_due_offers_the_closed_tasks(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "- [x] done task\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_due_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("sidebar-empty").label(), Some("No open tasks"));
+        assert!(window.try_find("task-0").is_none(), "closed task hidden");
+        window.click("task-show-all", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
+        assert_eq!(window.find("task-group-project").selected(), Some(true));
+        assert_eq!(window.find("task-0").label(), Some("[x] done task · alpha"));
+    })
+    .expect("show all tasks");
 }
 
 #[gpui_kit::test]
@@ -5693,19 +5759,15 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
     })
     .expect("task error");
 
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let error = window.find("agenda-error");
-        let error = error.label().expect("agenda error");
+        let error = window.find("task-error");
+        let error = error.label().expect("task error");
         assert!(error.contains("UTF-8"), "error was {error:?}");
-
-        window.press("ctrl-g", cx);
-        window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
-        assert!(window.try_find("note-editor").is_some());
+        assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
     })
-    .expect("agenda error");
+    .expect("due grouping error");
 }
 
 #[gpui_kit::test]
@@ -5921,16 +5983,16 @@ fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_agenda_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
+fn the_by_due_grouping_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     let mut body = String::new();
     for task in 0..400 {
         body.push_str(&format!("- [ ] task {task} 📅 2026-12-09\n"));
     }
-    write(&temp.path().join("agenda.md"), &body);
+    write(&temp.path().join("due.md"), &body);
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -7079,7 +7141,7 @@ fn task_pane_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn agenda_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
+fn by_due_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     let today = jiff::ZonedDateTime::now().date();
     let mut body = String::new();
@@ -7087,12 +7149,12 @@ fn agenda_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
         let due = today
             .checked_add(jiff::Span::new().days(task + 1))
             .expect("due date");
-        body.push_str(&format!("- [ ] agenda {task} 📅 {due}\n"));
+        body.push_str(&format!("- [ ] due {task} 📅 {due}\n"));
     }
-    write(&temp.path().join("agenda.md"), &body);
+    write(&temp.path().join("due.md"), &body);
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -7101,42 +7163,49 @@ fn agenda_keeps_the_keyboard_selection_in_view(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(
             window.try_find("task-399").is_some(),
-            "End must bring the last agenda task into view"
+            "End must bring the last due task into view"
         );
     })
-    .expect("agenda end");
+    .expect("by due end");
 }
 
 #[gpui_kit::test]
-fn agenda_routes_calendar_keys_to_the_grid_and_keeps_task_navigation(cx: &mut TestAppContext) {
-    let (temp, _, _, _) = agenda_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+fn ctrl_g_toggles_the_grouping_without_opening_the_calendar(cx: &mut TestAppContext) {
+    let (temp, _, _, _) = due_fixture();
+    let root = temp.path().to_path_buf();
+    let (handle, shell) = open_shell(Some(root.clone()), cx);
     cx.run_until_parked();
-    open_agenda_pane(handle, cx);
+    open_due_pane(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.press("right", cx);
-        window.press("down", cx);
+        assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Due);
+        assert!(!shell.read(cx).is_dashboard_open());
+        assert!(window.try_find("calendar-title").is_none());
+        assert!(window.try_find("task-group-overdue").is_some());
+        assert_eq!(Workspace::load(&root).task_grouping, TaskGrouping::Due);
+
+        window.press("ctrl-g", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
+        assert!(shell.read(cx).calendar.is_none(), "ctrl-g must not open it");
+        assert!(window.try_find("task-group-no-project").is_some());
+        assert_eq!(Workspace::load(&root).task_grouping, TaskGrouping::Project);
+
+        window.press("ctrl-g", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Due);
+        // Switching grouping clamps a selection By due hides.
+        shell.update(cx, |shell, cx| {
+            shell.task_selected = 5;
+            shell.set_task_grouping(TaskGrouping::Project, cx);
+            shell.set_task_grouping(TaskGrouping::Due, cx);
+        });
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).task_selected, 4);
+        assert_eq!(window.find("task-4").selected(), Some(true));
     })
-    .expect("agenda keys");
-    let (anchor, selected) = cx.update(|cx| {
-        let shell = shell.read(cx);
-        (
-            shell.calendar.as_ref().map(|view| view.anchor),
-            shell.task_selected,
-        )
-    });
-    assert_eq!(
-        anchor,
-        Some(
-            jiff::ZonedDateTime::now()
-                .date()
-                .tomorrow()
-                .expect("tomorrow")
-        )
-    );
-    assert_eq!(selected, 1, "up/down still move the task selection");
+    .expect("grouping toggle");
 }
 
 #[gpui_kit::test]
@@ -7675,11 +7744,13 @@ fn tasks_pane_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
         let status = status.label().expect("status label");
         assert!(status.contains("2 open tasks"), "status was {status:?}");
 
+        // Selection follows the rendered rows, not raw task order: the closed
+        // Sic task comes before the Zed group.
         window.press("down", cx);
-        assert_eq!(window.find("task-1").selected(), Some(true));
+        assert_eq!(window.find("task-2").selected(), Some(true));
         window.press("down", cx);
         assert_eq!(
-            window.find("task-2").selected(),
+            window.find("task-1").selected(),
             Some(true),
             "the Zed header is skipped"
         );

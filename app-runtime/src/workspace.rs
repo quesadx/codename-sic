@@ -10,6 +10,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// The Tasks pane grouping. A missing or older field reads as By project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskGrouping {
+    #[default]
+    Project,
+    Due,
+}
+
 /// One vault's saved workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -22,6 +31,9 @@ pub struct Workspace {
     /// Folded folders, vault-relative paths.
     #[serde(default)]
     pub collapsed: BTreeSet<String>,
+    /// The Tasks pane grouping.
+    #[serde(default)]
+    pub task_grouping: TaskGrouping,
 }
 
 impl Workspace {
@@ -74,11 +86,28 @@ mod tests {
             tabs: vec!["a.md".to_owned(), "folder/b.md".to_owned()],
             active: Some("folder/b.md".to_owned()),
             collapsed: BTreeSet::from(["folder".to_owned()]),
+            task_grouping: TaskGrouping::Due,
         };
         workspace.save(root).expect("save");
         assert_eq!(Workspace::load(root), workspace);
 
         fs::write(Workspace::path(root), "{ not json").expect("write garbage");
         assert_eq!(Workspace::load(root), Workspace::default());
+    }
+
+    #[test]
+    fn an_older_workspace_reads_tasks_by_project() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        fs::create_dir_all(root.join(".sic")).expect("state dir");
+        fs::write(
+            Workspace::path(root),
+            r#"{"tabs":["a.md"],"active":"a.md","collapsed":["x"]}"#,
+        )
+        .expect("write old workspace");
+
+        let workspace = Workspace::load(root);
+        assert_eq!(workspace.task_grouping, TaskGrouping::Project);
+        assert_eq!(workspace.tabs, ["a.md"]);
     }
 }

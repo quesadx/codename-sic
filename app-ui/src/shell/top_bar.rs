@@ -260,7 +260,6 @@ impl Shell {
         let has_note = self.active_tab().is_some() && !self.is_dashboard_open();
         let notes = self.pane == SidebarPane::Notes;
         let tasks = self.pane == SidebarPane::Tasks;
-        let agenda = self.pane == SidebarPane::Agenda;
         let calendar = self.pane == SidebarPane::Calendar;
         let projects = self.pane == SidebarPane::Projects;
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
@@ -282,14 +281,6 @@ impl Shell {
             tasks,
             cx,
             |this, window, cx| this.show_tasks(window, cx),
-        ));
-        rows.push(top_menu_item(
-            "menu-view-agenda",
-            "Agenda",
-            true,
-            agenda,
-            cx,
-            |this, window, cx| this.show_agenda(window, cx),
         ));
         rows.push(top_menu_item(
             "menu-view-calendar",

@@ -184,15 +184,6 @@ impl Projects {
     }
 }
 
-/// One group of tasks in the Tasks pane: a project folder, a legacy note or the
-/// ungrouped remainder.
-pub(super) struct TaskGroup {
-    pub id: String,
-    pub label: String,
-    pub open: usize,
-    pub tasks: Vec<usize>,
-}
-
 impl Projects {
     /// Assign each task to its project folder or legacy note, in list order.
     ///

@@ -2,15 +2,15 @@
 
 use super::*;
 
-/// One fixed-height agenda row: a group header or a task. The virtual list
-/// needs both before it can lay the pane out.
-enum AgendaRow {
+/// One fixed-height task row: a group header or a task. The virtual list needs
+/// both before it can lay the pane out.
+enum TaskRow {
     Group { id: String, label: String },
     Task(usize),
 }
 
 /// Group header height in rem: `text_xs` line box plus its top and bottom padding.
-const AGENDA_HEADER_REMS: f32 = 1.96875;
+const TASK_HEADER_REMS: f32 = 1.96875;
 
 impl Shell {
     pub(super) fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -19,9 +19,6 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Links;
-        self.calendar = None;
-        self.project_open = None;
-        self.clear_repos();
         window.focus(&self.focus, cx);
         if self.index_path.is_none() {
             self.backlinks =
@@ -290,7 +287,7 @@ impl Shell {
                 BacklinkLoad::Loaded(paths) => paths.get(self.backlink_selected).cloned(),
                 _ => None,
             },
-            SidebarPane::Tasks | SidebarPane::Agenda => match &self.tasks {
+            SidebarPane::Tasks => match &self.tasks {
                 TaskList::Loaded(tasks) => {
                     tasks.get(self.task_selected).map(|task| task.path.clone())
                 }
@@ -352,7 +349,6 @@ impl Shell {
             match self.pane {
                 SidebarPane::Notes => self.notes_body(cx),
                 SidebarPane::Tasks => self.task_body(cx),
-                SidebarPane::Agenda => self.agenda_body(cx),
                 SidebarPane::Calendar => self.calendar_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
@@ -451,52 +447,75 @@ impl Shell {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
-        match &self.tasks {
+        let border = theme.sidebar_border;
+        let by_project = self.task_grouping == TaskGrouping::Project;
+
+        let header = div()
+            .id("task-grouping")
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems(1.625))
+            .px_2()
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(border)
+            .child(text_button(
+                "task-group-project",
+                "By project",
+                by_project,
+                cx,
+                |this, _, cx| this.set_task_grouping(TaskGrouping::Project, cx),
+            ))
+            .child(text_button(
+                "task-group-due",
+                "By due",
+                !by_project,
+                cx,
+                |this, _, cx| this.set_task_grouping(TaskGrouping::Due, cx),
+            ));
+
+        let body = match &self.tasks {
             TaskList::Loading => empty_state("Loading tasks…", muted).into_any_element(),
             TaskList::Error(error) => {
                 sidebar_error("task-error", error.clone(), cx, |this, window, cx| {
                     this.load_tasks(window, cx);
                 })
             }
-            TaskList::Loaded(tasks) if tasks.is_empty() => div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(empty_state_hint(
-                    "No open tasks",
-                    "Capture a task or write - [ ] in a note.",
-                    muted,
-                ))
-                .child(div().flex_1())
-                .child(pane_action(
-                    "task-capture",
-                    "Capture task",
-                    cx,
-                    |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
-                ))
-                .into_any_element(),
+            TaskList::Loaded(tasks) if tasks.is_empty() => {
+                empty_tasks(tasks, by_project, muted, cx)
+            }
+            TaskList::Loaded(tasks) if !by_project && self.task_groups.is_empty() => {
+                empty_tasks(tasks, by_project, muted, cx)
+            }
             TaskList::Loaded(tasks) => {
-                // The row model interleaves project headers and tasks once; the
+                // The row model interleaves group headers and tasks once; the
                 // virtual list still builds only the rows in view.
                 let row_height = tree_row_height(self.zoom);
-                let header_height = px(BASE_FONT_SIZE * self.zoom * AGENDA_HEADER_REMS);
+                let header_height = px(BASE_FONT_SIZE * self.zoom * TASK_HEADER_REMS);
                 let mut rows = Vec::new();
                 let mut sizes = Vec::new();
                 if self.task_groups.is_empty() {
                     for index in 0..tasks.len() {
-                        rows.push(AgendaRow::Task(index));
+                        rows.push(TaskRow::Task(index));
                         sizes.push(size(px(0.), row_height));
                     }
                 } else {
                     for group in &self.task_groups {
-                        rows.push(AgendaRow::Group {
+                        // By due names the bucket; By project counts its open work.
+                        let label = if by_project {
+                            format!("{} · {} open", group.label, group.open)
+                        } else {
+                            group.label.clone()
+                        };
+                        rows.push(TaskRow::Group {
                             id: format!("task-group-{}", group.id),
-                            label: format!("{} · {} open", group.label, group.open),
+                            label,
                         });
                         sizes.push(size(px(0.), header_height));
                         for &index in &group.tasks {
-                            rows.push(AgendaRow::Task(index));
+                            rows.push(TaskRow::Task(index));
                             sizes.push(size(px(0.), row_height));
                         }
                     }
@@ -525,7 +544,7 @@ impl Shell {
                                         continue;
                                     };
                                     match row {
-                                        AgendaRow::Group { id, label } => {
+                                        TaskRow::Group { id, label } => {
                                             children.push(
                                                 div()
                                                     .id(id.clone())
@@ -540,7 +559,7 @@ impl Shell {
                                                     .into_any_element(),
                                             );
                                         }
-                                        AgendaRow::Task(index) => {
+                                        TaskRow::Task(index) => {
                                             if let Some(task) = tasks.get(*index) {
                                                 children.push(
                                                     task_row(*index, task, selected == *index, cx)
@@ -568,20 +587,21 @@ impl Shell {
                         .text_color(danger)
                         .child(message.clone())
                 });
-                let no_open = tasks
-                    .iter()
-                    .all(|task| task.status != TaskStatus::Todo.as_str())
-                    .then(|| {
-                        div()
-                            .id("task-no-open")
-                            .test_support()
-                            .aria_label("No open tasks")
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .text_color(muted)
-                            .child("No open tasks · closed tasks shown")
-                    });
+                let no_open = (by_project
+                    && tasks
+                        .iter()
+                        .all(|task| task.status != TaskStatus::Todo.as_str()))
+                .then(|| {
+                    div()
+                        .id("task-no-open")
+                        .test_support()
+                        .aria_label("No open tasks")
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child("No open tasks · closed tasks shown")
+                });
                 div()
                     .flex_1()
                     .min_h_0()
@@ -590,15 +610,25 @@ impl Shell {
                     .when_some(task_message, |body, message| body.child(message))
                     .when_some(no_open, |body, line| body.child(line))
                     .child(list)
-                    .child(pane_action(
-                        "task-capture",
-                        "Capture task",
-                        cx,
-                        |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
-                    ))
                     .into_any_element()
             }
-        }
+        };
+
+        div()
+            .id("task-pane")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
+            .child(pane_action(
+                "task-capture",
+                "Capture task",
+                cx,
+                |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
+            ))
+            .into_any_element()
     }
 
     pub(super) fn project_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -736,96 +766,6 @@ impl Shell {
         }
     }
 
-    pub(super) fn agenda_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        match &self.tasks {
-            TaskList::Loading => empty_state("Loading agenda…", muted).into_any_element(),
-            TaskList::Error(error) => {
-                sidebar_error("agenda-error", error.clone(), cx, |this, window, cx| {
-                    this.load_tasks(window, cx);
-                })
-            }
-            TaskList::Loaded(tasks) => {
-                let groups = agenda_groups(tasks, jiff::ZonedDateTime::now().date());
-                if groups.is_empty() {
-                    return empty_state_hint("No tasks", "Write - [ ] in a note.", muted)
-                        .into_any_element();
-                }
-                let header_height = px(BASE_FONT_SIZE * self.zoom * AGENDA_HEADER_REMS);
-                let row_height = tree_row_height(self.zoom);
-                let mut rows = Vec::new();
-                let mut sizes = Vec::new();
-                for group in groups {
-                    rows.push(AgendaRow::Group {
-                        id: group.id,
-                        label: group.label,
-                    });
-                    sizes.push(size(px(0.), header_height));
-                    for index in group.tasks {
-                        rows.push(AgendaRow::Task(index));
-                        sizes.push(size(px(0.), row_height));
-                    }
-                }
-                let list = div()
-                    .id("agenda-list")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        v_virtual_list(
-                            cx.entity(),
-                            "agenda-rows",
-                            Rc::new(sizes),
-                            move |shell, range, _, cx| {
-                                let TaskList::Loaded(tasks) = &shell.tasks else {
-                                    return Vec::new();
-                                };
-                                let selected = shell.task_selected;
-                                let mut children = Vec::with_capacity(range.len());
-                                for index in range {
-                                    let Some(row) = rows.get(index) else {
-                                        continue;
-                                    };
-                                    match row {
-                                        AgendaRow::Group { id, label } => {
-                                            children.push(
-                                                div()
-                                                    .id(format!("agenda-group-{id}"))
-                                                    .test_support()
-                                                    .aria_label(label.clone())
-                                                    .text_xs()
-                                                    .text_color(muted)
-                                                    .px_3()
-                                                    .pt_2()
-                                                    .pb_1()
-                                                    .child(label.clone())
-                                                    .into_any_element(),
-                                            );
-                                        }
-                                        AgendaRow::Task(index) => {
-                                            if let Some(task) = tasks.get(*index) {
-                                                children.push(
-                                                    task_row(*index, task, selected == *index, cx)
-                                                        .into_any_element(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                                children
-                            },
-                        )
-                        .track_scroll(&self.agenda_scroll)
-                        .flex_1()
-                        .min_h_0(),
-                    );
-                list.into_any_element()
-            }
-        }
-    }
-
     pub(super) fn select_pane(
         &mut self,
         pane: SidebarPane,
@@ -835,7 +775,6 @@ impl Shell {
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
             SidebarPane::Tasks => self.show_tasks(window, cx),
-            SidebarPane::Agenda => self.show_agenda(window, cx),
             SidebarPane::Calendar => self.show_calendar(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
@@ -937,6 +876,47 @@ impl Shell {
             ))
             .into_any_element()
     }
+}
+
+/// The Tasks pane with no rows to render. By due offers the way back to the
+/// closed tasks it hides.
+fn empty_tasks(
+    tasks: &[TaskRecord],
+    by_project: bool,
+    muted: Hsla,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let mut body = div().flex_1().min_h_0().flex().flex_col();
+    if by_project {
+        body = body.child(empty_state_hint(
+            "No tasks",
+            "Capture a task or write - [ ] in a note.",
+            muted,
+        ));
+    } else {
+        body = body.child(empty_state_hint(
+            "No open tasks",
+            "Capture a task or write - [ ] in a note.",
+            muted,
+        ));
+        if tasks
+            .iter()
+            .any(|task| task.status != TaskStatus::Todo.as_str())
+        {
+            body = body.child(
+                div().px_3().child(
+                    Button::new("task-show-all")
+                        .label("Show all tasks")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.set_task_grouping(TaskGrouping::Project, cx);
+                        })),
+                ),
+            );
+        }
+    }
+    body.into_any_element()
 }
 
 /// A sidebar pane option in the rail: icon only, with a tooltip that gives the

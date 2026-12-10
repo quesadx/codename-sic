@@ -298,9 +298,18 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.show_tasks(window, cx);
                     }
-                    CommandId::Agenda => {
+                    CommandId::TasksByDue => {
                         self.close_palette(window, cx);
-                        self.show_agenda(window, cx);
+                        self.show_tasks_by_due(window, cx);
+                    }
+                    CommandId::GroupByProject => {
+                        self.close_palette(window, cx);
+                        self.show_tasks(window, cx);
+                        self.set_task_grouping(TaskGrouping::Project, cx);
+                    }
+                    CommandId::GroupByDue => {
+                        self.close_palette(window, cx);
+                        self.show_tasks_by_due(window, cx);
                     }
                     CommandId::Calendar => {
                         self.close_palette(window, cx);
