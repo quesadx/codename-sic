@@ -635,12 +635,23 @@ impl Shell {
         cx.notify();
     }
 
-    /// The deepest project folder containing `folder`, read from disk.
-    ///
-    /// Used by event links before the project list has loaded.
+    /// The project folder containing `folder`, read from disk when the list is not
+    /// loaded yet. Nested markers are ignored by the loader, so the outermost marker
+    /// is the project that owns the path.
     pub(super) fn nearest_project_folder(&self, folder: &str) -> Option<String> {
+        let folder = folder.trim_matches('/');
+        if let ProjectState::Loaded(projects) = &self.projects
+            && let Some(project) = projects
+                .folders
+                .iter()
+                .filter(|project| project.folder.is_empty() || in_entry(folder, &project.folder))
+                .max_by_key(|project| project.folder.len())
+        {
+            return Some(project.folder.clone());
+        }
         let root = &self.vault.as_ref()?.vault.root();
-        let mut folder = folder.trim_matches('/');
+        let mut folder = folder;
+        let mut found = None;
         loop {
             let marker = if folder.is_empty() {
                 app_projects::MARKER.to_owned()
@@ -648,10 +659,10 @@ impl Shell {
                 format!("{folder}/{}", app_projects::MARKER)
             };
             if root.join(marker).is_file() {
-                return Some(folder.to_owned());
+                found = Some(folder.to_owned());
             }
             if folder.is_empty() {
-                return None;
+                return found;
             }
             folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
         }

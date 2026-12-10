@@ -1,6 +1,6 @@
 # sic — development plan
 
-Status: M12 course workspace done (M12-001…M12-003, gate met 2026-12-10); M11
+Status: M12 course workspace done (M12-001…M12-004, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
@@ -331,9 +331,11 @@ Evidence: M12-001/M12-002 logs, their app-ui tests, the X11 screenshots under
 | [M12-001](tasks/M12-001-event-links.md) | Event link model and Day list link |
 | [M12-002](tasks/M12-002-project-page-events.md) | Project page events and a link-only repository row |
 | [M12-003](tasks/M12-003-docs.md) | Course workspace docs and the repository decision |
+| [M12-004](tasks/M12-004-hardening.md) | Hardening pass over the M12 changes |
 
 D-0040 records the one-link event model; D-0041 records the link-only repository row.
-M12-003 updates PRODUCT, README and this plan.
+M12-003 updates PRODUCT, README and this plan. M12-004 audits the series and closes the
+link navigation and validation edges; the gate stays met.
 
 ## M9 — Live Preview (post-release, spike-gated)
 

@@ -36,7 +36,11 @@ pub(crate) struct CalendarItem {
 
 /// The leaf a link chip shows: a folder name or a note stem.
 pub(crate) fn link_label(link: &str) -> String {
-    let leaf = link.rsplit('/').next().unwrap_or(link);
+    let leaf = link
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(link);
     leaf.strip_suffix(".md").unwrap_or(leaf).to_owned()
 }
 
@@ -430,6 +434,7 @@ mod tests {
     #[test]
     fn link_label_shows_the_leaf_and_hides_the_note_suffix() {
         assert_eq!(link_label("Uni/2026-fall/CS101"), "CS101");
+        assert_eq!(link_label("Uni/2026-fall/CS101/"), "CS101");
         assert_eq!(link_label("Uni/2026-fall/CS101/lecture.md"), "lecture");
         assert_eq!(link_label("Inbox.md"), "Inbox");
     }

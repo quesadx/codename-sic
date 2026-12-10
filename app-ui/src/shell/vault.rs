@@ -95,8 +95,8 @@ impl Shell {
         self.tabs = tabs;
         self.active = active;
         self.sync_selection();
-        // Drop the old vault's rows; the bumped ids invalidate project, task and repo
-        // loads still in flight for the previous vault.
+        // Drop the old vault's rows; the bumped ids invalidate project, task and
+        // calendar loads still in flight for the previous vault.
         self.task_load_id = self.task_load_id.wrapping_add(1);
         self.tasks = TaskList::Loading;
         self.task_message = None;
@@ -104,6 +104,8 @@ impl Shell {
         self.project_message = None;
         self.project_load_id = self.project_load_id.wrapping_add(1);
         self.projects = ProjectState::Loading;
+        self.calendar_load_id = self.calendar_load_id.wrapping_add(1);
+        self.calendar_data = CalendarLoad::Loading;
         self.repo_message = None;
         self.showing_view = false;
         self.project_open = None;

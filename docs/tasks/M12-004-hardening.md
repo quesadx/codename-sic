@@ -2,7 +2,7 @@
 id: M12-004
 title: Hardening pass over the M12 changes
 phase: M12
-status: doing
+status: done
 depends_on: [M12-001, M12-002, M12-003]
 branch: task/M12-004-hardening
 ---
@@ -34,18 +34,18 @@ Out: new features, link pickers, multiple links, rename rewriting, git status.
 
 ## Acceptance criteria
 
-- [ ] A link click while the event form is open refuses like every other navigation and
+- [x] A link click while the event form is open refuses like every other navigation and
       does not hide the draft.
-- [ ] A valid note link blocked by the dirty-tab replace prompt does not show the
+- [x] A valid note link blocked by the dirty-tab replace prompt does not show the
       missing-target notice.
-- [ ] Links that are absolute, contain `..`, backslashes or control characters are
+- [x] Links that are absolute, contain `..`, backslashes or control characters are
       refused on read (open) as well as on write.
-- [ ] Note links validate against the vault's note list, so the accepted target is one
+- [x] Note links validate against the vault's note list, so the accepted target is one
       the app can open; folders still validate on disk.
-- [ ] A folder link inside a nested, ignored project marker resolves to the loaded
+- [x] A folder link inside a nested, ignored project marker resolves to the loaded
       ancestor project.
-- [ ] Switching vaults invalidates an in-flight calendar load.
-- [ ] Tests cover the draft guard, the dirty prompt, traversal on open, note-list
+- [x] Switching vaults invalidates an in-flight calendar load.
+- [x] Tests cover the draft guard, the dirty prompt, traversal on open, note-list
       validation, the nested marker and the `%` round-trip; `./scripts/check.sh` passes.
 
 ## Verification
@@ -60,7 +60,28 @@ nix develop -c ./scripts/check.sh
 
 - 2026-12-10 agent: task cut from the M12 audit; branch `task/M12-004-hardening` off
   `main` (`0700fc9`). Full check on `main` before changes: 495 tests passed.
+- 2026-12-10 agent: `open_event_link` now refuses while the event form is open, checks
+  the link is vault-relative before joining it, and only calls `open_vault_note` for a
+  note in `vault.notes`; a dirty-tab prompt no longer becomes a missing-target notice.
+- 2026-12-10 agent: `event_link` shares the relative-path check and validates notes
+  against `vault.notes` instead of the raw disk, so a gitignored note is not accepted.
+  Folders still validate on disk and remain revealable.
+- 2026-12-10 agent: `nearest_project_folder` prefers the loaded project list and falls
+  back to the outermost marker on disk, matching the loader's ignored nested markers.
+  Vault switches now bump the calendar load id and reset the shared data.
+- 2026-12-10 agent: `link_label` trims a trailing slash; the calendar link test covers a
+  `%3B` path so the `%25`/`%3B` decode order stays pinned.
+- 2026-12-10 agent: tests added: vault-path validation, the nested marker (fallback and
+  loaded list), plain-folder reveal, outside-path refusal, the open-draft guard and the
+  dirty-prompt case. `cargo test -p app-calendar`: 62; `cargo test -p app-ui --lib`:
+  239; full check green (501 tests, 3 skipped).
+- 2026-12-10 agent: `graphify update .` refreshed the code graph (2897 nodes, 7676
+  edges); doc semantic extraction still needs an LLM key, as recorded in M12-003.
 
 ## Result
 
-Pending.
+Done. The M12 series now refuses link navigation while a draft is open, keeps drag/paste
+or hand-edited links inside the vault, opens only notes the app lists, resolves folder
+links to the project the loader keeps, and drops a stale calendar read on vault switch.
+The audit found no further M12 defects; M10 and M11 already carry their own hardening
+passes and the full suite stays green.

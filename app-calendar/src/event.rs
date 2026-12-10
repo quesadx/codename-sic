@@ -394,6 +394,25 @@ mod tests {
             parse_event(&written).link.as_deref(),
             Some("Uni/2026-fall/CS;101")
         );
+
+        // `%3B` in a real path must survive the decode order: encode `%` first.
+        file.update_event(
+            "one@example.com",
+            &linked(
+                fields("New", date(2026, 11, 25), None),
+                "Uni/2026-fall/CS%3B101",
+            ),
+        )
+        .expect("update with a percent path");
+        let written = file.to_ical();
+        assert!(
+            written.contains("X-SIC-LINK:Uni/2026-fall/CS%253B101"),
+            "{written}"
+        );
+        assert_eq!(
+            parse_event(&written).link.as_deref(),
+            Some("Uni/2026-fall/CS%3B101")
+        );
     }
 
     #[test]

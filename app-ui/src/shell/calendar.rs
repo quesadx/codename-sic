@@ -2,6 +2,21 @@
 
 use super::*;
 
+use std::path::{Component, Path};
+
+/// Whether a stored link is a vault-relative path with no traversal.
+fn is_vault_relative(path: &str) -> bool {
+    !path.is_empty()
+        && !path.contains('\\')
+        && !path.chars().any(char::is_control)
+        && !path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+        && Path::new(path)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
 impl Shell {
     pub(super) fn toggle_calendar(
         &mut self,
@@ -154,6 +169,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
         let Some(root) = self
             .vault
             .as_ref()
@@ -161,17 +180,28 @@ impl Shell {
         else {
             return;
         };
-        let target = root.join(link);
-        if target.is_dir() {
-            if let Some(folder) = self.nearest_project_folder(link) {
-                self.open_project_folder(&folder, window, cx);
-            } else {
-                self.reveal_entry(link, cx);
+        if is_vault_relative(link) {
+            let target = root.join(link);
+            if target.is_dir() {
+                if let Some(folder) = self.nearest_project_folder(link) {
+                    self.open_project_folder(&folder, window, cx);
+                } else {
+                    self.reveal_entry(link, cx);
+                }
+                return;
             }
-            return;
-        }
-        if target.is_file() && link.ends_with(".md") && self.open_vault_note(link, window, cx) {
-            return;
+            if target.is_file() && link.ends_with(".md") {
+                let known = self.vault.as_ref().is_some_and(|view| {
+                    view.notes
+                        .binary_search_by(|note| note.as_str().cmp(link))
+                        .is_ok()
+                });
+                if known {
+                    // A dirty tab may open its replace prompt; that is not a missing target.
+                    self.open_vault_note(link, window, cx);
+                    return;
+                }
+            }
         }
         self.set_calendar_notice(format!("Link target not found: {link}"), cx);
     }
@@ -448,35 +478,32 @@ impl Shell {
     }
 
     /// Validate the editor's link against the vault; empty means no link.
-    fn event_link(&self, raw: &str) -> Result<Option<String>, String> {
+    pub(super) fn event_link(&self, raw: &str) -> Result<Option<String>, String> {
         let raw = raw.trim().trim_end_matches('/');
         if raw.is_empty() {
             return Ok(None);
         }
-        if raw.starts_with('/')
-            || raw.contains('\\')
-            || raw.chars().any(char::is_control)
-            || raw
-                .split('/')
-                .any(|part| part.is_empty() || part == "." || part == "..")
-        {
+        if !is_vault_relative(raw) {
             return Err("Use a vault-relative path without . or .. segments.".to_owned());
         }
         let Some(view) = &self.vault else {
             return Err("No vault is open.".to_owned());
         };
-        let root = view.vault.root();
-        if root.join(raw).is_dir() {
+        if view.vault.root().join(raw).is_dir() {
             return Ok(Some(raw.to_owned()));
         }
-        if raw.ends_with(".md") && root.join(raw).is_file() {
-            return Ok(Some(raw.to_owned()));
-        }
-        if !raw.ends_with(".md") {
-            let note = format!("{raw}.md");
-            if root.join(&note).is_file() {
-                return Ok(Some(note));
-            }
+        let note = if raw.ends_with(".md") {
+            raw.to_owned()
+        } else {
+            format!("{raw}.md")
+        };
+        // Notes are opened from the vault list, so a disk-only note is not a target.
+        if view
+            .notes
+            .binary_search_by(|path| path.as_str().cmp(&note))
+            .is_ok()
+        {
+            return Ok(Some(note));
         }
         Err(format!("No note or folder at {raw}."))
     }

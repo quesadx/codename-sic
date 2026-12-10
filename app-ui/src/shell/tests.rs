@@ -4813,6 +4813,88 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
     });
 }
 
+/// `alpha.md` opens first; one event today links to `target.md`.
+fn event_link_fixture() -> TempDir {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    write(&temp.path().join("target.md"), "# Target\n");
+    let today = jiff::ZonedDateTime::now().date();
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:link\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Linked\r\n\
+             X-SIC-LINK:target.md\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+        ),
+    );
+    temp
+}
+
+#[gpui_kit::test]
+fn event_links_validate_against_vault_paths(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Uni/CS101/lecture.md"), "# Lecture\n");
+    write(&temp.path().join("Uni/notes/readme.txt"), "text\n");
+    write(&temp.path().join(".gitignore"), "ignored.md\n");
+    write(&temp.path().join("ignored.md"), "# Ignored\n");
+    let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.event_link("Uni/CS101/lecture").expect("note"),
+            Some("Uni/CS101/lecture.md".to_owned())
+        );
+        assert_eq!(
+            shell.event_link("Uni/CS101").expect("folder"),
+            Some("Uni/CS101".to_owned())
+        );
+        assert_eq!(shell.event_link("  ").expect("empty"), None);
+        assert!(shell.event_link("/etc/passwd").is_err());
+        assert!(shell.event_link("../escape.md").is_err());
+        assert!(shell.event_link("Uni\\CS101").is_err());
+        assert!(
+            shell.event_link("ignored").is_err(),
+            "a note outside the vault list is not a target"
+        );
+        assert!(shell.event_link("Uni/notes/readme.txt").is_err());
+    });
+}
+
+#[gpui_kit::test]
+fn event_links_open_the_project_that_owns_a_nested_marker(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Uni/_project.md"), "# Uni\n");
+    write(&temp.path().join("Uni/CS101/_project.md"), "# Nested\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    // Before the project list loads, the disk fallback keeps the outermost marker.
+    cx.update(|cx| {
+        assert_eq!(
+            shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
+            Some("Uni".to_owned()),
+            "the loader ignores the nested marker, so the ancestor owns the path"
+        );
+    });
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.load_projects(window, cx));
+    })
+    .expect("load projects");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert_eq!(
+            shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
+            Some("Uni".to_owned()),
+            "the loaded list has one valid project"
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn event_editor_writes_validates_and_clears_a_link(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
@@ -5004,6 +5086,125 @@ fn a_missing_event_link_shows_a_notice(cx: &mut TestAppContext) {
         assert!(notice.contains("Link target not found"), "{notice}");
     })
     .expect("missing link notice");
+}
+
+#[gpui_kit::test]
+fn event_link_open_reveals_a_plain_folder(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Uni/notes/readme.txt"), "text\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_event_link("Uni/notes", window, cx);
+        });
+    })
+    .expect("reveal the folder");
+
+    assert_eq!(
+        cx.opened_url(),
+        Some(file_url(&temp.path().join("Uni/notes")))
+    );
+    assert!(cx.update(|cx| {
+        shell
+            .read(cx)
+            .calendar
+            .as_ref()
+            .expect("calendar")
+            .notice
+            .is_none()
+    }));
+}
+
+#[gpui_kit::test]
+fn event_link_open_refuses_paths_outside_the_vault(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        for link in ["/etc", "../outside", "Uni\\notes"] {
+            shell.update(cx, |shell, cx| {
+                shell.open_event_link(link, window, cx);
+            });
+            let notice = shell
+                .read(cx)
+                .calendar
+                .as_ref()
+                .expect("calendar")
+                .notice
+                .clone();
+            assert_eq!(notice, Some(format!("Link target not found: {link}")));
+        }
+    })
+    .expect("refuse outside links");
+    assert!(cx.opened_url().is_none());
+}
+
+#[gpui_kit::test]
+fn event_link_chip_refuses_while_the_form_is_open(cx: &mut TestAppContext) {
+    let temp = event_link_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("calendar-day-event-0", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).calendar_editor.is_some());
+        window.click("calendar-day-event-link-0", cx);
+        window.render_frame(cx);
+        let editor = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("the draft stays open");
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("Save or cancel the event first.")
+        );
+        assert!(
+            shell
+                .read(cx)
+                .calendar
+                .as_ref()
+                .expect("calendar")
+                .notice
+                .is_none()
+        );
+    })
+    .expect("refuse the link");
+}
+
+#[gpui_kit::test]
+fn event_link_chip_prompts_instead_of_reporting_a_missing_note(cx: &mut TestAppContext) {
+    let temp = event_link_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "dirty", cx);
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("calendar-day-event-link-0", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("replace-prompt").is_some());
+    })
+    .expect("replace prompt");
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(shell.pending_replace.is_some());
+        assert!(
+            shell.calendar.as_ref().expect("calendar").notice.is_none(),
+            "a prompt is not a missing target"
+        );
+    });
 }
 
 #[gpui_kit::test]
