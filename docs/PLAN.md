@@ -6,7 +6,7 @@ calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
-M9-003 live editor core landed on 2026-12-10, and M9-004/M9-005 closed the
+M9-003 live editor core landed on 2026-12-10, and M9-004/M9-005/M9-006 closed the
 interaction and polish gaps on 2026-12-11; M14 garden view done
 (M14-001, 2026-12-10); M13 link rewriting done
 (M13-001, 2026-12-10); M6 done
@@ -374,7 +374,7 @@ note, and the status line carries name, references and last edit. Reuses the ind
 ## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **M9-001 go; M9-002 platform upgrade, M9-003 live editor core, M9-004
-interactions and M9-005 polish done on 2026-12-11.** True
+interactions, M9-005 polish and M9-006 padding done on 2026-12-11.** True
 Obsidian-style Live Preview in the note tabs, with rendered Markdown while typing and
 source revealed under the caret. M10 and M11 land before the first release, so M9 does
 not gate it.
@@ -386,6 +386,7 @@ not gate it.
 | [M9-003](tasks/M9-003-live-editor-core.md) | Live editor core |
 | [M9-004](tasks/M9-004-live-editor-interactions.md) | Live editor interactions and hardening |
 | [M9-005](tasks/M9-005-live-preview-polish.md) | Live Preview polish — caret reveal and readable width |
+| [M9-006](tasks/M9-006-readable-padding.md) | Trim readable-width side padding |
 
 M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
 `gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;

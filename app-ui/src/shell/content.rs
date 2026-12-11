@@ -7,6 +7,8 @@ use super::*;
 const NOTE_TEXT_REMS: f32 = 0.875;
 /// The readable measure shared by the editor and the reading view, in rems.
 const READABLE_REMS: f32 = 42.;
+/// Side padding on the readable column: 20% under the original 2rem.
+const READABLE_PADDING_REMS: f32 = 1.6;
 
 impl Shell {
     pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -124,7 +126,10 @@ impl Shell {
                                     .w_full()
                                     .min_h_0()
                                     .when(self.layout.readable_width, |column| {
-                                        column.max_w(rems(READABLE_REMS)).px_8().py_6()
+                                        column
+                                            .max_w(rems(READABLE_REMS))
+                                            .px(rems(READABLE_PADDING_REMS))
+                                            .py_6()
                                     })
                                     .when(!self.layout.readable_width, |column| {
                                         column.px_3().py_2()
@@ -152,7 +157,10 @@ impl Shell {
                                     .test_support()
                                     .w_full()
                                     .when(self.layout.readable_width, |column| {
-                                        column.max_w(rems(READABLE_REMS)).mx_auto().px_8()
+                                        column
+                                            .max_w(rems(READABLE_REMS))
+                                            .mx_auto()
+                                            .px(rems(READABLE_PADDING_REMS))
                                     })
                                     .when(!self.layout.readable_width, |column| column.px_3())
                                     .py_2()
