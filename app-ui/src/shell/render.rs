@@ -37,6 +37,11 @@ impl Render for Shell {
                 }
                 if this.is_dashboard_open() && this.pane == SidebarPane::Calendar {
                     this.calendar_key(&event.keystroke.key, window, cx);
+                    // `n` opens the form and focuses its title; the same key must
+                    // not also type into that title.
+                    if event.keystroke.key == "n" {
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 if this.pane == SidebarPane::Projects {

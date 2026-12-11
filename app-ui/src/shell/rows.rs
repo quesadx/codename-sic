@@ -330,6 +330,20 @@ pub(super) fn calendar_event_row(
                 .text_sm()
                 .child(item.summary.clone()),
         )
+        .when(!item.categories.is_empty(), |row| {
+            row.child(
+                div()
+                    .id(format!("calendar-day-event-categories-{index}"))
+                    .test_support()
+                    .aria_label(item.categories.join(", "))
+                    .flex_none()
+                    .max_w(rems(8.))
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(item.categories.join(", ")),
+            )
+        })
         .when_some(item.link.clone(), |row, link| {
             let label = crate::calendar_view::link_label(&link);
             row.child(

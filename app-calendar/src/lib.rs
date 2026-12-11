@@ -154,6 +154,8 @@ pub struct CalendarEvent {
     pub recurring: bool,
     /// Vault-relative note or folder linked to this event.
     pub link: Option<String>,
+    /// Free-text `CATEGORIES` values; the calendar filter and Day list use them.
+    pub categories: Vec<String>,
     /// Desktop-display alarms attached to this event. Unsupported alarms are skipped.
     pub alarms: Vec<Alarm>,
 }
@@ -208,6 +210,7 @@ impl CalendarEvent {
             link: custom_text(component, LINK_PROPERTY)
                 .map(decode_link)
                 .filter(|link| !link.is_empty()),
+            categories: categories(component),
             alarms: alarms(component, components),
         })
     }
@@ -414,6 +417,19 @@ fn custom_text<'a>(component: &'a ICalendarComponent, name: &str) -> Option<&'a 
         .iter()
         .find(|entry| entry.name.as_str().eq_ignore_ascii_case(name))
         .and_then(first_text)
+}
+
+fn categories(component: &ICalendarComponent) -> Vec<String> {
+    component
+        .entries
+        .iter()
+        .filter(|entry| entry.name == ICalendarProperty::Categories)
+        .flat_map(|entry| &entry.values)
+        .filter_map(|value| match value {
+            ICalendarValue::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn first_text(entry: &ICalendarEntry) -> Option<&str> {

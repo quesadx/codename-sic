@@ -5342,6 +5342,112 @@ fn event_links_validate_against_vault_paths(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    write(&temp.path().join("beta.md"), "# Beta\n");
+    write(&temp.path().join("Sic/_project.md"), "# Sic\n");
+    let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let groups = shell.link_choices(None);
+        let titles: Vec<_> = groups.iter().map(|group| group.title.to_string()).collect();
+        assert_eq!(titles, ["Projects", "Open notes", "All notes"]);
+        assert_eq!(groups[0].items, ["Sic"]);
+        let active = shell
+            .active
+            .and_then(|index| shell.tabs.get(index))
+            .map(|tab| tab.path.clone())
+            .expect("an active tab");
+        assert_eq!(groups[1].items.len(), 1);
+        assert_eq!(groups[1].items[0], active);
+        assert!(
+            groups[2].items.contains(&"beta.md".to_owned()),
+            "{:?}",
+            groups[2].items
+        );
+        assert!(!groups[2].items.contains(&active));
+
+        // A link whose note is gone stays selectable instead of being dropped.
+        let stale = shell.link_choices(Some("Missing.md"));
+        assert_eq!(stale[0].title.to_string(), "Current link");
+        assert_eq!(stale[0].items, ["Missing.md"]);
+    });
+}
+
+#[gpui_kit::test]
+fn calendar_form_creates_categories_and_filters_events(cx: &mut TestAppContext) {
+    let today = jiff::ZonedDateTime::now().date();
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:lecture\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Lecture event\r\n\
+             CATEGORIES:Lecture\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:lab\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:{today}\r\nSUMMARY:Lab event\r\n\
+             CATEGORIES:Lab\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+            today = today.strftime("%Y%m%d"),
+        ),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!window.find_all_by_label("Lecture event").is_empty());
+        assert!(!window.find_all_by_label("Lab event").is_empty());
+        assert!(window.try_find("calendar-category-filter").is_some());
+        assert_eq!(
+            window.find("calendar-day-event-categories-0").label(),
+            Some("Lab")
+        );
+
+        shell.update(cx, |shell, cx| {
+            shell.set_calendar_category(Some("Lecture".to_owned()), cx)
+        });
+        window.render_frame(cx);
+        assert!(!window.find_all_by_label("Lecture event").is_empty());
+        assert!(window.find_all_by_label("Lab event").is_empty());
+
+        shell.update(cx, |shell, cx| shell.set_calendar_category(None, cx));
+        window.render_frame(cx);
+        assert!(!window.find_all_by_label("Lab event").is_empty());
+
+        window.press("n", cx);
+        window.input("Categorized", cx);
+        let categories = shell
+            .read(cx)
+            .calendar_editor
+            .as_ref()
+            .expect("editor")
+            .categories
+            .clone();
+        categories.update(cx, |state, cx| state.focus(window, cx));
+        window.input("Lecture, Lecture, Lab", cx);
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("create a categorized event");
+    cx.run_until_parked();
+
+    let created = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| entry.expect("entry").path())
+        .find(|path| {
+            fs::read_to_string(path).is_ok_and(|text| text.contains("SUMMARY:Categorized"))
+        })
+        .expect("created event");
+    let text = fs::read_to_string(&created).expect("event text");
+    assert!(text.contains("CATEGORIES:Lecture,Lab"), "{text}");
+}
+
+#[gpui_kit::test]
 fn event_links_open_the_project_that_owns_a_nested_marker(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("Uni/_project.md"), "# Uni\n");
@@ -5372,7 +5478,7 @@ fn event_links_open_the_project_that_owns_a_nested_marker(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn event_editor_writes_validates_and_clears_a_link(cx: &mut TestAppContext) {
+fn event_editor_picks_and_clears_a_link(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("note.md"), "# Note\n");
     write(
@@ -5394,13 +5500,9 @@ fn event_editor_writes_validates_and_clears_a_link(cx: &mut TestAppContext) {
             .expect("editor")
             .link
             .clone();
-        shell.update(cx, |_, cx| {
-            link.update(cx, |state, cx| state.focus(window, cx))
-        });
-        window.render_frame(cx);
-        // A note path without the .md suffix is accepted and stored with it.
-        window.input("Uni/2026-fall/CS101/lecture", cx);
-        window.press("enter", cx);
+        let value = "Uni/2026-fall/CS101/lecture.md".to_owned();
+        link.update(cx, |state, cx| state.set_selected_value(&value, window, cx));
+        window.click("calendar-editor-save", cx);
     })
     .expect("create linked event");
     cx.run_until_parked();
@@ -5427,45 +5529,12 @@ fn event_editor_writes_validates_and_clears_a_link(cx: &mut TestAppContext) {
             .expect("editor")
             .link
             .clone();
-        shell.update(cx, |_, cx| {
-            link.update(cx, |state, cx| state.focus(window, cx))
-        });
-        window.render_frame(cx);
-        window.press("ctrl-a", cx);
-        window.input("Missing", cx);
+        assert_eq!(
+            link.read(cx).selected_value().map(String::as_str),
+            Some("Uni/2026-fall/CS101/lecture.md")
+        );
+        link.update(cx, |state, cx| state.set_selected_index(None, window, cx));
         window.click("calendar-editor-save", cx);
-        window.render_frame(cx);
-        let message = window
-            .find("calendar-editor-message")
-            .label()
-            .expect("validation message")
-            .to_owned();
-        assert!(message.contains("No note or folder"), "{message}");
-    })
-    .expect("refuse a missing link");
-    assert!(
-        fs::read_to_string(&created)
-            .expect("event text")
-            .contains("X-SIC-LINK:Uni/2026-fall/CS101/lecture.md"),
-        "a refused save must not change the link"
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let link = shell
-            .read(cx)
-            .calendar_editor
-            .as_ref()
-            .expect("editor")
-            .link
-            .clone();
-        shell.update(cx, |_, cx| {
-            link.update(cx, |state, cx| state.focus(window, cx))
-        });
-        window.render_frame(cx);
-        window.press("ctrl-a", cx);
-        window.press("backspace", cx);
-        window.press("enter", cx);
     })
     .expect("clear the link");
     cx.run_until_parked();
@@ -7082,8 +7151,10 @@ fn project_page_lists_linked_events_and_prefills_new_event(cx: &mut TestAppConte
             .expect("editor")
             .link
             .read(cx)
-            .value()
-            .to_string();
+            .selected_value()
+            .map(String::as_str)
+            .unwrap_or_default()
+            .to_owned();
         assert_eq!(link, "Projects/Sic/alpha.md");
         window.click("calendar-editor-cancel", cx);
     })
@@ -7109,8 +7180,10 @@ fn project_page_lists_linked_events_and_prefills_new_event(cx: &mut TestAppConte
             .expect("new event editor")
             .link
             .read(cx)
-            .value()
-            .to_string();
+            .selected_value()
+            .map(String::as_str)
+            .unwrap_or_default()
+            .to_owned();
         assert_eq!(link, "Projects/Sic");
         window.input("Course kickoff", cx);
         window.press("enter", cx);

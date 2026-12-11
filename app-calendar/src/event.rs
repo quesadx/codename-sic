@@ -26,6 +26,8 @@ pub struct EventFields {
     pub time: Option<Time>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
+    /// Free-text categories written as one `CATEGORIES` entry.
+    pub categories: Vec<String>,
 }
 
 impl CalendarFile {
@@ -46,6 +48,7 @@ impl CalendarFile {
         event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
         set_start(&mut event, &start(fields, EventZone::Floating));
         set_link(&mut event, fields.link.as_deref());
+        set_categories(&mut event, &fields.categories);
 
         root.component_ids.push(1);
         Ok(Self {
@@ -90,6 +93,7 @@ impl CalendarFile {
         set_text(event, ICalendarProperty::Summary, &fields.summary);
         set_start(event, &new_start);
         set_link(event, fields.link.as_deref());
+        set_categories(event, &fields.categories);
         match new_end {
             EndUpdate::Keep => {}
             EndUpdate::Set(end) => set_end(event, &end)?,
@@ -205,6 +209,23 @@ fn set_link(component: &mut ICalendarComponent, link: Option<&str>) {
     }
 }
 
+fn set_categories(component: &mut ICalendarComponent, categories: &[String]) {
+    component
+        .entries
+        .retain(|entry| entry.name != ICalendarProperty::Categories);
+    if !categories.is_empty() {
+        component.entries.push(
+            ICalendarEntry::new(ICalendarProperty::Categories).with_values(
+                categories
+                    .iter()
+                    .cloned()
+                    .map(ICalendarValue::Text)
+                    .collect(),
+            ),
+        );
+    }
+}
+
 fn set_start(component: &mut ICalendarComponent, start: &EventTime) {
     component
         .entries
@@ -291,11 +312,17 @@ mod tests {
             date,
             time,
             link: None,
+            categories: Vec::new(),
         }
     }
 
     fn linked(mut fields: EventFields, link: &str) -> EventFields {
         fields.link = Some(link.to_owned());
+        fields
+    }
+
+    fn categorized(mut fields: EventFields, categories: &[&str]) -> EventFields {
+        fields.categories = categories.iter().map(|value| (*value).to_owned()).collect();
         fields
     }
 
@@ -413,6 +440,44 @@ mod tests {
             parse_event(&written).link.as_deref(),
             Some("Uni/2026-fall/CS%3B101")
         );
+    }
+
+    #[test]
+    fn event_categories_round_trip_and_clear() {
+        let file = CalendarFile::from_event(
+            "cats@example.com",
+            &categorized(
+                fields("Lecture", date(2026, 11, 25), None),
+                &["CS101", "Lecture"],
+            ),
+        )
+        .expect("create");
+        let written = file.to_ical();
+        assert!(written.contains("CATEGORIES:CS101,Lecture"), "{written}");
+        assert_eq!(
+            parse_event(&written).categories,
+            ["CS101".to_owned(), "Lecture".to_owned()]
+        );
+
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nCATEGORIES:old\r\nX-SIC-TEST:keep-me\r\n\
+             SUMMARY:Old\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        file.update_event(
+            "one@example.com",
+            &categorized(fields("New", date(2026, 11, 25), None), &["created"]),
+        )
+        .expect("update");
+        let written = file.to_ical();
+        assert!(written.contains("CATEGORIES:created"), "{written}");
+        assert!(!written.contains("CATEGORIES:old"), "{written}");
+        assert!(written.contains("X-SIC-TEST:keep-me"), "{written}");
+
+        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
+            .expect("clear");
+        let written = file.to_ical();
+        assert!(!written.contains("CATEGORIES"), "{written}");
     }
 
     #[test]

@@ -4,6 +4,8 @@ use super::*;
 
 use std::path::{Component, Path};
 
+use gpui_kit::component::menu::DropdownMenu;
+
 /// Whether a stored link is a vault-relative path with no traversal.
 fn is_vault_relative(path: &str) -> bool {
     !path.is_empty()
@@ -75,6 +77,14 @@ impl Shell {
                     Ok(data) => {
                         if let Some(view) = shell.calendar.as_mut() {
                             view.message = None;
+                            if view.category.as_ref().is_some_and(|category| {
+                                !data
+                                    .categories()
+                                    .iter()
+                                    .any(|available| available.eq_ignore_ascii_case(category))
+                            }) {
+                                view.category = None;
+                            }
                         }
                         CalendarLoad::Loaded(data)
                     }
@@ -123,6 +133,17 @@ impl Shell {
     pub(super) fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
         if let Some(view) = &mut self.calendar {
             view.span = span;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn set_calendar_category(
+        &mut self,
+        category: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = &mut self.calendar {
+            view.category = category;
             cx.notify();
         }
     }
@@ -355,13 +376,23 @@ impl Shell {
             jiff::Timestamp::now().as_nanosecond(),
             std::process::id()
         );
+        let link_select = self.link_select(link.as_deref(), window, cx);
         let fields = EventFields {
             summary: String::new(),
             date: anchor,
             time: None,
             link,
+            categories: Vec::new(),
         };
-        self.calendar_editor = Some(new_calendar_editor(window, cx, None, uid, fields, false));
+        self.calendar_editor = Some(new_calendar_editor(
+            window,
+            cx,
+            None,
+            uid,
+            fields,
+            false,
+            link_select,
+        ));
         cx.notify();
     }
 
@@ -374,7 +405,7 @@ impl Shell {
         let target = match (&self.calendar, &self.calendar_data) {
             (Some(view), CalendarLoad::Loaded(data)) => data
                 .events_on(view.anchor)
-                .next()
+                .find(|item| item.has_category(view.category.as_deref()))
                 .map(|item| (item.name.clone(), item.uid.clone())),
             _ => None,
         };
@@ -441,11 +472,13 @@ impl Shell {
             EventTime::Date(date) => (*date, None),
             EventTime::DateTime { local, .. } => (local.date(), Some(local.time())),
         };
+        let link_select = self.link_select(event.link.as_deref(), window, cx);
         let fields = EventFields {
             summary: event.summary.clone(),
             date,
             time,
             link: event.link.clone(),
+            categories: event.categories.clone(),
         };
         self.calendar_editor = Some(new_calendar_editor(
             window,
@@ -454,6 +487,7 @@ impl Shell {
             uid,
             fields,
             event.recurring,
+            link_select,
         ));
         cx.notify();
     }
@@ -475,6 +509,108 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+
+    /// Grouped Link targets: projects, open tabs, every note, then plain folders.
+    /// A stored link the vault no longer has stays selectable so it is not lost.
+    pub(super) fn link_choices(&self, current: Option<&str>) -> Vec<SearchableGroup<String>> {
+        let mut projects = Vec::new();
+        match &self.projects {
+            ProjectState::Loaded(loaded) => projects.extend(
+                loaded
+                    .folders
+                    .iter()
+                    .filter(|project| !project.folder.is_empty())
+                    .map(|project| project.folder.clone()),
+            ),
+            // shortcut: stats every folder when the Projects pane never loaded; a local
+            // vault is cheap, upgrade if a large vault pauses on opening the form.
+            _ => {
+                if let Some(view) = &self.vault {
+                    let root = view.vault.root();
+                    projects.extend(
+                        view.folders
+                            .iter()
+                            .filter(|folder| {
+                                !folder.is_empty()
+                                    && root
+                                        .join(folder.as_str())
+                                        .join(app_projects::MARKER)
+                                        .is_file()
+                            })
+                            .cloned(),
+                    );
+                }
+            }
+        }
+        projects.sort();
+        projects.dedup();
+
+        let mut open = Vec::new();
+        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) {
+            open.push(tab.path.clone());
+        }
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if Some(index) != self.active && !open.contains(&tab.path) {
+                open.push(tab.path.clone());
+            }
+        }
+
+        let mut notes = self
+            .vault
+            .as_ref()
+            .map(|view| view.notes.clone())
+            .unwrap_or_default();
+        notes.retain(|note| !open.contains(note));
+        let mut folders = self
+            .vault
+            .as_ref()
+            .map(|view| view.folders.clone())
+            .unwrap_or_default();
+        folders.retain(|folder| !folder.is_empty() && !projects.contains(folder));
+
+        let known = |path: &str| {
+            projects
+                .iter()
+                .chain(&open)
+                .chain(&notes)
+                .chain(&folders)
+                .any(|known| known == path)
+        };
+        let mut groups = Vec::new();
+        if let Some(current) = current.filter(|current| !known(current)) {
+            groups.push(SearchableGroup::new("Current link").items(vec![current.to_owned()]));
+        }
+        if !projects.is_empty() {
+            groups.push(SearchableGroup::new("Projects").items(projects));
+        }
+        if !open.is_empty() {
+            groups.push(SearchableGroup::new("Open notes").items(open));
+        }
+        if !notes.is_empty() {
+            groups.push(SearchableGroup::new("All notes").items(notes));
+        }
+        if !folders.is_empty() {
+            groups.push(SearchableGroup::new("Folders").items(folders));
+        }
+        groups
+    }
+
+    fn link_select(
+        &self,
+        current: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<LinkSelect> {
+        let choices = self.link_choices(current);
+        let state = cx.new(|cx| {
+            LinkSelect::new(SearchableVec::new(choices), None, window, cx).searchable(true)
+        });
+        if let Some(current) = current {
+            let value = current.to_owned();
+            state.update(cx, |state, cx| state.set_selected_value(&value, window, cx));
+        }
+        state
     }
 
     /// Validate the editor's link against the vault; empty means no link.
@@ -534,13 +670,15 @@ impl Shell {
                     .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
             )
         };
-        let link_text = editor.link.read(cx).value();
-        let link = self.event_link(&link_text)?;
+        let link_text = editor.link.read(cx).selected_value().cloned();
+        let link = self.event_link(link_text.as_deref().unwrap_or(""))?;
+        let categories = parse_categories(&editor.categories.read(cx).value());
         let fields = EventFields {
             summary,
             date,
             time,
             link,
+            categories,
         };
         let root = self
             .vault
@@ -721,26 +859,80 @@ impl Shell {
                                 .text_sm(),
                         ),
                     )
-                    .child(label("Date (YYYY-MM-DD)"))
                     .child(
                         div()
-                            .id("calendar-editor-date")
-                            .test_support()
-                            .child(Input::new(&editor.date).aria_label("Event date").text_sm()),
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(label("Date"))
+                                    .child(div().id("calendar-editor-date").test_support().child(
+                                        Input::new(&editor.date).aria_label("Event date").text_sm(),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(label("Time (HH:MM, empty = all day)"))
+                                    .child(div().id("calendar-editor-time").test_support().child(
+                                        Input::new(&editor.time).aria_label("Event time").text_sm(),
+                                    )),
+                            ),
                     )
-                    .child(label("Time (HH:MM, empty means all day)"))
                     .child(
                         div()
-                            .id("calendar-editor-time")
-                            .test_support()
-                            .child(Input::new(&editor.time).aria_label("Event time").text_sm()),
-                    )
-                    .child(label("Link (project, note or folder path; empty for none)"))
-                    .child(
-                        div()
-                            .id("calendar-editor-link")
-                            .test_support()
-                            .child(Input::new(&editor.link).aria_label("Event link").text_sm()),
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(label("Categories (comma-separated)"))
+                                    .child(
+                                        div()
+                                            .id("calendar-editor-categories")
+                                            .test_support()
+                                            .child(
+                                                Input::new(&editor.categories)
+                                                    .aria_label("Event categories")
+                                                    .text_sm(),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(label("Link (project, note or folder)"))
+                                    .child(
+                                        div().id("calendar-editor-link").test_support().child(
+                                            Select::new(&editor.link)
+                                                .small()
+                                                .w_full()
+                                                .menu_width(rems(24.))
+                                                .menu_max_h(rems(14.))
+                                                .placeholder("No link")
+                                                .search_placeholder("Search projects and notes")
+                                                .cleanable(true)
+                                                .accessibility_label("Event link"),
+                                        ),
+                                    ),
+                            ),
                     )
                     .when(editor.recurring, |form| {
                         form.child(
@@ -782,6 +974,10 @@ impl Shell {
             return div().into_any_element();
         };
         let today = jiff::ZonedDateTime::now().date();
+        let categories = match &self.calendar_data {
+            CalendarLoad::Loaded(data) => data.categories(),
+            _ => Vec::new(),
+        };
         let title = match view.span {
             CalendarSpan::Month => calendar_view::month_label(view.anchor),
             CalendarSpan::Week => calendar_view::week_label(&calendar_view::week_days(view.anchor)),
@@ -865,6 +1061,13 @@ impl Shell {
                             .items_center()
                             .gap_1()
                             .flex_shrink_0()
+                            .when(!categories.is_empty(), |row| {
+                                row.child(calendar_category_filter(
+                                    categories,
+                                    view.category.clone(),
+                                    cx,
+                                ))
+                            })
                             .child(
                                 Button::new("calendar-new")
                                     .ghost()
@@ -1104,13 +1307,18 @@ impl Shell {
         let hover = theme.list_hover;
         let accent = crate::theme::accent(theme);
         let days = calendar_view::week_days(view.anchor);
+        let category = view.category.as_deref();
         let mut columns = Vec::with_capacity(7);
         for (index, day) in days.iter().enumerate() {
             let date = *day;
             let selected = date == view.anchor;
             let is_today = date == today;
             let mut children: Vec<AnyElement> = Vec::new();
-            for (item_index, item) in data.events_on(date).enumerate() {
+            for (item_index, item) in data
+                .events_on(date)
+                .filter(|item| item.has_category(category))
+                .enumerate()
+            {
                 children.push(calendar_pill(
                     format!("calendar-event-{date}-{index}-{item_index}"),
                     item,
@@ -1216,7 +1424,11 @@ impl Shell {
         let selected = date == view.anchor;
         let is_today = date == today;
         let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
-        let total = data.events_on(date).count();
+        let category = view.category.as_deref();
+        let total = data
+            .events_on(date)
+            .filter(|item| item.has_category(category))
+            .count();
         // The Monday-first grid: only the columns after the first draw a hairline.
         let left_border = date.weekday().to_monday_zero_offset() != 0;
 
@@ -1251,7 +1463,12 @@ impl Shell {
         // A month cell has room for two event lines plus the day number; when
         // more events exist, one line stays and the rest get a week link.
         let shown = if total > 2 { 1 } else { total };
-        for (index, item) in data.events_on(date).take(shown).enumerate() {
+        for (index, item) in data
+            .events_on(date)
+            .filter(|item| item.has_category(category))
+            .take(shown)
+            .enumerate()
+        {
             children.push(calendar_pill(
                 format!("calendar-event-{date}-{index}"),
                 item,
@@ -1334,6 +1551,7 @@ pub(super) fn new_calendar_editor(
     uid: String,
     fields: EventFields,
     recurring: bool,
+    link: Entity<LinkSelect>,
 ) -> CalendarEditor {
     let time = fields
         .time
@@ -1342,11 +1560,10 @@ pub(super) fn new_calendar_editor(
     let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
     let date = cx.new(|cx| InputState::new(window, cx).default_value(fields.date.to_string()));
     let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
-    let link = cx.new(|cx| {
-        InputState::new(window, cx).default_value(fields.link.clone().unwrap_or_default())
-    });
+    let categories =
+        cx.new(|cx| InputState::new(window, cx).default_value(fields.categories.join(", ")));
     let mut events = Vec::with_capacity(4);
-    for input in [&title, &date, &time, &link] {
+    for input in [&title, &date, &time, &categories] {
         events.push(
             cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
                 // Typing repaints the input itself; only Enter saves.
@@ -1363,11 +1580,77 @@ pub(super) fn new_calendar_editor(
         title,
         date,
         time,
+        categories,
         link,
         recurring,
         message: None,
         _events: events,
     }
+}
+
+/// The category filter button: one menu item per category from the loaded events.
+pub(super) fn calendar_category_filter(
+    categories: Vec<String>,
+    current: Option<String>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let shell = cx.entity().downgrade();
+    let label = current.as_ref().map_or_else(
+        || "Category: All".to_owned(),
+        |name| format!("Category: {name}"),
+    );
+    let accessible = format!(
+        "Filter by category, current {}",
+        current.as_deref().unwrap_or("All")
+    );
+    Button::new("calendar-category-filter")
+        .ghost()
+        .small()
+        .label(label)
+        .accessibility_label(accessible)
+        .dropdown_menu(move |menu, _, _| {
+            let all = shell.clone();
+            let mut menu = menu.item(
+                PopupMenuItem::new("All categories")
+                    .checked(current.is_none())
+                    .on_click(move |_, _, cx| {
+                        let _ = all.update(cx, |this, cx| this.set_calendar_category(None, cx));
+                    }),
+            );
+            for category in &categories {
+                let item = shell.clone();
+                let value = category.clone();
+                let selected = current.as_deref() == Some(category.as_str());
+                menu = menu.item(
+                    PopupMenuItem::new(category.clone())
+                        .checked(selected)
+                        .on_click(move |_, _, cx| {
+                            let value = value.clone();
+                            let _ = item
+                                .update(cx, |this, cx| this.set_calendar_category(Some(value), cx));
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+/// Split the form's comma-separated categories; empty and case-insensitive
+/// duplicates are dropped so a round-trip does not grow the list.
+fn parse_categories(raw: &str) -> Vec<String> {
+    let mut categories: Vec<String> = Vec::new();
+    for category in raw.split(',') {
+        let category = category.trim();
+        if !category.is_empty()
+            && !categories
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(category))
+        {
+            categories.push(category.to_owned());
+        }
+    }
+    categories
 }
 
 pub(super) fn calendar_pill(

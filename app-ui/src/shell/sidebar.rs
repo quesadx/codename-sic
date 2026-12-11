@@ -836,6 +836,7 @@ impl Shell {
         };
         let today = jiff::ZonedDateTime::now().date();
         let day = view.anchor;
+        let category = view.category.as_deref();
         let label = calendar_view::day_label(day, today);
         let day_text = day.to_string();
 
@@ -899,10 +900,12 @@ impl Shell {
             CalendarLoad::Loaded(data) => {
                 let all_day: Vec<_> = data
                     .events_on(day)
+                    .filter(|item| item.has_category(category))
                     .filter(|item| item.time.is_none())
                     .collect();
                 let timed: Vec<_> = data
                     .events_on(day)
+                    .filter(|item| item.has_category(category))
                     .filter(|item| item.time.is_some())
                     .collect();
                 event_count = all_day.len() + timed.len();

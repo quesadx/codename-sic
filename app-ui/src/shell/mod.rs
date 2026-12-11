@@ -29,6 +29,8 @@ use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::{DialogEntrance, DialogFooter, DialogTitle};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::searchable_list::{SearchableGroup, SearchableVec};
+use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{
@@ -544,11 +546,16 @@ struct DuePrompt {
 struct CalendarView {
     span: CalendarSpan,
     anchor: jiff::civil::Date,
+    /// Case-insensitive category filter; None shows every event.
+    category: Option<String>,
     /// Editor-open or reload error, shown under the header until the next load.
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
     notice: Option<String>,
 }
+
+/// Projects, open notes and the rest of the vault, grouped for the event Link picker.
+type LinkSelect = SelectState<SearchableVec<SearchableGroup<String>>>;
 
 struct CalendarEditor {
     /// Existing resource; None while creating a new event.
@@ -557,7 +564,8 @@ struct CalendarEditor {
     title: Entity<InputState>,
     date: Entity<InputState>,
     time: Entity<InputState>,
-    link: Entity<InputState>,
+    categories: Entity<InputState>,
+    link: Entity<LinkSelect>,
     /// The edited event is a series; only its stored occurrence is shown.
     recurring: bool,
     message: Option<String>,
@@ -570,6 +578,7 @@ impl CalendarView {
         Self {
             span: CalendarSpan::Month,
             anchor,
+            category: None,
             message: None,
             notice: None,
         }

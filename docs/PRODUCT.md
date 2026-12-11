@@ -74,9 +74,11 @@ captured under X11.
   pane grouped by project folder or by due date; due-date editing; VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars, month and week grids, a Day list that pairs
   events with open tasks due that day, multi-day events, reminders while the app runs,
-  ICS import/export. An event may link to one project folder, folder or note; the Day
-  list shows the link's leaf and opens the note or project. Recurrence is marked, not
-  expanded: only the stored occurrence is shown. CalDAV sync is deferred (D-0034).
+  ICS import/export. An event may link to one project folder, folder or note through a
+  grouped picker; the Day list shows the link's leaf and opens the note or project.
+  Events carry free-text categories, and the calendar filters by them. Recurrence is
+  marked, not expanded: only the stored occurrence is shown. CalDAV sync is deferred
+  (D-0034).
 - **Projects:** a vault folder with a `_project.md` marker and one optional `repo:`
   path; the page is the folder's work surface — upcoming linked events, open tasks, a
   closed-task count, the repository path with Open, and the actions to add work. A
@@ -92,6 +94,8 @@ captured under X11.
 - An event's optional link is one vault-relative path stored in its `.ics`; the event
   belongs to the nearest project folder containing that path. Renaming a target leaves a
   recoverable stale link rather than rewriting the calendar behind the user's back.
+- Event categories are standard iCalendar `CATEGORIES` values in the same `.ics`; the
+  filter is derived from the loaded events, not from a separate registry.
 - Remote sync, when it returns, must produce conflict copies rather than silent
   overwrites.
 - No telemetry; no account required.

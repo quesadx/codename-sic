@@ -3,6 +3,7 @@
 //! One vdir collection at `<vault>/calendar` is loaded into flat, sorted items. The view
 //! needs the covered range, an optional wall time and a label; it never writes the store.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use app_calendar::{CalendarEvent, CalendarStore, EventEnd, EventStatus, EventTime, StoreError};
@@ -32,6 +33,8 @@ pub(crate) struct CalendarItem {
     pub recurring: bool,
     /// Vault-relative note or folder linked to the event (D-0040).
     pub link: Option<String>,
+    /// Free-text categories from `CATEGORIES`.
+    pub categories: Vec<String>,
 }
 
 /// The leaf a link chip shows: a folder name or a note stem.
@@ -47,6 +50,15 @@ pub(crate) fn link_label(link: &str) -> String {
 impl CalendarItem {
     fn is_multi_day(&self) -> bool {
         self.last > self.start
+    }
+
+    /// Whether the item survives the calendar's category filter.
+    pub(crate) fn has_category(&self, category: Option<&str>) -> bool {
+        category.is_none_or(|category| {
+            self.categories
+                .iter()
+                .any(|item| item.eq_ignore_ascii_case(category))
+        })
     }
 
     /// The grid label for one covered day: the start day carries the time and the
@@ -83,6 +95,27 @@ impl CalendarData {
         self.items
             .iter()
             .filter(move |item| item.start <= date && date <= item.last)
+    }
+
+    /// Categories present in the loaded events, case-insensitively unique and sorted.
+    pub(crate) fn categories(&self) -> Vec<String> {
+        let mut categories = BTreeSet::new();
+        for item in &self.items {
+            for category in &item.categories {
+                categories.insert(category.to_lowercase());
+            }
+        }
+        categories
+            .into_iter()
+            .map(|category| {
+                self.items
+                    .iter()
+                    .flat_map(|item| &item.categories)
+                    .find(|item| item.to_lowercase() == category)
+                    .cloned()
+                    .unwrap_or(category)
+            })
+            .collect()
     }
 }
 
@@ -160,6 +193,7 @@ fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
         summary,
         recurring: event.recurring,
         link: event.link.clone(),
+        categories: event.categories.clone(),
     });
 }
 
@@ -346,6 +380,7 @@ mod tests {
                     summary: "Release".to_owned(),
                     recurring: false,
                     link: None,
+                    categories: Vec::new(),
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -356,6 +391,7 @@ mod tests {
                     summary: "Standup".to_owned(),
                     recurring: false,
                     link: Some("Uni/CS101".to_owned()),
+                    categories: Vec::new(),
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -366,6 +402,7 @@ mod tests {
                     summary: "Weekly".to_owned(),
                     recurring: true,
                     link: None,
+                    categories: Vec::new(),
                 },
             ]
         );
@@ -450,6 +487,7 @@ mod tests {
             summary: "Standup".to_owned(),
             recurring: true,
             link: None,
+            categories: Vec::new(),
         };
         assert_eq!(item_text(&item), "09:05 ↻ Standup");
         assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
@@ -461,6 +499,43 @@ mod tests {
         assert_eq!(multi.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");
         assert_eq!(multi.text_on(date(2026, 11, 26)), "↳ Standup");
         assert_eq!(multi.day_text_on(date(2026, 11, 26)), "Standup");
+    }
+
+    #[test]
+    fn categories_are_unique_sorted_and_filter_items() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "one.ics",
+            &calendar(&format!(
+                "{}{}",
+                vevent("first", "20261125", "First", "CATEGORIES:Lecture,cs101\r\n",),
+                vevent("second", "20261125", "Second", "CATEGORIES:Lecture\r\n",),
+            )),
+        );
+        let data = load(&root).expect("load");
+
+        assert_eq!(data.categories(), ["cs101", "Lecture"]);
+        let lecture: Vec<_> = data
+            .items
+            .iter()
+            .filter(|item| item.has_category(Some("Lecture")))
+            .map(|item| item.summary.as_str())
+            .collect();
+        assert_eq!(lecture, ["First", "Second"]);
+        assert_eq!(
+            data.items
+                .iter()
+                .filter(|item| item.has_category(None))
+                .count(),
+            2
+        );
+        assert!(
+            data.items
+                .iter()
+                .all(|item| !item.has_category(Some("Missing")))
+        );
     }
 
     #[test]

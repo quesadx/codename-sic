@@ -84,14 +84,15 @@ appearance.
   open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
   visible in the empty and error states; By due's empty state offers **Show all tasks**
   when closed tasks exist. The grouping persists in `.sic/workspace.json`.
-- Calendar: a 34px header with previous/title/next, Today, New event, Month/Week and
-  close; the grid fills the pane. The sidebar's Calendar pane is the Day list: open tasks
-  due the selected day, then all-day events, then timed events by time. A task marker
-  toggles in place and stops the row click; the row opens the source note; an event row
-  opens the editor. The day header counts open tasks and events, and "Nothing on this
-  day" appears only when both are empty. The month grid marks a day with open due tasks
-  with a 4px accent square. The empty calendar says No events yet and offers New event;
-  saving creates `calendar/`.
+- Calendar: a 34px header with previous/title/next, Today, a category filter when the
+  loaded events define categories, New event, Month/Week and close; the grid fills the
+  pane. The sidebar's Calendar pane is the Day list: open tasks due the selected day,
+  then all-day events, then timed events by time. Event rows show their categories as
+  muted text beside the title. A task marker toggles in place and stops the row click;
+  the row opens the source note; an event row opens the editor. The day header
+  counts open tasks and events, and "Nothing on this day" appears only when both are
+  empty. The month grid marks a day with open due tasks with a 4px accent square. The
+  empty calendar says No events yet and offers New event; saving creates `calendar/`.
 - Note tabs: one 34px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, a New note `+`, and the
   Live/Source/Reading mode cell at the end. The active tab uses the content fill; the strip shares the sidebar
@@ -119,10 +120,11 @@ appearance.
   cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
-  both task groupings, New calendar event, ICS and quit. A recurring event's editor shows
-  a muted "Series · only the stored occurrence is shown" line. List rows, tabs and
-  calendar entries carry a right-click menu with the same actions as their keyboard and
-  click paths.
+  both task groupings, New calendar event, ICS and quit. The event form has categories
+  and a grouped Link select; both show their values as one line. A recurring event's
+  editor shows a muted "Series · only the stored occurrence is shown" line. List rows,
+  tabs and calendar entries carry a right-click menu with the same actions as their
+  keyboard and click paths.
 - Empty content states carry their next step: no vault points at settings, no note
   offers New note and Go to note, an empty calendar offers New event. A first run with
   no vault and no vault-open error shows the vault state alone at the window centre:

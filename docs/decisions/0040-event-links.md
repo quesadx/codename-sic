@@ -4,6 +4,7 @@
 - Date: 2026-12-10
 - Task: M12-001
 - Amends: D-0022, D-0039
+- Amended by: D-0043 (Link picker)
 
 ## Context
 

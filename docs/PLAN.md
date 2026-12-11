@@ -1,7 +1,8 @@
 # sic — development plan
 
 Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
-markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
+markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
+calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
@@ -319,6 +320,9 @@ in M11-006. The detailed plan is
 | [M11-006](tasks/M11-006-hardening.md) | Hardening pass over M11 |
 | [M11-007](tasks/M11-007-hardening-followup.md) | Hardening follow-up over the M11 surfaces |
 | [M11-008](tasks/M11-008-calendar-polish.md) | Calendar event categories and link picker |
+
+M11-008 delivers the deferred event categories with their filter consumer, and replaces
+the typed event Link with the grouped picker; D-0043 records both. The M11 gate stays met.
 
 ## M12 — Course workspace
 

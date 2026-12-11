@@ -74,7 +74,7 @@ even it stays a file you can copy.
 | Calendar day | selected day's events only | Day list: events and open due tasks |
 | Multi-day events | shown on the start date only | shown on every covered day |
 | Recurrence | marked `↻`, not expanded, but claimed in PRODUCT | marked, explicitly not expanded, claim removed |
-| Event categories | VTODO only; events ignore them | deferred; `CATEGORIES` preserved on edit |
+| Event categories | VTODO only; events ignore them | M11-008: created, read and filtered |
 | Theme | global `settings.json` | unchanged; per-vault theme deferred |
 
 ## Surface rule
@@ -286,16 +286,17 @@ half-expansion that ignores exceptions would be worse than the current explicit 
 
 ### Event categories
 
-Deferred. No form field, no derived list, no hardcoded defaults, no registry. Edits
-already preserve `CATEGORIES` because the editor mutates the parsed component. Add the
-field only when a filter or a visible grouping consumes it.
+M11-008 adds the consumer this plan waited for: the event form reads and writes
+`CATEGORIES` (comma-separated free text), the Day list shows them, and the calendar header
+filters by the categories present in the loaded events. No registry, hardcoded defaults,
+colors or persisted filter; D-0043 records the shape.
 
 ## Deferred
 
 - **Per-vault theme.** Theme is a machine/user preference, like the keymap. Moving it
   into `.sic/settings.json` needs a general vault-settings precedence model, not one
   field; post-v1.
-- **Event categories.** Wait for a filter or colour consumer.
+- **Event category colors.** Categories are text only until a colour consumer is designed.
 - **Recurrence expansion.** Post-v1; RRULE + EXDATE, with tests.
 - **Read-only external repository node.** Not worth the second content root in v1.
 - **Relative repository picker.** Document `../code` instead.
