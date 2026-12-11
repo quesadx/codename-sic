@@ -1,0 +1,61 @@
+//! The app's one motion figure.
+//!
+//! Every entrance, and the sidebar's reveal or collapse, uses the kit
+//! dropdown's 150 ms ease-out: floating surfaces fade in while they settle
+//! 0.5 rem from above, the top bar's menu strip slides out from behind its
+//! trigger, a notice settles into the bottom corner, a folder's rows drop in,
+//! and the sidebar gives its width to the content. Transitions are one-shot.
+//! Panes, tabs and dialogs stay instant: the next keystroke matters more than
+//! the last click. GPUI renders the settled frame when the platform asks for
+//! reduced motion.
+
+use std::time::Duration;
+
+use gpui_kit::base::animation::ease_out_cubic;
+use gpui_kit::{Animation, AnimationExt as _, ElementId, IntoElement, Rems, Styled, rems};
+
+/// The app's one entrance timing: the kit's dropdown duration, long enough to
+/// read as motion and short enough that a keystroke never waits for it.
+pub(super) const ENTER: Duration = Duration::from_millis(150);
+
+/// The distance a settling entrance travels from above.
+pub(super) const SETTLE_REMS: f32 = 0.5;
+
+/// The one entrance animation, so no surface picks its own speed or curve.
+pub(super) fn enter() -> Animation {
+    Animation::new(ENTER).with_easing(ease_out_cubic)
+}
+
+/// Open or close a horizontal panel by its width, on the one figure.
+///
+/// `closing` runs the same curve backwards, so the panel hands its width back
+/// to the content at the speed it took it.
+pub(super) fn width_enter<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    width: Rems,
+    closing: bool,
+) -> impl IntoElement {
+    element.with_animation(id, enter(), move |element, delta| {
+        let open = if closing { 1.0 - delta } else { delta };
+        element.w(rems(width.0 * open))
+    })
+}
+
+/// Fade an overlay in while it settles down from `travel` above `rest`.
+///
+/// `rest` is the top inset the surface lays out at: the absolute offset of a
+/// top-bar menu, or zero for a `relative()` panel. Pass zero for both on a
+/// backdrop layer, which then only fades with its panel.
+pub(super) fn overlay_enter<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    rest: Rems,
+    travel: Rems,
+) -> impl IntoElement {
+    element.with_animation(id, enter(), move |element, delta| {
+        element
+            .opacity(delta)
+            .top(rems(rest.0 - travel.0 * (1.0 - delta)))
+    })
+}

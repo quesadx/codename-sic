@@ -1,4 +1,4 @@
-//! One anatomy for the Save / Discard / Cancel dialogs.
+//! The shared unsaved-changes dialog and the one footer anatomy for app dialogs.
 
 use super::*;
 
@@ -34,6 +34,20 @@ impl UnsavedPrompt {
             Self::Replace => "Open note?",
         }
     }
+}
+
+/// One footer for every app dialog: the destructive result alone at the leading
+/// edge, `Cancel` and the primary result together at the trailing edge.
+pub(super) fn dialog_footer(
+    destructive: Option<AnyElement>,
+    cancel: impl IntoElement,
+    primary: impl IntoElement,
+) -> DialogFooter {
+    let mut footer = DialogFooter::new();
+    if let Some(destructive) = destructive {
+        footer = footer.child(destructive);
+    }
+    footer.child(div().flex_1()).child(cancel).child(primary)
 }
 
 impl Shell {
@@ -84,59 +98,48 @@ impl Shell {
                         .id(format!("{prefix}-prompt"))
                         .test_support()
                         .aria_label(question.clone())
+                        // The dialog layer sits outside the shell root, so it does
+                        // not inherit the 14px UI size.
+                        .text_sm()
                         .child(question),
                 )
-                .footer(
-                    DialogFooter::new()
-                        .child(
-                            Button::new(format!("{prefix}-cancel"))
-                                .label("Cancel")
-                                .ghost()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = cancel.update(cx, |shell, cx| {
-                                        shell.resolve_unsaved(
-                                            prompt,
-                                            UnsavedChoice::Cancel,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(format!("{prefix}-discard"))
-                                .label("Discard")
-                                .danger()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = discard.update(cx, |shell, cx| {
-                                        shell.resolve_unsaved(
-                                            prompt,
-                                            UnsavedChoice::Discard,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        )
-                        .child(
-                            Button::new(format!("{prefix}-save"))
-                                .label("Save")
-                                .primary()
-                                .on_click(move |_, window, cx| {
-                                    window.close_dialog(cx);
-                                    let _ = save.update(cx, |shell, cx| {
-                                        shell.resolve_unsaved(
-                                            prompt,
-                                            UnsavedChoice::Save,
-                                            window,
-                                            cx,
-                                        );
-                                    });
-                                }),
-                        ),
-                )
+                .footer(dialog_footer(
+                    Some(
+                        Button::new(format!("{prefix}-discard"))
+                            .label("Discard")
+                            .danger()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = discard.update(cx, |shell, cx| {
+                                    shell.resolve_unsaved(
+                                        prompt,
+                                        UnsavedChoice::Discard,
+                                        window,
+                                        cx,
+                                    );
+                                });
+                            })
+                            .into_any_element(),
+                    ),
+                    Button::new(format!("{prefix}-cancel"))
+                        .label("Cancel")
+                        .ghost()
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = cancel.update(cx, |shell, cx| {
+                                shell.resolve_unsaved(prompt, UnsavedChoice::Cancel, window, cx);
+                            });
+                        }),
+                    Button::new(format!("{prefix}-save"))
+                        .label("Save")
+                        .primary()
+                        .on_click(move |_, window, cx| {
+                            window.close_dialog(cx);
+                            let _ = save.update(cx, |shell, cx| {
+                                shell.resolve_unsaved(prompt, UnsavedChoice::Save, window, cx);
+                            });
+                        }),
+                ))
                 .on_close(move |_, window, cx| {
                     // Escape and the backdrop cancel. A Save/Discard button takes the
                     // flow state before closing, so this must not cancel it twice.

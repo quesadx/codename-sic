@@ -1,6 +1,18 @@
 //! The top bar, its menus and the menu row helpers.
 
+use super::motion::{SETTLE_REMS, enter, overlay_enter};
 use super::*;
+
+/// The top bar's height: one 34px chrome unit.
+const TOP_BAR_REMS: f32 = 2.125;
+/// The trigger's square cell; the menu strip slides out from behind it.
+const MENU_TRIGGER_REMS: f32 = 2.125;
+/// Sizes are label width plus 1.5rem of leading and trailing inset, so the strip
+/// reads as one row with even gaps and every panel stays pinned under its cell.
+const MENU_FILE_REMS: f32 = 3.125;
+const MENU_VIEW_REMS: f32 = 3.5;
+const MENU_SETTINGS_REMS: f32 = 5.375;
+pub(super) const MENU_STRIP_REMS: f32 = MENU_FILE_REMS + MENU_VIEW_REMS + MENU_SETTINGS_REMS;
 
 impl Shell {
     pub(super) fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -13,8 +25,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_1()
-            .h(rems(2.125))
-            .px_3()
+            .h(rems(TOP_BAR_REMS))
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
@@ -24,37 +35,62 @@ impl Shell {
                     .flex()
                     .flex_1()
                     .items_center()
+                    .h_full()
                     .gap_1()
-                    .child(
-                        Button::new("menu-file")
-                            .label("File")
-                            .ghost()
-                            .small()
-                            .compact()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::File, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("menu-view")
-                            .label("View")
-                            .ghost()
-                            .small()
-                            .compact()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.toggle_menu(TopMenu::View, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("menu-settings")
-                            .label("Settings")
-                            .ghost()
-                            .small()
-                            .compact()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_menu(TopMenu::Settings, cx)
-                            })),
-                    ),
+                    .child(top_menu_trigger(self.menu_bar_open, cx))
+                    .when(self.menu_bar_open, |left| {
+                        // The strip is an overlay: sliding it out must not move the
+                        // jump control off the window's midline.
+                        left.child(
+                            div()
+                                .absolute()
+                                .left(rems(MENU_TRIGGER_REMS))
+                                .top_0()
+                                .h_full()
+                                .w(rems(MENU_STRIP_REMS))
+                                .overflow_hidden()
+                                .child(
+                                    div()
+                                        .id("menu-bar-cells")
+                                        .test_support()
+                                        .relative()
+                                        .flex()
+                                        .h_full()
+                                        .w(rems(MENU_STRIP_REMS))
+                                        .child(top_menu_button(
+                                            "menu-file",
+                                            "File",
+                                            MENU_FILE_REMS,
+                                            self.open_menu == Some(TopMenu::File),
+                                            cx,
+                                            |this, _, cx| this.toggle_menu(TopMenu::File, cx),
+                                        ))
+                                        .child(top_menu_button(
+                                            "menu-view",
+                                            "View",
+                                            MENU_VIEW_REMS,
+                                            self.open_menu == Some(TopMenu::View),
+                                            cx,
+                                            |this, _, cx| this.toggle_menu(TopMenu::View, cx),
+                                        ))
+                                        .child(top_menu_button(
+                                            "menu-settings",
+                                            "Settings",
+                                            MENU_SETTINGS_REMS,
+                                            self.open_menu == Some(TopMenu::Settings),
+                                            cx,
+                                            |this, _, cx| this.toggle_menu(TopMenu::Settings, cx),
+                                        ))
+                                        .with_animation(
+                                            "menu-bar-enter",
+                                            enter(),
+                                            |cells, delta| {
+                                                cells.left(rems(-MENU_STRIP_REMS * (1.0 - delta)))
+                                            },
+                                        ),
+                                ),
+                        )
+                    }),
             )
             .when(self.vault.is_some(), |bar| {
                 // A quiet field, not bare text: the bar's one navigation
@@ -94,6 +130,7 @@ impl Shell {
                                 .aria_label(vault.name.clone())
                                 .min_w_0()
                                 .truncate()
+                                .pr_3()
                                 .text_sm()
                                 .text_color(muted)
                                 .child(vault.name.clone()),
@@ -104,6 +141,16 @@ impl Shell {
 
     pub(super) fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
         self.open_menu = (self.open_menu != Some(menu)).then_some(menu);
+        cx.notify();
+    }
+
+    /// Reveal or hide the File / View / Settings strip. Collapsing it also
+    /// dismisses any menu it held open.
+    pub(super) fn toggle_menu_bar(&mut self, cx: &mut Context<Self>) {
+        self.menu_bar_open = !self.menu_bar_open;
+        if !self.menu_bar_open {
+            self.open_menu = None;
+        }
         cx.notify();
     }
 
@@ -120,36 +167,40 @@ impl Shell {
             TopMenu::Settings => self.settings_menu(cx),
         };
 
-        // shortcut: fixed offsets under the current labels, upgrade to
-        // measured trigger bounds when labels or locale make them drift.
-        let left = match menu {
-            TopMenu::File => 12.,
-            TopMenu::View => 62.,
-            TopMenu::Settings => 112.,
-        };
-        div()
-            .id("top-menu")
-            .test_support()
-            .occlude()
-            .absolute()
-            .top(rems(2.125))
-            .left(rems(left / 16.))
-            .w(rems(15.))
-            .py_1()
-            .bg(popover)
-            .text_color(foreground)
-            // The top bar's hairline is this panel's top edge; a second border
-            // here would draw it twice.
-            .border_l_1()
-            .border_r_1()
-            .border_b_1()
-            .border_color(border)
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.open_menu = None;
-                cx.notify();
-            }))
-            .children(rows)
-            .into_any_element()
+        let left = MENU_TRIGGER_REMS
+            + match menu {
+                TopMenu::File => 0.,
+                TopMenu::View => MENU_FILE_REMS,
+                TopMenu::Settings => MENU_FILE_REMS + MENU_VIEW_REMS,
+            };
+        overlay_enter(
+            div()
+                .id("top-menu")
+                .test_support()
+                .occlude()
+                .absolute()
+                .left(rems(left))
+                .w(rems(15.))
+                .py_1()
+                .bg(popover)
+                .text_color(foreground)
+                // The top bar's hairline is this panel's top edge; a second border
+                // here would draw it twice.
+                .border_l_1()
+                .border_r_1()
+                .border_b_1()
+                .border_color(border)
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    this.open_menu = None;
+                    cx.notify();
+                }))
+                .children(rows),
+            "top-menu-enter",
+            // The panel hangs from the top bar's bottom edge.
+            rems(TOP_BAR_REMS),
+            rems(SETTLE_REMS),
+        )
+        .into_any_element()
     }
 
     fn file_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -466,6 +517,79 @@ impl Shell {
     }
 }
 
+/// The one control that reveals the menu strip: a 34px cell flush with the
+/// rail's icon column, carrying the three-line icon and closing into an X.
+fn top_menu_trigger(open: bool, cx: &mut Context<Shell>) -> AnyElement {
+    let theme = cx.theme();
+    let foreground = theme.foreground;
+    let hover = theme.list_hover;
+    let active = theme.list_active;
+    div()
+        .id("menu-bar-toggle")
+        .role(Role::Button)
+        .test_support()
+        .aria_label(if open { "Close menu" } else { "Main menu" })
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .justify_center()
+        .h_full()
+        .w(rems(MENU_TRIGGER_REMS))
+        .cursor_pointer()
+        .text_color(foreground)
+        .when(open, move |cell| cell.bg(active))
+        .when(!open, move |cell| cell.hover(move |cell| cell.bg(hover)))
+        .on_click(cx.listener(|this, _, _, cx| this.toggle_menu_bar(cx)))
+        .child(if open {
+            Icon::new(IconName::Close)
+                .size(rems(0.875))
+                .with_animation("menu-bar-close", enter(), |icon, delta| icon.opacity(delta))
+                .into_any_element()
+        } else {
+            Icon::new(IconName::Menu)
+                .size(rems(0.875))
+                .into_any_element()
+        })
+        .into_any_element()
+}
+
+/// One label of the top bar's menu strip: full bar height, the same leading
+/// inset as every neighbour and no divider between them.
+fn top_menu_button(
+    id: &'static str,
+    label: &'static str,
+    width: f32,
+    open: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let theme = cx.theme();
+    let foreground = theme.foreground;
+    let hover = theme.list_hover;
+    let active = theme.list_active;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .test_support()
+        .aria_label(label)
+        .aria_expanded(open)
+        .flex()
+        .items_center()
+        .h_full()
+        .w(rems(width))
+        .px_3()
+        .cursor_pointer()
+        .text_sm()
+        .text_color(foreground)
+        .when(open, move |cell| cell.bg(active))
+        .when(!open, move |cell| cell.hover(move |cell| cell.bg(hover)))
+        .on_click(cx.listener(move |this, _, window, cx| {
+            on_click(this, window, cx);
+        }))
+        .child(label)
+        .into_any_element()
+}
+
 pub(super) fn top_menu_item(
     id: &'static str,
     label: &'static str,
@@ -476,7 +600,9 @@ pub(super) fn top_menu_item(
 ) -> AnyElement {
     let foreground = cx.theme().popover_foreground;
     let muted = cx.theme().muted_foreground;
-    let hover = cx.theme().list_hover;
+    // The panel sits on `popover`, one step above `list_hover` on the gray ramp;
+    // a row highlight takes the active fill, like the kit's own menus.
+    let hover = cx.theme().list_active;
     div()
         .id(id)
         .role(Role::MenuItem)
@@ -487,7 +613,8 @@ pub(super) fn top_menu_item(
         .flex()
         .items_center()
         .gap_4()
-        .h(rems(1.75))
+        // The same 26px row as the kit's popup menus and the pane lists.
+        .h(rems(1.625))
         .px_3()
         .when(enabled, |row| {
             row.cursor_pointer()
@@ -524,9 +651,10 @@ pub(super) fn top_menu_item(
 }
 
 pub(super) fn top_menu_separator(cx: &mut Context<Shell>) -> AnyElement {
+    // Full bleed like every other seam; a 1px device line, not a rem that
+    // thickens with zoom.
     div()
-        .h(rems(0.0625))
-        .mx_2()
+        .h(px(1.))
         .my_1()
         .bg(cx.theme().border)
         .into_any_element()

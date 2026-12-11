@@ -92,6 +92,25 @@ pub fn snapshot(path: &Path, log_limit: usize) -> Result<RepoSnapshot, GitError>
     })
 }
 
+/// The URL of a repository's `origin` remote, or of its first remote.
+///
+/// Read-only and local: a remote without a URL (a bare name or a broken config)
+/// reads as `None`, and a path that is not a repository reads as `None` too.
+pub fn remote_url(path: &Path) -> Option<String> {
+    let repo = Repository::discover(path).ok()?;
+    let name = match repo.find_remote("origin") {
+        Ok(_) => "origin".to_owned(),
+        Err(_) => repo
+            .remotes()
+            .ok()?
+            .iter()
+            .filter_map(|name| name.ok().flatten())
+            .next()?
+            .to_owned(),
+    };
+    repo.find_remote(&name).ok()?.url().ok().map(str::to_owned)
+}
+
 #[derive(Default)]
 struct Counts {
     staged: usize,
@@ -314,6 +333,29 @@ mod tests {
         let snapshot = snapshot(&work, 5).expect("snapshot");
         assert_eq!(snapshot.ahead, 1, "{snapshot:?}");
         assert_eq!(snapshot.behind, 0, "{snapshot:?}");
+    }
+
+    #[test]
+    fn remote_url_prefers_origin_then_the_first_remote() {
+        let directory = tempdir().expect("temp dir");
+        let repo = init(directory.path());
+        assert_eq!(remote_url(directory.path()), None);
+
+        repo.remote("upstream", "https://gitlab.com/o/r.git")
+            .expect("upstream remote");
+        assert_eq!(
+            remote_url(directory.path()).as_deref(),
+            Some("https://gitlab.com/o/r.git"),
+            "the first remote stands in for a missing origin"
+        );
+
+        repo.remote("origin", "git@github.com:o/r.git")
+            .expect("origin remote");
+        assert_eq!(
+            remote_url(directory.path()).as_deref(),
+            Some("git@github.com:o/r.git")
+        );
+        assert_eq!(remote_url(&directory.path().join("missing")), None);
     }
 
     #[test]

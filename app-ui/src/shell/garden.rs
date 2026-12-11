@@ -50,6 +50,7 @@ pub(super) struct GardenView {
     pub focus: Option<usize>,
     layout: Rc<RefCell<Layout>>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
+    scroll: ScrollHandle,
 }
 
 impl Default for GardenView {
@@ -60,6 +61,7 @@ impl Default for GardenView {
             focus: None,
             layout: Rc::new(RefCell::new(Layout::default())),
             bounds: Rc::new(RefCell::new(None)),
+            scroll: ScrollHandle::new(),
         }
     }
 }
@@ -167,6 +169,10 @@ fn plant_order(a: &Plant, b: &Plant) -> std::cmp::Ordering {
 #[derive(Default)]
 struct Layout {
     spots: Vec<Spot>,
+    /// Plant indexes per wrapped row, in display order.
+    rows: Vec<Vec<usize>>,
+    /// Plant index to its row in `rows`.
+    row_of: Vec<usize>,
     lines: Vec<f32>,
     labels: Vec<(String, f32)>,
     width: f32,
@@ -178,38 +184,55 @@ struct Spot {
     x: f32,
     top: f32,
     base: f32,
+    slot: f32,
 }
 
 impl Layout {
     /// Lay out beds and wrapped rows for the current content width.
     fn compute(garden: &Garden, width: f32, rem: f32) -> Self {
         let pad = rem * 1.25;
-        let slot = rem * 2.2;
-        let label = rem * 1.1;
-        let soil = rem * 1.5;
-        let gap = rem * 0.9;
-        let per_row = (((width - pad * 2.) / slot).floor() as usize).max(1);
-        let mut y = rem * 0.75;
+        // Beds with few plants spread out for a composed row; crowded beds keep
+        // the minimum room every nameplate needs.
+        let min_slot = rem * 8.;
+        let bed_label = rem * 1.5;
+        // Ground line to the next row's plant tops: nameplate plus breathing room.
+        let soil = rem * 2.35;
+        let gap = rem * 1.25;
+        let available = (width - pad * 2.).max(min_slot);
+        let per_row = ((available / min_slot).floor() as usize).max(1);
+        let mut y = rem * 0.9;
         let mut layout = Layout {
             width,
+            row_of: vec![usize::MAX; garden.plants.len()],
             ..Layout::default()
         };
 
         for bed in &garden.beds {
+            let columns = bed.len.min(per_row).max(1);
+            let slot = available / columns as f32;
             let mut label_y = Some(y);
             for row in 0..bed.len.div_ceil(per_row) {
                 if let Some(top) = label_y.take() {
-                    layout.labels.push((bed.folder.clone(), top));
+                    layout
+                        .labels
+                        .push((format!("{} · {}", folder_label(&bed.folder), bed.len), top));
                 }
                 let start = bed.start + row * per_row;
                 let end = (start + per_row).min(bed.start + bed.len);
+                let row_index = layout.rows.len();
+                layout.rows.push((start..end).collect());
+                layout.row_of[start..end].fill(row_index);
                 // A row's ground sits just under its tallest plant, so short
                 // folders stay compact instead of reserving the global maximum.
                 let tallest = garden.plants[start..end]
                     .iter()
                     .map(|plant| stem_height(plant.size, rem))
                     .fold(0., f32::max);
-                let line_y = y + label + tallest;
+                let line_y = if row == 0 {
+                    y + bed_label + tallest
+                } else {
+                    y + tallest
+                };
                 layout.lines.push(line_y);
                 for (column, index) in (start..end).enumerate() {
                     let height = stem_height(garden.plants[index].size, rem);
@@ -218,6 +241,7 @@ impl Layout {
                         x: pad + slot * 0.5 + column as f32 * slot,
                         top: line_y - height,
                         base: line_y,
+                        slot,
                     });
                 }
                 y = line_y + soil;
@@ -232,20 +256,78 @@ impl Layout {
         self.spots.iter().find(|spot| spot.index == index)
     }
 
+    /// The plant in a direction: within a row for left/right, nearest column
+    /// for up/down. A first key press starts at the nearest end of the garden.
+    fn step(&self, current: Option<usize>, key: &str, count: usize) -> Option<usize> {
+        if count == 0 {
+            return None;
+        }
+        let Some(current) = current else {
+            return match key {
+                "right" | "down" => Some(0),
+                "left" | "up" => Some(count - 1),
+                _ => None,
+            };
+        };
+        let current = current.min(count - 1);
+        if self.rows.is_empty() {
+            return match key {
+                "left" | "up" => current.checked_sub(1),
+                "right" | "down" => Some((current + 1).min(count - 1)),
+                _ => None,
+            };
+        }
+        let row = self.row_of.get(current).copied().unwrap_or(0);
+        let Some(plants) = self.rows.get(row) else {
+            return Some(current);
+        };
+        let column = plants
+            .iter()
+            .position(|&index| index == current)
+            .unwrap_or(0);
+        match key {
+            "left" => Some(plants[column.saturating_sub(1)]),
+            "right" => Some(plants[(column + 1).min(plants.len() - 1)]),
+            "up" | "down" => {
+                let target = match key {
+                    "up" => row.checked_sub(1),
+                    _ => (row + 1 < self.rows.len()).then_some(row + 1),
+                };
+                let Some(target) = target else {
+                    return Some(current);
+                };
+                let x = self.spot(current).map_or(0., |spot| spot.x);
+                self.rows[target]
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| {
+                        let distance = |index: usize| {
+                            self.spot(index).map_or(f32::MAX, |spot| (spot.x - x).abs())
+                        };
+                        distance(*a).total_cmp(&distance(*b))
+                    })
+                    .or(Some(current))
+            }
+            _ => None,
+        }
+    }
+
     fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
         self.spots.iter().find_map(|spot| {
-            ((x - spot.x).abs() <= rem * 0.9
+            // The name under the ground is part of the plant's target.
+            ((x - spot.x).abs() <= spot.slot * 0.46
                 && y >= spot.top - rem * 0.4
-                && y <= spot.base + rem * 0.3)
+                && y <= spot.base + rem * 1.6)
                 .then_some(spot.index)
         })
     }
 }
 
-/// A note's length sets the stem, clamped so one huge note cannot own the bed.
+/// A note's length sets the stem on a log scale, so a 200-byte note and a
+/// 10 KB note are visibly different without one huge file owning the bed.
 fn stem_height(size: u64, rem: f32) -> f32 {
-    let scale = (size as f32 / 400.).clamp(0., 1.);
-    rem * (1.5 + scale * 7.)
+    let scale = ((size as f32).ln_1p() / (16. * 1024f32).ln_1p()).clamp(0., 1.);
+    rem * (1.25 + scale * 5.25)
 }
 
 /// Deterministic 0..1 variation from the path hash, so plants keep their shape.
@@ -273,7 +355,7 @@ impl Shell {
         }
         self.calendar = None;
         self.project_open = None;
-        self.pane = SidebarPane::Notes;
+        self.pane = SidebarPane::Garden;
         self.showing_view = true;
         self.garden.get_or_insert_with(GardenView::default);
         self.load_garden(window, cx);
@@ -363,20 +445,32 @@ impl Shell {
                 centered_message("garden-error", error.clone(), theme.danger_foreground)
                     .into_any_element()
             }
-            GardenLoad::Loaded(garden) if garden.plants.is_empty() => centered_hint_message(
-                "garden-empty",
-                "No plants yet".to_owned(),
-                "Notes grow here once the vault has any.".to_owned(),
-                muted,
-                Vec::new(),
-            )
-            .into_any_element(),
+            GardenLoad::Loaded(garden) if garden.plants.is_empty() => {
+                let actions = vec![
+                    Button::new("garden-new-note")
+                        .label("New note")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.new_note_prompt(&NewNote, window, cx);
+                        }))
+                        .into_any_element(),
+                ];
+                centered_hint_message(
+                    "garden-empty",
+                    "No plants yet".to_owned(),
+                    "Every note grows a plant here.".to_owned(),
+                    cx,
+                    actions,
+                )
+                .into_any_element()
+            }
             GardenLoad::Loaded(garden) => {
                 let width = self.content_width(window, rem);
                 *view.layout.borrow_mut() = Layout::compute(garden.as_ref(), width, rem);
                 let height = view.layout.borrow().height;
-                let labels = view.layout.borrow().labels.clone();
                 let selected = view.hover.or(view.focus);
+                let foreground = theme.foreground;
                 let layout = view.layout.clone();
                 let bounds = view.bounds.clone();
                 let paint_garden = garden.clone();
@@ -384,6 +478,7 @@ impl Shell {
                 let hover_bounds = view.bounds.clone();
                 let click_layout = view.layout.clone();
                 let click_bounds = view.bounds.clone();
+                let scroll = view.scroll.clone();
 
                 let mut content = div()
                     .id("garden")
@@ -391,86 +486,117 @@ impl Shell {
                     .relative()
                     .w_full()
                     .h(px(height))
-                    .overflow_hidden();
-                for (folder, y) in labels {
-                    content = content.child(
-                        div()
-                            .absolute()
-                            .left(rems(1.25))
-                            .top(px(y))
-                            .text_xs()
-                            .text_color(muted)
-                            .child(folder_label(&folder)),
-                    );
-                }
-                let content = content.child(
-                    div()
-                        .id("garden-canvas")
-                        .absolute()
-                        .inset_0()
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if !*hovered
-                                && let Some(view) = &mut this.garden
-                                && view.hover.take().is_some()
-                            {
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                            let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
-                            if let Some(view) = &mut this.garden
-                                && view.hover != hit
-                            {
-                                view.hover = hit;
-                                cx.notify();
-                            }
-                        }))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                                let Some(hit) =
-                                    garden_hit(&click_bounds, &click_layout, event.position, rem)
-                                else {
-                                    return;
-                                };
-                                let path = this.garden.as_mut().and_then(|view| {
-                                    view.focus = Some(hit);
-                                    match &view.state {
-                                        GardenLoad::Loaded(garden) => {
-                                            Some(garden.plants[hit].path.clone())
-                                        }
-                                        _ => None,
+                    .overflow_hidden()
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        if !*hovered
+                            && let Some(view) = &mut this.garden
+                            && view.hover.take().is_some()
+                        {
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
+                        if let Some(view) = &mut this.garden
+                            && view.hover != hit
+                        {
+                            view.hover = hit;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            let Some(hit) =
+                                garden_hit(&click_bounds, &click_layout, event.position, rem)
+                            else {
+                                return;
+                            };
+                            let path = this.garden.as_mut().and_then(|view| {
+                                view.focus = Some(hit);
+                                match &view.state {
+                                    GardenLoad::Loaded(garden) => {
+                                        garden.plants.get(hit).map(|plant| plant.path.clone())
                                     }
-                                });
-                                if let Some(path) = path {
-                                    this.open_vault_note(&path, window, cx);
+                                    _ => None,
                                 }
-                            }),
+                            });
+                            if let Some(path) = path {
+                                this.open_vault_note(&path, window, cx);
+                            }
+                        }),
+                    )
+                    .child(
+                        canvas(
+                            move |canvas_bounds, _, _| {
+                                *bounds.borrow_mut() = Some(canvas_bounds);
+                            },
+                            move |bounds, _, window, _| {
+                                paint(
+                                    &layout.borrow(),
+                                    &paint_garden,
+                                    colors,
+                                    selected,
+                                    bounds.origin,
+                                    window,
+                                );
+                            },
                         )
-                        .child(
-                            canvas(
-                                move |canvas_bounds, _, _| {
-                                    *bounds.borrow_mut() = Some(canvas_bounds);
-                                },
-                                move |bounds, _, window, _| {
-                                    paint(
-                                        &layout.borrow(),
-                                        &paint_garden,
-                                        colors,
-                                        selected,
-                                        bounds.origin,
-                                        window,
-                                    );
-                                },
-                            )
-                            .size_full(),
-                        ),
-                );
+                        .size_full(),
+                    );
+
+                {
+                    let layout = view.layout.borrow();
+                    for (folder, y) in &layout.labels {
+                        content = content.child(
+                            div()
+                                .absolute()
+                                .left(rems(1.25))
+                                .top(px(*y))
+                                .max_w(px((layout.width - rem * 2.5).max(rem * 4.)))
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(folder.clone()),
+                        );
+                    }
+                    for spot in &layout.spots {
+                        let plant = &garden.plants[spot.index];
+                        let is_selected = selected == Some(spot.index);
+                        let is_linked = selected
+                            .is_some_and(|index| garden.adjacency[index].contains(&spot.index));
+                        let color = if is_selected || is_linked {
+                            foreground
+                        } else {
+                            muted
+                        };
+                        let opacity = if selected.is_none() || is_selected || is_linked {
+                            1.
+                        } else {
+                            0.48
+                        };
+                        let plate_width = spot.slot - rem * 0.5;
+                        content = content.child(
+                            div()
+                                .absolute()
+                                .left(px(spot.x - plate_width * 0.5))
+                                .top(px(spot.base + rem * 0.5))
+                                .w(px(plate_width))
+                                .truncate()
+                                .text_center()
+                                .text_xs()
+                                .text_color(color)
+                                .opacity(opacity)
+                                .child(plant.title.clone()),
+                        );
+                    }
+                }
                 div()
                     .id("garden-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&scroll)
                     .child(content)
                     .into_any_element()
             }
@@ -504,20 +630,60 @@ impl Shell {
                     self.open_vault_note(&path, window, cx);
                 }
             }
-            "left" | "up" => {
-                if let Some(view) = &mut self.garden {
-                    view.focus = Some(focus.map_or(count - 1, |index| index.saturating_sub(1)));
+            "left" | "right" | "up" | "down" => {
+                let next = self
+                    .garden
+                    .as_ref()
+                    .and_then(|view| view.layout.borrow().step(focus, key, count))
+                    .filter(|index| *index < count);
+                if let Some(next) = next {
+                    if let Some(view) = &mut self.garden {
+                        // A resting mouse must not keep highlighting a plant the
+                        // keyboard has already left.
+                        view.hover = None;
+                        view.focus = Some(next);
+                    }
+                    self.reveal_garden_plant(next, window);
+                    cx.notify();
                 }
-                cx.notify();
-            }
-            "right" | "down" => {
-                if let Some(view) = &mut self.garden {
-                    view.focus = Some(focus.map_or(0, |index| (index + 1).min(count - 1)));
-                }
-                cx.notify();
             }
             _ => {}
         }
+    }
+
+    /// Scroll a keyboard-selected plant into view, with a margin.
+    fn reveal_garden_plant(&self, index: usize, window: &Window) {
+        let Some(view) = &self.garden else {
+            return;
+        };
+        let spot = {
+            let layout = view.layout.borrow();
+            layout.spot(index).map(|spot| (spot.top, spot.base))
+        };
+        let Some((top, base)) = spot else {
+            return;
+        };
+        let rem = f32::from(window.rem_size());
+        let bounds = view.scroll.bounds();
+        let height = f32::from(bounds.size.height);
+        if height <= 0. {
+            return;
+        }
+        let offset = view.scroll.offset();
+        let view_top = -f32::from(offset.y);
+        let margin = rem * 1.5;
+        let target_top = top - margin;
+        let target_bottom = base + margin;
+        let new_top = if target_top < view_top {
+            target_top
+        } else if target_bottom > view_top + height {
+            target_bottom - height
+        } else {
+            return;
+        };
+        let max = f32::from(view.scroll.max_offset().y).abs();
+        let y = (-new_top).clamp(-max, 0.);
+        view.scroll.set_offset(point(offset.x, px(y)));
     }
 
     /// Name, reference count and last edit for the hovered or focused plant.
@@ -546,12 +712,16 @@ impl Shell {
     /// Content width in px, mirroring the sidebar and rail layout.
     fn content_width(&self, window: &Window, rem: f32) -> f32 {
         let viewport = f32::from(window.viewport_size().width);
-        let show_sidebar = self.layout.sidebar && (self.vault.is_some() || self.error.is_some());
-        if show_sidebar {
-            (viewport - rem * (self.sidebar_width + 2.125)).max(rem * 8.)
-        } else {
-            viewport
+        if self.vault.is_none() && self.error.is_none() {
+            return viewport;
         }
+        // The rail stays when the sidebar hides, so only the panel's width goes.
+        let panel = if self.layout.sidebar {
+            self.sidebar_width
+        } else {
+            0.
+        };
+        (viewport - rem * (panel + 2.125)).max(rem * 8.)
     }
 }
 
@@ -566,7 +736,7 @@ impl GardenView {
             self.focus = None;
         } else {
             self.hover = self.hover.filter(|index| *index < count);
-            self.focus = Some(self.focus.map_or(0, |index| index.min(count - 1)));
+            self.focus = self.focus.map(|index| index.min(count - 1));
         }
     }
 }
@@ -586,7 +756,7 @@ fn garden_hit(
 
 fn folder_label(folder: &str) -> String {
     if folder.is_empty() {
-        "/".to_owned()
+        "Vault root".to_owned()
     } else {
         folder.to_owned()
     }
@@ -628,7 +798,8 @@ fn paint(
             let Some(other) = layout.spot(neighbour) else {
                 continue;
             };
-            let sag = spot.base.max(other.base) + rem * 1.1 + oy;
+            // Roots run under the nameplates, so the markers stay readable.
+            let sag = spot.base.max(other.base) + rem * 2.1 + oy;
             roots.move_to(point(px(spot.x + ox), px(spot.base + oy)));
             roots.cubic_bezier_to(
                 point(px(other.x + ox), px(other.base + oy)),
@@ -637,7 +808,7 @@ fn paint(
             );
         }
         if let Ok(path) = roots.build() {
-            window.paint_path(path, colors.accent.opacity(0.55));
+            window.paint_path(path, colors.accent.opacity(0.45));
         }
     }
 
@@ -658,9 +829,10 @@ fn paint(
         let plant = &garden.plants[spot.index];
         let highlighted = selected.is_none() || selected == Some(spot.index);
         let linked = connected.contains(&spot.index);
-        let opacity = if highlighted || linked { 1.0 } else { 0.22 };
+        let opacity = if highlighted || linked { 1.0 } else { 0.35 };
         let color = plant_color(plant, now, colors).opacity(opacity);
         let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
+        let height = spot.base - spot.top;
         let top_y = spot.top;
         let top_x = spot.x + lean;
 
@@ -686,23 +858,42 @@ fn paint(
         let mut leaf_path = PathBuilder::fill();
         for leaf in 0..leaves {
             let t = (leaf + 1) as f32 / (leaves + 1) as f32;
-            let attach_x = spot.x + lean * t;
-            let attach_y = spot.base - (spot.base - top_y) * t;
+            // Follow the stem's curve so leaves sit on it, not beside it.
+            let attach_x = spot.x + lean * (0.8 * t * (1. - t) + t * t);
+            let attach_y = spot.base - height * t;
             let side = if jitter(plant.seed, leaf as u32 + 1) > 0.5 {
                 1.
             } else {
                 -1.
             };
-            let length = rem * (0.35 + jitter(plant.seed, leaf as u32 + 9) * 0.25);
+            let spacing = height / (leaves + 1) as f32;
+            let length = (spacing * 0.9).clamp(rem * 0.3, rem * 0.8)
+                * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2);
             let tip_x = attach_x + side * length;
-            let tip_y = attach_y - length * 0.9;
-            leaf_path.add_polygon(
-                &[
-                    point(px(attach_x + ox), px(attach_y + oy - rem * 0.06)),
-                    point(px(tip_x + ox), px(tip_y + oy)),
-                    point(px(attach_x + ox), px(attach_y + oy + rem * 0.06)),
-                ],
-                true,
+            let tip_y = attach_y - length * (0.7 + jitter(plant.seed, leaf as u32 + 17) * 0.25);
+            let width = (length * 0.24).clamp(rem * 0.07, rem * 0.12);
+            leaf_path.move_to(point(px(attach_x + ox), px(attach_y + oy - width)));
+            leaf_path.cubic_bezier_to(
+                point(px(tip_x + ox), px(tip_y + oy)),
+                point(
+                    px(attach_x + ox + side * length * 0.35),
+                    px(attach_y + oy - length * 0.15 - width * 0.3),
+                ),
+                point(
+                    px(tip_x + ox - side * length * 0.25),
+                    px(tip_y + oy - width),
+                ),
+            );
+            leaf_path.cubic_bezier_to(
+                point(px(attach_x + ox), px(attach_y + oy + width)),
+                point(
+                    px(tip_x + ox - side * length * 0.25),
+                    px(tip_y + oy + width),
+                ),
+                point(
+                    px(attach_x + ox + side * length * 0.35),
+                    px(attach_y + oy - length * 0.15 + width * 0.3),
+                ),
             );
         }
         let flower = rem * (0.1 + jitter(plant.seed, 24) * 0.08);
@@ -717,6 +908,27 @@ fn paint(
         );
         if let Ok(path) = leaf_path.build() {
             window.paint_path(path, color);
+        }
+    }
+
+    // A 4px accent square, the same mark the calendar uses for today, says
+    // which plant has the keyboard without adding a ring or a second accent.
+    if let Some(selected) = selected
+        && let Some(spot) = layout.spot(selected)
+    {
+        let half = rem * 0.14;
+        let mut marker = PathBuilder::fill();
+        marker.add_polygon(
+            &[
+                point(px(spot.x + ox - half), px(spot.base + oy - half)),
+                point(px(spot.x + ox + half), px(spot.base + oy - half)),
+                point(px(spot.x + ox + half), px(spot.base + oy + half)),
+                point(px(spot.x + ox - half), px(spot.base + oy + half)),
+            ],
+            true,
+        );
+        if let Ok(path) = marker.build() {
+            window.paint_path(path, colors.accent);
         }
     }
 }
@@ -787,5 +999,46 @@ mod tests {
         };
         assert_eq!(garden.adjacency[index("a.md")], [index("b.md")]);
         assert_eq!(garden.adjacency[index("b.md")], [index("a.md")]);
+    }
+
+    #[test]
+    fn arrows_move_spatially_between_wrapped_rows() {
+        let garden = Garden::build(
+            (0..5).map(|index| note(&format!("n{index}.md"))).collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 400., 14.);
+        assert_eq!(layout.labels[0].0, "Vault root · 5");
+        assert_eq!(layout.rows.len(), 2);
+        assert_eq!(layout.rows[0].len(), 3);
+        // The nearest column is kept when moving between rows.
+        assert_eq!(layout.step(None, "down", 5), Some(0));
+        assert_eq!(layout.step(None, "up", 5), Some(4));
+        assert_eq!(layout.step(Some(1), "right", 5), Some(2));
+        assert_eq!(layout.step(Some(1), "left", 5), Some(0));
+        assert_eq!(layout.step(Some(1), "down", 5), Some(4));
+        assert_eq!(layout.step(Some(4), "up", 5), Some(1));
+        assert_eq!(layout.step(Some(0), "up", 5), Some(0));
+        assert_eq!(layout.step(Some(4), "down", 5), Some(4));
+    }
+
+    #[test]
+    fn the_name_under_a_plant_is_part_of_its_target() {
+        let garden = Garden::build(vec![note("a.md")], Vec::new());
+        let layout = Layout::compute(&garden, 400., 14.);
+        let spot = &layout.spots[0];
+        assert_eq!(layout.hit(spot.x, spot.base + 14., 14.), Some(0));
+        assert_eq!(layout.hit(spot.x, spot.base + 40., 14.), None);
+    }
+
+    #[test]
+    fn opening_the_garden_selects_nothing_until_the_keyboard_asks() {
+        let garden = Garden::build(vec![note("a.md")], Vec::new());
+        let mut view = GardenView {
+            state: GardenLoad::Loaded(Rc::new(garden)),
+            ..GardenView::default()
+        };
+        view.clamp();
+        assert_eq!(view.focus, None);
     }
 }

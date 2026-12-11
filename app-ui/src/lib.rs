@@ -32,6 +32,21 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/folder-plus.svg"
             ))));
         }
+        if path == "icons/git-branch.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/git-branch.svg"
+            ))));
+        }
+        if path == "icons/gitlab.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/gitlab.svg"
+            ))));
+        }
+        if path == "icons/sprout.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/sprout.svg"
+            ))));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 

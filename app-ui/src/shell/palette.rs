@@ -1,5 +1,6 @@
 //! Quick switcher, search, capture and command palettes.
 
+use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
 impl Shell {
@@ -702,27 +703,37 @@ impl Shell {
             command
         };
 
-        div()
-            .id("palette")
-            .test_support()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(rems(4.5))
-            .bg(overlay)
-            .on_action(cx.listener(Self::dismiss_palette))
-            .child(
-                div()
-                    .w(rems(37.5))
-                    .max_w_full()
-                    .flex()
-                    .flex_col()
-                    .child(command),
-            )
-            .into_any_element()
+        let panel = overlay_enter(
+            div()
+                .relative()
+                .w(rems(37.5))
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .child(command),
+            "palette-panel",
+            rems(0.),
+            rems(SETTLE_REMS),
+        );
+        overlay_enter(
+            div()
+                .id("palette")
+                .test_support()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .justify_center()
+                .items_start()
+                .pt(rems(4.5))
+                .bg(overlay)
+                .on_action(cx.listener(Self::dismiss_palette))
+                .child(panel),
+            "palette-backdrop",
+            rems(0.),
+            rems(0.),
+        )
+        .into_any_element()
     }
 }
 

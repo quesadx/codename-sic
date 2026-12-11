@@ -40,45 +40,64 @@ appearance.
 - One font: Lilex (OFL-1.1) for the UI and the editor, bundled so the app does not
   depend on system fonts. Editor 14px.
 - UI sizes stay on the existing rem scale: 14px rows and controls, 12px metadata and
-  status. No display sizes inside the app.
+  status. Every button label uses the 14px control size; metadata, section labels and
+  the status bar are the only roles that step down. No display sizes inside the app.
+- Section labels (project sections, Tasks group headers) use the 12px metadata size in
+  bold, so they read as headings while staying quieter than a row title. Task-list
+  markers are 12px muted: state, not title text.
+- Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
+  modes never resizes a heading.
 - Tab and panel titles are sentence case.
 
 ## Structure
 
-- Top bar 34px across the whole window: the File/View/Settings menus at the left, the
-  vault name muted at the right, and, when a vault is open, a `Search` + **Go to note**
-  control that opens the quick switcher centred in the window (the side regions take
-  equal width so it stays on the window's midline). There is no `sic` wordmark; the
-  window title carries the app name.
+- Top bar 34px across the whole window: a 34px trigger carries the three-line
+  Lucide `Menu` icon flush at the left, centred on the rail's icon column. Opening it
+  slides File, View and Settings out from behind the trigger as one quiet row: no
+  dividers, the same 12px leading inset and an even gap between labels, each the full
+  bar height. The trigger turns into an X while the strip is out, and the open menu
+  takes the active fill. The strip is an overlay, so the vault name at the right (12px
+  from the edge) and, when a vault is open, the `Search` + **Go to note** control that
+  opens the quick switcher stay put: the side regions take equal width to keep the
+  control on the window's midline. The bar's bottom hairline paints over the labels, so
+  the seam runs unbroken from edge to edge. There is no `sic` wordmark; the window title
+  carries the app name.
 - A 34px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): the five pane options (Notes,
-  Tasks, Calendar, Projects, Links) as 34px square cells at the top, then a hairline and
-  New note and New folder pinned to the bottom. The active option is filled, the others
-  take a hover fill, and every cell has a tooltip naming the pane and what it holds. The
-  rail shares the sidebar fill and is cut from the pane body by a hairline.
+  follows the sidebar when View moves it to the right): the six pane options (Notes,
+  Tasks, Calendar, Projects, Links, Garden) as 34px square cells at the top, then a
+  hairline, the Hide/Show sidebar cell, a hairline, and New note and New folder pinned
+  to the bottom. The active option is filled, the others take a hover fill, and every
+  cell has a tooltip naming the pane and what it holds. The rail stays when the sidebar
+  hides, so its toggle, a pane cell or the View menu brings the sidebar back. The rail
+  shares the sidebar fill and is cut from the pane body by a hairline.
 - Notes, Tasks, Projects and Links are lenses: selecting one may load data and move
   focus, but it never replaces the open note or closes the calendar/project surface. The
-  Calendar rail cell is the one destination: it opens the calendar tab and leaves the
-  note in its tab. Content otherwise changes only from an explicit open or close action.
-  When a dashboard is open, selecting Notes focuses the tree; Escape from a lens returns
-  to Notes without closing the surface, and the surface's close control, its tab close or
-  `ctrl-shift-c` closes the calendar.
+  Calendar and Garden rail cells are the destinations: each opens its dashboard tab and
+  leaves the note in its tab. Content otherwise changes only from an explicit open or
+  close action. When a dashboard is open, selecting Notes focuses the tree; Escape from a
+  lens returns to Notes without closing the surface, and the surface's close control, its
+  tab close or `ctrl-shift-c` closes the dashboard.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent
   per level, a chevron that folds a folder (the folded set persists in the workspace
   state) and the Markdown suffix hidden. A note row is its name only; folders and notes
-  share one text column so the eye scans one edge. A project folder carries a small
-  muted square marker after its name. Tasks and Projects pin one primary action at the
+  share one text column so the eye scans one edge. A project folder carries one muted
+  14px mark after its name: the GitHub or GitLab brand for a repository hosted there,
+  a git branch for another or remote-less repository, and a folder for a project with
+  no repository linked yet. The `_project.md` marker is plumbing, not a tree row: the
+  project page title opens it. A project row in the Projects pane shows its open task
+  count at the trailing edge when it has any, and the folder path only when titles
+  collide. Tasks and Projects pin one primary action at the
   bottom of the list (Capture task, New project); the Calendar Day list has none.
   Right-click a note for Open / Open in new tab / Rename / Reveal / Move to trash, a
   folder for Open project (when marked) / New note / New folder / Use as project /
   Rename / Reveal / Move to trash, and the empty list for the two create actions; the
   File menu repeats them for keyboard users. Moving to trash renames the entry into
   `.trash/` in the vault and closes its
-  tabs; a dirty buffer refuses it. The View menu can hide the sidebar or move it to
-  the right edge; the choice persists. The status bar counts the active pane; the
-  rail's filled cell marks which one.
+  tabs; a dirty buffer refuses it. The rail's Hide/Show cell or the View menu hides
+  the sidebar, which can also move to the right edge; the choice persists. The status
+  bar counts the active pane; the rail's filled cell marks which one.
 - Tasks is one pane with a 26px **By project** / **By due** header. By project is the
   inventory: every task grouped by project folder, closed rows muted. By due is the plan:
   open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
@@ -94,34 +113,45 @@ appearance.
   empty. The month grid marks a day with open due tasks with a 4px accent square. The
   empty calendar says No events yet and offers New event; saving creates `calendar/`.
 - Note tabs: one 34px strip above the content, flush left, with the close control
-  revealed when a tab is hovered, an overflow menu, a New note `+`, and the
-  Live/Source/Reading mode cell at the end. The active tab uses the content fill; the strip shares the sidebar
+  revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
+  cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
   directory and file name, or the full path when those collide. There is no second
   header row under the tabs. The open calendar or project is the last tab, named
   Calendar or the project title: it stays in the strip while a note is active, clicking
   it returns to that surface, and its close control closes the view.
 - Editor: the buffer starts directly under the tab strip and uses the full width;
-  the reading view reads in a 760px column centred in the pane so long lines stay
+  the reading view reads in a 672px column centred in the pane so long lines stay
   readable. Live Preview renders Markdown as the buffer changes and reveals the
   caret's construct as source; Source shows the same buffer plain; the mode is per
   tab and the reading view returns to whichever editing mode was active.
-- Garden: a dashboard tab with one horizontal bed per folder, a muted 12px folder
-  label and a 1px ground line. One plant per note, drawn in code: the stem scales with
-  note length, leaves count incoming references (at most 12), and the colour fades from
-  success green to muted gray over 30 days without an edit. Hover or keyboard focus
-  draws accent roots to every connected plant in any bed and dims the rest; click or
-  Enter opens the note. The status bar carries the name, reference count and last edit.
-  The content scrolls vertically and uses only theme colours and 1px lines.
+- Garden: a dashboard tab with one horizontal bed per folder, a muted 12px
+  `folder · count` label and a 1px ground line. One plant per note, drawn in code with
+  its name on a 12px marker under the ground; beds with few notes spread their plants
+  across the pane, crowded beds wrap. The stem scales with note length on a log curve,
+  leaves count incoming references (at most 12), and the colour fades from success green
+  to muted gray over 30 days without an edit. The garden opens undimmed; hover, or the
+  first arrow key, draws accent roots under the nameplates to every connected plant,
+  marks the selection with a 4px accent square and dims the rest. Left/right move within
+  a row and up/down between rows, scrolling the selection into view; a click on a plant
+  or its name, or Enter, opens the note. The status bar carries the name, reference
+  count and last edit, and the empty garden offers New note. The content scrolls
+  vertically and uses only theme colours and 1px lines.
 - Project page: a 34px header that wraps when narrow, with back, the folder-name title
-  (opens the project note), the muted folder path, New note, New task and close; then one
-  repository row with a muted status line, the declared path and an **Open** action, the
-  project's open tasks in the Tasks row style, and a muted closed-task count. Closed
+  (opens the project note), the muted folder path when it adds a parent (a top-level
+  project repeats its title and omits it), New note, New task, New event and close; the
+  header takes the content fill so it joins the project tab, as the calendar does. Under
+  it, one repository line: a branch mark, the declared path and an **Open** action, or a
+  single **Link repository** action when none is linked. Then the project's open tasks
+  under a `Tasks · n open` heading in the Tasks group-header style, the closed-task count
+  trailing on that same line, and the linked upcoming events under an Events heading when
+  any exist; an empty Events section is omitted instead of holding an empty line. Closed
   tasks are not rows and there is no notes list: the tree is the index. Escape returns to
   the previous note; back returns to the project list. There is no status, board,
   timeline, milestones or owners surface.
-- Toolbars, pane headers and the top bar share the sidebar fill; the status bar uses the
-  darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
+- Toolbars, pane headers and the top bar share the sidebar fill, except the calendar and
+  project headers, which take the content fill so they join their dashboard tabs; the
+  status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
   12px metadata carrying the active pane's count and the note's word and character
   counts on the left, and the caret's line/column plus zoom on the right, each fact a
   cell cut by a full-height hairline. The View menu can hide it.
@@ -129,16 +159,34 @@ appearance.
   backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
   both task groupings, New calendar event, ICS and quit. The event form has categories
   and a grouped Link select; both show their values as one line. A recurring event's
-  editor shows a muted "Series · only the stored occurrence is shown" line. List rows,
-  tabs and calendar entries carry a right-click menu with the same actions as their
-  keyboard and click paths.
+  editor shows a muted "Series · only the stored occurrence is shown" line; a short
+  window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
+  and calendar entries carry a right-click menu with the same actions as their keyboard
+  and click paths.
 - Empty content states carry their next step: no vault points at settings, no note
-  offers New note and Go to note, an empty calendar offers New event. A first run with
-  no vault and no vault-open error shows the vault state alone at the window centre:
-  the rail and sidebar stay hidden until a vault opens. A vault-open error keeps the
-  sidebar so its message stays visible.
+  offers New note and Go to note, an empty calendar offers New event. The state line
+  takes the primary text colour and its hint the muted one, so the state reads before
+  the instruction. A first run with no vault and no vault-open error shows the vault
+  state alone at the window centre: the rail and sidebar stay hidden until a vault
+  opens. A vault-open error keeps the sidebar so its message stays visible.
 - The window has a 640×480 minimum; calendar and project headers wrap to a second row
   instead of clipping when the content pane is narrow.
+
+## Motion
+
+One figure, 150 ms on the kit dropdown's ease-out curve. The top bar's menu strip
+slides out from behind its trigger and the trigger's icon fades into a close mark;
+floating surfaces (top-bar menus, the command palette, the event form) fade in while
+settling 0.5 rem from above, and a backdrop fades with its panel. Opening a folder in
+the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
+settles 0.5 rem down into the bottom corner; its time bar drains linearly over the four
+seconds it is readable. The sidebar is the one panel that resizes: it gives its
+width to the content and takes it back on the same curve, with the rail staying put.
+Everything else is instant: panes, tabs, dialogs and every other dismissal never
+animate, because the editor must answer the next keystroke, not the last click. The
+figure lives in `app-ui/src/shell/motion.rs` and every transition calls it; there are
+no loops and no hover motion, and GPUI renders the settled frame when the platform
+asks for reduced motion.
 
 ## Rules
 

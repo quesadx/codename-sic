@@ -351,6 +351,7 @@ impl Shell {
                 .project_at(self.project_selected)
                 .map(|project| project.path.clone()),
             SidebarPane::Calendar => None,
+            SidebarPane::Garden => None,
         };
         if let Some(path) = path {
             self.open_note(path, OpenMode::NewTab, window, cx);
@@ -400,6 +401,7 @@ impl Shell {
                 SidebarPane::Calendar => self.calendar_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
+                SidebarPane::Garden => self.notes_body(cx),
             }
         } else {
             empty_state("No vault open", muted).into_any_element()
@@ -447,6 +449,12 @@ impl Shell {
         let background = theme.sidebar;
         let border = theme.sidebar_border;
         let on_left = self.layout.sidebar_side == SidebarSide::Left;
+        let (toggle_label, toggle_icon) = match (self.layout.sidebar, on_left) {
+            (true, true) => ("Hide sidebar", IconName::PanelLeftClose),
+            (true, false) => ("Hide sidebar", IconName::PanelRightClose),
+            (false, true) => ("Show sidebar", IconName::PanelLeftOpen),
+            (false, false) => ("Show sidebar", IconName::PanelRightOpen),
+        };
 
         let mut cells = Vec::with_capacity(SidebarPane::ALL.len());
         for pane in SidebarPane::ALL {
@@ -465,6 +473,16 @@ impl Shell {
             .when(!on_left, |rail| rail.border_l_1().border_color(border))
             .children(cells)
             .child(div().flex_1())
+            .child(div().h(px(1.)).bg(border))
+            .child(rail_cell(
+                "rail-sidebar",
+                toggle_label,
+                Icon::new(toggle_icon),
+                toggle_label.to_owned(),
+                false,
+                cx,
+                |this, _, cx| this.toggle_sidebar(cx),
+            ))
             .child(div().h(px(1.)).bg(border))
             .child(rail_cell(
                 "rail-new-note",
@@ -497,6 +515,13 @@ impl Shell {
         let danger = theme.danger_foreground;
         let border = theme.sidebar_border;
         let by_project = self.task_grouping == TaskGrouping::Project;
+        // At the narrowest sidebar the two full labels no longer fit; the
+        // grouping names alone keep the header complete.
+        let (project_label, due_label) = if self.sidebar_width < 11.5 {
+            ("Project", "Due")
+        } else {
+            ("By project", "By due")
+        };
 
         let header = div()
             .id("task-grouping")
@@ -505,20 +530,22 @@ impl Shell {
             .items_center()
             .gap_1()
             .h(rems(1.625))
-            .px_2()
+            // 4px plus the buttons' own 8px aligns their text with the rows'
+            // 12px; the labels shorten below 11.5rem.
+            .px_1()
             .flex_shrink_0()
             .border_b_1()
             .border_color(border)
             .child(text_button(
                 "task-group-project",
-                "By project",
+                project_label,
                 by_project,
                 cx,
                 |this, _, cx| this.set_task_grouping(TaskGrouping::Project, cx),
             ))
             .child(text_button(
                 "task-group-due",
-                "By due",
+                due_label,
                 !by_project,
                 cx,
                 |this, _, cx| this.set_task_grouping(TaskGrouping::Due, cx),
@@ -531,11 +558,9 @@ impl Shell {
                     this.load_tasks(window, cx);
                 })
             }
-            TaskList::Loaded(tasks) if tasks.is_empty() => {
-                empty_tasks(tasks, by_project, muted, cx)
-            }
+            TaskList::Loaded(tasks) if tasks.is_empty() => empty_tasks(tasks, by_project, cx),
             TaskList::Loaded(tasks) if !by_project && self.task_groups.is_empty() => {
-                empty_tasks(tasks, by_project, muted, cx)
+                empty_tasks(tasks, by_project, cx)
             }
             TaskList::Loaded(tasks) => {
                 // The row model interleaves group headers and tasks once; the
@@ -599,6 +624,7 @@ impl Shell {
                                                     .test_support()
                                                     .aria_label(label.clone())
                                                     .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
                                                     .text_color(muted)
                                                     .px_3()
                                                     .pt_2()
@@ -699,7 +725,7 @@ impl Shell {
                     .child(empty_state_hint(
                         "No projects",
                         "Create one, or use an existing folder.",
-                        muted,
+                        cx,
                     ))
                     .child(div().flex_1())
                     .child(pane_action(
@@ -787,7 +813,7 @@ impl Shell {
                 })
             }
             BacklinkLoad::Loaded(paths) if paths.is_empty() => {
-                empty_state_hint("No backlinks", "No other note links here yet.", muted)
+                empty_state_hint("No backlinks", "No other note links here yet.", cx)
                     .into_any_element()
             }
             BacklinkLoad::Loaded(paths) => {
@@ -820,12 +846,16 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.layout.sidebar {
+            self.toggle_sidebar(cx);
+        }
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
             SidebarPane::Tasks => self.show_tasks(window, cx),
             SidebarPane::Calendar => self.show_calendar(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
+            SidebarPane::Garden => self.show_garden(window, cx),
         }
     }
 
@@ -957,6 +987,7 @@ impl Shell {
             .aria_label(header_label)
             .flex()
             .items_center()
+            .flex_wrap()
             .gap_2()
             .px_3()
             .pt_2()
@@ -964,9 +995,17 @@ impl Shell {
             .text_xs()
             .text_color(muted)
             .child(label)
-            .child(div().flex_1())
+            // The count keeps its own line rather than clipping when the
+            // sidebar is at its narrowest.
             .when(!count.is_empty(), |header| {
-                header.child(div().text_color(muted).child(count))
+                header.child(
+                    div()
+                        .ml_auto()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(muted)
+                        .child(count),
+                )
             });
 
         div()
@@ -993,24 +1032,19 @@ impl Shell {
 
 /// The Tasks pane with no rows to render. By due offers the way back to the
 /// closed tasks it hides.
-fn empty_tasks(
-    tasks: &[TaskRecord],
-    by_project: bool,
-    muted: Hsla,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
+fn empty_tasks(tasks: &[TaskRecord], by_project: bool, cx: &mut Context<Shell>) -> AnyElement {
     let mut body = div().flex_1().min_h_0().flex().flex_col();
     if by_project {
         body = body.child(empty_state_hint(
             "No tasks",
             "Capture a task or write - [ ] in a note.",
-            muted,
+            cx,
         ));
     } else {
         body = body.child(empty_state_hint(
             "No open tasks",
             "Capture a task or write - [ ] in a note.",
-            muted,
+            cx,
         ));
         if tasks
             .iter()

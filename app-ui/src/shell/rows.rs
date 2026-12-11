@@ -19,8 +19,9 @@ pub(super) fn task_row(
     let details_color = theme.muted_foreground;
     let details = task_details(task);
     let has_due = task.due.is_some();
-    let title = format!("{} {}", task_marker(&task.status), task.title);
-    let mut label = title.clone();
+    let marker = task_marker(&task.status);
+    let title = task.title.clone();
+    let mut label = format!("{marker} {title}");
     if !details.is_empty() {
         label.push_str(" · ");
         label.push_str(&details);
@@ -32,6 +33,7 @@ pub(super) fn task_row(
         .aria_label(label)
         .test_support()
         .flex_shrink_0()
+        .w_full()
         .flex()
         .items_center()
         .gap_2()
@@ -83,12 +85,21 @@ pub(super) fn task_row(
                 }
             }
         })
+        // The marker is state, not title text: 12px muted, as in the Day list.
+        .child(
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(details_color)
+                .child(marker),
+        )
         .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
         .when(!details.is_empty(), |row| {
             row.child(
                 div()
                     .flex_none()
-                    .max_w(rems(11.5))
+                    // Enough for a complete ISO due date; the title gives way.
+                    .max_w(relative(0.5))
                     .truncate()
                     .text_xs()
                     .text_color(details_color)
@@ -217,6 +228,7 @@ pub(super) fn calendar_task_row(
         .aria_label(label)
         .test_support()
         .flex_shrink_0()
+        .w_full()
         .flex()
         .items_center()
         .gap_2()
@@ -250,7 +262,8 @@ pub(super) fn calendar_task_row(
             row.child(
                 div()
                     .flex_none()
-                    .max_w(rems(11.5))
+                    // The due date is the row's one fact worth keeping whole.
+                    .max_w(relative(0.5))
                     .truncate()
                     .text_xs()
                     .text_color(muted)
@@ -286,6 +299,7 @@ pub(super) fn calendar_event_row(
         .aria_label(label)
         .test_support()
         .flex_shrink_0()
+        .w_full()
         .flex()
         .items_center()
         .gap_2()
@@ -315,20 +329,22 @@ pub(super) fn calendar_event_row(
         })
         .child(
             div()
-                .flex_none()
-                .w(rems(3.25))
-                .truncate()
-                .text_xs()
-                .text_color(muted)
-                .child(time),
-        )
-        .child(
-            div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_sm()
-                .child(item.summary.clone()),
+                .flex()
+                .items_center()
+                .gap_2()
+                .when(!time.is_empty(), |cell| {
+                    cell.child(div().flex_none().text_xs().text_color(muted).child(time))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .child(item.summary.clone()),
+                ),
         )
         .when(!item.categories.is_empty(), |row| {
             row.child(
@@ -337,7 +353,7 @@ pub(super) fn calendar_event_row(
                     .test_support()
                     .aria_label(item.categories.join(", "))
                     .flex_none()
-                    .max_w(rems(8.))
+                    .max_w(relative(0.25))
                     .truncate()
                     .text_xs()
                     .text_color(muted)
@@ -347,23 +363,17 @@ pub(super) fn calendar_event_row(
         .when_some(item.link.clone(), |row, link| {
             let label = crate::calendar_view::link_label(&link);
             row.child(
-                div()
-                    .id(format!("calendar-day-event-link-{index}"))
-                    .role(Role::Button)
-                    .aria_label(format!("Open {link}"))
-                    .test_support()
+                Button::new(format!("calendar-day-event-link-{index}"))
                     .flex_none()
-                    .max_w(rems(8.))
-                    .truncate()
-                    .cursor_pointer()
-                    .text_xs()
-                    .text_color(muted)
-                    .hover(move |chip| chip.text_color(foreground))
+                    .small()
+                    .ghost()
+                    .icon(Icon::default().path("icons/external-link.svg"))
+                    .accessibility_label(format!("Open {link}"))
+                    .tooltip(format!("Open {label}"))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_event_link(&link, window, cx);
-                    }))
-                    .child(label),
+                    })),
             )
         })
 }
@@ -388,6 +398,7 @@ pub(super) fn backlink_row(
         .aria_label(path.to_owned())
         .test_support()
         .flex_shrink_0()
+        .w_full()
         .flex()
         .items_center()
         .h(rems(1.625))

@@ -570,7 +570,7 @@ impl Shell {
                     .child(
                         Button::new(format!("tab-close:{}", tab.path))
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(IconName::Close))
                             .accessibility_label(format!(
                                 "Close {}{}",
@@ -609,7 +609,7 @@ impl Shell {
                     .child(
                         Button::new("tab-close:view")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(IconName::Close))
                             .accessibility_label(close_label)
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -646,7 +646,7 @@ impl Shell {
                     .px_3()
                     .border_l_1()
                     .border_color(border)
-                    .text_xs()
+                    .text_sm()
                     .text_color(muted)
                     .cursor_pointer()
                     .hover(move |button| button.bg(hover).text_color(foreground))
@@ -656,9 +656,11 @@ impl Shell {
                     .child(mode)
                     .into_any_element()
             });
+        // An empty bar would open a menu with nothing in it.
+        let has_tabs = !tabs.is_empty();
         let mut bar = TabBar::new("note-tabs")
             .w_full()
-            .menu(true)
+            .menu(has_tabs)
             .max_width(rems(15.).to_pixels(window.rem_size()))
             .track_scroll(&self.tab_scroll)
             // The kit's Tab is a fixed 32px at every zoom; match it so the tab

@@ -1,5 +1,6 @@
 //! Window chrome: zoom, sidebar sizing and the panel layout.
 
+use super::motion::ENTER;
 use super::*;
 
 impl Shell {
@@ -183,10 +184,27 @@ impl Layout {
 }
 
 impl Shell {
-    /// Show or hide the sidebar from the View menu.
+    /// Show or hide the sidebar from the View menu or the rail.
     pub(super) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.layout.sidebar = !self.layout.sidebar;
+        let seq = self.sidebar_motion.unwrap_or(0).wrapping_add(1);
+        self.sidebar_motion = Some(seq);
         self.layout.save(self.layout_path.as_deref());
+        if !self.layout.sidebar {
+            // Keep the panel mounted at zero width until the collapse ends;
+            // a reveal during it bumps the sequence and wins.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ENTER).await;
+                this.update(cx, |this, cx| {
+                    if this.sidebar_motion == Some(seq) {
+                        this.sidebar_motion = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         cx.notify();
     }
 

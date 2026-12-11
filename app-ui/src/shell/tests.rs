@@ -73,6 +73,20 @@ fn write(path: &Path, contents: &str) {
     fs::write(path, contents).expect("fixture file");
 }
 
+/// Reveal the top-bar menu strip and let its entrance settle, so its menu
+/// cells can be clicked by pointer in tests.
+fn reveal_menu_bar(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        if window.try_find("menu-file").is_none() {
+            window.click("menu-bar-toggle", cx);
+        }
+    })
+    .expect("reveal the menu bar");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    cx.run_until_parked();
+}
+
 fn git(directory: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .arg("-C")
@@ -181,7 +195,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     ];
     let mut collapsed = BTreeSet::new();
 
-    let rows = tree_rows(&folders, &notes, &collapsed);
+    let rows = tree_rows(&folders, &notes, &collapsed, &BTreeMap::new());
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
@@ -204,7 +218,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     );
 
     collapsed.insert("a".to_owned());
-    let rows = tree_rows(&folders, &notes, &collapsed);
+    let rows = tree_rows(&folders, &notes, &collapsed, &BTreeMap::new());
     let visible: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
@@ -214,6 +228,22 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
         .collect();
     // Folders first at the root, so `z/three.md` comes before `root.md`.
     assert_eq!(visible, [3, 2]);
+}
+
+#[test]
+fn tree_rows_skip_the_project_marker_note() {
+    let folders = vec!["p".to_owned()];
+    let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
+
+    let rows = tree_rows(&folders, &notes, &BTreeSet::new(), &BTreeMap::new());
+    let paths: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| match row {
+            TreeRow::Note { path, .. } => Some(path.as_ref()),
+            TreeRow::Folder { .. } => None,
+        })
+        .collect();
+    assert_eq!(paths, ["p/note.md"]);
 }
 
 #[gpui_kit::test]
@@ -603,6 +633,159 @@ fn info_notice_hides_after_its_time_bar_runs_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_menu_bar_slides_out_from_behind_its_trigger(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+
+    let (closed, rem_size) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("menu-file").is_none(),
+                "the strip starts hidden"
+            );
+            let trigger = window.find("menu-bar-toggle");
+            assert_eq!(trigger.expanded(), Some(false));
+            (trigger.bounds(), f32::from(window.rem_size()))
+        })
+        .expect("render the closed bar");
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.click("menu-bar-toggle", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("menu-bar-toggle").expanded(), Some(true));
+            window.find("menu-bar-cells").bounds().origin.x
+        })
+        .expect("reveal the menu bar");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("menu-bar-toggle").bounds(), closed);
+            assert_eq!(
+                window.find("menu-file").bounds().left(),
+                closed.right(),
+                "the strip starts at the trigger's trailing edge"
+            );
+            window.find("menu-bar-cells").bounds().origin.x
+        })
+        .expect("settle the menu bar");
+
+    assert!(
+        opening < settled,
+        "the strip enters from behind the trigger: {opening:?} then {settled:?}"
+    );
+    let travel = f32::from(settled - opening);
+    let expected = super::top_bar::MENU_STRIP_REMS * rem_size;
+    assert!(
+        (travel - expected).abs() < 0.5,
+        "the strip sweeps its own width: {travel} px, expected {expected} px"
+    );
+}
+
+#[gpui_kit::test]
+fn the_file_menu_settles_down_from_above(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("open the File menu");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("settle the File menu");
+
+    assert!(
+        opening < settled,
+        "the menu enters from above: {opening:?} then {settled:?}"
+    );
+    let drop = f32::from(settled - opening);
+    assert!(
+        (drop - 8.0).abs() < 0.5,
+        "the menu settles 0.5rem: {opening:?} then {settled:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn reduced_motion_opens_the_file_menu_settled(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("open the File menu");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("redraw the File menu");
+
+    assert_eq!(opening, settled);
+}
+
+#[gpui_kit::test]
+fn the_top_menu_cells_snap_to_the_bar(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("top-bar").bounds();
+        let trigger = window.find("menu-bar-toggle").bounds();
+        let file = window.find("menu-file").bounds();
+        let view = window.find("menu-view").bounds();
+        let settings = window.find("menu-settings").bounds();
+
+        for (name, cell) in [("File", file), ("View", view), ("Settings", settings)] {
+            assert_eq!(cell.top(), bar.top(), "{name} starts at the bar's top edge");
+            assert_eq!(
+                cell.size.height,
+                bar.size.height - px(1.),
+                "{name} fills the bar down to its bottom hairline"
+            );
+        }
+        assert_eq!(
+            trigger.left(),
+            bar.left(),
+            "the trigger sits flush with the rail below"
+        );
+        assert_eq!(file.left(), trigger.right(), "File follows the trigger");
+        assert_eq!(file.right(), view.left(), "File and View abut");
+        assert_eq!(view.right(), settings.left(), "View and Settings abut");
+
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("top-menu").bounds().left(),
+            view.left(),
+            "the panel hangs from its cell"
+        );
+    })
+    .expect("render the top bar");
+}
+
+#[gpui_kit::test]
 fn new_project_prompt_creates_a_project_folder(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -804,6 +987,79 @@ fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
         );
     })
     .expect("render chrome");
+}
+
+#[gpui_kit::test]
+fn empty_tab_strip_hides_the_tab_menu(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("more").is_some(),
+            "the strip has a tab menu while a tab is open"
+        );
+        window.press("ctrl-w", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("more").is_none(),
+            "an empty strip has no tab menu"
+        );
+    })
+    .expect("close the last tab");
+}
+
+#[gpui_kit::test]
+fn note_editors_hide_the_block_drag_grip(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(
+            !active_editor(shell.read(cx)).read(cx).grip_visible(),
+            "sic hides the gutter grip on every note editor"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_focused_caret_blinks(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+        window.render_frame(cx);
+    })
+    .expect("focus the note editor");
+    assert!(cx.update(|cx| editor.read(cx).cursor_visible()));
+
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| editor.read(cx).cursor_visible()));
+
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| editor.read(cx).cursor_visible()));
+
+    // Blur and refocus without moving the caret: the blink restarts.
+    cx.update_window(handle, |_, window, cx| {
+        let shell_focus = shell.read(cx).focus.clone();
+        window.focus(&shell_focus, cx);
+        window.render_frame(cx);
+        editor.update(cx, |editor, cx| editor.focus(window, cx));
+        window.render_frame(cx);
+    })
+    .expect("refocus the note editor");
+    assert!(cx.update(|cx| editor.read(cx).cursor_visible()));
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    assert!(!cx.update(|cx| editor.read(cx).cursor_visible()));
 }
 
 #[gpui_kit::test]
@@ -1621,6 +1877,28 @@ fn dirty_close_dialog_cancels_discards_and_saves(cx: &mut TestAppContext) {
             prompt.label().is_some_and(|text| text.contains("alpha.md")),
             "the dialog names the note"
         );
+        let body = prompt.bounds();
+        let discard = window.find("close-discard").bounds();
+        let cancel = window.find("close-cancel").bounds();
+        let save = window.find("close-save").bounds();
+        assert_eq!(
+            discard.left(),
+            body.left(),
+            "Discard starts at the footer's leading edge"
+        );
+        assert!(
+            discard.right() < cancel.left(),
+            "Cancel follows the destructive result"
+        );
+        assert!(
+            cancel.right() < save.left(),
+            "Save sits at the trailing edge"
+        );
+        assert_eq!(
+            save.right(),
+            body.right(),
+            "the primary result ends at the footer's trailing edge"
+        );
         assert_eq!(shell.read(cx).close_prompt.as_deref(), Some("alpha.md"));
         window.click("close-cancel", cx);
         window.render_frame(cx);
@@ -2295,6 +2573,84 @@ fn the_rail_pins_the_create_actions_below_the_panes(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_rail_toggle_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    let full = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let full = window.find("sidebar-panel").bounds().size.width;
+            assert_eq!(window.find("rail-sidebar").label(), Some("Hide sidebar"));
+            window.click("rail-sidebar", cx);
+            window.render_frame(cx);
+            assert!(!shell.read(cx).layout.sidebar);
+            assert_eq!(window.find("rail-sidebar").label(), Some("Show sidebar"));
+            assert!(window.try_find("sidebar-rail").is_some());
+            full
+        })
+        .expect("hide the sidebar from the rail");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let width = window.find("sidebar-panel").bounds().size.width;
+        assert!(
+            width > px(0.) && width < full,
+            "the sidebar gives its width away over time: {width:?} of {full:?}"
+        );
+    })
+    .expect("collapse frame");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar-panel").is_none());
+        // A pane cell reopens the panel instead of leaving the rail dead.
+        window.click("tab-notes", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar").is_some());
+    })
+    .expect("settle the collapse and reopen from a pane");
+
+    cx.executor().advance_clock(motion::ENTER * 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("sidebar-panel").bounds().size.width, full);
+        assert_eq!(window.find("rail-sidebar").label(), Some("Hide sidebar"));
+    })
+    .expect("settle the reveal");
+}
+
+#[gpui_kit::test]
+fn the_rail_opens_the_garden(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-garden", cx);
+    })
+    .expect("garden rail cell");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("tab-garden").selected(), Some(true));
+        assert_eq!(window.find("tab-notes").selected(), Some(false));
+        assert_eq!(shell.read(cx).pane, SidebarPane::Garden);
+        assert!(shell.read(cx).is_dashboard_open());
+        assert!(window.try_find("garden-loading").is_some() || window.try_find("garden").is_some());
+    })
+    .expect("garden open");
+}
+
+#[gpui_kit::test]
 fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -2807,6 +3163,7 @@ fn zoom_keys_scale_the_rem_and_clamp(cx: &mut TestAppContext) {
 fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -2849,6 +3206,7 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
 fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -2904,6 +3262,7 @@ fn view_menu_toggles_the_theme_and_saves_it(cx: &mut TestAppContext) {
     );
     cx.update(|cx| crate::theme::init(cx, app_runtime::Theme::Dark));
     shell.update(cx, |shell, _| shell.zoom = 1.5);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -2930,20 +3289,31 @@ fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
     // window whatever the stored layout says.
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("menu-view", cx);
         window.click("menu-view-sidebar", cx);
         window.render_frame(cx);
-        assert!(window.try_find("sidebar").is_none());
         assert!(!shell.read(cx).layout.sidebar);
+        // The panel stays mounted for its collapse; the rail keeps the way back.
+        assert!(window.try_find("sidebar-rail").is_some());
 
         window.click("menu-view", cx);
         window.click("menu-view-status", cx);
         window.render_frame(cx);
         assert!(window.try_find("status").is_none());
         assert!(!shell.read(cx).layout.status_bar);
+    })
+    .expect("hide panels");
+
+    cx.executor().advance_clock(motion::ENTER * 4);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar").is_none());
 
         window.click("menu-view", cx);
         window.click("menu-view-sidebar", cx);
@@ -2953,13 +3323,14 @@ fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).layout.sidebar_side, SidebarSide::Right);
         assert!(window.try_find("sidebar").is_some());
     })
-    .expect("layout menu");
+    .expect("restore and move the sidebar");
 }
 
 #[gpui_kit::test]
 fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -3000,6 +3371,7 @@ fn choosing_a_vault_opens_it_and_remembers_it(cx: &mut TestAppContext) {
         cx,
     );
     cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -3052,6 +3424,7 @@ fn changing_vault_with_a_dirty_tab_is_refused(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     append_to_editor(handle, " changed", cx);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -5223,6 +5596,62 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-editor").is_some());
         assert!(window.try_find("calendar-editor-delete").is_none());
         assert!(window.try_find("calendar-editor-series").is_none());
+        let form = window.find("calendar-editor").bounds();
+        let cancel = window.find("calendar-editor-cancel").bounds();
+        let save = window.find("calendar-editor-save").bounds();
+        assert!(
+            cancel.right() < save.left(),
+            "Save sits at the trailing edge"
+        );
+        let trailing = form.right() - px(16.);
+        assert!(
+            save.right() >= trailing - px(1.) && save.right() <= trailing + px(1.),
+            "the primary result ends at the form's padding edge"
+        );
+        let title = window.find("calendar-editor-title").bounds();
+        let date = window.find("calendar-editor-date").bounds();
+        let time = window.find("calendar-editor-time").bounds();
+        let categories = window.find("calendar-editor-categories").bounds();
+        let link = window.find("calendar-editor-link").bounds();
+        for (name, field) in [
+            ("date", date),
+            ("time", time),
+            ("categories", categories),
+            ("link", link),
+        ] {
+            assert_eq!(
+                field.size.height, title.size.height,
+                "{name} has the same field height as the title"
+            );
+        }
+        assert_eq!(date.bottom(), time.bottom(), "paired fields end together");
+        assert_eq!(
+            categories.bottom(),
+            link.bottom(),
+            "paired fields end together"
+        );
+        // A narrow content pane stacks each pair instead of letting a wrapped
+        // label push one control out of line.
+        shell.update(cx, |shell, cx| {
+            shell.set_sidebar_width(SIDEBAR_MAX_WIDTH, cx)
+        });
+        window.render_frame(cx);
+        let date = window.find("calendar-editor-date").bounds();
+        let time = window.find("calendar-editor-time").bounds();
+        let categories = window.find("calendar-editor-categories").bounds();
+        let link = window.find("calendar-editor-link").bounds();
+        assert!(
+            time.top() > date.bottom(),
+            "the time field wraps below the date"
+        );
+        assert!(
+            link.top() > categories.bottom(),
+            "the link field wraps below the categories"
+        );
+        assert_eq!(date.left(), time.left(), "stacked fields share a column");
+        assert_eq!(date.right(), time.right(), "stacked fields share a width");
+        shell.update(cx, |shell, cx| shell.set_sidebar_width(SIDEBAR_WIDTH, cx));
+        window.render_frame(cx);
         window.input("New event", cx);
         window.press("enter", cx);
     })
@@ -5255,6 +5684,28 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         assert!(window.try_find("calendar-editor-delete").is_some());
+        let form = window.find("calendar-editor").bounds();
+        let delete = window.find("calendar-editor-delete").bounds();
+        let cancel = window.find("calendar-editor-cancel").bounds();
+        let save = window.find("calendar-editor-save").bounds();
+        let leading = form.left() + px(16.);
+        assert!(
+            delete.left() >= leading - px(1.) && delete.left() <= leading + px(1.),
+            "Delete starts at the footer's leading edge"
+        );
+        assert!(
+            delete.right() < cancel.left(),
+            "Cancel follows the destructive result"
+        );
+        assert!(
+            cancel.right() < save.left(),
+            "Save sits at the trailing edge"
+        );
+        let trailing = form.right() - px(16.);
+        assert!(
+            save.right() >= trailing - px(1.) && save.right() <= trailing + px(1.),
+            "the primary result ends at the form's padding edge"
+        );
         window.press("ctrl-a", cx);
         window.input("Renamed", cx);
         window.press("enter", cx);
@@ -6685,10 +7136,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert_eq!(window.find("tab-projects").selected(), Some(true));
-        assert_eq!(
-            window.find("project-0").label(),
-            Some("Sic · 1 open · 2 notes")
-        );
+        assert_eq!(window.find("project-0").label(), Some("Sic · 1 open"));
         assert!(
             window.try_find("project-1").is_none(),
             "no legacy project rows"
@@ -6712,6 +7160,14 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert!(window.try_find("project-dashboard").is_some());
         assert_eq!(window.find("project-title").label(), Some("Sic"));
         assert_eq!(window.find("project-path").label(), Some("Projects/Sic"));
+        assert_eq!(
+            window.find("project-tasks-heading").label(),
+            Some("Tasks · 1 open")
+        );
+        assert!(
+            window.try_find("project-events-heading").is_none(),
+            "an empty events section takes no space"
+        );
         assert!(
             window.try_find("project-owners").is_none(),
             "owners are gone"
@@ -6891,7 +7347,7 @@ fn project_folders_carry_a_tree_marker_and_open_from_the_menu(cx: &mut TestAppCo
         window.render_frame(cx);
         assert_eq!(
             window.find("folder-Projects/Sic").label(),
-            Some("Sic, project folder")
+            Some("Sic, project folder, repository")
         );
         assert_eq!(
             window.find("folder-Projects").label(),
@@ -7126,6 +7582,16 @@ fn project_page_lists_linked_events_and_prefills_new_event(cx: &mut TestAppConte
             .expect("first event")
             .to_owned();
         assert!(first.contains("Lecture"), "{first:?}");
+        assert_eq!(
+            window.find("project-events-heading").label(),
+            Some("Events")
+        );
+        assert_eq!(window.find("project-tasks-heading").label(), Some("Tasks"));
+        assert!(
+            window.try_find("project-no-repo").is_some(),
+            "a project without a repo keeps one link action"
+        );
+        assert!(window.try_find("project-link-repo").is_some());
         let second = window
             .find("project-event-1")
             .label()
@@ -8242,6 +8708,7 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         cx.update(|cx| shell.read(cx).calendar.is_some()),
         "the calendar tab stays open"
     );
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -8478,6 +8945,61 @@ fn creating_a_note_in_a_folded_folder_unfolds_it(cx: &mut TestAppContext) {
     })
     .expect("create a note in a folded folder");
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn opening_a_folder_drops_its_rows_in_on_the_one_figure(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    // Twice: a later opening must animate as well, not only the first.
+    for _ in 0..2 {
+        let dropping = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                shell.update(cx, |shell, cx| {
+                    shell.toggle_folder("folder", cx);
+                    assert!(shell.tree_reveal.is_none(), "folding is instant");
+                    shell.toggle_folder("folder", cx);
+                    assert_eq!(
+                        shell
+                            .tree_reveal
+                            .as_ref()
+                            .map(|(folder, _)| folder.as_str()),
+                        Some("folder")
+                    );
+                });
+                window.render_frame(cx);
+                window.find("note-1").bounds().origin.y
+            })
+            .expect("open a folded folder");
+
+        cx.executor().advance_clock(motion::ENTER / 2);
+        cx.run_until_parked();
+        let mid = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                window.find("note-1").bounds().origin.y
+            })
+            .expect("mid-reveal frame");
+
+        cx.executor().advance_clock(motion::ENTER);
+        cx.run_until_parked();
+
+        let settled = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                assert!(shell.read(cx).tree_reveal.is_none());
+                window.find("note-1").bounds().origin.y
+            })
+            .expect("settle the reveal");
+
+        assert!(
+            dropping < mid && mid < settled,
+            "the rows drop into place over time: {dropping:?}, {mid:?}, {settled:?}"
+        );
+    }
 }
 
 #[gpui_kit::test]
@@ -8839,6 +9361,7 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
         "the first vault keeps its grouping"
     );
     let old_load = shell.read_with(cx, |shell, _| shell.task_load_id);
+    reveal_menu_bar(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -8950,7 +9473,10 @@ fn use_as_project_marks_an_existing_folder_in_place(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("project-title").label(), Some("notes"));
-        assert_eq!(window.find("project-path").label(), Some("notes"));
+        assert!(
+            window.try_find("project-path").is_none(),
+            "a top-level path repeats the title"
+        );
     })
     .expect("project page");
 }
@@ -9575,4 +10101,151 @@ fn due_commands_are_offered_only_with_a_task_in_reach(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
     assert_eq!(commands, ["Set due date", "Clear due date"]);
+}
+
+#[gpui_kit::test]
+fn project_folders_name_the_remote_host_in_their_mark(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    for (name, url) in [
+        ("Hub", "https://github.com/q/sic.git"),
+        ("Lab", "git@gitlab.com:q/sic.git"),
+        ("Forge", "https://codeberg.org/q/sic.git"),
+    ] {
+        let repo = temp.path().join(format!("repos/{name}"));
+        init_repo(&repo);
+        git(&repo, &["remote", "add", "origin", url]);
+        write(
+            &temp.path().join(format!("Projects/{name}/_project.md")),
+            &format!("---\nrepo: repos/{name}\n---\n# {name}\n"),
+        );
+    }
+    write(&temp.path().join("Projects/Plain/_project.md"), "# Plain\n");
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        for (name, label) in [
+            ("Hub", "Hub, project folder, GitHub repository"),
+            ("Lab", "Lab, project folder, GitLab repository"),
+            ("Forge", "Forge, project folder, repository"),
+            ("Plain", "Plain, project folder, no repository"),
+        ] {
+            assert_eq!(
+                window.find(format!("folder-Projects/{name}")).label(),
+                Some(label),
+                "{name}"
+            );
+        }
+    })
+    .expect("frame");
+}
+
+#[gpui_kit::test]
+fn the_calendar_header_keeps_every_action_at_the_minimum_window(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    // The category filter is the widest action; the header must still fit it.
+    let events = temp.path().join("calendar/one.ics");
+    let text = std::fs::read_to_string(&events).expect("fixture calendar");
+    write(
+        &events,
+        &text.replacen(
+            "SUMMARY:Release day\r\n",
+            "SUMMARY:Release day\r\nCATEGORIES:Design\r\n",
+            1,
+        ),
+    );
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.resize(size(px(640.), px(480.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        assert_eq!(window.bounds().size, size(px(640.), px(480.)));
+        let calendar = window.find("calendar").bounds();
+        assert!(
+            window.try_find("calendar-category-filter").is_some(),
+            "the categories load"
+        );
+        for action in [
+            "calendar-new",
+            "calendar-month",
+            "calendar-week",
+            "calendar-close",
+        ] {
+            let bounds = window.find(action).bounds();
+            assert!(
+                bounds.left() >= calendar.left() && bounds.right() <= calendar.right(),
+                "{action} stays inside the calendar pane: {bounds:?} in {calendar:?}"
+            );
+        }
+    })
+    .expect("minimum window");
+}
+
+#[gpui_kit::test]
+fn the_project_header_keeps_every_action_at_the_minimum_window(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.resize(size(px(640.), px(480.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        let header = window.find("project-header").bounds();
+        for action in [
+            "project-back",
+            "project-new-note",
+            "project-new-task",
+            "project-new-event",
+            "project-close",
+        ] {
+            let bounds = window.find(action).bounds();
+            assert!(
+                bounds.left() >= header.left() && bounds.right() <= header.right(),
+                "{action} stays inside the project header: {bounds:?} in {header:?}"
+            );
+        }
+    })
+    .expect("minimum window");
+}
+
+#[gpui_kit::test]
+fn the_event_form_keeps_its_footer_in_view_at_the_minimum_window(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.resize(size(px(640.), px(480.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        window.click("calendar-new", cx);
+        window.render_frame(cx);
+        let window_bounds = window.bounds();
+        let form = window.find("calendar-editor").bounds();
+        let save = window.find("calendar-editor-save").bounds();
+        assert!(
+            form.bottom() <= window_bounds.bottom(),
+            "the form stays inside the window: {form:?} in {window_bounds:?}"
+        );
+        assert!(
+            save.bottom() <= window_bounds.bottom(),
+            "Save stays in view: {save:?} in {window_bounds:?}"
+        );
+        // The title and fields share one scroll area; the footer is a sibling.
+        let fields = window.find("calendar-editor-fields").bounds();
+        assert!(
+            window.find("calendar-editor-title").bounds().bottom() <= fields.bottom(),
+            "the title is inside the scroll area"
+        );
+    })
+    .expect("minimum window");
 }

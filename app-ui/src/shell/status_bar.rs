@@ -48,6 +48,7 @@ impl Shell {
                         _ => self.pane.label().to_owned(),
                     }],
                     SidebarPane::Calendar => Vec::new(),
+                    SidebarPane::Garden => Vec::new(),
                     SidebarPane::Projects if self.project_open.is_some() => {
                         match self.open_project_ref() {
                             Some(_) => {

@@ -238,9 +238,11 @@ pub(super) fn centered_hint_message(
     id: &'static str,
     label: String,
     hint: String,
-    color: Hsla,
+    cx: &App,
     actions: Vec<AnyElement>,
 ) -> impl IntoElement {
+    let foreground = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
     div()
         .id(id)
         .aria_label(label.clone())
@@ -252,8 +254,8 @@ pub(super) fn centered_hint_message(
         .justify_center()
         .gap_1()
         .p_4()
-        .child(div().text_sm().text_color(color).child(label))
-        .child(div().text_xs().text_color(color).child(hint))
+        .child(div().text_sm().text_color(foreground).child(label))
+        .child(div().text_xs().text_color(muted).child(hint))
         .when(!actions.is_empty(), |state| {
             state.child(div().flex().items_center().gap_2().pt_3().children(actions))
         })
@@ -276,8 +278,10 @@ pub(super) fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement 
 pub(super) fn empty_state_hint(
     label: &'static str,
     hint: &'static str,
-    color: Hsla,
+    cx: &App,
 ) -> impl IntoElement {
+    let foreground = cx.theme().foreground;
+    let muted = cx.theme().muted_foreground;
     div()
         .id("sidebar-empty")
         .aria_label(label)
@@ -286,8 +290,8 @@ pub(super) fn empty_state_hint(
         .flex_col()
         .gap_1()
         .p_3()
-        .child(div().text_sm().text_color(color).child(label))
-        .child(div().text_xs().text_color(color).child(hint))
+        .child(div().text_sm().text_color(foreground).child(label))
+        .child(div().text_xs().text_color(muted).child(hint))
 }
 
 /// A sidebar load error with the one recovery action it supports.
@@ -385,7 +389,11 @@ pub(super) fn text_button(
         .when(active, move |button| {
             button.bg(active_background).text_color(foreground)
         })
-        .hover(move |button| button.bg(hover))
+        // A selected toggle keeps its fill under the pointer, as the kit's
+        // selected buttons and the list rows do.
+        .when(!active, move |button| {
+            button.hover(move |button| button.bg(hover))
+        })
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             on_click(this, window, cx);
         }))

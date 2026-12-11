@@ -69,18 +69,6 @@ impl Projects {
             })
             .count()
     }
-
-    /// Notes under the project folder, excluding its marker.
-    pub(super) fn note_count(&self, index: usize) -> usize {
-        let Some(project) = self.get(index) else {
-            return 0;
-        };
-        project
-            .notes
-            .iter()
-            .filter(|path| path.as_str() != project.path)
-            .count()
-    }
 }
 
 impl Projects {
@@ -423,6 +411,7 @@ impl Shell {
             Ok(hash) => {
                 self.repo_message = None;
                 self.apply_tab_text(&marker, NoteContent { text, hash }, window, cx);
+                self.rebuild_tree();
                 self.load_projects(window, cx);
             }
             Err(error) => self.repo_message = Some(error.to_string()),
@@ -751,10 +740,22 @@ impl Shell {
         };
 
         let header = self.project_header(project, cx);
-        let mut body: Vec<AnyElement> = Vec::new();
-        body.extend(self.project_events(project, cx));
-        body.extend(self.project_tasks(cx));
-        body.push(self.project_repo_row(project, cx));
+        // The repository is context, the tasks are the work, the events are the
+        // plan: identity first, then the two lists, rows contiguous inside a
+        // section and only the sections take a gap.
+        let body: Vec<AnyElement> = vec![
+            self.project_repo_row(project, cx),
+            div()
+                .flex()
+                .flex_col()
+                .children(self.project_tasks(cx))
+                .into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .children(self.project_events(project, cx))
+                .into_any_element(),
+        ];
 
         div()
             .id("project-dashboard")
@@ -773,8 +774,7 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .px_3()
+                    .gap_3()
                     .py_3()
                     .overflow_y_scroll()
                     .children(body),
@@ -783,22 +783,25 @@ impl Shell {
     }
 
     /// Upcoming events linked to the project folder or anything under it.
+    ///
+    /// The section is absent when there is nothing ahead: an empty "No events"
+    /// line would take space from the work rows without saying anything.
     fn project_events(&self, project: &FolderProject, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let mut rows = vec![section_label("Events", muted)];
         let today = jiff::ZonedDateTime::now().date();
 
         match &self.calendar_data {
-            CalendarLoad::Loading => {
-                rows.push(line("project-events-loading", "Loading events…", muted));
-            }
-            CalendarLoad::Error(error) => rows.push(sidebar_error(
-                "project-events-error",
-                error.clone(),
-                cx,
-                |this, window, cx| this.load_calendar(window, cx),
-            )),
+            CalendarLoad::Loading => Vec::new(),
+            CalendarLoad::Error(error) => vec![
+                section_heading("project-events-heading", "Events".to_owned(), None, muted),
+                sidebar_error(
+                    "project-events-error",
+                    error.clone(),
+                    cx,
+                    |this, window, cx| this.load_calendar(window, cx),
+                ),
+            ],
             CalendarLoad::Loaded(data) => {
                 let items: Vec<_> = data
                     .items
@@ -812,14 +815,20 @@ impl Shell {
                     .take(5)
                     .collect();
                 if items.is_empty() {
-                    rows.push(line("project-no-events", "No upcoming events", muted));
+                    return Vec::new();
                 }
+                let mut rows = vec![section_heading(
+                    "project-events-heading",
+                    "Events".to_owned(),
+                    None,
+                    muted,
+                )];
                 for (index, item) in items.into_iter().enumerate() {
                     rows.push(self.project_event_row(index, item, project, cx));
                 }
+                rows
             }
         }
-        rows
     }
 
     fn project_event_row(
@@ -841,6 +850,8 @@ impl Shell {
         let label = format!("{when} · {}", item.summary);
         let name = item.name.clone();
         let uid = item.uid.clone();
+        let menu_name = name.clone();
+        let menu_uid = uid.clone();
         let date = item.start;
         let link = item
             .link
@@ -865,6 +876,27 @@ impl Shell {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.open_project_event(name.clone(), uid.clone(), date, window, cx);
             }))
+            .context_menu({
+                let shell = cx.entity().downgrade();
+                move |menu, _, _| {
+                    let shell = shell.clone();
+                    let name = menu_name.clone();
+                    let uid = menu_uid.clone();
+                    menu.item(
+                        PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |this, cx| {
+                                this.open_project_event(
+                                    name.clone(),
+                                    uid.clone(),
+                                    date,
+                                    window,
+                                    cx,
+                                );
+                            });
+                        }),
+                    )
+                }
+            })
             .child(div().flex_none().text_xs().text_color(muted).child(when))
             .child(
                 div()
@@ -917,12 +949,16 @@ impl Shell {
         let muted = theme.muted_foreground;
         let foreground = theme.foreground;
         let border = theme.border;
-        let sidebar = theme.sidebar;
+        let background = theme.background;
         let title = project.title.clone();
+        // A top-level folder's path repeats its title, so show the path only
+        // when it adds a parent.
         let path = if project.folder.is_empty() {
-            "Vault root".to_owned()
+            Some("Vault root".to_owned())
+        } else if project.folder.contains('/') {
+            Some(project.folder.clone())
         } else {
-            project.folder.clone()
+            None
         };
         let folder = project.folder.clone();
         let note_target = (!folder.is_empty()).then(|| folder.clone());
@@ -933,12 +969,15 @@ impl Shell {
         let actions = div()
             .flex()
             .items_center()
+            .justify_end()
+            .flex_wrap()
             .gap_1()
-            .flex_shrink_0()
+            .ml_auto()
+            .min_w_0()
             .child(
                 Button::new("project-new-note")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(IconName::Plus))
                     .label("New note")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -954,7 +993,7 @@ impl Shell {
             .child(
                 Button::new("project-new-task")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(IconName::Plus))
                     .label("New task")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -970,11 +1009,21 @@ impl Shell {
             .child(
                 Button::new("project-new-event")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .icon(Icon::new(IconName::Plus))
                     .label("New event")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.new_project_event(event_folder.clone(), window, cx);
+                    })),
+            )
+            .child(
+                Button::new("project-close")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::Close))
+                    .accessibility_label("Close project")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_project(window, cx);
                     })),
             );
 
@@ -987,8 +1036,8 @@ impl Shell {
             .gap_2()
             .min_h(rems(2.125))
             .py_1()
-            .px_2()
-            .bg(sidebar)
+            .px_3()
+            .bg(background)
             .border_b_1()
             .border_color(border)
             .child(
@@ -1000,7 +1049,7 @@ impl Shell {
                     .child(
                         Button::new("project-back")
                             .ghost()
-                            .xsmall()
+                            .small()
                             .icon(Icon::new(IconName::ChevronLeft))
                             .label("Projects")
                             .accessibility_label("Back to projects")
@@ -1024,37 +1073,21 @@ impl Shell {
                             }))
                             .child(title),
                     )
-                    .child(
-                        div()
-                            .id("project-path")
-                            .test_support()
-                            .aria_label(path.clone())
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(path),
-                    ),
+                    .when_some(path, |row, path| {
+                        row.child(
+                            div()
+                                .id("project-path")
+                                .test_support()
+                                .aria_label(path.clone())
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(path),
+                        )
+                    }),
             )
-            .child(div().flex_1())
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .flex_shrink_0()
-                    .child(actions)
-                    .child(
-                        Button::new("project-close")
-                            .ghost()
-                            .xsmall()
-                            .icon(Icon::new(IconName::Close))
-                            .accessibility_label("Close project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.close_project(window, cx);
-                            })),
-                    ),
-            )
+            .child(actions)
             .into_any_element()
     }
 
@@ -1067,7 +1100,8 @@ impl Shell {
             .test_support()
             .flex()
             .flex_col()
-            .gap_1();
+            .gap_1()
+            .px_3();
 
         let row: AnyElement = if let Some(declared) = project.repo.as_deref() {
             let shell = cx.entity().downgrade();
@@ -1077,7 +1111,13 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().text_xs().text_color(muted).child("Repository"))
+                .h(rems(1.625))
+                .child(
+                    Icon::default()
+                        .path("icons/git-branch.svg")
+                        .size(rems(0.875))
+                        .text_color(muted),
+                )
                 .child(
                     div()
                         .id("project-repo-path")
@@ -1093,7 +1133,7 @@ impl Shell {
                 .child(
                     Button::new("project-open-repo")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .label("Open")
                         .accessibility_label("Open repository")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1122,13 +1162,11 @@ impl Shell {
                 .test_support()
                 .flex()
                 .items_center()
-                .gap_2()
-                .child(div().text_xs().text_color(muted).child("No repository"))
-                .child(div().flex_1())
+                .h(rems(1.625))
                 .child(
                     Button::new("project-link-repo")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(Icon::new(IconName::Plus))
                         .label("Link repository")
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1156,13 +1194,46 @@ impl Shell {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
-        let mut rows = vec![section_label("Tasks", muted)];
+        let visible = self.project_task_indices();
+        let open = visible.len();
+        let label = if open == 0 {
+            "Tasks".to_owned()
+        } else {
+            format!("Tasks · {open} open")
+        };
+        // The closed count rides on the section line: the status bar carries it
+        // too, so it never earns a row of its own.
+        let closed = match &self.tasks {
+            TaskList::Loaded(_) => {
+                let count = self.project_closed_count();
+                (count > 0).then(|| {
+                    let label = count_label(count, "closed task");
+                    div()
+                        .id("project-closed-count")
+                        .test_support()
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(label)
+                        .into_any_element()
+                })
+            }
+            _ => None,
+        };
+        let mut rows = vec![section_heading(
+            "project-tasks-heading",
+            label,
+            closed,
+            muted,
+        )];
         if let Some(message) = &self.task_message {
             rows.push(
                 div()
                     .id("project-task-message")
                     .test_support()
                     .aria_label(message.clone())
+                    .px_3()
                     .text_xs()
                     .text_color(danger)
                     .child(message.clone())
@@ -1178,7 +1249,6 @@ impl Shell {
                 |this, window, cx| this.load_projects(window, cx),
             )),
             TaskList::Loaded(tasks) => {
-                let visible = self.project_task_indices();
                 if visible.is_empty() {
                     rows.push(line("project-no-tasks", "No open tasks", muted));
                 }
@@ -1189,19 +1259,6 @@ impl Shell {
                     );
                 }
             }
-        }
-        if matches!(self.tasks, TaskList::Loaded(_)) {
-            let closed = count_label(self.project_closed_count(), "closed task");
-            rows.push(
-                div()
-                    .id("project-closed-count")
-                    .test_support()
-                    .aria_label(closed.clone())
-                    .text_xs()
-                    .text_color(muted)
-                    .child(closed)
-                    .into_any_element(),
-            );
         }
         rows
     }
@@ -1223,16 +1280,23 @@ impl Shell {
         let hover_background = theme.list_hover;
         let title = project.title.clone();
         let mut parts = Vec::new();
-        // A failed task load omits the count instead of claiming zero.
+        // A failed task load omits the count instead of claiming zero; zero open
+        // tasks is a clean state, not a fact worth the row.
         if matches!(self.tasks, TaskList::Loaded(_)) {
-            parts.push(format!("{} open", self.project_task_count(index)));
+            let open = self.project_task_count(index);
+            if open > 0 {
+                parts.push(format!("{open} open"));
+            }
         }
-        parts.push(count_label(self.note_count(index), "note"));
         if let Some(path) = self.row_path(index) {
             parts.push(path);
         }
         let detail = parts.join(" · ");
-        let label = format!("{title} · {detail}");
+        let label = if detail.is_empty() {
+            title.clone()
+        } else {
+            format!("{title} · {detail}")
+        };
         let open = cx.entity().downgrade();
         div()
             .id(format!("project-{index}"))
@@ -1241,6 +1305,7 @@ impl Shell {
             .aria_label(label)
             .test_support()
             .flex_shrink_0()
+            .w_full()
             .flex()
             .items_center()
             .gap_2()
@@ -1263,20 +1328,24 @@ impl Shell {
                 )
             })
             .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
-            .child(div().flex_none().text_xs().text_color(muted).child(detail))
+            .when(!detail.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        // The count stays whole at the default sidebar width.
+                        .max_w(relative(0.6))
+                        .truncate()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(detail),
+                )
+            })
             .into_any_element()
     }
 
     fn project_task_count(&self, index: usize) -> usize {
         match &self.projects {
             ProjectState::Loaded(projects) => projects.open_tasks(index, &self.tasks),
-            _ => 0,
-        }
-    }
-
-    fn note_count(&self, index: usize) -> usize {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.note_count(index),
             _ => 0,
         }
     }
@@ -1289,11 +1358,34 @@ impl Shell {
     }
 }
 
-fn section_label(label: &'static str, color: Hsla) -> AnyElement {
+/// A section heading inside the project page: 12px bold like the Tasks group
+/// headers, with an optional muted fact at the trailing edge.
+fn section_heading(
+    id: &'static str,
+    label: String,
+    trailing: Option<AnyElement>,
+    color: Hsla,
+) -> AnyElement {
     div()
-        .text_xs()
-        .text_color(color)
-        .child(label)
+        .id(id)
+        .test_support()
+        .aria_label(label.clone())
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .pb_1()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(color)
+                .child(label),
+        )
+        .children(trailing)
         .into_any_element()
 }
 
@@ -1302,6 +1394,7 @@ fn line(id: &'static str, label: &'static str, color: Hsla) -> AnyElement {
         .id(id)
         .test_support()
         .aria_label(label)
+        .px_3()
         .text_xs()
         .text_color(color)
         .child(label)

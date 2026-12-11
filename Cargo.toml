@@ -2,6 +2,11 @@
 resolver = "3"
 members = ["app-core", "app-cli", "app-runtime", "app-ui", "app-calendar", "app-projects", "app-git", "app-sync"]
 
+# sic patch: hide zorite-editor's gutter drag grip. See
+# vendor/zorite-editor/PATCH.md; drop this when upstream exposes a toggle.
+[patch.crates-io]
+zorite-editor = { path = "vendor/zorite-editor" }
+
 [workspace.package]
 version = "0.0.0"
 edition = "2024"

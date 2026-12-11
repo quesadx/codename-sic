@@ -32,16 +32,16 @@ use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableGroup, SearchableVec};
 use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt as _, status_bar::StatusBar,
 };
 use gpui_kit::{
     Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
-    DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
-    Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled,
-    Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative, rems,
-    size,
+    DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyBinding,
+    KeyDownEvent, Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size,
+    Styled, Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative,
+    rems, size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -195,9 +195,6 @@ const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(150);
 /// A confirmation toast leaves after this long; its time bar drains over the
 /// same span. Refusals stay until the next action, so they get no bar.
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
-
-/// The toast's entrance: short enough to read as immediate rather than animated.
-const NOTICE_ENTER_DURATION: Duration = Duration::from_millis(140);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     // The editor's own editing keys, scoped to its key context so the app's
@@ -430,6 +427,8 @@ pub struct Shell {
     app_paths: Option<AppPaths>,
     /// File, View or Settings menu open under the top bar.
     open_menu: Option<TopMenu>,
+    /// The top-bar menu strip is revealed; false leaves only its trigger.
+    menu_bar_open: bool,
     /// Open note tabs in strip order; each keeps its own editor and mode.
     tabs: Vec<NoteView>,
     active: Option<usize>,
@@ -508,6 +507,11 @@ pub struct Shell {
     layout: Layout,
     /// Where the layout is kept; None in tests.
     layout_path: Option<PathBuf>,
+    /// Sequence of the sidebar's current reveal or collapse; None paints it settled.
+    sidebar_motion: Option<u64>,
+    /// The folder whose rows are settling in, with the arm of its timer; None
+    /// paints the tree settled.
+    tree_reveal: Option<(String, u64)>,
     /// Vault folders the Notes tree keeps folded, by vault-relative path.
     collapsed: BTreeSet<String>,
     /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
@@ -617,17 +621,19 @@ enum SidebarPane {
     Calendar,
     Projects,
     Links,
+    Garden,
 }
 
 impl SidebarPane {
     /// Every pane in toolbar order. One list keeps the buttons, the labels and
     /// the info lines in step.
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Notes,
         Self::Tasks,
         Self::Calendar,
         Self::Projects,
         Self::Links,
+        Self::Garden,
     ];
 
     fn label(self) -> &'static str {
@@ -637,6 +643,7 @@ impl SidebarPane {
             Self::Calendar => "Calendar",
             Self::Projects => "Projects",
             Self::Links => "Links",
+            Self::Garden => "Garden",
         }
     }
 
@@ -648,6 +655,7 @@ impl SidebarPane {
             Self::Calendar => "tab-calendar",
             Self::Projects => "tab-projects",
             Self::Links => "tab-links",
+            Self::Garden => "tab-garden",
         }
     }
 
@@ -660,6 +668,7 @@ impl SidebarPane {
             Self::Calendar => "icons/calendar.svg",
             Self::Projects => "icons/folder.svg",
             Self::Links => "icons/external-link.svg",
+            Self::Garden => "icons/sprout.svg",
         };
         Icon::default().path(path)
     }
@@ -672,6 +681,7 @@ impl SidebarPane {
             Self::Calendar => "Events and due tasks by day",
             Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
+            Self::Garden => "Notes as plants on folder beds",
         }
     }
 }
@@ -839,7 +849,12 @@ impl NoteView {
         let (body, editor_events, words) = match result {
             Ok(content) => {
                 let NoteContent { text, hash } = content;
-                let editor = cx.new(|cx| EditorState::new(window, cx).with_text(text));
+                let editor = cx.new(|cx| {
+                    let mut editor = EditorState::new(window, cx).with_text(text);
+                    // sic hides the gutter drag grip; see vendor/zorite-editor.
+                    editor.set_grip_visible(false);
+                    editor
+                });
                 if self.live {
                     let style = crate::theme::syntax_style(cx);
                     editor.update(cx, |editor, cx| editor.set_markdown_style(style, cx));
@@ -1049,12 +1064,7 @@ impl Shell {
                 .and_then(|tab| view.notes.binary_search(&tab.path).ok());
         }
         let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
-            TreeRows::build(
-                &view.folders,
-                &view.notes,
-                &collapsed,
-                tree_row_height(zoom),
-            )
+            TreeRows::build(view, &collapsed, tree_row_height(zoom))
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         Self {
@@ -1063,6 +1073,7 @@ impl Shell {
             error,
             app_paths: app,
             open_menu: None,
+            menu_bar_open: false,
             tabs,
             active,
             pending_replace: None,
@@ -1106,6 +1117,8 @@ impl Shell {
             sidebar_width_path,
             layout,
             layout_path,
+            sidebar_motion: None,
+            tree_reveal: None,
             collapsed,
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
@@ -1299,6 +1312,7 @@ mod editor;
 mod format;
 mod garden;
 mod layout;
+mod motion;
 mod palette;
 mod panes;
 mod projects;

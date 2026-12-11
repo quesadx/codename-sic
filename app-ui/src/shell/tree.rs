@@ -1,7 +1,72 @@
 //! The vault tree: folder expansion, the folded-folder preference and the
 //! create, rename, trash and reveal actions behind its menus.
 
+use super::motion::{ENTER, SETTLE_REMS, overlay_enter};
 use super::*;
+
+/// The badge a project folder row carries after its name.
+///
+/// A folder with a `_project.md` marker is a project; the mark says whether it
+/// also points at a repository, and which host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProjectMark {
+    /// A repository whose `origin` (or first remote) is on GitHub.
+    GitHub,
+    /// A repository hosted on GitLab.
+    GitLab,
+    /// A linked repository on another host, or without a remote.
+    Repo,
+    /// A marker folder with no repository linked yet.
+    Unlinked,
+}
+
+impl ProjectMark {
+    /// The mark for a project that declares `repo` and whose repository reports
+    /// `remote`.
+    pub(super) fn new(linked: bool, remote: Option<&str>) -> Self {
+        if let Some(host) = remote.and_then(remote_host) {
+            let host = host.to_ascii_lowercase();
+            if host == "github.com" || host == "www.github.com" {
+                return Self::GitHub;
+            }
+            if host == "gitlab.com" || host == "www.gitlab.com" {
+                return Self::GitLab;
+            }
+        }
+        if linked { Self::Repo } else { Self::Unlinked }
+    }
+
+    /// The icon drawn at the row's trailing edge.
+    fn icon(self) -> Icon {
+        let path = match self {
+            Self::GitHub => "icons/github.svg",
+            Self::GitLab => "icons/gitlab.svg",
+            Self::Repo => "icons/git-branch.svg",
+            Self::Unlinked => "icons/folder.svg",
+        };
+        Icon::default().path(path)
+    }
+
+    /// The end of the row's accessible label.
+    fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub repository",
+            Self::GitLab => "GitLab repository",
+            Self::Repo => "repository",
+            Self::Unlinked => "no repository",
+        }
+    }
+}
+
+/// The host of a git remote URL: `https://host/…`, `ssh://git@host/…` or
+/// `git@host:…`.
+fn remote_host(url: &str) -> Option<&str> {
+    let url = url.trim();
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let host = rest.split(['/', ':']).next()?;
+    let host = host.rsplit('@').next()?;
+    (!host.is_empty()).then_some(host)
+}
 
 /// One visible row of the Notes tree.
 ///
@@ -14,8 +79,8 @@ pub(super) enum TreeRow {
         name: SharedString,
         depth: usize,
         expanded: bool,
-        /// The folder holds a `_project.md` marker.
-        project: bool,
+        /// The row is a project folder when this is set.
+        mark: Option<ProjectMark>,
     },
     Note {
         path: SharedString,
@@ -49,13 +114,14 @@ pub(super) struct TreeRows {
 }
 
 impl TreeRows {
+    /// Flatten `view` into rows, with each project folder's repository mark.
     pub(super) fn build(
-        folders: &[String],
-        notes: &[String],
+        view: &VaultView,
         collapsed: &BTreeSet<String>,
         row_height: Pixels,
     ) -> Self {
-        let rows = tree_rows(folders, notes, collapsed);
+        let marks = project_marks(&view.vault, &view.notes);
+        let rows = tree_rows(&view.folders, &view.notes, collapsed, &marks);
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
     }
@@ -85,12 +151,8 @@ pub(super) fn tree_rows(
     folders: &[String],
     notes: &[String],
     collapsed: &BTreeSet<String>,
+    marks: &BTreeMap<String, ProjectMark>,
 ) -> Vec<TreeRow> {
-    // Every marker note is in the same list, so membership costs no extra I/O.
-    let projects: BTreeSet<&str> = notes
-        .iter()
-        .filter_map(|path| app_projects::marker_folder(path))
-        .collect();
     let mut root = Branch::default();
     for folder in folders {
         let mut branch = &mut root;
@@ -114,32 +176,62 @@ pub(super) fn tree_rows(
         branch.notes.push((path, index));
     }
     let mut rows = Vec::with_capacity(folders.len() + notes.len());
-    push_rows(&root, 0, collapsed, &projects, &mut rows);
+    push_rows(&root, 0, collapsed, marks, &mut rows);
     rows
+}
+
+/// Every marker folder's repository mark, keyed by folder path.
+///
+/// One marker read and one local git lookup per project, so a tree change pays
+/// this, not every frame.
+// shortcut: the reads run on the UI thread; move them to the background when a
+// vault with many repositories folds with a visible hitch.
+fn project_marks(vault: &Vault, notes: &[String]) -> BTreeMap<String, ProjectMark> {
+    notes
+        .iter()
+        .filter_map(|path| {
+            let folder = app_projects::marker_folder(path)?;
+            let repo = app_projects::declared_repo(vault, path);
+            let remote = repo
+                .as_deref()
+                .and_then(|declared| app_projects::repo_path(vault.root(), declared))
+                .and_then(|path| app_git::remote_url(&path));
+            Some((
+                folder.to_owned(),
+                ProjectMark::new(repo.is_some(), remote.as_deref()),
+            ))
+        })
+        .collect()
 }
 
 fn push_rows(
     branch: &Branch<'_>,
     depth: usize,
     collapsed: &BTreeSet<String>,
-    projects: &BTreeSet<&str>,
+    marks: &BTreeMap<String, ProjectMark>,
     rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
+        let mark = marks.get(*path).copied();
         let path = SharedString::from(*path);
         let expanded = !collapsed.contains(path.as_str());
         rows.push(TreeRow::Folder {
             name: row_name(&path),
-            project: projects.contains(path.as_str()),
+            mark,
             path,
             depth,
             expanded,
         });
         if expanded {
-            push_rows(child, depth + 1, collapsed, projects, rows);
+            push_rows(child, depth + 1, collapsed, marks, rows);
         }
     }
     for (path, index) in &branch.notes {
+        // The project marker is plumbing, not a note the tree lists; the
+        // project page title opens it.
+        if app_projects::marker_folder(path).is_some() {
+            continue;
+        }
         let path = SharedString::from(*path);
         rows.push(TreeRow::Note {
             name: row_name(&path),
@@ -199,9 +291,20 @@ impl Shell {
                         sizes,
                         move |shell, range, _, cx| {
                             let selected = shell.vault.as_ref().and_then(|vault| vault.selected);
+                            let reveal = shell.tree_reveal.as_ref();
                             shell.tree.rows[range]
                                 .iter()
-                                .map(|row| Self::tree_row(row, selected, cx))
+                                .map(|row| {
+                                    let settling = reveal.and_then(|(folder, seq)| {
+                                        let path = match row {
+                                            TreeRow::Folder { path, .. }
+                                            | TreeRow::Note { path, .. } => path,
+                                        };
+                                        (path.as_ref() != folder && in_entry(path, folder))
+                                            .then_some(*seq)
+                                    });
+                                    Self::tree_row(row, selected, settling, cx)
+                                })
                                 .collect()
                         },
                     )
@@ -247,30 +350,37 @@ impl Shell {
             .into_any_element()
     }
 
-    fn tree_row(row: &TreeRow, selected: Option<usize>, cx: &mut Context<Self>) -> AnyElement {
+    fn tree_row(
+        row: &TreeRow,
+        selected: Option<usize>,
+        settling: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let foreground = theme.sidebar_foreground;
         let muted = theme.muted_foreground;
         let active_background = theme.list_active;
         let hover_background = theme.list_hover;
+        let row_path = match row {
+            TreeRow::Folder { path, .. } | TreeRow::Note { path, .. } => path.clone(),
+        };
 
-        match row {
+        let row = match row {
             TreeRow::Folder {
                 path,
                 name,
                 depth,
                 expanded,
-                project,
+                mark,
             } => {
                 let depth = *depth;
                 let expanded = *expanded;
-                let project = *project;
+                let mark = *mark;
                 let target = path.clone();
                 let menu_target = path.clone();
-                let label = if project {
-                    format!("{name}, project folder")
-                } else {
-                    format!("{name}, folder")
+                let label = match mark {
+                    Some(mark) => format!("{name}, project folder, {}", mark.label()),
+                    None => format!("{name}, folder"),
                 };
                 div()
                     .id(format!("folder-{path}"))
@@ -321,8 +431,8 @@ impl Shell {
                         .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .when(project, |row| {
-                        row.child(div().flex_none().w(px(4.)).h(px(4.)).bg(muted))
+                    .when_some(mark, |row, mark| {
+                        row.child(mark.icon().size(rems(0.875)).text_color(muted))
                     })
                     .into_any_element()
             }
@@ -376,6 +486,20 @@ impl Shell {
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     .into_any_element()
             }
+        };
+
+        // A folder's rows drop in together over the one entrance figure; the
+        // folder row itself was already on screen. Like every other dismissal,
+        // folding removes rows at once.
+        match settling {
+            Some(seq) => overlay_enter(
+                div().child(row),
+                format!("tree-reveal-{seq}-{row_path}"),
+                rems(0.),
+                rems(SETTLE_REMS),
+            )
+            .into_any_element(),
+            None => row,
         }
     }
 }
@@ -619,7 +743,31 @@ impl Shell {
     }
 
     pub(super) fn toggle_folder(&mut self, path: &str, cx: &mut Context<Self>) {
-        if !self.collapsed.remove(path) {
+        if self.collapsed.remove(path) {
+            // The rows drop in over the one entrance figure. The timer clears
+            // the arm after it settles so rows scrolled back into view do not
+            // replay it; a newer reveal bumps the arm and wins.
+            let seq = self
+                .tree_reveal
+                .as_ref()
+                .map_or(0, |(_, seq)| seq.wrapping_add(1));
+            self.tree_reveal = Some((path.to_owned(), seq));
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ENTER).await;
+                this.update(cx, |this, cx| {
+                    if this
+                        .tree_reveal
+                        .as_ref()
+                        .is_some_and(|(_, current)| *current == seq)
+                    {
+                        this.tree_reveal = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        } else {
             self.collapsed.insert(path.to_owned());
         }
         self.save_workspace();
@@ -683,7 +831,7 @@ impl Shell {
     pub(super) fn rebuild_tree(&mut self) {
         let height = tree_row_height(self.zoom);
         self.tree = match &self.vault {
-            Some(view) => TreeRows::build(&view.folders, &view.notes, &self.collapsed, height),
+            Some(view) => TreeRows::build(view, &self.collapsed, height),
             None => TreeRows::default(),
         };
     }
@@ -1199,5 +1347,47 @@ pub(super) fn join_path(parent: Option<&str>, name: &str) -> String {
     match parent.filter(|parent| !parent.is_empty()) {
         Some(parent) => format!("{parent}/{name}"),
         None => name.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_urls_pick_the_provider_mark() {
+        for url in [
+            "https://github.com/o/r.git",
+            "git@github.com:o/r.git",
+            "ssh://git@github.com:22/o/r.git",
+            "https://www.github.com/o/r",
+        ] {
+            assert_eq!(
+                ProjectMark::new(true, Some(url)),
+                ProjectMark::GitHub,
+                "{url}"
+            );
+        }
+        for url in [
+            "https://gitlab.com/o/r.git",
+            "git@gitlab.com:group/sub/r.git",
+        ] {
+            assert_eq!(
+                ProjectMark::new(true, Some(url)),
+                ProjectMark::GitLab,
+                "{url}"
+            );
+        }
+        assert_eq!(
+            ProjectMark::new(true, Some("https://gitlab.example.com/o/r")),
+            ProjectMark::Repo,
+            "a self-hosted host stays a plain repository"
+        );
+        assert_eq!(
+            ProjectMark::new(true, Some("file:///srv/git/r.git")),
+            ProjectMark::Repo
+        );
+        assert_eq!(ProjectMark::new(true, None), ProjectMark::Repo);
+        assert_eq!(ProjectMark::new(false, None), ProjectMark::Unlinked);
     }
 }

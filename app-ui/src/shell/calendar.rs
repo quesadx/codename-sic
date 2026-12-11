@@ -1,5 +1,7 @@
 //! Calendar views, event editor and ICS import/export.
 
+use super::dialogs::dialog_footer;
+use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
 use std::path::{Component, Path};
@@ -776,189 +778,233 @@ impl Shell {
         let border = theme.border;
         let overlay = theme.overlay;
 
-        let label = |text: &'static str| {
+        let field = |label: &'static str, id: &'static str, input: AnyElement| {
             div()
-                .text_xs()
-                .text_color(muted)
-                .child(text)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().text_color(muted).child(label))
+                .child(div().id(id).test_support().child(input))
                 .into_any_element()
         };
+        // Paired fields share a row only while the longest label fits; below
+        // that they wrap to one column instead of pushing a control out of line.
+        // 14.6875rem is 235px at the default 16px rem, the Time label's width.
+        let field_min = rems(14.6875);
 
-        let mut footer = DialogFooter::new();
-        if editor.source.is_some() {
-            footer = footer.child(
-                Button::new("calendar-editor-delete")
-                    .label("Delete")
-                    .danger()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.delete_calendar_event(window, cx);
-                    })),
-            );
-        }
-        footer = footer
-            .child(
-                Button::new("calendar-editor-cancel")
-                    .label("Cancel")
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.close_calendar_editor(window, cx);
-                    })),
-            )
-            .child(
-                Button::new("calendar-editor-save")
-                    .label("Save")
-                    .primary()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.save_calendar_event(window, cx);
-                    })),
-            );
-
-        div()
-            .id("calendar-editor-overlay")
-            .test_support()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .justify_center()
-            .items_start()
-            .pt(rems(4.5))
-            .bg(overlay)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
+        let destructive = editor.source.as_ref().map(|_| {
+            Button::new("calendar-editor-delete")
+                .label("Delete")
+                .danger()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.delete_calendar_event(window, cx);
+                }))
+                .into_any_element()
+        });
+        let footer = dialog_footer(
+            destructive,
+            Button::new("calendar-editor-cancel")
+                .label("Cancel")
+                .ghost()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_calendar_editor(window, cx);
-                    // Keep the same Escape from also closing the calendar now that
-                    // the editor is gone.
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .id("calendar-editor")
-                    .test_support()
-                    .w(rems(32.))
-                    .max_w_full()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .p_4()
-                    .border_1()
-                    .border_color(border)
-                    .bg(theme.popover)
-                    .text_color(theme.foreground)
-                    .child(DialogTitle::new().child(if editor.source.is_some() {
-                        "Edit event"
-                    } else {
-                        "New event"
-                    }))
-                    .child(label("Title"))
-                    .child(
-                        div().id("calendar-editor-title").test_support().child(
-                            Input::new(&editor.title)
-                                .aria_label("Event title")
-                                .text_sm(),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(label("Date"))
-                                    .child(div().id("calendar-editor-date").test_support().child(
-                                        Input::new(&editor.date).aria_label("Event date").text_sm(),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(label("Time (HH:MM, empty = all day)"))
-                                    .child(div().id("calendar-editor-time").test_support().child(
-                                        Input::new(&editor.time).aria_label("Event time").text_sm(),
-                                    )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(label("Categories (comma-separated)"))
-                                    .child(
-                                        div()
-                                            .id("calendar-editor-categories")
-                                            .test_support()
-                                            .child(
-                                                Input::new(&editor.categories)
-                                                    .aria_label("Event categories")
-                                                    .text_sm(),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_2()
-                                    .child(label("Link (project, note or folder)"))
-                                    .child(
-                                        div().id("calendar-editor-link").test_support().child(
-                                            Select::new(&editor.link)
-                                                .small()
-                                                .w_full()
-                                                .menu_width(rems(24.))
-                                                .menu_max_h(rems(14.))
-                                                .placeholder("No link")
-                                                .search_placeholder("Search projects and notes")
-                                                .cleanable(true)
-                                                .accessibility_label("Event link"),
+                })),
+            Button::new("calendar-editor-save")
+                .label("Save")
+                .primary()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.save_calendar_event(window, cx);
+                })),
+        );
+
+        overlay_enter(
+            div()
+                .id("calendar-editor-overlay")
+                .test_support()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .flex()
+                .flex_col()
+                .pt(rems(4.5))
+                .pb_3()
+                .bg(overlay)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.close_calendar_editor(window, cx);
+                        // Keep the same Escape from also closing the calendar now that
+                        // the editor is gone.
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .justify_center()
+                        .items_start()
+                        .child(overlay_enter(
+                            div()
+                                .id("calendar-editor")
+                                .test_support()
+                                .w(rems(32.))
+                                .max_w_full()
+                                // A short window scrolls the form instead of pushing
+                                // Save and Cancel past the bottom edge.
+                                .max_h_full()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .p_4()
+                                .border_1()
+                                .border_color(border)
+                                .bg(theme.popover)
+                                .text_color(theme.foreground)
+                                .child(
+                                    div()
+                                        .id("calendar-editor-fields")
+                                        .test_support()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .overflow_y_scroll()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .child(DialogTitle::new().child(
+                                            if editor.source.is_some() {
+                                                "Edit event"
+                                            } else {
+                                                "New event"
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_3()
+                                                .child(field(
+                                                    "Title",
+                                                    "calendar-editor-title",
+                                                    Input::new(&editor.title)
+                                                        .aria_label("Event title")
+                                                        .text_sm()
+                                                        .into_any_element(),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .gap_2()
+                                                        .child(
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Date",
+                                                                    "calendar-editor-date",
+                                                                    Input::new(&editor.date)
+                                                                        .aria_label("Event date")
+                                                                        .text_sm()
+                                                                        .into_any_element(),
+                                                                ),
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Time (HH:MM, empty = all day)",
+                                                                    "calendar-editor-time",
+                                                                    Input::new(&editor.time)
+                                                                        .aria_label("Event time")
+                                                                        .text_sm()
+                                                                        .into_any_element(),
+                                                                ),
+                                                            ),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .gap_2()
+                                                        .child(
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Categories (comma-separated)",
+                                                                    "calendar-editor-categories",
+                                                                    Input::new(&editor.categories)
+                                                                        .aria_label(
+                                                                            "Event categories",
+                                                                        )
+                                                                        .text_sm()
+                                                                        .into_any_element(),
+                                                                ),
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w(field_min)
+                                                                .child(field(
+                                                                "Link (project, note or folder)",
+                                                                "calendar-editor-link",
+                                                                Select::new(&editor.link)
+                                                                    .w_full()
+                                                                    .menu_width(rems(24.))
+                                                                    .menu_max_h(rems(14.))
+                                                                    .placeholder("No link")
+                                                                    .search_placeholder(
+                                                                        "Search projects and notes",
+                                                                    )
+                                                                    .cleanable(true)
+                                                                    .accessibility_label(
+                                                                        "Event link",
+                                                                    )
+                                                                    .into_any_element(),
+                                                            )),
+                                                        ),
+                                                )
+                                                .when(editor.recurring, |fields| {
+                                                    fields.child(
+                                            div()
+                                                .id("calendar-editor-series")
+                                                .test_support()
+                                                .aria_label(
+                                                    "Series · only the stored occurrence is shown",
+                                                )
+                                                .text_xs()
+                                                .text_color(muted)
+                                                .child(
+                                                    "Series · only the stored occurrence is shown",
+                                                ),
+                                        )
+                                                })
+                                                .when_some(
+                                                    editor.message.clone(),
+                                                    |fields, message| {
+                                                        fields.child(
+                                                            div()
+                                                                .id("calendar-editor-message")
+                                                                .test_support()
+                                                                .aria_label(message.clone())
+                                                                .text_xs()
+                                                                .text_color(danger)
+                                                                .child(message),
+                                                        )
+                                                    },
+                                                ),
                                         ),
-                                    ),
-                            ),
-                    )
-                    .when(editor.recurring, |form| {
-                        form.child(
-                            div()
-                                .id("calendar-editor-series")
-                                .test_support()
-                                .aria_label("Series · only the stored occurrence is shown")
-                                .text_xs()
-                                .text_color(muted)
-                                .child("Series · only the stored occurrence is shown"),
-                        )
-                    })
-                    .when_some(editor.message.clone(), |form, message| {
-                        form.child(
-                            div()
-                                .id("calendar-editor-message")
-                                .test_support()
-                                .aria_label(message.clone())
-                                .text_xs()
-                                .text_color(danger)
-                                .child(message),
-                        )
-                    })
-                    .child(footer),
-            )
-            .into_any_element()
+                                )
+                                .child(footer),
+                            "calendar-editor-panel",
+                            rems(0.),
+                            rems(SETTLE_REMS),
+                        )),
+                ),
+            "calendar-editor-backdrop",
+            rems(0.),
+            rems(0.),
+        )
+        .into_any_element()
     }
 
     pub(super) fn calendar_content(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -997,7 +1043,8 @@ impl Shell {
         let header = div()
             .flex()
             .flex_col()
-            .bg(theme.sidebar)
+            // The content fill joins the active Calendar tab; the sidebar fill left it floating.
+            .bg(background)
             .border_b_1()
             .border_color(border)
             .child(
@@ -1054,13 +1101,15 @@ impl Shell {
                                 |this, _, cx| this.calendar_today(cx),
                             )),
                     )
-                    .child(div().flex_1())
                     .child(
                         div()
                             .flex()
                             .items_center()
+                            .justify_end()
+                            .flex_wrap()
                             .gap_1()
-                            .flex_shrink_0()
+                            .ml_auto()
+                            .min_w_0()
                             .when(!categories.is_empty(), |row| {
                                 row.child(calendar_category_filter(
                                     categories,
@@ -1071,7 +1120,7 @@ impl Shell {
                             .child(
                                 Button::new("calendar-new")
                                     .ghost()
-                                    .xsmall()
+                                    .small()
                                     .icon(Icon::new(IconName::Plus))
                                     .label("New event")
                                     .accessibility_label("New event")
@@ -1096,7 +1145,7 @@ impl Shell {
                             .child(
                                 Button::new("calendar-close")
                                     .ghost()
-                                    .xsmall()
+                                    .small()
                                     .icon(Icon::new(IconName::Close))
                                     .accessibility_label("Close calendar")
                                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1346,7 +1395,9 @@ impl Shell {
                     .p_2()
                     .cursor_pointer()
                     .when(selected, |column| column.bg(active))
-                    .hover(move |column| column.bg(hover))
+                    .when(!selected, move |column| {
+                        column.hover(move |column| column.bg(hover))
+                    })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.select_calendar_day(date, cx);
                     }))
@@ -1521,7 +1572,7 @@ impl Shell {
             .cursor_pointer()
             .text_color(foreground)
             .when(selected, |day| day.bg(active))
-            .hover(move |day| day.bg(hover))
+            .when(!selected, move |day| day.hover(move |day| day.bg(hover)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.select_calendar_day(date, cx);
             }))
@@ -1595,10 +1646,9 @@ pub(super) fn calendar_category_filter(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let shell = cx.entity().downgrade();
-    let label = current.as_ref().map_or_else(
-        || "Category: All".to_owned(),
-        |name| format!("Category: {name}"),
-    );
+    // No "Category: All" sentence: the width belongs to the close control at
+    // the minimum window. The tooltip and menu name the filter.
+    let label = current.clone().unwrap_or_else(|| "All".to_owned());
     let accessible = format!(
         "Filter by category, current {}",
         current.as_deref().unwrap_or("All")
@@ -1608,6 +1658,7 @@ pub(super) fn calendar_category_filter(
         .small()
         .label(label)
         .accessibility_label(accessible)
+        .tooltip("Filter by category")
         .dropdown_menu(move |menu, _, _| {
             let all = shell.clone();
             let mut menu = menu.item(

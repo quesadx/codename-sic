@@ -1,5 +1,6 @@
 //! The shell render root that assembles the regions.
 
+use super::motion::{SETTLE_REMS, enter, width_enter};
 use super::*;
 
 impl Render for Shell {
@@ -14,6 +15,9 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(background)
+            // One UI size: chrome, rows, body and reading text all inherit 14px;
+            // metadata alone steps down to `text_xs`.
+            .text_sm()
             .text_color(foreground)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -27,6 +31,10 @@ impl Render for Shell {
                     }
                     return;
                 }
+                if this.menu_bar_open && event.keystroke.key == "escape" {
+                    this.toggle_menu_bar(cx);
+                    return;
+                }
                 // The event form is modal: only Escape closes it; everything else is
                 // for its inputs (or ignored when the shell holds focus).
                 if this.calendar_editor.is_some() {
@@ -36,7 +44,7 @@ impl Render for Shell {
                     return;
                 }
                 if this.is_dashboard_open()
-                    && this.pane == SidebarPane::Notes
+                    && this.pane == SidebarPane::Garden
                     && this.garden.is_some()
                 {
                     this.garden_key(&event.keystroke.key, window, cx);
@@ -158,20 +166,23 @@ impl Render for Shell {
                 let body = div().flex_1().min_h_0().flex();
                 // A first run with nothing to browse gives the window to the empty
                 // state; a vault-open error keeps the sidebar so its message stays.
-                let show_sidebar =
-                    self.layout.sidebar && (self.vault.is_some() || self.error.is_some());
-                if !show_sidebar {
+                // The rail outlives the sidebar, so its toggle can bring it back.
+                let chrome = self.vault.is_some() || self.error.is_some();
+                if !chrome {
                     body.child(self.content(window, cx))
-                } else if self.layout.sidebar_side == SidebarSide::Left {
-                    // The rail sits on the window edge; the sidebar keeps the
-                    // resizable edge the View menu can move to the right.
-                    body.child(self.rail(cx))
-                        .child(self.sidebar(cx))
-                        .child(self.content(window, cx))
                 } else {
-                    body.child(self.content(window, cx))
-                        .child(self.sidebar(cx))
-                        .child(self.rail(cx))
+                    let panel = self.sidebar_panel(cx);
+                    if self.layout.sidebar_side == SidebarSide::Left {
+                        // The rail sits on the window edge; the sidebar keeps the
+                        // resizable edge the View menu can move to the right.
+                        body.child(self.rail(cx))
+                            .when_some(panel, |body, panel| body.child(panel))
+                            .child(self.content(window, cx))
+                    } else {
+                        body.child(self.content(window, cx))
+                            .when_some(panel, |body, panel| body.child(panel))
+                            .child(self.rail(cx))
+                    }
                 }
             })
             .when(self.layout.status_bar, |root| {
@@ -186,6 +197,33 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// The sidebar panel, animating its width while it enters or leaves.
+    fn sidebar_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.layout.sidebar && self.sidebar_motion.is_none() {
+            return None;
+        }
+        let closing = !self.layout.sidebar;
+        let width = rems(self.sidebar_width);
+        let panel = div()
+            .id("sidebar-panel")
+            .test_support()
+            .flex()
+            .flex_shrink_0()
+            .overflow_hidden()
+            // A right sidebar keeps its rail-side edge pinned; its inner edge
+            // is the one that moves.
+            .when(self.layout.sidebar_side == SidebarSide::Right, |panel| {
+                panel.justify_end()
+            })
+            .child(self.sidebar(cx));
+        Some(match self.sidebar_motion {
+            Some(seq) => {
+                width_enter(panel, ("sidebar-panel-enter", seq), width, closing).into_any_element()
+            }
+            None => panel.w(width).into_any_element(),
+        })
+    }
+
     /// The Notes pane's action result as a bottom-right toast. It sits above
     /// the status bar, square on the popover fill, and a confirmation drains a
     /// hairline bar over the time it has left; a refusal has no bar and stays
@@ -230,11 +268,11 @@ impl Shell {
             toast
                 .with_animation(
                     ("notice-enter", self.notice_seq),
-                    Animation::new(NOTICE_ENTER_DURATION).with_easing(|t| 1.0 - (1.0 - t).powi(3)),
+                    enter(),
                     move |toast, delta| {
                         toast
                             .opacity(delta)
-                            .bottom(base + rems(0.25 * (1.0 - delta)))
+                            .bottom(base + rems(SETTLE_REMS * (1.0 - delta)))
                     },
                 )
                 .into_any_element(),

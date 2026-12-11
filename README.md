@@ -23,6 +23,29 @@ Without an interactive shell:
 nix develop -c ./scripts/check.sh
 ```
 
+### UI testing
+
+Agents run the app under Xephyr, a nested X server on a private display, so parallel
+sessions never fight over window focus, input or screenshots. Start one per shell and
+point the app and every X11 tool at it:
+
+```sh
+export DISPLAY=:$(( 100 + $$ % 100 ))   # private display, derived from this shell
+DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr "$DISPLAY" -screen 1440x900 -ac -noreset &
+env -u WAYLAND_DISPLAY nix develop -c cargo run -p app-ui -- /tmp/opencode/vault &
+WID=$(xdotool search --sync --name '^sic$')
+xdotool windowfocus --sync "$WID"       # Xephyr has no window manager
+xdotool key --window "$WID" ctrl+p
+nix shell nixpkgs#imagemagick -c import -window "$WID" /tmp/opencode/sic.png
+```
+
+Xephyr nests inside the host's XWayland (`DISPLAY=:0`), so `xdotool` and ImageMagick
+work even though the GNOME session blocks screenshots and key injection on the real
+display. Kill the app and its Xephyr when the test is done. Running `cargo run -p
+app-ui` on the host display is only for a human watching the real desktop. If Xephyr
+still will not start after a couple of tries, do not block: keep polishing with tests
+and logs, and record that UI evidence was skipped.
+
 ## Run and install
 
 The flake builds a release binary with its runtime libraries, desktop entry and icon:

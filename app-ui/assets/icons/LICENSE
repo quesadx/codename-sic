@@ -18,3 +18,8 @@ INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS
 OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
+
+The GitLab brand mark (`gitlab.svg`) comes from Simple Icons
+(https://simpleicons.org) under CC0-1.0. The GitHub mark is the one bundled by
+gpui-kit-assets, from the same catalogue. Both are trademarks of their owners,
+used only to identify the remote a project is hosted on.

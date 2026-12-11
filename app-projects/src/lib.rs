@@ -141,6 +141,15 @@ pub fn marker_folder(path: &str) -> Option<&str> {
     path.strip_suffix(MARKER)?.strip_suffix('/')
 }
 
+/// The `repo:` a marker note declares, read from the vault.
+///
+/// A missing or malformed marker reads as no repository; the project list reports
+/// the error, while a caller that only draws the folder treats it as unlinked.
+pub fn declared_repo(vault: &Vault, marker: &str) -> Option<String> {
+    let content = vault.read_note(marker).ok()?;
+    parse_marker(&content.text).ok().flatten()
+}
+
 /// Read the marker's only reserved key; every other key is ignored.
 fn parse_marker(text: &str) -> Result<Option<String>, ProjectError> {
     let parsed = note::parse(text)?;
@@ -513,6 +522,25 @@ mod tests {
                 "{invalid:?} should be refused"
             );
         }
+    }
+
+    #[test]
+    fn declared_repo_reads_only_the_repo_key() {
+        let (_directory, vault, _index) = indexed(&[
+            (
+                "Projects/sic/_project.md",
+                "---\nrepo: ../sic\n---\n# Sic\n",
+            ),
+            ("Projects/plain/_project.md", "# Plain\n"),
+            ("Projects/bad/_project.md", "---\nrepo: [broken\n---\n"),
+        ]);
+
+        assert_eq!(
+            declared_repo(&vault, "Projects/sic/_project.md").as_deref(),
+            Some("../sic")
+        );
+        assert_eq!(declared_repo(&vault, "Projects/plain/_project.md"), None);
+        assert_eq!(declared_repo(&vault, "Projects/bad/_project.md"), None);
     }
 
     #[test]

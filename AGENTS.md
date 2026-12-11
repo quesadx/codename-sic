@@ -51,6 +51,9 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` o
 - Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.13.0, the `opendal-*` 0.59.5
   crates, `calcard` 0.3.14, `libdav` 0.11.2, the keyring stores 1.0.1. Never run
   `cargo update` on them; upgrades are dedicated tasks with a decision record.
+- `vendor/zorite-editor/` is the pinned `zorite-editor 0.11.13` with two sic patches:
+  the gutter drag grip is hidden and the caret blinks. Re-apply its `PATCH.md` on a
+  zorite bump; drop the vendor and the `[patch.crates-io]` entry when upstream covers both.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
   (`scripts/check.sh` enforces both).
 - Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,
@@ -87,11 +90,11 @@ CI runs the same check on Ubuntu, macOS and Windows. Keep platform-specific code
 `cfg` and do not assume the Linux/Wayland host.
 
 UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are
-blocked. For a screenshot or real key injection, run the app under X11
-(`env -u WAYLAND_DISPLAY`), use `xdotool search --name '^sic$'` and
-`xdotool key --window <client-id> ...`, and capture with
-`nix shell nixpkgs#imagemagick -c import -window <frame-id> /tmp/sic.png`. Wayland runs
-are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
+blocked. Run the app under a private nested Xephyr display, one per session, so parallel
+agents never share window focus or screenshots; the recipe is in
+[README.md](README.md#ui-testing). If it will not start after a couple of tries, do not
+block: keep polishing with tests and logs and record the skipped UI evidence. Wayland
+runs are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
 
 ## Task workflow (every session)
 
@@ -150,9 +153,10 @@ Visual tokens, type and the flat, square, one-accent world live in
 - **Dialogs.** Window-scoped decisions use `gpui-kit`'s `Dialog` through
   `app-ui/src/shell/dialogs.rs`: 32 rem wide, 4.5 rem from the window top, popover
   fill, square, `DialogEntrance::None`. One title names the object and decision; the
-  body adds only the consequence. Footer order is `Cancel` (ghost), destructive result
-  (danger), primary result (primary) at the trailing edge. Enter commits the primary;
-  Escape and the backdrop cancel; focus returns where it came from.
+  body adds only the consequence. The footer puts the destructive result (danger) alone
+  at the leading edge, then `Cancel` (ghost) and the primary result (primary) at the
+  trailing edge. Enter commits the primary; Escape and the backdrop cancel; focus
+  returns where it came from.
 - **Unsaved changes.** Close, quit and dirty replace share the one Save / Discard /
   Cancel dialog; a flow owns a state flag and never stacks a second dialog.
 - **Copy.** Sentence case. Name the result on buttons (`Save`, `Discard`, `Delete`),

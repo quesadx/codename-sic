@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Note body text at 1x: `text_sm`, inherited by Reading and set explicitly for
+/// the editor. Reading headings scale from it.
+const NOTE_TEXT_REMS: f32 = 0.875;
+
 impl Shell {
     pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_vault = self.vault.is_some();
@@ -59,7 +63,7 @@ impl Shell {
                         "content",
                         "No vault open".to_owned(),
                         "Choose a folder to use as your vault.".to_owned(),
-                        muted,
+                        cx,
                         actions,
                     )
                     .into_any_element()
@@ -87,7 +91,7 @@ impl Shell {
                         "content-empty",
                         "No note open".to_owned(),
                         "Choose a note from the sidebar, or start a new one.".to_owned(),
-                        muted,
+                        cx,
                         actions,
                     )
                     .into_any_element()
@@ -114,11 +118,17 @@ impl Shell {
                             .child(
                                 div()
                                     .w_full()
-                                    .max_w(rems(47.5))
+                                    .max_w(rems(42.))
                                     .min_h_0()
                                     .px_8()
                                     .py_6()
-                                    .child(TextView::new(&note.preview_state).scrollable(true)),
+                                    .child(
+                                        TextView::new(&note.preview_state)
+                                            .style(preview_style(
+                                                rems(NOTE_TEXT_REMS).to_pixels(window.rem_size()),
+                                            ))
+                                            .scrollable(true),
+                                    ),
                             )
                             .into_any_element(),
                         NoteBody::Loaded { editor, .. } => div()
@@ -133,7 +143,7 @@ impl Shell {
                             .py_2()
                             // Zorite inherits the ambient text style; headings scale
                             // from this size.
-                            .text_size(rems(0.875))
+                            .text_size(rems(NOTE_TEXT_REMS))
                             .child(editor.clone())
                             .into_any_element(),
                     };
@@ -175,6 +185,7 @@ impl Shell {
                                         .test_support()
                                         .aria_label("Reload")
                                         .px_2()
+                                        .cursor_pointer()
                                         .text_color(accent)
                                         .hover(move |button| button.bg(hover))
                                         .on_click(cx.listener(Self::reload_note))
@@ -186,6 +197,7 @@ impl Shell {
                                         .test_support()
                                         .aria_label("Overwrite")
                                         .px_2()
+                                        .cursor_pointer()
                                         .text_color(accent)
                                         .hover(move |button| button.bg(hover))
                                         .on_click(cx.listener(Self::overwrite_note))
@@ -209,4 +221,22 @@ impl Shell {
             .when_some(tabs, |this, tabs| this.child(tabs))
             .child(body)
     }
+}
+
+/// Reading shares the editor's heading scale, so toggling Live/Reading never
+/// resizes a heading. Pixels come from the current rem, so zoom keeps scaling
+/// them.
+///
+/// shortcut: the multipliers mirror zorite 0.11.13's private `line_scale`;
+/// compare them when upgrading that pin.
+fn preview_style(body: Pixels) -> TextViewStyle {
+    let scale = |level: u8| match level {
+        1 => 1.8,
+        2 => 1.5,
+        3 => 1.3,
+        4 => 1.15,
+        5 => 1.05,
+        _ => 1.0,
+    };
+    TextViewStyle::default().heading_font_size(move |level, _| px(f32::from(body) * scale(level)))
 }
