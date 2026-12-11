@@ -339,6 +339,16 @@ D-0040 records the one-link event model; D-0041 records the link-only repository
 M12-003 updates PRODUCT, README and this plan. M12-004 audits the series and closes the
 link navigation and validation edges; the gate stays met.
 
+## M13 — Link integrity
+
+Renaming or moving a note or folder rewrites the wikilinks and local Markdown links that
+pointed at it (D-0042). No new entity or link table: one pass over the vault's note
+bytes. Event link paths remain as D-0040 describes.
+
+| Task | Title |
+|---|---|
+| [M13-001](tasks/M13-001-rename-rewrites-links.md) | Rewrite note links on rename and move |
+
 ## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **M9-001 go; M9-002 platform upgrade and M9-003 live editor core done on
