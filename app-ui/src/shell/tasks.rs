@@ -266,7 +266,13 @@ impl Shell {
     }
 
     /// Keep the selection on a row the current surface renders.
+    ///
+    /// A load in flight leaves the index alone; the project load clamps before
+    /// the task load lands, and resetting there would lose the selection.
     pub(super) fn clamp_task_selection(&mut self) {
+        if !matches!(self.tasks, TaskList::Loaded(_)) {
+            return;
+        }
         let visible = if self.pane == SidebarPane::Projects
             && self.showing_view
             && self.project_open.is_some()
@@ -295,6 +301,8 @@ impl Shell {
         }) else {
             return;
         };
+        // A clicked row is the selection when the user comes back to the pane.
+        self.task_selected = index;
         self.open_vault_note(&path, window, cx);
     }
 

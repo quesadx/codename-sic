@@ -6,7 +6,7 @@ use super::*;
 /// both before it can lay the pane out.
 enum TaskRow {
     Group { id: String, label: String },
-    Task(usize),
+    Task { index: usize, show_due: bool },
 }
 
 /// Group header height in rem: `text_xs` line box plus its top and bottom padding.
@@ -571,7 +571,10 @@ impl Shell {
                 let mut sizes = Vec::new();
                 if self.task_groups.is_empty() {
                     for index in 0..tasks.len() {
-                        rows.push(TaskRow::Task(index));
+                        rows.push(TaskRow::Task {
+                            index,
+                            show_due: true,
+                        });
                         sizes.push(size(px(0.), row_height));
                     }
                 } else {
@@ -587,8 +590,11 @@ impl Shell {
                             label,
                         });
                         sizes.push(size(px(0.), header_height));
+                        // Overdue spans several dates, so its rows keep the due; a
+                        // dated bucket already names it.
+                        let show_due = by_project || group.id == "overdue";
                         for &index in &group.tasks {
-                            rows.push(TaskRow::Task(index));
+                            rows.push(TaskRow::Task { index, show_due });
                             sizes.push(size(px(0.), row_height));
                         }
                     }
@@ -633,11 +639,17 @@ impl Shell {
                                                     .into_any_element(),
                                             );
                                         }
-                                        TaskRow::Task(index) => {
+                                        TaskRow::Task { index, show_due } => {
                                             if let Some(task) = tasks.get(*index) {
                                                 children.push(
-                                                    task_row(*index, task, selected == *index, cx)
-                                                        .into_any_element(),
+                                                    task_row(
+                                                        *index,
+                                                        task,
+                                                        selected == *index,
+                                                        sidebar_task_detail(task, *show_due),
+                                                        cx,
+                                                    )
+                                                    .into_any_element(),
                                                 );
                                             }
                                         }

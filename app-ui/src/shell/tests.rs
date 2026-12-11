@@ -192,10 +192,26 @@ fn due_groups_open_tasks_by_due_date() {
             ("overdue", "Overdue", vec![0]),
             ("today", "Today", vec![2]),
             ("tomorrow", "Tomorrow", vec![3]),
-            ("2026-11-30", "2026-11-30", vec![4]),
+            ("2026-11-30", "Mon 30 Nov", vec![4]),
             ("no-due", "No due date", vec![6]),
         ]
     );
+}
+
+#[test]
+fn sidebar_task_detail_names_the_axis_the_group_does_not() {
+    let mut task = task_record("folder/alpha.md", "todo", "task", Some("2026-11-20"), 0);
+
+    assert_eq!(sidebar_task_detail(&task, true), "20 Nov");
+    assert_eq!(sidebar_task_detail(&task, false), "alpha");
+
+    task.due = None;
+    task.scheduled = Some("2026-11-21".to_owned());
+    assert_eq!(sidebar_task_detail(&task, true), "sched 21 Nov");
+
+    task.scheduled = None;
+    task.priority = Some("high".to_owned());
+    assert_eq!(sidebar_task_detail(&task, true), "high");
 }
 
 #[test]
@@ -6581,11 +6597,17 @@ fn task_pane_capture_action_opens_the_prompt(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn tasks_by_due_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
-    let (temp, today, tomorrow, later) = due_fixture();
+    let (temp, today, _tomorrow, later) = due_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_due_pane(handle, cx);
 
+    let today_date = today.parse::<jiff::civil::Date>().expect("today");
+    let yesterday = today_date.yesterday().expect("yesterday");
+    let later_label = calendar_view::day_label(
+        later.parse::<jiff::civil::Date>().expect("later"),
+        today_date,
+    );
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
@@ -6596,24 +6618,27 @@ fn tasks_by_due_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
         assert_eq!(window.find("task-group-tomorrow").label(), Some("Tomorrow"));
         assert_eq!(
             window.find(format!("task-group-{later}")).label(),
-            Some(later.as_str())
+            Some(later_label.as_str())
         );
         assert_eq!(
             window.find("task-group-no-due").label(),
             Some("No due date")
         );
-        let overdue_row = window.find("task-0");
-        let overdue = overdue_row.label().expect("overdue label");
-        assert!(
-            overdue.starts_with("[ ] overdue task · due "),
-            "label was {overdue:?}"
+        let overdue_task = format!(
+            "[ ] overdue task · {} {}",
+            yesterday.day(),
+            yesterday.strftime("%b")
         );
-        let today_task = format!("[ ] today task · due {today} · alpha");
-        assert_eq!(window.find("task-1").label(), Some(today_task.as_str()));
-        let tomorrow_task = format!("[ ] tomorrow task · due {tomorrow} · beta");
-        assert_eq!(window.find("task-2").label(), Some(tomorrow_task.as_str()));
-        let later_task = format!("[ ] later task · due {later} · beta");
-        assert_eq!(window.find("task-3").label(), Some(later_task.as_str()));
+        assert_eq!(window.find("task-0").label(), Some(overdue_task.as_str()));
+        assert_eq!(
+            window.find("task-1").label(),
+            Some("[ ] today task · alpha")
+        );
+        assert_eq!(
+            window.find("task-2").label(),
+            Some("[ ] tomorrow task · beta")
+        );
+        assert_eq!(window.find("task-3").label(), Some("[ ] later task · beta"));
         assert_eq!(
             window.find("task-4").label(),
             Some("[ ] no due task · beta")
@@ -6750,7 +6775,7 @@ fn by_due_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let today_task = format!("[ ] saved task · due {today} · alpha");
+        let today_task = "[ ] saved task · alpha";
         let labels: Vec<String> = (0..8)
             .filter_map(|index| {
                 window
@@ -6759,7 +6784,7 @@ fn by_due_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
             })
             .collect();
         assert!(
-            labels.iter().any(|label| label == &today_task),
+            labels.iter().any(|label| label == today_task),
             "saved task missing from {labels:?}"
         );
         assert_eq!(window.find("task-group-today").label(), Some("Today"));
@@ -6802,19 +6827,16 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] alpha task · due 2026-11-20 · alpha")
+            Some("[ ] alpha task · 20 Nov")
         );
-        assert_eq!(
-            window.find("task-1").label(),
-            Some("[ ] later task · high · alpha")
-        );
+        assert_eq!(window.find("task-1").label(), Some("[ ] later task · high"));
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · beta")
+            Some("[ ] beta task · sched 21 Nov")
         );
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] done task · due 2026-11-19 · alpha")
+            Some("[x] done task · 19 Nov")
         );
         assert_eq!(window.find("task-0").selected(), Some(true));
         let status = window.find("status-vault");
@@ -6886,7 +6908,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] beta task · scheduled 2026-11-21 · beta")
+            Some("[x] beta task · sched 21 Nov")
         );
         window.press("end", cx);
         window.press("space", cx);
@@ -6899,7 +6921,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · beta")
+            Some("[ ] beta task · sched 21 Nov")
         );
     })
     .expect("beta open again");
@@ -6999,7 +7021,7 @@ fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
         // The refresh dropped alpha's tasks; only beta's task remains.
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] beta task · scheduled 2026-11-21 · beta")
+            Some("[ ] beta task · sched 21 Nov")
         );
         assert!(window.try_find("task-1").is_none());
     })
@@ -7105,7 +7127,7 @@ fn quick_capture_refreshes_the_tasks_pane(cx: &mut TestAppContext) {
         assert!(
             labels
                 .iter()
-                .any(|label| label == "[ ] captured task · due 2026-12-02"),
+                .any(|label| label == "[ ] captured task · 2 Dec"),
             "captured task missing from {labels:?}"
         );
         let status = window.find("status-vault");
@@ -10383,4 +10405,95 @@ fn the_event_form_keeps_its_footer_in_view_at_the_minimum_window(cx: &mut TestAp
         );
     })
     .expect("minimum window");
+}
+
+#[gpui_kit::test]
+fn clicking_a_task_marker_toggles_without_opening_the_note(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("task-toggle-1", cx);
+    })
+    .expect("toggle marker");
+    cx.run_until_parked();
+
+    assert!(
+        fs::read_to_string(temp.path().join("alpha.md"))
+            .expect("alpha")
+            .contains("- [x] later task"),
+        "the marker toggled its own note"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let toggled = (0..6).any(|index| {
+            window
+                .try_find(format!("task-{index}"))
+                .and_then(|row| row.label().map(str::to_owned))
+                .is_some_and(|label| label == "[x] later task · high")
+        });
+        assert!(toggled, "the toggled row is listed");
+        // The marker is a direct action, not a cursor move.
+        assert_eq!(window.find("task-0").selected(), Some(true));
+        assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
+    })
+    .expect("marker stays in the pane");
+}
+
+#[gpui_kit::test]
+fn opening_a_task_row_keeps_it_selected(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("task-2", cx);
+    })
+    .expect("open beta");
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|cx| shell.read(cx).task_selected), 2);
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("folder/beta.md".to_owned())
+    );
+
+    open_task_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("task-2").selected(), Some(true));
+    })
+    .expect("selection follows the click");
+}
+
+#[gpui_kit::test]
+fn reloading_tasks_keeps_the_pane_rows(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.load_tasks(window, cx));
+        window.render_frame(cx);
+        assert!(
+            window.try_find("sidebar-empty").is_none(),
+            "the pane dropped its rows for the loading state"
+        );
+        assert!(window.try_find("task-0").is_some());
+    })
+    .expect("reload tasks");
+
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("task-0").is_some());
+    })
+    .expect("reloaded tasks");
 }

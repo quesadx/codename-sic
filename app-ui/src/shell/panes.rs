@@ -42,11 +42,12 @@ impl Shell {
             return;
         };
         let index_path = self.index_path.clone();
-        // An open dashboard keeps its rows while the reload runs; swapping in the
-        // loading row would blank the board or the Day list mid-refresh.
-        let dashboard_open = self.showing_view
-            && (self.project_open.is_some() || self.pane == SidebarPane::Calendar);
-        if !dashboard_open {
+        // Keep rows already on screen while the reload runs; swapping in the
+        // loading row would blank a dashboard or the Tasks pane mid-refresh.
+        let keep_rows = (self.showing_view
+            && (self.project_open.is_some() || self.pane == SidebarPane::Calendar))
+            || matches!(self.tasks, TaskList::Loaded(_));
+        if !keep_rows {
             self.tasks = TaskList::Loading;
         }
         cx.spawn_in(window, async move |this, cx| {

@@ -6,6 +6,7 @@ pub(super) fn task_row(
     index: usize,
     task: &TaskRecord,
     selected: bool,
+    details: String,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static + use<> {
     let theme = cx.theme();
@@ -17,7 +18,6 @@ pub(super) fn task_row(
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let details_color = theme.muted_foreground;
-    let details = task_details(task);
     let has_due = task.due.is_some();
     let marker = task_marker(&task.status);
     let title = task.title.clone();
@@ -86,11 +86,22 @@ pub(super) fn task_row(
             }
         })
         // The marker is state, not title text: 12px muted, as in the Day list.
+        // It toggles in place like the Day list's marker; a row click opens the
+        // note.
         .child(
             div()
+                .id(format!("task-toggle-{index}"))
+                .role(Role::Button)
+                .aria_label("Toggle task")
+                .test_support()
                 .flex_none()
+                .cursor_pointer()
                 .text_xs()
                 .text_color(details_color)
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.toggle_task(index, window, cx);
+                }))
                 .child(marker),
         )
         .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
@@ -127,11 +138,49 @@ pub(super) fn task_details(task: &TaskRecord) -> String {
     if let Some(priority) = &task.priority {
         details.push(priority.clone());
     }
-    let source = task.path.rsplit('/').next().unwrap_or(&task.path);
-    if source != "Inbox.md" {
-        details.push(source.strip_suffix(".md").unwrap_or(source).to_owned());
+    if let Some(source) = task_source(task) {
+        details.push(source);
     }
     details.join(" · ")
+}
+
+/// The one trailing fact a Tasks-pane row shows.
+///
+/// The grouping already names one axis, so the row names the other; a joined
+/// detail line would leave the title a few characters at the default width.
+pub(super) fn sidebar_task_detail(task: &TaskRecord, show_due: bool) -> String {
+    let date = if show_due {
+        task.due.as_deref().or(task.scheduled.as_deref())
+    } else {
+        None
+    };
+    date.map(|value| {
+        let short = short_date(value);
+        // A scheduled date is not a deadline; the abbreviated term keeps the
+        // distinction while leaving the title its width.
+        if task.due.is_none() {
+            format!("sched {short}")
+        } else {
+            short
+        }
+    })
+    .or_else(|| task.priority.clone())
+    .or_else(|| task_source(task))
+    .unwrap_or_default()
+}
+
+/// `2026-11-20` as `20 Nov`, the form the calendar's day header uses.
+fn short_date(value: &str) -> String {
+    value.parse::<jiff::civil::Date>().map_or_else(
+        |_| value.to_owned(),
+        |date| format!("{} {}", date.day(), date.strftime("%b")),
+    )
+}
+
+/// The source note's display name, unless it is the default capture note.
+fn task_source(task: &TaskRecord) -> Option<String> {
+    let source = task.path.rsplit('/').next().unwrap_or(&task.path);
+    (source != "Inbox.md").then(|| source.strip_suffix(".md").unwrap_or(source).to_owned())
 }
 
 /// Open tasks first, then cancelled and done, each by due date and source order.
@@ -174,7 +223,7 @@ pub(super) struct TaskGroup {
 /// chronological (D-0014). Closed tasks are never part of By due.
 pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<TaskGroup> {
     let tomorrow = today.tomorrow().unwrap_or(today).to_string();
-    let today = today.to_string();
+    let today_iso = today.to_string();
     let mut groups: Vec<TaskGroup> = Vec::new();
     for (index, task) in tasks.iter().enumerate() {
         if task.status != TaskStatus::Todo.as_str() {
@@ -182,10 +231,16 @@ pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<
         }
         let (id, label) = match task.due.as_deref() {
             None => ("no-due".to_owned(), "No due date".to_owned()),
-            Some(due) if due < today.as_str() => ("overdue".to_owned(), "Overdue".to_owned()),
-            Some(due) if due == today => ("today".to_owned(), "Today".to_owned()),
+            Some(due) if due < today_iso.as_str() => ("overdue".to_owned(), "Overdue".to_owned()),
+            Some(due) if due == today_iso => ("today".to_owned(), "Today".to_owned()),
             Some(due) if due == tomorrow => ("tomorrow".to_owned(), "Tomorrow".to_owned()),
-            Some(due) => (due.to_owned(), due.to_owned()),
+            Some(due) => (
+                due.to_owned(),
+                due.parse::<jiff::civil::Date>().map_or_else(
+                    |_| due.to_owned(),
+                    |date| calendar_view::day_label(date, today),
+                ),
+            ),
         };
         match groups.last_mut() {
             Some(group) if group.id == id => group.tasks.push(index),

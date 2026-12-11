@@ -1257,8 +1257,14 @@ impl Shell {
                 }
                 for index in visible {
                     rows.push(
-                        task_row(index, &tasks[index], self.task_selected == index, cx)
-                            .into_any_element(),
+                        task_row(
+                            index,
+                            &tasks[index],
+                            self.task_selected == index,
+                            task_details(&tasks[index]),
+                            cx,
+                        )
+                        .into_any_element(),
                     );
                 }
             }
