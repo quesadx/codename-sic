@@ -1062,6 +1062,8 @@ impl Shell {
                             .id("project-title")
                             .test_support()
                             .aria_label(title.clone())
+                            // The page's own name outranks the path: the path gives
+                            // way first, and the name elides only past that.
                             .min_w_0()
                             .truncate()
                             .cursor_pointer()
@@ -1083,6 +1085,7 @@ impl Shell {
                                 .test_support()
                                 .aria_label(path.clone())
                                 .min_w_0()
+                                .flex_shrink(20.)
                                 .truncate()
                                 .text_xs()
                                 .text_color(muted)

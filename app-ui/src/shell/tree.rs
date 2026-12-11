@@ -414,6 +414,9 @@ impl Shell {
                     .aria_label(label)
                     .test_support()
                     .flex_shrink_0()
+                    // The list sizes rows to their content; a full row is what
+                    // lets a long name ellipsize instead of widening the list.
+                    .w_full()
                     .flex()
                     .h(rems(TREE_ROW_REMS))
                     .pl(rems(0.5 + depth as f32 * 0.75))
@@ -476,6 +479,9 @@ impl Shell {
                     .aria_label(path.clone())
                     .test_support()
                     .flex_shrink_0()
+                    // The list sizes rows to their content; a full row is what
+                    // lets a long name ellipsize instead of widening the list.
+                    .w_full()
                     .flex()
                     .h(rems(TREE_ROW_REMS))
                     .pl(rems(1.5 + depth as f32 * 0.75))

@@ -83,7 +83,10 @@ impl Shell {
         let zoom = (percent != 100).then(|| format!("{percent}%"));
         let border = cx.theme().status_bar_border;
         // Each fact is a cell cut by a full-height hairline, so the bar snaps to
-        // the same 26px grid as the rows above it.
+        // the same 26px grid as the rows above it. The last cell closes its
+        // group, mirroring the right group's leading cut; the window edges stay
+        // open.
+        let facts = cells.len();
         let mut bar = StatusBar::new().h(rems(1.625)).py_0().px_0().left(
             div()
                 .id("status-vault")
@@ -98,7 +101,9 @@ impl Shell {
                         .flex()
                         .items_center()
                         .px_3()
-                        .when(index > 0, |cell| cell.border_l_1().border_color(border))
+                        .when(index > 0, |cell| cell.border_l_1())
+                        .when(index + 1 == facts, |cell| cell.border_r_1())
+                        .border_color(border)
                         .child(cell)
                 })),
         );

@@ -2,7 +2,7 @@ use super::*;
 use std::fs;
 
 use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::test::{TestQueryExt, TestWindowExt};
+use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};
 use gpui_kit::{AnyWindowHandle, Entity, Modifiers, Point, TestAppContext, size};
 use tempfile::TempDir;
 
@@ -1724,12 +1724,16 @@ fn replace_prompt_is_modal_and_escape_cancels(cx: &mut TestAppContext) {
         );
 
         // The dialog owns the window: a ctrl-click behind it cannot open a tab.
-        window.click_with_modifiers(
+        window.click_with_options(
             "note-1",
-            Modifiers {
-                control: true,
-                ..Default::default()
-            },
+            ClickOptions::new()
+                // Full-width rows put the row centre under the dialog; click the
+                // part the backdrop covers.
+                .with_offset(point(px(6.), px(6.)))
+                .with_modifiers(Modifiers {
+                    control: true,
+                    ..Default::default()
+                }),
             cx,
         );
         window.render_frame(cx);
@@ -5319,7 +5323,7 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some(format!("[ ] today task · due {today} · tasks").as_str())
+            Some("[ ] today task · tasks")
         );
         assert_eq!(
             window.find("calendar-day-event-0").label(),
@@ -5367,7 +5371,7 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
         // The refresh re-sorted the open task to the first slot.
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some(format!("[ ] second task · due {today} · tasks").as_str())
+            Some("[ ] second task · tasks")
         );
         window.click("calendar-day-task-0", cx);
     })
@@ -5572,7 +5576,7 @@ fn calendar_tasks_render_when_events_fail(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-sidebar-error").is_some());
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some(format!("[ ] today task · due {today} · tasks").as_str())
+            Some("[ ] today task · tasks")
         );
         let header = window
             .find("calendar-day-header")

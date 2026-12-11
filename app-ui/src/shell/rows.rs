@@ -271,7 +271,9 @@ pub(super) fn calendar_task_row(
     let hover_background = theme.list_hover;
     let marker = task_marker(&task.status);
     let title = task.title.clone();
-    let details = task_details(task);
+    // The day header already names the date; the row carries the other fact
+    // (priority, then source note) so the title keeps its width.
+    let details = sidebar_task_detail(task, false);
     let mut label = format!("{marker} {title}");
     if !details.is_empty() {
         label.push_str(" · ");
