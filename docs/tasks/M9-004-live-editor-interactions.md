@@ -2,9 +2,9 @@
 id: M9-004
 title: Live editor interactions and hardening
 phase: M9
-status: todo
+status: doing
 depends_on: [M9-003]
-branch: ""
+branch: task/M9-004-live-editor-interactions
 ---
 
 ## Goal
@@ -105,6 +105,9 @@ keymap checks, accessibility output and screenshot paths.
   accessor; the test harness backspace/undo path changes the buffer without emitting
   `EditorEvent::Changed` (the shell settles dirty/words from the buffer each frame);
   `OpenLink`/`OpenWikiLink` are currently ignored.
+- 2026-12-10 agent: started. Routes the two link events through the existing resolver,
+  adds the missing `ctrl-w`/`ctrl-tab` bindings, and resets the host scroll on a tab
+  replace; the rest is verification evidence.
 
 ## Result
 
