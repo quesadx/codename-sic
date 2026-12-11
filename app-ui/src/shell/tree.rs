@@ -1,7 +1,7 @@
 //! The vault tree: folder expansion, the folded-folder preference and the
 //! create, rename, trash and reveal actions behind its menus.
 
-use super::motion::{ENTER, SETTLE_REMS, overlay_enter};
+use super::motion::{ENTER, row_enter};
 use super::*;
 
 /// The badge a project folder row carries after its name.
@@ -382,6 +382,31 @@ impl Shell {
                     Some(mark) => format!("{name}, project folder, {}", mark.label()),
                     None => format!("{name}, folder"),
                 };
+                let content = div()
+                    .id(format!("folder-body-{path}"))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .size_full()
+                    .child(
+                        Icon::new(if expanded {
+                            IconName::ChevronDown
+                        } else {
+                            IconName::ChevronRight
+                        })
+                        .size(rems(0.75))
+                        .text_color(muted),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .when_some(mark, |body, mark| {
+                        body.child(mark.icon().size(rems(0.875)).text_color(muted))
+                    });
+                let content = match settling {
+                    Some(seq) => row_enter(content, format!("tree-reveal-{seq}-{row_path}"))
+                        .into_any_element(),
+                    None => content.into_any_element(),
+                };
                 div()
                     .id(format!("folder-{path}"))
                     .role(Role::Button)
@@ -390,8 +415,6 @@ impl Shell {
                     .test_support()
                     .flex_shrink_0()
                     .flex()
-                    .items_center()
-                    .gap_1()
                     .h(rems(TREE_ROW_REMS))
                     .pl(rems(0.5 + depth as f32 * 0.75))
                     .pr_3()
@@ -421,19 +444,7 @@ impl Shell {
                             )
                         }
                     })
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(rems(0.75))
-                        .text_color(muted),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .when_some(mark, |row, mark| {
-                        row.child(mark.icon().size(rems(0.875)).text_color(muted))
-                    })
+                    .child(content)
                     .into_any_element()
             }
             TreeRow::Note {
@@ -446,6 +457,18 @@ impl Shell {
                 let depth = *depth;
                 let target = path.clone();
                 let menu_target = path.clone();
+                let content = div()
+                    .id(format!("note-body-{index}"))
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .size_full()
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()));
+                let content = match settling {
+                    Some(seq) => row_enter(content, format!("tree-reveal-{seq}-{row_path}"))
+                        .into_any_element(),
+                    None => content.into_any_element(),
+                };
                 div()
                     .id(format!("note-{index}"))
                     .role(Role::ListItem)
@@ -454,8 +477,6 @@ impl Shell {
                     .test_support()
                     .flex_shrink_0()
                     .flex()
-                    .items_center()
-                    .gap_1()
                     .h(rems(TREE_ROW_REMS))
                     .pl(rems(1.5 + depth as f32 * 0.75))
                     .pr_3()
@@ -483,24 +504,16 @@ impl Shell {
                         let shell = cx.entity().downgrade();
                         move |menu, _, _| note_menu(menu, shell.clone(), menu_target.clone())
                     })
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .child(content)
                     .into_any_element()
             }
         };
 
         // A folder's rows drop in together over the one entrance figure; the
-        // folder row itself was already on screen. Like every other dismissal,
-        // folding removes rows at once.
-        match settling {
-            Some(seq) => overlay_enter(
-                div().child(row),
-                format!("tree-reveal-{seq}-{row_path}"),
-                rems(0.),
-                rems(SETTLE_REMS),
-            )
-            .into_any_element(),
-            None => row,
-        }
+        // folder row itself was already on screen, and each row clips its own
+        // body so a settling row never paints over the row above it. Like every
+        // other dismissal, folding removes rows at once.
+        row
     }
 }
 

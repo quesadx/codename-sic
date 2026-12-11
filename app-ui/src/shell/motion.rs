@@ -59,3 +59,18 @@ pub(super) fn overlay_enter<E: Styled + IntoElement + 'static>(
             .top(rems(rest.0 - travel.0 * (1.0 - delta)))
     })
 }
+
+/// Drop a row's content into its row on the one figure.
+///
+/// The row's slot and fill are laid out before it appears, so only the label
+/// travels: the row's own clip keeps an entering row from painting over the
+/// folder row it drops from. Opacity stays at one, so the opened folder never
+/// flashes an empty gap while the rows settle.
+pub(super) fn row_enter<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    element.with_animation(id, enter(), |element, delta| {
+        element.top(rems(-SETTLE_REMS * (1.0 - delta)))
+    })
+}

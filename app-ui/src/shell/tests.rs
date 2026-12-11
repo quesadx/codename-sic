@@ -9037,7 +9037,7 @@ fn opening_a_folder_drops_its_rows_in_on_the_one_figure(cx: &mut TestAppContext)
                     );
                 });
                 window.render_frame(cx);
-                window.find("note-1").bounds().origin.y
+                window.find("note-body-1").bounds().origin.y
             })
             .expect("open a folded folder");
 
@@ -9046,7 +9046,7 @@ fn opening_a_folder_drops_its_rows_in_on_the_one_figure(cx: &mut TestAppContext)
         let mid = cx
             .update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
-                window.find("note-1").bounds().origin.y
+                window.find("note-body-1").bounds().origin.y
             })
             .expect("mid-reveal frame");
 
@@ -9057,7 +9057,7 @@ fn opening_a_folder_drops_its_rows_in_on_the_one_figure(cx: &mut TestAppContext)
             .update_window(handle, |_, window, cx| {
                 window.render_frame(cx);
                 assert!(shell.read(cx).tree_reveal.is_none());
-                window.find("note-1").bounds().origin.y
+                window.find("note-body-1").bounds().origin.y
             })
             .expect("settle the reveal");
 
