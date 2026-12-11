@@ -2,9 +2,9 @@
 id: M9-003
 title: Live editor core
 phase: M9
-status: todo
+status: doing
 depends_on: [M9-002]
-branch: ""
+branch: task/M9-003-live-editor-core
 ---
 
 ## Goal
