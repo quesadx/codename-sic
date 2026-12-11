@@ -6,7 +6,9 @@ impl Shell {
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
-        let mut cells = if self.pane == SidebarPane::Calendar {
+        let mut cells = if let Some(cells) = self.garden_status() {
+            cells
+        } else if self.pane == SidebarPane::Calendar {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
             match &self.calendar_data {

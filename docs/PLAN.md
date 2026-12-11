@@ -6,7 +6,8 @@ calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
-M9-003 live editor core landed on 2026-12-10 (M9-004 is todo); M13 link rewriting done
+M9-003 live editor core landed on 2026-12-10 (M9-004 is todo); M14 garden view done
+(M14-001, 2026-12-10); M13 link rewriting done
 (M13-001, 2026-12-10); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
@@ -51,6 +52,7 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M10 Projects as folders** | Folder projects, grouped tasks, due dates, repo link, workspace state | A new user runs the M10 release walkthrough without hand-editing metadata; check green |
 | **M11 Markdown-first surfaces** | One Tasks pane with By project / By due, project work surface, Calendar Day list with open due tasks, multi-day spans | The surface rule holds; groupings survive restart; the project page and Day list pass their checks; check green |
 | **M12 Course workspace** | Events link to one vault path, project pages list their events, repositories are a path and Open | A semester folder with two course projects links an event to one course; the Day list and course page both show it; check green |
+| **M14 Garden** | A notes-and-references garden tab: plants on folder beds, leaves from incoming links, roots to neighbours | 0, 1 and 1,000 notes open without lag; broken and self links add no leaves; check green |
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
@@ -355,6 +357,18 @@ paths remain as D-0040 describes.
 | Task | Title |
 |---|---|
 | [M13-001](tasks/M13-001-rename-rewrites-links.md) | Rewrite note links on rename and move |
+
+## M14 — Garden
+
+Done 2026-12-10 (M14-001). One plant per note on a folder bed; leaves count resolved
+incoming links, the stem scales with note length, and the colour fades to gray over 30
+days. Hover or keyboard focus draws roots to connected plants, click/Enter opens the
+note, and the status line carries name, references and last edit. Reuses the index
+(M1), resolved links (M7/M13), the dashboard tab and the theme.
+
+| Task | Title |
+|---|---|
+| [M14-001](tasks/M14-001-garden-view.md) | Garden view |
 
 ## M9 — Live Preview (post-release, spike-gated)
 

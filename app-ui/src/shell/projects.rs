@@ -628,6 +628,7 @@ impl Shell {
         self.project_message = None;
         self.repo_message = None;
         self.calendar = None;
+        self.garden = None;
         self.showing_view = true;
         self.clamp_task_selection();
         self.load_calendar(window, cx);
@@ -680,6 +681,7 @@ impl Shell {
         self.project_message = None;
         self.repo_message = None;
         self.calendar = None;
+        self.garden = None;
         self.showing_view = true;
         self.pane = SidebarPane::Projects;
         self.load_projects(window, cx);

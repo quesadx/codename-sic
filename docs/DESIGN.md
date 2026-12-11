@@ -106,6 +106,13 @@ appearance.
   readable. Live Preview renders Markdown as the buffer changes and reveals the
   caret's construct as source; Source shows the same buffer plain; the mode is per
   tab and the reading view returns to whichever editing mode was active.
+- Garden: a dashboard tab with one horizontal bed per folder, a muted 12px folder
+  label and a 1px ground line. One plant per note, drawn in code: the stem scales with
+  note length, leaves count incoming references (at most 12), and the colour fades from
+  success green to muted gray over 30 days without an edit. Hover or keyboard focus
+  draws accent roots to every connected plant in any bed and dims the rest; click or
+  Enter opens the note. The status bar carries the name, reference count and last edit.
+  The content scrolls vertically and uses only theme colours and 1px lines.
 - Project page: a 34px header that wraps when narrow, with back, the folder-name title
   (opens the project note), the muted folder path, New note, New task and close; then one
   repository row with a muted status line, the declared path and an **Open** action, the

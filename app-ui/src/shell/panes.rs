@@ -10,7 +10,7 @@ use super::*;
 /// what changed, instead of rebuilding both FTS tables for every pane open.
 /// shortcut: the first pane open on a cold index pays the full rebuild; seed the
 /// index at startup if that becomes visible.
-fn pane_index(vault: &Vault, index_path: Option<&Path>) -> Result<Index, String> {
+pub(super) fn pane_index(vault: &Vault, index_path: Option<&Path>) -> Result<Index, String> {
     match index_path {
         Some(path) => {
             let mut index = Index::open(path).map_err(|error| error.to_string())?;
@@ -243,6 +243,7 @@ impl Shell {
             self.load_calendar(window, cx);
         }
         self.project_open = None;
+        self.garden = None;
         self.repo_message = None;
         self.showing_view = true;
     }

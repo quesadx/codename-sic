@@ -1150,6 +1150,7 @@ impl Shell {
             }
             Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),
         }
+        self.reindex_links_if_visible(window, cx);
         cx.notify();
     }
 

@@ -154,6 +154,23 @@ pub struct NoteRecord {
     pub size: u64,
 }
 
+/// One note row for a whole-vault read, with its frontmatter `created` value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoteSummary {
+    pub path: String,
+    pub title: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub created: Option<String>,
+}
+
+/// A resolved link edge: `target` is the vault path the link lands on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkEdge {
+    pub source: String,
+    pub target: Option<String>,
+}
+
 /// A link or embed leaving a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkRecord {
@@ -457,6 +474,44 @@ impl Index {
             )
             .optional()
             .map_err(IndexError::from)
+    }
+
+    /// Every note's display facts and frontmatter `created` date in one read.
+    pub fn note_summaries(&self) -> Result<Vec<NoteSummary>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT n.path, n.title, n.size, n.mtime_ns,
+                    (SELECT f.value FROM frontmatter f
+                     WHERE f.note_id = n.id AND f.key = 'created')
+             FROM notes n ORDER BY n.path",
+        )?;
+        let rows = statement.query_map([], |row| {
+            let created: Option<String> = row.get(4)?;
+            Ok(NoteSummary {
+                path: row.get(0)?,
+                title: row.get(1)?,
+                size: row.get::<_, i64>(2)?.max(0) as u64,
+                mtime_ns: row.get(3)?,
+                // Frontmatter values are JSON, so a scalar string arrives quoted.
+                created: created
+                    .map(|value| serde_json::from_str::<String>(&value).unwrap_or(value)),
+            })
+        })?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+    }
+
+    /// Every resolved or unresolved link edge, with its source path.
+    pub fn link_edges(&self) -> Result<Vec<LinkEdge>, IndexError> {
+        let mut statement = self.connection.prepare(
+            "SELECT n.path, l.resolved_path
+             FROM links l JOIN notes n ON n.id = l.note_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(LinkEdge {
+                source: row.get(0)?,
+                target: row.get(1)?,
+            })
+        })?;
+        rows.collect::<Result<_, _>>().map_err(IndexError::from)
     }
 
     /// Notes whose indexed title matches exactly (ASCII case-insensitive).

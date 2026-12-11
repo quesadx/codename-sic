@@ -319,6 +319,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.show_projects(window, cx);
                     }
+                    CommandId::Garden => {
+                        self.close_palette(window, cx);
+                        self.show_garden(window, cx);
+                    }
                     CommandId::SearchNotes => {
                         self.close_palette(window, cx);
                         self.open_search(&OpenSearch, window, cx);

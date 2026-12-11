@@ -107,7 +107,7 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 20] = [
+const COMMANDS: [(&str, CommandId); 21] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -122,6 +122,7 @@ const COMMANDS: [(&str, CommandId); 20] = [
     ("Group tasks by project", CommandId::GroupByProject),
     ("Group tasks by due", CommandId::GroupByDue),
     ("Go to projects", CommandId::Projects),
+    ("Open garden", CommandId::Garden),
     ("Open in new tab", CommandId::OpenInNewTab),
     ("Toggle source mode", CommandId::ToggleSource),
     ("Reload notes", CommandId::ReloadNotes),
@@ -139,6 +140,7 @@ enum CommandId {
     GroupByDue,
     Calendar,
     Projects,
+    Garden,
     SearchNotes,
     NewNote,
     NewFolder,
@@ -466,6 +468,9 @@ pub struct Shell {
     ics_message: Option<String>,
     /// Calendar replaces the note content while open; the note view stays loaded.
     calendar: Option<CalendarView>,
+    /// Garden dashboard; it shares the one view tab with the calendar and project.
+    garden: Option<GardenView>,
+    garden_load_id: u64,
     /// One calendar read shared by the Calendar and the open project page.
     calendar_data: CalendarLoad,
     /// The open calendar or project holds the content surface instead of the note.
@@ -785,6 +790,14 @@ enum OpenMode {
     NewTab,
 }
 
+/// The one non-note view tab's kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ViewTab {
+    Calendar,
+    Project,
+    Garden,
+}
+
 impl NoteView {
     fn loading(path: String, cx: &mut Context<Shell>) -> Self {
         Self {
@@ -1072,6 +1085,8 @@ impl Shell {
             entry_message: None,
             ics_message: None,
             calendar: None,
+            garden: None,
+            garden_load_id: 0,
             calendar_data: CalendarLoad::Loading,
             showing_view: false,
             calendar_load_id: 0,
@@ -1205,7 +1220,8 @@ impl Shell {
 
     /// A dashboard replaces the note content while a tab stays active.
     fn is_dashboard_open(&self) -> bool {
-        self.showing_view && (self.calendar.is_some() || self.project_open.is_some())
+        self.showing_view
+            && (self.calendar.is_some() || self.project_open.is_some() || self.garden.is_some())
     }
 
     /// Point the sidebar highlight at the active tab, when its note is listed.
@@ -1281,6 +1297,7 @@ mod content;
 mod dialogs;
 mod editor;
 mod format;
+mod garden;
 mod layout;
 mod palette;
 mod panes;
@@ -1299,6 +1316,7 @@ mod vault;
 
 use dialogs::UnsavedPrompt;
 use format::*;
+use garden::GardenView;
 use layout::*;
 use rows::*;
 use tree::*;

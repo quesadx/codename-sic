@@ -236,6 +236,8 @@ impl Shell {
         if self.is_dashboard_open() {
             if self.calendar.is_some() {
                 self.close_calendar(window, cx);
+            } else if self.garden.is_some() {
+                self.close_garden(window, cx);
             } else if self.project_open.is_some() {
                 self.close_project(window, cx);
             }
@@ -281,10 +283,12 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        // The strip's last index is the calendar or project view tab.
+        // The strip's last index is the calendar, garden or project view tab.
         if index == self.tabs.len() {
             if self.calendar.is_some() {
                 self.close_calendar(window, cx);
+            } else if self.garden.is_some() {
+                self.close_garden(window, cx);
             } else if self.project_open.is_some() {
                 self.close_project(window, cx);
             }
@@ -470,9 +474,12 @@ impl Shell {
     }
 
     /// The tab that stands for the open calendar or project surface.
-    fn view_tab_label(&self) -> Option<(String, bool)> {
+    fn view_tab_label(&self) -> Option<(String, ViewTab)> {
         if self.calendar.is_some() {
-            return Some(("Calendar".to_owned(), true));
+            return Some(("Calendar".to_owned(), ViewTab::Calendar));
+        }
+        if self.garden.is_some() {
+            return Some(("Garden".to_owned(), ViewTab::Garden));
         }
         let path = self.project_open.as_deref()?;
         let title = self
@@ -485,7 +492,7 @@ impl Shell {
                     .map(str::to_owned)
             })
             .unwrap_or_else(|| path.to_owned());
-        Some((title, false))
+        Some((title, ViewTab::Project))
     }
 
     /// Bring the open project dashboard back to the content surface.
@@ -578,21 +585,21 @@ impl Shell {
             );
             tabs.push(closing);
         }
-        if let Some((label, is_calendar)) = &view {
-            let target_is_calendar = *is_calendar;
+        if let Some((label, kind)) = &view {
+            let kind = *kind;
             let view_index = self.tabs.len();
             let mut item = Tab::new()
                 .label(label.clone())
                 .group("tab-hover:view")
                 .aria_label(label.clone())
                 .selected(selected == Some(view_index))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    if target_is_calendar {
-                        this.show_calendar(window, cx);
-                    } else {
-                        this.show_project_view(window, cx);
-                    }
-                }));
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, window, cx| match kind {
+                        ViewTab::Calendar => this.show_calendar(window, cx),
+                        ViewTab::Project => this.show_project_view(window, cx),
+                        ViewTab::Garden => this.show_garden(window, cx),
+                    }),
+                );
             let close_label = format!("Close {label}");
             item = item.suffix(
                 div()
@@ -607,10 +614,10 @@ impl Shell {
                             .accessibility_label(close_label)
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 cx.stop_propagation();
-                                if target_is_calendar {
-                                    this.close_calendar(window, cx);
-                                } else {
-                                    this.close_project(window, cx);
+                                match kind {
+                                    ViewTab::Calendar => this.close_calendar(window, cx),
+                                    ViewTab::Project => this.close_project(window, cx),
+                                    ViewTab::Garden => this.close_garden(window, cx),
                                 }
                             })),
                     ),

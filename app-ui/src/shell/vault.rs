@@ -110,6 +110,8 @@ impl Shell {
         self.showing_view = false;
         self.project_open = None;
         self.calendar = None;
+        self.garden = None;
+        self.garden_load_id = self.garden_load_id.wrapping_add(1);
         self.calendar_editor = None;
         self.backlinks = BacklinkLoad::Loaded(Vec::new());
         self.backlink_load_id = self.backlink_load_id.wrapping_add(1);

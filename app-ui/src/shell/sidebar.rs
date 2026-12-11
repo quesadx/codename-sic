@@ -101,6 +101,11 @@ impl Shell {
         if self.pane == SidebarPane::Links {
             self.rescan_index(window, cx);
         }
+        // A plant's leaves and roots read the same index, so a save or rename
+        // while the Garden is the open surface refreshes it in place.
+        if self.garden.is_some() && self.showing_view {
+            self.load_garden(window, cx);
+        }
     }
 
     pub(super) fn move_backlink_selection(&mut self, key: &str, cx: &mut Context<Self>) {

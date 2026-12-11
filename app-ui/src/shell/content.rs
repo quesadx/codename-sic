@@ -21,6 +21,8 @@ impl Shell {
         let body = if self.is_dashboard_open() {
             if self.calendar.is_some() {
                 self.calendar_content(cx)
+            } else if self.garden.is_some() {
+                self.garden_content(window, cx)
             } else {
                 self.project_content(cx)
             }

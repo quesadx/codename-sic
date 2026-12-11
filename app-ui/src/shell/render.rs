@@ -35,6 +35,13 @@ impl Render for Shell {
                     }
                     return;
                 }
+                if this.is_dashboard_open()
+                    && this.pane == SidebarPane::Notes
+                    && this.garden.is_some()
+                {
+                    this.garden_key(&event.keystroke.key, window, cx);
+                    return;
+                }
                 if this.is_dashboard_open() && this.pane == SidebarPane::Calendar {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     // `n` opens the form and focuses its title; the same key must
