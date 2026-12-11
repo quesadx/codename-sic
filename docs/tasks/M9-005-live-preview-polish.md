@@ -2,7 +2,7 @@
 id: M9-005
 title: Live Preview polish — caret reveal and readable width
 phase: M9
-status: todo
+status: doing
 depends_on: [M9-004]
 branch: task/M9-005-live-preview-polish
 ---
