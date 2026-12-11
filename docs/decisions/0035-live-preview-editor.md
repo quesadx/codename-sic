@@ -1,7 +1,8 @@
 # D-0035: Live Preview editor path
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-08
+- Accepted: 2026-12-10 (M9-001 go; M9-002 landed the platform upgrade)
 - Tasks: M9-001, M9-002, M9-003, M9-004
 
 ## Context
@@ -26,7 +27,7 @@ paint, so the old large-file result must be re-measured rather than assumed.
 Tabs (M8) are independent and do not require this decision. The user approved planning
 this migration; no pin changes may land until the spike proves them.
 
-## Decision (proposed)
+## Decision
 
 Adopt `zorite-editor =0.11.13` as the note editing surface, with
 `gpui-kit =0.13.0` / `gpui-pre 0.3.16` and Rust 1.100, **only if M9-001 passes all
@@ -117,7 +118,11 @@ M9-002 landing diff: `rust-toolchain.toml` to 1.100.0, `Cargo.toml`
 default), update CI to 1.100.x, land the async `open_window` adaptation and test fixture,
 add BSL-1.0 to `deny.toml`, and update AGENTS/stack_revision_2. No zorite in M9-002.
 
-Evidence: `docs/tasks/M9-001-live-preview-spike.md` Result; latency logs and X11
+M9-002 landed the upgrade on 2026-12-10: Rust 1.100.0, `gpui-kit 0.13.0`, `gpui-pre
+0.3.16`, Nix/CI pins and the async `open_window` adaptation; no zorite yet. Evidence:
+`docs/tasks/M9-002-gpui-kit-upgrade.md` Result.
+
+M9-001 evidence: `docs/tasks/M9-001-live-preview-spike.md` Result; latency logs and X11
 screenshots under `/tmp/opencode/sic-m9-001-evidence/` (untracked).
 
 ## Consequences

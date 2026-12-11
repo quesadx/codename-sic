@@ -7,7 +7,7 @@ and projects. Built in Rust on GPUI, aimed at developers.
 
 ## Development
 
-The dev shell is pinned with Nix (nixos-unstable input, 26.11 pre-release) and provides Rust 1.99.1,
+The dev shell is pinned with Nix (nixos-unstable input, 26.11 pre-release) and provides Rust 1.100.0,
 cargo-nextest, cargo-deny, and the native libraries GPUI needs:
 
 ```sh

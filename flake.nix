@@ -53,7 +53,7 @@
           pkgs = import nixpkgs { inherit system; };
         in
         {
-          default = pkgs.rustPlatform.buildRustPackage {
+          default = pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
             pname = "sic";
             version = "0.0.0";
             src = ./.;
@@ -108,10 +108,10 @@
           default = pkgs.mkShell {
             packages =
               (with pkgs; [
-                rustc
-                cargo
-                rustfmt
-                clippy
+                rustPackages_1_100.rustc
+                rustPackages_1_100.cargo
+                rustPackages_1_100.rustfmt
+                rustPackages_1_100.clippy
                 pkg-config
                 cmake
                 gnumake

@@ -15,12 +15,12 @@ app-git = { version = "0.0.0", path = "../app-git" }
 app-projects = { version = "0.0.0", path = "../app-projects" }
 app-runtime = { version = "0.0.0", path = "../app-runtime" }
 blake3 = "1"
-gpui-kit = { version = "=0.11.0", features = ["syntect"] }
+gpui-kit = { version = "=0.13.0", features = ["syntect"] }
 jiff = "1"
 nucleo-matcher = "0.3.1"
 notify-rust = "4"
 tracing = "0.1"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+gpui-kit = { version = "=0.13.0", features = ["test-support"] }
 tempfile = "3"

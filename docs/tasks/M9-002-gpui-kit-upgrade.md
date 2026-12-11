@@ -2,7 +2,7 @@
 id: M9-002
 title: gpui-kit 0.13 and Rust 1.100 upgrade
 phase: M9
-status: doing
+status: done
 depends_on: [M9-001]
 branch: task/M9-002-gpui-kit-upgrade
 ---
@@ -58,16 +58,16 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Rust 1.100.x, `gpui-kit 0.13.0` and `gpui-pre 0.3.16` are exact pinned; no forked
+- [x] Rust 1.100.x, `gpui-kit 0.13.0` and `gpui-pre 0.3.16` are exact pinned; no forked
       or patched crate is used.
-- [ ] The app builds and `./scripts/check.sh` passes; CI toolchain/Nix inputs match.
-- [ ] `cargo tree -d`, `cargo deny` and `cargo audit` results are recorded; no
+- [x] The app builds and `./scripts/check.sh` passes; CI toolchain/Nix inputs match.
+- [x] `cargo tree -d`, `cargo deny` and `cargo audit` results are recorded; no
       `openssl-sys`/`aws-lc-sys`, no forbidden licence.
-- [ ] A real UI smoke on this host opens the vault and edits/saves a note with no
+- [x] A real UI smoke on this host opens the vault and edits/saves a note with no
       behaviour change.
-- [ ] ADR is accepted; `AGENTS.md`, `docs/PLAN.md` and the stack spec pin/risk text are
+- [x] ADR is accepted; `AGENTS.md`, `docs/PLAN.md` and the stack spec pin/risk text are
       updated.
-- [ ] No zorite dependency is added in this task.
+- [x] No zorite dependency is added in this task.
 
 ## Verification
 
@@ -86,7 +86,39 @@ Record the exact versions, check output, UI smoke and packaging result.
 
 - 2026-12-08 agent: cut as the upgrade landing task. Blocked until M9-001 says go; the
   spike branch is not merged.
+- 2026-12-10 agent: M9-001 says go, so the quality round took this board todo first.
+  Landed the spike's platform diff without zorite: toolchain, workspace `rust-version`,
+  `gpui-kit =0.13.0`, lockfile, `rustPackages_1_100` flake inputs, CI, async
+  `open_window` and the test fixture, `BSL-1.0` in `deny.toml`. Checked out the proven
+  files from `task/M9-001-live-preview-spike`, removed the zorite line and the
+  spike-only example; `Cargo.lock` pruned exactly `zorite-editor`, `zorite-markdown` and
+  `gpui-bidi`.
+- 2026-12-10 agent: `./scripts/check.sh` green: 501 tests passed, 3 skipped; doctests,
+  `cargo machete`, `cargo deny` and `cargo audit` pass (10 allowed unmaintained
+  warnings). `cargo tree -d` has no duplicate `gpui-pre`; no `openssl-sys` or
+  `aws-lc-sys` in the tree. X11 smoke opened the vault, opened `Smoke.md` with `ctrl-p`,
+  typed into the note and saved with `ctrl-s`; the file on disk changed. `nix build .#`
+  passed (exit 0), so the `rustPackages_1_100` packaging path still works.
 
 ## Result
 
-Not started.
+**Done on 2026-12-10.** Branch `task/M9-002-gpui-kit-upgrade`.
+
+Versions: Rust 1.100.0, cargo 1.100.0, `gpui-kit 0.13.0`, `gpui-pre 0.3.16`,
+`gpui-component 0.13.0`. No zorite dependency, no fork or patch. The flake pins the
+`rustPackages_1_100` attrs and nixpkgs `f13cc2263db2091fb4650f8029eb334455cbde33`; CI
+uses toolchain 1.100.0.
+
+The only app change 0.13 required is the asynchronous `gpui_kit::open_window` call in
+`app-ui/src/lib.rs` and the `TestAppContext::open_window` fixture in
+`app-ui/src/shell/tests.rs`; `TextMark`/`BlockNode`, tree-sitter and `InputMode` needed
+no app change.
+
+Evidence: gate log `/tmp/opencode/m9-002-gate.log` (501 passed, 3 skipped, exit 0);
+`cargo tree -d` log `/tmp/opencode/m9-002-tree-dup.txt` (no duplicate GPUI, none of
+`openssl-sys`/`aws-lc-sys`); UI log and screenshot `/tmp/opencode/m9-002-ui.png`
+(untracked). [D-0035](../decisions/0035-live-preview-editor.md) is accepted; AGENTS,
+PLAN, README, PERFORMANCE and the stack spec carry the new pins. `nix build .#` passed
+(exit 0; log `/tmp/opencode/m9-002-nix-build.log`).
+
+Next: M9-003 is `todo`; M9-004 stays blocked until it is done.

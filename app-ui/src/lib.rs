@@ -115,10 +115,13 @@ pub fn run() {
                     shell
                 },
             );
-            if let Err(error) = opened {
-                eprintln!("sic: failed to open the window: {error}");
-                cx.quit();
-            }
+            cx.spawn(async move |cx| {
+                if let Err(error) = opened.await {
+                    eprintln!("sic: failed to open the window: {error}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
 
             cx.activate(true);
         });

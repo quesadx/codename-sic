@@ -4,7 +4,8 @@ Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
-met 2026-12-09); M9 Live Preview spike passed on 2026-12-10 (M9-002 is todo); M6 done
+met 2026-12-09); M9 Live Preview spike passed and the M9-002 platform upgrade landed on
+2026-12-10 (M9-003 is todo); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
 2026-11-25). Projects are folders with one optional repo path and Open, and events can
@@ -340,10 +341,10 @@ link navigation and validation edges; the gate stays met.
 
 ## M9 — Live Preview (post-release, spike-gated)
 
-Gate: **M9-001 go on 2026-12-10.** True Obsidian-style Live Preview in the note tabs,
-with rendered Markdown while typing and source revealed under the caret. M9-002 is todo
-and lands the platform upgrade; M9-003/004 stay blocked until it does. M10 and M11 land
-before the first release, so M9 does not gate it.
+Gate: **M9-001 go on 2026-12-10; M9-002 platform upgrade done on 2026-12-10.** True
+Obsidian-style Live Preview in the note tabs, with rendered Markdown while typing and
+source revealed under the caret. M9-003 is todo and M9-004 stays blocked until it is
+done. M10 and M11 land before the first release, so M9 does not gate it.
 
 | Task | Title |
 |---|---|
@@ -354,9 +355,9 @@ before the first release, so M9 does not gate it.
 
 M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
 `gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;
-sic is on Rust 1.99.1, `gpui-kit 0.11.0` and `gpui-pre 0.3.14`. D-0035 records the
-proposed path and the go/no-go gates (app build, 100 KB typing p95 under 50 ms,
-reveal-on-caret, scroll, undo, save/conflict, IME and accessibility). On a go, M9-002
+sic now builds on Rust 1.100.0, `gpui-kit 0.13.0` and `gpui-pre 0.3.16` (M9-002).
+D-0035 records the accepted path and the go/no-go gates (app build, 100 KB typing p95
+under 50 ms, reveal-on-caret, scroll, undo, save/conflict, IME and accessibility). On a go, M9-002
 lands the upgrade, M9-003 replaces the note editor with zorite while keeping the save
 and tab contracts, and M9-004 routes links and hardens scroll, keybindings and
 accessibility. On a no-go, D-0035 is rejected, D-0012 stays, and the read-only preview is

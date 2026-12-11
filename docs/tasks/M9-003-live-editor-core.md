@@ -2,7 +2,7 @@
 id: M9-003
 title: Live editor core
 phase: M9
-status: blocked
+status: todo
 depends_on: [M9-002]
 branch: ""
 ---

@@ -48,7 +48,7 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` o
   delete or overwrite a user file; unresolvable conflicts become conflict copies.
 - GPUI types live only in `app-ui`. Domain crates exchange `&str`/`String`/byte ranges.
   No `gpui-kit` or GPUI dependency outside `app-ui`.
-- Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.11.0, the `opendal-*` 0.59.5
+- Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.13.0, the `opendal-*` 0.59.5
   crates, `calcard` 0.3.14, `libdav` 0.11.2, the keyring stores 1.0.1. Never run
   `cargo update` on them; upgrades are dedicated tasks with a decision record.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
@@ -78,7 +78,7 @@ nix develop
 nix develop -c cargo test --workspace
 ```
 
-The shell provides Rust 1.99.1 (see `rust-toolchain.toml`), cargo-nextest, cargo-deny,
+The shell provides Rust 1.100.0 (see `rust-toolchain.toml`), cargo-nextest, cargo-deny,
 and the GPUI native libraries. Do not install a separate rustup toolchain.
 
 Quality gate: `nix develop -c ./scripts/check.sh` must pass before a task is done.

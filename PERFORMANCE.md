@@ -7,8 +7,8 @@ current code, and never deletes an entry.
 ## Environment
 
 - NixOS Linux 7.3.6-zen1, x86_64, AMD Ryzen 5 7530U (6 cores / 12 threads), 14 GB RAM.
-- Rust 1.99.1, edition 2024.
-- UI: GPUI through `gpui-kit` 0.11.0 (`gpui-pre` 0.3.14), `gpui-base` 0.11.0.
+- Rust 1.100.0, edition 2024.
+- UI: GPUI through `gpui-kit` 0.13.0 (`gpui-pre` 0.3.16), `gpui-base` 0.13.0.
 - Data benchmarks: release, warm page cache, medians of 5, fixture
   `/tmp/sic-bench/vault` from M8-008 (5,000 notes, 50 folders, 20 MB, 10,000 tasks).
 - UI frame benchmarks: the headless `#[gpui_kit::test]` harness (test profile), medians

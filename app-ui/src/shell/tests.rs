@@ -3,10 +3,7 @@ use std::fs;
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::test::{TestQueryExt, TestWindowExt};
-use gpui_kit::{
-    AnyWindowHandle, Bounds, Entity, Modifiers, Point, TestAppContext, WindowBounds, WindowOptions,
-    size,
-};
+use gpui_kit::{AnyWindowHandle, Entity, Modifiers, Point, TestAppContext, size};
 use tempfile::TempDir;
 
 fn open_shell(vault: Option<PathBuf>, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
@@ -62,19 +59,13 @@ fn open_shell_with_paths_keymap(
 ) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(gpui_kit::init);
     cx.update(|cx| crate::shell::init(cx, keymap));
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds {
-            origin: Point::default(),
-            size: size(px(800.), px(600.)),
-        })),
-        ..Default::default()
-    };
-    cx.update(|cx| {
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| Shell::new(vault, paths, window, cx))
-        })
-        .expect("open test window")
-    })
+    let mut shell = None;
+    let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
+        let view = cx.new(|cx| Shell::new(vault, paths, window, cx));
+        shell = Some(view.clone());
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    (window.into(), shell.expect("the window ran its builder"))
 }
 
 fn write(path: &Path, contents: &str) {
