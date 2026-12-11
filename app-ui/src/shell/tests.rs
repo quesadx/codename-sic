@@ -143,9 +143,23 @@ fn task_record(
 
 #[test]
 fn word_count_splits_on_whitespace() {
-    assert_eq!(WordCount::new("alpha beta gamma").count(), 3);
-    assert_eq!(WordCount::new("héllo wörld").count(), 2);
-    assert_eq!(WordCount::new("  \n\t ").count(), 0);
+    let count = WordCount::new("alpha beta gamma");
+    assert_eq!(count.count(), 3);
+    assert_eq!(count.chars(), 16);
+    let count = WordCount::new("héllo wörld");
+    assert_eq!(count.count(), 2);
+    assert_eq!(count.chars(), 11, "characters, not bytes");
+    let count = WordCount::new("  \n\t ");
+    assert_eq!(count.count(), 0);
+    assert_eq!(count.chars(), 5);
+    assert_eq!(WordCount::new("").chars(), 0);
+}
+
+#[test]
+fn count_labels_pluralize_zero_one_and_many() {
+    assert_eq!(count_label(0, "char"), "0 chars");
+    assert_eq!(count_label(1, "char"), "1 char");
+    assert_eq!(count_label(2, "char"), "2 chars");
 }
 
 #[test]
@@ -985,6 +999,11 @@ fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
             vault.size.height, status.size.height,
             "the status cells fill the bar"
         );
+        let chars = window.find("status-chars").bounds();
+        assert!(
+            chars.origin.x > vault.right(),
+            "the char count rides with the right-hand editor facts"
+        );
     })
     .expect("render chrome");
 }
@@ -1262,9 +1281,41 @@ fn selecting_a_note_loads_text_hash_and_counts(cx: &mut TestAppContext) {
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("6 words"), "status was {status:?}");
-        assert!(status.contains("20 chars"), "status was {status:?}");
+        assert_eq!(
+            window.find("status-chars").label(),
+            Some("20 chars"),
+            "the char count rides in the right group"
+        );
     })
     .expect("render note");
+}
+
+#[gpui_kit::test]
+fn the_char_count_belongs_to_the_notes_pane(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("status-chars").is_some());
+    })
+    .expect("notes status");
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
+        assert!(
+            shell.read(cx).active_tab().is_some(),
+            "the note tab stays open behind the calendar"
+        );
+        assert!(
+            window.try_find("status-chars").is_none(),
+            "the calendar owns the bar"
+        );
+    })
+    .expect("calendar status");
 }
 
 #[gpui_kit::test]
@@ -1287,12 +1338,22 @@ fn word_count_follows_edits_and_undo(cx: &mut TestAppContext) {
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("7 words"), "status was {status:?}");
+        assert_eq!(
+            window.find("status-chars").label(),
+            Some("25 chars"),
+            "the char count follows the edit"
+        );
         assert!(tab_dirty(window, shell.read(cx), cx));
         window.press("ctrl-z", cx);
         window.render_frame(cx);
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("6 words"), "status was {status:?}");
+        assert_eq!(
+            window.find("status-chars").label(),
+            Some("20 chars"),
+            "undo restores the char count"
+        );
         assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("edit and undo");
@@ -1350,7 +1411,11 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("2 words"), "status was {status:?}");
-        assert!(status.contains("10 chars"), "status was {status:?}");
+        assert_eq!(
+            window.find("status-chars").label(),
+            Some("10 chars"),
+            "the char count follows the switched note"
+        );
     })
     .expect("render switched note");
 }
@@ -1376,7 +1441,11 @@ fn switching_notes_paints_the_new_note_without_a_loading_frame(cx: &mut TestAppC
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("2 words"), "status was {status:?}");
-        assert!(status.contains("10 chars"), "status was {status:?}");
+        assert_eq!(
+            window.find("status-chars").label(),
+            Some("10 chars"),
+            "the char count paints with the new note"
+        );
         assert!(window.try_find("status-caret").is_some());
     })
     .expect("render switched note");

@@ -154,9 +154,9 @@ appearance.
 - Toolbars, pane headers and the top bar share the sidebar fill, except the calendar and
   project headers, which take the content fill so they join their dashboard tabs; the
   status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
-  12px metadata carrying the active pane's count and the note's word and character
-  counts on the left, and the caret's line/column plus zoom on the right, each fact a
-  cell cut by a full-height hairline. The View menu can hide it.
+  12px metadata carrying the active pane's count and the note's word count on the left,
+  and the note's character count, the caret's line/column and zoom on the right, each
+  fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
   both task groupings, New calendar event, ICS and quit. The event form has categories

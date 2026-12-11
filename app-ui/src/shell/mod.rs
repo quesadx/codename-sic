@@ -770,21 +770,27 @@ struct NoteView {
     load_id: u64,
 }
 
-/// Whitespace-delimited word count for one editor buffer.
+/// Word and character counts for one editor buffer, cached once per edit or frame.
 #[derive(Debug, Default)]
 struct WordCount {
     count: usize,
+    chars: usize,
 }
 
 impl WordCount {
     fn new(text: &str) -> Self {
         Self {
             count: text.split_whitespace().count(),
+            chars: text.chars().count(),
         }
     }
 
     fn count(&self) -> usize {
         self.count
+    }
+
+    fn chars(&self) -> usize {
+        self.chars
     }
 }
 
@@ -1215,10 +1221,10 @@ impl Shell {
         }
     }
 
-    /// Settle the active tab's buffer: dirty and word count for this frame.
+    /// Settle the active tab's buffer: dirty, word and character counts for this frame.
     ///
-    /// shortcut: the active note's word count rescans the buffer on every painted
-    /// frame; upgrade if 400 KB typing frames measure over the spike gate.
+    /// shortcut: the active note's counts rescan the buffer on every painted frame;
+    /// upgrade if 400 KB typing frames measure over the spike gate.
     fn refresh_word_counts(&mut self, cx: &App) {
         let Some(note) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return;

@@ -24,16 +24,10 @@ impl Shell {
                 Some(vault) => match self.pane {
                     SidebarPane::Notes => {
                         let mut cells = vec![note_count(vault.notes.len())];
-                        if let Some(NoteView {
-                            body: NoteBody::Loaded { editor, .. },
-                            words,
-                            ..
-                        }) = self.active_tab()
-                        {
-                            // Both counts are O(1): the word cache is maintained from
-                            // the editor's edit batches, chars from the rope.
+                        if let Some(NoteView { words, .. }) = self.active_tab() {
+                            // Both counts come from the one tab cache, so the word
+                            // and char cells cannot disagree in a frame.
                             cells.push(count_label(words.count(), "word"));
-                            cells.push(count_label(editor.read(cx).text().chars().count(), "char"));
                         }
                         cells
                     }
@@ -108,10 +102,37 @@ impl Shell {
                         .child(cell)
                 })),
         );
-        // The caret cell mirrors the editor's own position, like an editor's
-        // status line; it is absent while a dashboard or preview owns the pane.
+        // The char count and the caret cell mirror the live buffer, so they
+        // ride in the right group rather than with the vault facts.
+        let chars = match (self.pane, self.active_tab()) {
+            (
+                SidebarPane::Notes,
+                Some(NoteView {
+                    body: NoteBody::Loaded { .. },
+                    words,
+                    ..
+                }),
+            ) => Some(words.chars()),
+            _ => None,
+        };
         let caret = self.caret_position(cx);
         let mut right: Vec<AnyElement> = Vec::new();
+        if let Some(chars) = chars {
+            right.push(
+                div()
+                    .id("status-chars")
+                    .aria_label(count_label(chars, "char"))
+                    .test_support()
+                    .h(rems(1.625))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .border_l_1()
+                    .border_color(border)
+                    .child(count_label(chars, "char"))
+                    .into_any_element(),
+            );
+        }
         if let Some((line, column)) = caret {
             right.push(
                 div()
