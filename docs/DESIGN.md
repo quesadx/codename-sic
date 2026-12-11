@@ -47,6 +47,9 @@ appearance.
   markers are 12px muted: state, not title text.
 - Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
   modes never resizes a heading.
+- The reading view sets 1.5 line height and a 1rem paragraph gap; the editor keeps its
+  tighter leading. Project and calendar page titles take the 14px control size in bold,
+  so they lead without stepping up a size.
 - Tab and panel titles are sentence case.
 
 ## Structure

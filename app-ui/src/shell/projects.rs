@@ -1066,6 +1066,9 @@ impl Shell {
                             .truncate()
                             .cursor_pointer()
                             .text_sm()
+                            // The page's own name outranks the actions beside it
+                            // without leaving the 14px UI size.
+                            .font_weight(FontWeight::BOLD)
                             .text_color(foreground)
                             .hover(move |title| title.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

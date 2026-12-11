@@ -131,6 +131,9 @@ impl Shell {
                                             .px(rems(READABLE_PADDING_REMS))
                                             .py_6()
                                     })
+                                    // Reading is scanned line by line, not edited;
+                                    // the editor's tighter leading stays for the buffer.
+                                    .line_height(relative(1.5))
                                     .when(!self.layout.readable_width, |column| {
                                         column.px_3().py_2()
                                     })
@@ -262,5 +265,9 @@ fn preview_style(body: Pixels) -> TextViewStyle {
         5 => 1.05,
         _ => 1.0,
     };
-    TextViewStyle::default().heading_font_size(move |level, _| px(f32::from(body) * scale(level)))
+    TextViewStyle::default()
+        .heading_font_size(move |level, _| px(f32::from(body) * scale(level)))
+        // A full rem between blocks; the kit's 0.75rem reads as a line skip
+        // against the 20px editor rhythm.
+        .paragraph_gap(rems(1.))
 }

@@ -1080,6 +1080,9 @@ impl Shell {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
+                                    // The period is the surface's title; weight,
+                                    // not size, keeps it ahead of the controls.
+                                    .font_weight(FontWeight::BOLD)
                                     .text_color(foreground)
                                     .child(title),
                             )
