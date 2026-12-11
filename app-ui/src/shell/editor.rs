@@ -257,6 +257,9 @@ impl Shell {
             return;
         };
         note.live = !note.live;
+        // Heading line heights change with the style; bring the caret back
+        // into view on the next frame.
+        note.reveal_caret = true;
         let live = note.live;
         let editor = editor.clone();
         let style = crate::theme::syntax_style(cx);
@@ -310,6 +313,9 @@ impl Shell {
                 // GPUI scrolls down with a negative Y offset.
                 let y = (offset.y + delta).min(px(0.)).max(-max.y);
                 scroll.set_offset(point(offset.x, y));
+                // A scroll-only change leaves the editor's paint cached; its
+                // own invalidation makes the scrolled rows paint this frame.
+                editor.update(cx, |_, cx| cx.notify());
                 cx.notify(entity);
             }
         });

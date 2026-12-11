@@ -57,7 +57,10 @@ gpui_kit::actions!(
         TogglePreview,
         ToggleSource,
         OpenLink,
-        OpenInNewTab
+        OpenInNewTab,
+        CloseTab,
+        NextTab,
+        PreviousTab
     ]
 );
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
@@ -200,6 +203,9 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         KeyBinding::new("f5", TogglePreview, None),
         KeyBinding::new("ctrl-enter", OpenLink, None),
         KeyBinding::new("ctrl-shift-enter", OpenInNewTab, None),
+        KeyBinding::new("ctrl-w", CloseTab, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
         // Keyboard layouts put "+" behind shift on the same key as "="; keep
         // both spellings so the usual ctrl-+ works without a custom keymap.
         KeyBinding::new("ctrl-=", ZoomIn, None),
@@ -816,18 +822,25 @@ impl NoteView {
                     let style = crate::theme::syntax_style(cx);
                     editor.update(cx, |editor, cx| editor.set_markdown_style(style, cx));
                 }
-                let events =
-                    vec![
-                        cx.subscribe(&editor, |shell, editor, event: &EditorEvent, cx| {
-                            match event {
-                                EditorEvent::Changed => shell.note_changed(&editor, cx),
-                                EditorEvent::SelectionChanged => shell.note_caret_moved(&editor),
-                                // Link routing and structural editors are M9-004.
-                                _ => return,
+                let events = vec![cx.subscribe_in(
+                    &editor,
+                    window,
+                    |shell, editor, event: &EditorEvent, window, cx| {
+                        match event {
+                            EditorEvent::Changed => shell.note_changed(editor, cx),
+                            EditorEvent::SelectionChanged => shell.note_caret_moved(editor),
+                            EditorEvent::OpenWikiLink(target) => {
+                                shell.follow_wikilink(target, OpenMode::Replace, window, cx)
                             }
-                            cx.notify();
-                        }),
-                    ];
+                            EditorEvent::OpenLink(target) => {
+                                shell.open_markdown_link(target, window, cx)
+                            }
+                            // Structural editors (math, properties, embeds) stay off.
+                            _ => return,
+                        }
+                        cx.notify();
+                    },
+                )];
                 // Only a tab in reading mode renders the preview, and switching to
                 // it re-syncs from the editor, so opening a note parses no Markdown.
                 if self.preview {

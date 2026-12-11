@@ -963,7 +963,9 @@ impl Resolver {
         self.lookup(target)
     }
 
-    fn markdown(&self, source: &str, destination: &str) -> Option<&str> {
+    /// Resolve a Markdown link destination relative to `source`; schemes and
+    /// paths escaping the vault root resolve to `None`.
+    pub fn markdown(&self, source: &str, destination: &str) -> Option<&str> {
         let destination = destination
             .split(['#', '?'])
             .next()

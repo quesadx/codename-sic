@@ -213,6 +213,9 @@ impl Shell {
         }
         let result = vault.read_note(&path);
         if let Some(tab) = self.tabs.get_mut(index) {
+            // A replace swaps the note under the same tab; start at the top
+            // instead of the previous note's offset.
+            tab.scroll.set_offset(point(px(0.), px(0.)));
             tab.set_loaded(result, window, cx);
         }
         if self.active == Some(index) {
@@ -221,6 +224,55 @@ impl Shell {
         self.apply_pending_caret(window, cx);
         self.refresh_links_if_visible(window, cx);
         cx.notify();
+    }
+
+    /// ctrl-w: close the selected tab, or the calendar/project view tab.
+    pub(super) fn close_active_tab(
+        &mut self,
+        _: &CloseTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_dashboard_open() {
+            if self.calendar.is_some() {
+                self.close_calendar(window, cx);
+            } else if self.project_open.is_some() {
+                self.close_project(window, cx);
+            }
+            return;
+        }
+        if let Some(index) = self.active {
+            self.close_tab(index, window, cx);
+        }
+    }
+
+    /// ctrl-tab / ctrl-shift-tab: activate the next or previous note tab.
+    pub(super) fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.cycle_tab(true, window, cx);
+    }
+
+    pub(super) fn previous_tab(
+        &mut self,
+        _: &PreviousTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cycle_tab(false, window, cx);
+    }
+
+    fn cycle_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.tabs.len() < 2 {
+            return;
+        }
+        let Some(active) = self.active else {
+            return;
+        };
+        let next = if forward {
+            (active + 1) % self.tabs.len()
+        } else {
+            (active + self.tabs.len() - 1) % self.tabs.len()
+        };
+        self.activate_tab(next, window, cx);
     }
 
     /// Close a tab, asking first when it holds unsaved changes.

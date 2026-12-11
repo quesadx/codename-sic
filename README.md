@@ -90,6 +90,17 @@ In note tabs, `f5` opens the reading view and returns to the previous editing mo
 `note::ToggleSource` (`ctrl-shift-m`) switches Live and Source on the same buffer. The
 Live editor also uses `ctrl-b`/`ctrl-i`/`ctrl-u`/`ctrl-e` for bold, italic, underline
 and inline code, and `ctrl-shift-x`/`ctrl-shift-h` for strikethrough and highlight.
+Clicking a `[[wikilink]]` or `#tag` opens its note, creating it once when missing;
+`[text](url)` clicks open `http(s)` links externally and local `.md` links in the
+vault. `ctrl-enter` follows the link at the caret and `ctrl-shift-enter` opens the
+selected note in a new tab; an inline link click replaces the active tab because the
+editor's link events carry no modifiers. `ctrl-w` closes the active tab and
+`ctrl-tab`/`ctrl-shift-tab` cycle the open tabs.
+
+The Live and Source editors paint their own text and expose no accesskit text node, so
+a screen reader cannot read the note body; keyboard-first actions remain the
+accessible path, and the reading view is a visual fallback rather than a screen-reader
+one (M9 known limit).
 
 Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is not available in this build.
 Old `sync` and `caldav` settings are ignored with a warning; see

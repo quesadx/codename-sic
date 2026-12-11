@@ -173,8 +173,23 @@ impl Shell {
             self.set_active_message("No link under the cursor.".to_owned(), cx);
             return;
         };
-        let Some(name) = link
-            .target
+        self.follow_wikilink(&link.target, mode, window, cx);
+    }
+
+    /// Resolve a wikilink target through the vault and open it, creating a
+    /// missing note once. Shared by ctrl-enter and a Live-mode link click.
+    pub(super) fn follow_wikilink(
+        &mut self,
+        target: &str,
+        mode: OpenMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target.starts_with("refs:") {
+            self.set_active_message("Reference lists are not supported.".to_owned(), cx);
+            return;
+        }
+        let Some(name) = target
             .split(['#', '^'])
             .next()
             .map(str::trim)
@@ -186,7 +201,7 @@ impl Shell {
 
         let resolved = self.vault.as_ref().and_then(|vault| {
             Resolver::new(&vault.notes)
-                .wikilink(&link.target)
+                .wikilink(target)
                 .map(str::to_owned)
         });
         let (path, created) = match resolved {
@@ -220,6 +235,34 @@ impl Shell {
         }
         let mode = if created { OpenMode::NewTab } else { mode };
         self.open_note(path, mode, window, cx);
+    }
+
+    /// A Live-mode `[text](target)` click: `http(s)` opens externally, a local
+    /// Markdown path goes through the vault resolver, anything else is a notice.
+    pub(super) fn open_markdown_link(
+        &mut self,
+        target: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if target.starts_with("http://") || target.starts_with("https://") {
+            cx.open_url(target);
+            return;
+        }
+        let source = self.active_tab().map(|tab| tab.path.clone());
+        let resolved = source.and_then(|source| {
+            self.vault.as_ref().and_then(|vault| {
+                Resolver::new(&vault.notes)
+                    .markdown(&source, target)
+                    .map(str::to_owned)
+            })
+        });
+        match resolved {
+            Some(path) => {
+                self.open_note(path, OpenMode::Replace, window, cx);
+            }
+            None => self.set_active_message(format!("Cannot open {target}."), cx),
+        }
     }
 
     pub(super) fn set_active_message(&mut self, message: String, cx: &mut Context<Self>) {

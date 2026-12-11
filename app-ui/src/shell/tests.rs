@@ -1056,6 +1056,54 @@ fn ctrl_shift_enter_opens_the_selected_note_in_a_new_tab(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn ctrl_w_and_ctrl_tab_work_from_the_editor(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("home", cx);
+        window.press("ctrl-shift-enter", cx);
+        window.render_frame(cx);
+        // The editor owns focus now; the app bindings still resolve.
+        window.press("ctrl-tab", cx);
+    })
+    .expect("cycle backward from the editor");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("alpha.md".to_owned())
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-tab", cx);
+    })
+    .expect("cycle forward from the editor");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("folder/beta.md".to_owned())
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-w", cx);
+    })
+    .expect("close the active tab");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| tab_paths(shell.read(cx))),
+        ["alpha.md".to_owned()]
+    );
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("alpha.md".to_owned())
+    );
+}
+
+#[gpui_kit::test]
 fn ctrl_shift_enter_opens_a_quick_switcher_row_in_a_new_tab(cx: &mut TestAppContext) {
     let temp = search_fixture();
     let index = temp.path().join("index.sqlite3");
@@ -3166,6 +3214,13 @@ fn press_ctrl_enter(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Emit an editor event as zorite does for a link click, without hit-testing text.
+fn emit_editor_event(shell: &Entity<Shell>, event: EditorEvent, cx: &mut TestAppContext) {
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+    cx.update(|cx| editor.update(cx, |_, cx| cx.emit(event)));
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn ctrl_enter_opens_a_wikilink_with_alias_and_heading(cx: &mut TestAppContext) {
     let temp = link_fixture();
@@ -3264,6 +3319,118 @@ fn ctrl_enter_outside_a_link_shows_a_notice(cx: &mut TestAppContext) {
     })
     .expect("render notice");
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+}
+
+#[gpui_kit::test]
+fn a_live_wikilink_click_opens_the_resolved_note(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("first frame");
+
+    emit_editor_event(&shell, EditorEvent::OpenWikiLink("folder/beta".into()), cx);
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        "folder/beta.md"
+    );
+}
+
+#[gpui_kit::test]
+fn ctrl_enter_follows_a_wikilink_in_source_mode(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.press("ctrl-shift-m", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(SOURCE_MODE));
+    })
+    .expect("source mode");
+    let offset = cx.update(|cx| {
+        editor_value(shell.read(cx), cx)
+            .find("folder/beta|")
+            .expect("link")
+            + 2
+    });
+    set_caret(&shell, offset, cx);
+    press_ctrl_enter(handle, cx);
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        "folder/beta.md"
+    );
+}
+
+#[gpui_kit::test]
+fn a_live_markdown_link_opens_a_local_note_and_refuses_other_schemes(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("first frame");
+
+    emit_editor_event(&shell, EditorEvent::OpenLink("folder/beta.md".into()), cx);
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        "folder/beta.md"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-0", cx);
+    })
+    .expect("reopen alpha");
+    cx.run_until_parked();
+    emit_editor_event(
+        &shell,
+        EditorEvent::OpenLink("mailto:team@example.com".into()),
+        cx,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("note-message").label(),
+            Some("Cannot open mailto:team@example.com.")
+        );
+    })
+    .expect("unsupported link notice");
+    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+}
+
+#[gpui_kit::test]
+fn a_link_replace_starts_the_new_note_at_the_top(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("long.md"), &"line\n".repeat(4_000));
+    write(&temp.path().join("short.md"), "short\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    let end = cx.update(|cx| editor_value(shell.read(cx), cx).len());
+    set_caret(&shell, end, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    })
+    .expect("scroll to the end");
+    assert!(
+        cx.update(|cx| shell.read(cx).tabs[0].scroll.offset().y < px(0.)),
+        "the long note did not scroll"
+    );
+
+    emit_editor_event(&shell, EditorEvent::OpenLink("short.md".into()), cx);
+    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "short.md");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).tabs[0].scroll.offset().y),
+        px(0.),
+        "a replaced note must start at the top"
+    );
 }
 
 #[gpui_kit::test]
