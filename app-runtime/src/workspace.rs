@@ -1,6 +1,6 @@
 //! Vault-local workspace state: open tabs, the active note and folded folders.
 //!
-//! Stored in `<vault>/.sic/workspace.json` so it travels with the vault and can be
+//! Stored in `<vault>/.ksic/workspace.json` so it travels with the vault and can be
 //! versioned. The note walk skips dot-directories, so the file never counts as a
 //! note; a missing or malformed file is an empty workspace.
 
@@ -38,7 +38,7 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".sic").join("workspace.json")
+        root.join(".ksic").join("workspace.json")
     }
 
     /// Read the workspace; a missing, unreadable or malformed file is empty.
@@ -60,7 +60,7 @@ impl Workspace {
         }
     }
 
-    /// Write the workspace atomically, creating `.sic` on first use.
+    /// Write the workspace atomically, creating `.ksic` on first use.
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
         let path = Self::path(root);
         if let Some(parent) = path.parent() {
@@ -99,7 +99,7 @@ mod tests {
     fn an_older_workspace_reads_tasks_by_project() {
         let temp = tempfile::tempdir().expect("temp dir");
         let root = temp.path();
-        fs::create_dir_all(root.join(".sic")).expect("state dir");
+        fs::create_dir_all(root.join(".ksic")).expect("state dir");
         fs::write(
             Workspace::path(root),
             r#"{"tabs":["a.md"],"active":"a.md","collapsed":["x"]}"#,

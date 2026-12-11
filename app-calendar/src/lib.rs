@@ -1,4 +1,4 @@
-//! iCalendar boundary for sic.
+//! iCalendar boundary for ksic.
 //!
 //! `CalendarFile` wraps the parsed iCalendar stream: typed `CalendarEvent` and
 //! `CalendarTodo` views decode the fields the app needs, while serialization writes the
@@ -128,7 +128,8 @@ fn parse_error(entry: Entry) -> String {
     }
 }
 
-/// One optional vault path on a VEVENT; see D-0040.
+/// One optional vault path on a VEVENT; see D-0040. Kept as X-SIC-LINK so
+/// calendars written before the ksic rename keep their links.
 pub(crate) const LINK_PROPERTY: &str = "X-SIC-LINK";
 
 /// Encode a path for the unknown-property text parser, which splits on `;`.

@@ -13,7 +13,7 @@ pub struct LoggingGuard {
 }
 
 pub fn init(log_dir: &Path) -> Result<LoggingGuard, RuntimeError> {
-    let appender = tracing_appender::rolling::daily(log_dir, "sic.log");
+    let appender = tracing_appender::rolling::daily(log_dir, "ksic.log");
     let (file_writer, guard) = tracing_appender::non_blocking(appender);
 
     // The terminal stays quiet by default so CLI output remains scriptable; the

@@ -1,4 +1,4 @@
-//! Domain logic for sic.
+//! Domain logic for ksic.
 //!
 //! This crate must never depend on GPUI. UI types stay in `app-ui`; this crate exchanges
 //! plain strings, byte offsets and file paths.

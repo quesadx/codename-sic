@@ -1,6 +1,6 @@
-# AGENTS.md — working on sic
+# AGENTS.md — working on ksic
 
-sic is a local-first, keyboard-driven desktop workspace for Markdown notes, calendar,
+ksic is a local-first, keyboard-driven desktop workspace for Markdown notes, calendar,
 tasks and projects, built in Rust on GPUI. The authoritative stack is
 [stack_revision_2.md](stack_revision_2.md); product scope is
 [docs/PRODUCT.md](docs/PRODUCT.md).
@@ -29,7 +29,7 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 | `app-git` | Read-only `git2` snapshots |
 | `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets (sync dormant; keyring still used for dormant remote-sync secrets) |
 | `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |
-| `app-cli` | `sic` binary (vault, search, secret commands) |
+| `app-cli` | `ksic` binary (vault, search, secret commands) |
 
 ## Knowledge graph
 
@@ -51,7 +51,7 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` o
 - Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.13.0, the `opendal-*` 0.59.5
   crates, `calcard` 0.3.14, `libdav` 0.11.2, the keyring stores 1.0.1. Never run
   `cargo update` on them; upgrades are dedicated tasks with a decision record.
-- `vendor/zorite-editor/` is the pinned `zorite-editor 0.11.13` with two sic patches:
+- `vendor/zorite-editor/` is the pinned `zorite-editor 0.11.13` with two ksic patches:
   the gutter drag grip is hidden and the caret blinks. Re-apply its `PATCH.md` on a
   zorite bump; drop the vendor and the `[patch.crates-io]` entry when upstream covers both.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`

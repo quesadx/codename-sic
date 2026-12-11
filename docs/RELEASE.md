@@ -10,7 +10,7 @@ surface instead of a second copy of the tree.
   every task grouped by its project folder, closed rows muted. By due is the plan: open
   tasks in Overdue / Today / Tomorrow / each date / No due date, with closed tasks hidden.
 - `ctrl-t` opens Tasks and `ctrl-g` toggles the grouping without opening the calendar.
-  The last grouping is saved in `.sic/workspace.json`; a missing or older file reads as
+  The last grouping is saved in `.ksic/workspace.json`; a missing or older file reads as
   By project.
 - `d` sets a task's due date and `shift-d` clears it. Only the `📅` token and its
   surrounding space change; the rest of the line stays byte-identical.
@@ -51,6 +51,6 @@ the app has no users.
 ## Workspace
 
 Open tabs, the active note, folded folders and the task grouping live in
-`<vault>/.sic/workspace.json`, a small diffable file that travels with the vault. A
-missing note is skipped and a malformed file falls back to an empty workspace; `.sic/`
+`<vault>/.ksic/workspace.json`, a small diffable file that travels with the vault. A
+missing note is skipped and a malformed file falls back to an empty workspace; `.ksic/`
 stays out of the tree and index.

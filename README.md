@@ -1,4 +1,4 @@
-# sic
+# ksic
 
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
@@ -33,10 +33,10 @@ point the app and every X11 tool at it:
 export DISPLAY=:$(( 100 + $$ % 100 ))   # private display, derived from this shell
 DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr "$DISPLAY" -screen 1440x900 -ac -noreset &
 env -u WAYLAND_DISPLAY nix develop -c cargo run -p app-ui -- /tmp/opencode/vault &
-WID=$(xdotool search --sync --name '^sic$')
+WID=$(xdotool search --sync --name '^ksic$')
 xdotool windowfocus --sync "$WID"       # Xephyr has no window manager
 xdotool key --window "$WID" ctrl+p
-nix shell nixpkgs#imagemagick -c import -window "$WID" /tmp/opencode/sic.png
+nix shell nixpkgs#imagemagick -c import -window "$WID" /tmp/opencode/ksic.png
 ```
 
 Xephyr nests inside the host's XWayland (`DISPLAY=:0`), so `xdotool` and ImageMagick
@@ -52,32 +52,32 @@ The flake builds a release binary with its runtime libraries, desktop entry and 
 
 ```sh
 nix run .# -- ~/notes      # build and launch with a vault
-nix profile install .#     # install `sic` into the current profile
-sic ~/notes
+nix profile install .#     # install `ksic` into the current profile
+ksic ~/notes
 ```
 
-Or use the installer script, which puts `sic` in `~/.local/bin` (or `$XDG_BIN_HOME`):
+Or use the installer script, which puts `ksic` in `~/.local/bin` (or `$XDG_BIN_HOME`):
 
 ```sh
 ./scripts/install.sh            # build and install
 ./scripts/install.sh update     # rebuild and overwrite the installed copy
 ./scripts/install.sh uninstall  # remove it
-sic ~/notes
+ksic ~/notes
 ```
 
 Without a profile install, build once and run the absolute path:
 
 ```sh
 nix build .#
-$(pwd)/result/bin/sic ~/notes
+$(pwd)/result/bin/ksic ~/notes
 ```
 
 The vault argument is optional; without it the app uses `settings.json`.
 
 ## Configuration
 
-The desktop app reads optional `settings.json` and `keymap.json` from the `sic`
-config directory (`$XDG_CONFIG_HOME/sic` on Linux, or `$SIC_CONFIG_DIR` when set).
+The desktop app reads optional `settings.json` and `keymap.json` from the `ksic`
+config directory (`$XDG_CONFIG_HOME/ksic` on Linux, or `$KSIC_CONFIG_DIR` when set).
 The files support JSONC comments and trailing commas. Missing or broken files fall
 back to defaults; the app never creates or rewrites them.
 

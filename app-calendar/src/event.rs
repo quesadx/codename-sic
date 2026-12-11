@@ -16,7 +16,7 @@ use crate::{
     date_partial, encode_link, text, utc_partial,
 };
 
-const PRODID: &str = "-//sic//calendar//EN";
+const PRODID: &str = "-//ksic//calendar//EN";
 
 /// The fields the event editor writes. No time means an all-day event.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -33,11 +33,11 @@ impl Env {
     }
 
     fn base_command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sic"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ksic"));
         command
-            .env("SIC_CONFIG_DIR", self.dir.path().join("config"))
-            .env("SIC_DATA_DIR", self.dir.path().join("data"))
-            .env("SIC_STATE_DIR", self.dir.path().join("state"));
+            .env("KSIC_CONFIG_DIR", self.dir.path().join("config"))
+            .env("KSIC_DATA_DIR", self.dir.path().join("data"))
+            .env("KSIC_STATE_DIR", self.dir.path().join("state"));
         command
     }
 
@@ -62,7 +62,7 @@ fn version_flag_prints_the_package_version() {
     assert!(output.status.success());
     assert_eq!(
         stdout(&output).trim(),
-        format!("sic {}", env!("CARGO_PKG_VERSION"))
+        format!("ksic {}", env!("CARGO_PKG_VERSION"))
     );
     assert!(output.stderr.is_empty());
 }
@@ -145,7 +145,7 @@ fn startup_creates_a_log_file_under_the_state_directory() {
     let has_log = fs::read_dir(logs)
         .unwrap()
         .filter_map(Result::ok)
-        .any(|entry| entry.file_name().to_string_lossy().starts_with("sic.log"));
+        .any(|entry| entry.file_name().to_string_lossy().starts_with("ksic.log"));
     assert!(has_log);
 }
 

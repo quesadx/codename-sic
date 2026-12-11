@@ -1,5 +1,5 @@
 {
-  description = "sic — local-first developer workspace";
+  description = "ksic — local-first developer workspace";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -54,7 +54,7 @@
         in
         {
           default = pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
-            pname = "sic";
+            pname = "ksic";
             version = "0.0.0";
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
@@ -73,18 +73,18 @@
             buildInputs = runtimeLibs pkgs ++ (with pkgs; [ libgit2 sqlite zlib ]);
 
             postInstall = ''
-              mv $out/bin/app-ui $out/bin/sic
-              install -Dm644 resources/sic.desktop $out/share/applications/sic.desktop
-              install -Dm644 resources/sic.svg $out/share/icons/hicolor/scalable/apps/sic.svg
+              mv $out/bin/app-ui $out/bin/ksic
+              install -Dm644 resources/ksic.desktop $out/share/applications/ksic.desktop
+              install -Dm644 resources/ksic.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
 
-              wrapProgram $out/bin/sic \
+              wrapProgram $out/bin/ksic \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)} \
                 --run '${openglRun}'
             '';
 
             meta = {
               description = "Local-first Markdown notes, calendar, tasks and projects";
-              mainProgram = "sic";
+              mainProgram = "ksic";
             };
           };
         }
@@ -144,7 +144,7 @@
                   export VK_ICD_FILENAMES="$(ls /run/opengl-driver/share/vulkan/icd.d/*.json 2>/dev/null | paste -sd: -)"
                 fi
               fi
-              echo "sic dev shell — $(rustc --version)" >&2
+              echo "ksic dev shell — $(rustc --version)" >&2
             '';
           };
         }

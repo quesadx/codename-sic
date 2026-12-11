@@ -65,7 +65,7 @@ impl VaultWatcher {
         let watched = vault.clone();
         let root = watched.root().to_path_buf();
         let worker = thread::Builder::new()
-            .name("sic-index-watch".to_owned())
+            .name("ksic-index-watch".to_owned())
             .spawn(move || run_worker(receiver, watched, index))?;
         tracing::info!(vault = %root.display(), "watching vault for changes");
         Ok(Self {

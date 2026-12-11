@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=sic
+Name=ksic
 Comment=Local-first Markdown notes, calendar, tasks and projects
-Exec=sic
-Icon=sic
+Exec=ksic
+Icon=ksic
 Terminal=false
 Categories=Utility;TextEditor;

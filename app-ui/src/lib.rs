@@ -1,4 +1,4 @@
-//! GPUI shell for sic.
+//! GPUI shell for ksic.
 //!
 //! This is the only crate allowed to depend on GPUI. See D-0003 and M0-002.
 
@@ -16,7 +16,7 @@ use gpui_kit::{
     px, size,
 };
 
-/// The kit's component icon subset plus the Lucide icons sic's own panes use.
+/// The kit's component icon subset plus the Lucide icons ksic's own panes use.
 /// Keeping the bundle small matters more than pulling in the full catalogue.
 struct AppAssets;
 
@@ -70,7 +70,7 @@ pub fn run() {
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("sic: {error}");
+            eprintln!("ksic: {error}");
             std::process::exit(1);
         }
     };
@@ -101,10 +101,10 @@ pub fn run() {
                     // sidebar can no longer show a readable list.
                     window_min_size: Some(size(px(640.), px(480.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("sic".into()),
+                        title: Some("ksic".into()),
                         ..Default::default()
                     }),
-                    app_id: Some("sic".into()),
+                    app_id: Some("ksic".into()),
                     ..Default::default()
                 },
                 cx,
@@ -132,7 +132,7 @@ pub fn run() {
             );
             cx.spawn(async move |cx| {
                 if let Err(error) = opened.await {
-                    eprintln!("sic: failed to open the window: {error}");
+                    eprintln!("ksic: failed to open the window: {error}");
                     cx.update(|cx| cx.quit());
                 }
             })

@@ -30,7 +30,7 @@ impl UnsavedPrompt {
     fn title(self) -> &'static str {
         match self {
             Self::Close => "Close note?",
-            Self::Quit => "Quit sic?",
+            Self::Quit => "Quit ksic?",
             Self::Replace => "Open note?",
         }
     }

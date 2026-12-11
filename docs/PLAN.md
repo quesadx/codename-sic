@@ -1,4 +1,4 @@
-# sic — development plan
+# ksic — development plan
 
 Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
@@ -42,7 +42,7 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | Phase | Outcome | Exit gate |
 |---|---|---|
 | **M0 Foundation** | Dev shell, workspace, GPUI proof, quality gates | Window opens on Linux/Wayland; `./scripts/check.sh` green |
-| **M1 Headless vault** | Vault I/O, Markdown/frontmatter parse, SQLite+FTS index, CLI | Fixture vault indexed and searchable via `sic`; index rebuild deterministic |
+| **M1 Headless vault** | Vault I/O, Markdown/frontmatter parse, SQLite+FTS index, CLI | Fixture vault indexed and searchable via `ksic`; index rebuild deterministic |
 | **M2 Walking skeleton UI** | App shell, note list, quick switcher, command palette, editor + save | Edit a real vault from the app without data loss |
 | **M3 Tasks** | Checkbox parsing, task views, quick capture, VTODO mapping, agenda | Tasks round-trip and appear in the agenda |
 | **M4 Calendar** | vdir storage, month/week views, events, reminders, ICS; CalDAV dormant | Two-way sync against local Radicale, then Nextcloud (historical; disabled in v1) |
@@ -79,7 +79,7 @@ ADR before changing the stack; M1 does not depend on GPUI and can proceed regard
 
 ## M1 — Headless vault
 
-Gate: **met on 2026-11-25.** A fixture vault is indexed and searchable via `sic`, and
+Gate: **met on 2026-11-25.** A fixture vault is indexed and searchable via `ksic`, and
 the index rebuild is deterministic.
 
 | Task | Title |
@@ -299,7 +299,7 @@ tasks and the repository path with Open. The task `project:`, `repo:` and `follo
 metadata, board, timeline, milestones, owners, forge follow-ups and GitHub token are
 removed (D-0036, D-0037);
 legacy `type: project` notes stay readable (M11 removes that path). The Tasks pane groups
-by project and edits due dates; capture names its target. `.sic/workspace.json` carries
+by project and edits due dates; capture names its target. `.ksic/workspace.json` carries
 tabs, the active note and folded folders. The full direction and release walkthrough live
 in [plans/tasks-projects.md](plans/tasks-projects.md).
 
@@ -390,7 +390,7 @@ not gate it.
 
 M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
 `gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;
-sic now builds on Rust 1.100.0, `gpui-kit 0.13.0` and `gpui-pre 0.3.16` (M9-002).
+ksic now builds on Rust 1.100.0, `gpui-kit 0.13.0` and `gpui-pre 0.3.16` (M9-002).
 D-0035 records the accepted path and the go/no-go gates (app build, 100 KB typing p95
 under 50 ms, reveal-on-caret, scroll, undo, save/conflict, IME and accessibility). On a go, M9-002
 lands the upgrade, M9-003 replaces the note editor with zorite while keeping the save

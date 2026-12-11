@@ -14,9 +14,9 @@ use serde_json::json;
 // shortcut: fixed result cap, add a `--limit` flag when callers need paging.
 const SEARCH_LIMIT: usize = 20;
 
-/// sic — local-first developer workspace.
+/// ksic — local-first developer workspace.
 #[derive(Parser)]
-#[command(name = "sic", version, about, disable_help_subcommand = true)]
+#[command(name = "ksic", version, about, disable_help_subcommand = true)]
 struct Cli {
     /// Vault folder; defaults to the current directory.
     #[arg(long, global = true, value_name = "DIR")]
@@ -120,7 +120,7 @@ fn main() -> ExitCode {
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
         Err(err) => {
-            eprintln!("sic: {err}");
+            eprintln!("ksic: {err}");
             return ExitCode::FAILURE;
         }
     };
@@ -129,7 +129,7 @@ fn main() -> ExitCode {
     match run(&runtime.paths, &cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("sic: {error:#}");
+            eprintln!("ksic: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -240,7 +240,7 @@ fn vault_info(vault: &Vault, index_path: &Path, json: bool) -> anyhow::Result<()
                 print_line(format!("index: {} ({indexed} notes)", index_path.display()))?
             }
             None => print_line(format!(
-                "index: {} (not built; run `sic index rebuild`)",
+                "index: {} (not built; run `ksic index rebuild`)",
                 index_path.display()
             ))?,
         }
@@ -323,7 +323,7 @@ fn rescan(vault: &Vault, index_path: &Path) -> anyhow::Result<()> {
 fn open_index(index_path: &Path, vault: &Vault) -> anyhow::Result<Index> {
     if !index_path.is_file() {
         bail!(
-            "no index for {}; run `sic --vault {} index rebuild`",
+            "no index for {}; run `ksic --vault {} index rebuild`",
             vault.root().display(),
             vault.root().display()
         );
@@ -334,7 +334,7 @@ fn open_index(index_path: &Path, vault: &Vault) -> anyhow::Result<Index> {
 fn open_index_for_write(index_path: &Path) -> anyhow::Result<Index> {
     Index::open(index_path).with_context(|| {
         format!(
-            "could not open index {}; run `sic index rebuild`",
+            "could not open index {}; run `ksic index rebuild`",
             index_path.display()
         )
     })

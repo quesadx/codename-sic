@@ -374,7 +374,7 @@ impl Shell {
         };
         // A timestamp + pid is unique enough for one local writer; the UID is the name.
         let uid = format!(
-            "{}-{}@sic",
+            "{}-{}@ksic",
             jiff::Timestamp::now().as_nanosecond(),
             std::process::id()
         );

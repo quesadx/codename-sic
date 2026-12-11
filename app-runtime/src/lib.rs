@@ -58,7 +58,7 @@ pub fn init() -> Result<Runtime, RuntimeError> {
 pub fn init_with_paths(paths: AppPaths) -> Result<Runtime, RuntimeError> {
     paths.ensure_dirs()?;
     let logging = logging::init(&paths.log_dir())?;
-    tracing::info!(version = app_core::VERSION, "sic starting");
+    tracing::info!(version = app_core::VERSION, "ksic starting");
     Ok(Runtime {
         paths,
         _logging: logging,
@@ -90,6 +90,6 @@ mod tests {
             .collect::<String>();
 
         assert!(contents.contains("runtime-test-marker"), "log: {contents}");
-        assert!(contents.contains("sic starting"), "log: {contents}");
+        assert!(contents.contains("ksic starting"), "log: {contents}");
     }
 }

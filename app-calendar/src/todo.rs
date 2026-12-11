@@ -17,7 +17,7 @@ use crate::{
     utc_partial,
 };
 
-const PRODID: &str = "-//sic//calendar//EN";
+const PRODID: &str = "-//ksic//calendar//EN";
 
 /// RFC 5545 VTODO states in the app's terms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

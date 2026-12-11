@@ -1,4 +1,4 @@
-# sic — performance log
+# ksic — performance log
 
 Append-only record of measured performance work. This is Run 4 (2026-12-09); earlier
 run entries are kept below. Each run starts by re-measuring, verifies ideas against the
@@ -10,7 +10,7 @@ current code, and never deletes an entry.
 - Rust 1.100.0, edition 2024.
 - UI: GPUI through `gpui-kit` 0.13.0 (`gpui-pre` 0.3.16), `gpui-base` 0.13.0.
 - Data benchmarks: release, warm page cache, medians of 5, fixture
-  `/tmp/sic-bench/vault` from M8-008 (5,000 notes, 50 folders, 20 MB, 10,000 tasks).
+  `/tmp/ksic-bench/vault` from M8-008 (5,000 notes, 50 folders, 20 MB, 10,000 tasks).
 - UI frame benchmarks: the headless `#[gpui_kit::test]` harness (test profile), medians
   of 100 frames over 400 notes with 25 tasks each (10,000 task rows). Run 2 also used
   one-off probes: the same harness for the agenda, and a release full-frame probe over
@@ -181,7 +181,7 @@ Run 2 makes the word count and dirty reads O(1).
   paint (5,000 rows here). A bounded slice makes the first frame and every query frame
   cheap again, with no library change.
 - **Files:** `app-ui/src/shell/mod.rs`, `app-ui/src/shell/palette.rs`.
-- **Measured (release, `/tmp/sic-bench/vault`, 5,000 notes):** palette open first frame
+- **Measured (release, `/tmp/ksic-bench/vault`, 5,000 notes):** palette open first frame
   337.9 ms → 10.0 ms; frame after ranking `"n"` 185.9 ms → 6.4 ms.
 - **Commit:** M8-014.
 

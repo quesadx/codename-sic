@@ -8,7 +8,7 @@ use std::str::FromStr;
 use std::sync::OnceLock;
 
 /// Fixed service name in the OS keyring.
-pub const SERVICE: &str = "sic";
+pub const SERVICE: &str = "ksic";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecretKind {
@@ -42,9 +42,9 @@ impl SecretKind {
     /// The refresh token has none: D-0033 keeps it in the keyring only.
     pub fn env_var(self) -> Option<&'static str> {
         match self {
-            Self::CalDav => Some("SIC_CALDAV_PASSWORD"),
-            Self::WebDav => Some("SIC_WEBDAV_PASSWORD"),
-            Self::GoogleClientSecret => Some("SIC_GOOGLE_CLIENT_SECRET"),
+            Self::CalDav => Some("KSIC_CALDAV_PASSWORD"),
+            Self::WebDav => Some("KSIC_WEBDAV_PASSWORD"),
+            Self::GoogleClientSecret => Some("KSIC_GOOGLE_CLIENT_SECRET"),
             Self::GoogleDrive => None,
         }
     }
@@ -237,7 +237,7 @@ mod tests {
         assert_eq!(SecretKind::GoogleDrive.env_var(), None);
         assert_eq!(
             SecretKind::GoogleClientSecret.env_var(),
-            Some("SIC_GOOGLE_CLIENT_SECRET")
+            Some("KSIC_GOOGLE_CLIENT_SECRET")
         );
         set(SecretKind::GoogleDrive, "refresh-value").expect("set refresh token");
         assert_eq!(
@@ -287,13 +287,13 @@ mod tests {
             .expect_err("unavailable store")
             .to_string();
         assert!(message.contains("OS keyring is unavailable"), "{message}");
-        assert!(message.contains("SIC_WEBDAV_PASSWORD"), "{message}");
+        assert!(message.contains("KSIC_WEBDAV_PASSWORD"), "{message}");
     }
 
     #[test]
-    #[ignore = "run with SIC_WEBDAV_PASSWORD set and DBUS_SESSION_BUS_ADDRESS pointed at a missing bus"]
+    #[ignore = "run with KSIC_WEBDAV_PASSWORD set and DBUS_SESSION_BUS_ADDRESS pointed at a missing bus"]
     fn environment_override_works_with_an_unavailable_keyring() {
-        let expected = std::env::var("SIC_WEBDAV_PASSWORD").expect("SIC_WEBDAV_PASSWORD");
+        let expected = std::env::var("KSIC_WEBDAV_PASSWORD").expect("KSIC_WEBDAV_PASSWORD");
         let secret = resolve(SecretKind::WebDav)
             .expect("environment fallback")
             .expect("present");

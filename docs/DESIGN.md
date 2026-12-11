@@ -1,4 +1,4 @@
-# sic — design
+# ksic — design
 
 <!-- impeccable:design-schema 1 -->
 
@@ -63,7 +63,7 @@ appearance.
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
-  the seam runs unbroken from edge to edge. There is no `sic` wordmark; the window title
+  the seam runs unbroken from edge to edge. There is no `ksic` wordmark; the window title
   carries the app name.
 - A 34px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): the six pane options (Notes,
@@ -105,7 +105,7 @@ appearance.
   inventory: every task grouped by project folder, closed rows muted. By due is the plan:
   open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
   visible in the empty and error states; By due's empty state offers **Show all tasks**
-  when closed tasks exist. The grouping persists in `.sic/workspace.json`.
+  when closed tasks exist. The grouping persists in `.ksic/workspace.json`.
 - Calendar: a 34px header with previous/title/next, Today, a category filter when the
   loaded events define categories, New event, Month/Week and close; the grid fills the
   pane. The sidebar's Calendar pane is the Day list: open tasks due the selected day,

@@ -404,7 +404,7 @@ mod tests {
 
     #[test]
     fn vault_paths_resolve_against_config_or_home() {
-        let config_dir = Path::new("/config/sic");
+        let config_dir = Path::new("/config/ksic");
         let home = Path::new("/home/reader");
 
         assert_eq!(

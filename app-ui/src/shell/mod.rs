@@ -857,7 +857,7 @@ impl NoteView {
                 let NoteContent { text, hash } = content;
                 let editor = cx.new(|cx| {
                     let mut editor = EditorState::new(window, cx).with_text(text);
-                    // sic hides the gutter drag grip; see vendor/zorite-editor.
+                    // ksic hides the gutter drag grip; see vendor/zorite-editor.
                     editor.set_grip_visible(false);
                     editor
                 });
@@ -1167,7 +1167,7 @@ impl Shell {
     }
 
     /// Persist open tabs, the active note and folded folders in the vault's
-    /// `.sic/workspace.json`. A failed save is logged: it costs state, not notes.
+    /// `.ksic/workspace.json`. A failed save is logged: it costs state, not notes.
     fn save_workspace(&self) {
         let Some(view) = self.vault.as_ref() else {
             return;

@@ -1,4 +1,4 @@
-# sic — product
+# ksic — product
 
 <!-- impeccable:product-schema 1 -->
 
@@ -54,8 +54,8 @@ when the code does not move.
 
 Developers work in existing git repositories of `.md` files, often created in Obsidian
 (`.obsidian/` preserved but ignored). A vault is a folder passed as the first argument
-or set in `settings.json`; config lives in `$XDG_CONFIG_HOME/sic`
-(`$SIC_CONFIG_DIR` overrides), and `keymap.json` rebinds actions. The calendar reads a
+or set in `settings.json`; config lives in `$XDG_CONFIG_HOME/ksic`
+(`$KSIC_CONFIG_DIR` overrides), and `keymap.json` rebinds actions. The calendar reads a
 vault `calendar/` folder as a vdir collection of `.ics` files. Development and primary
 verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu,
 macOS and Windows. GNOME blocks screenshots on the Wayland host, so UI evidence is
@@ -112,15 +112,15 @@ only from the OS keyring with an environment fallback.
 
 ## Brand Commitments
 
-- Name `sic`, written lowercase; icon at `resources/sic.svg` and desktop entry at
-  `resources/sic.desktop`.
+- Name `ksic`, written lowercase; icon at `resources/ksic.svg` and desktop entry at
+  `resources/ksic.desktop`.
 - Zed-like keyboard-first editing is a binding UX reference, with quiet chrome: a dense,
   neutral interface whose content is the hierarchy, and one accent colour.
 
 ## Evidence on Hand
 
 - Real vault notes and task records throughout `docs/`; decisions in `docs/decisions/`.
-- `resources/sic.svg` and `resources/sic.desktop` for packaging.
+- `resources/ksic.svg` and `resources/ksic.desktop` for packaging.
 - GPUI smoke evidence in `docs/spikes/gpui-smoke.md`.
 - No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;
   do not fabricate them. The licence is TBD.

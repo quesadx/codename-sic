@@ -502,9 +502,9 @@ fn base64url(bytes: &[u8]) -> String {
 }
 
 const DONE_PAGE: &str =
-    "<!doctype html><title>sic</title><p>Authorization complete. You can close this window.";
-const FAILED_PAGE: &str = "<!doctype html><title>sic</title><p>Authorization failed. You can close this window and try again in sic.";
-const NOT_FOUND_PAGE: &str = "<!doctype html><title>sic</title><p>Not found.";
+    "<!doctype html><title>ksic</title><p>Authorization complete. You can close this window.";
+const FAILED_PAGE: &str = "<!doctype html><title>ksic</title><p>Authorization failed. You can close this window and try again in ksic.";
+const NOT_FOUND_PAGE: &str = "<!doctype html><title>ksic</title><p>Not found.";
 
 #[cfg(test)]
 mod tests {

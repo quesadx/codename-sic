@@ -1055,7 +1055,7 @@ fn note_editors_hide_the_block_drag_grip(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert!(
             !active_editor(shell.read(cx)).read(cx).grip_visible(),
-            "sic hides the gutter grip on every note editor"
+            "ksic hides the gutter grip on every note editor"
         );
     });
 }
@@ -9187,7 +9187,7 @@ fn trashing_a_folder_forgets_its_folded_state(cx: &mut TestAppContext) {
 fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     write(
-        &temp.path().join(".sic/workspace.json"),
+        &temp.path().join(".ksic/workspace.json"),
         r#"{"tabs":["folder/beta.md","alpha.md","gone.md"],"active":"alpha.md","collapsed":["folder"]}"#,
     );
     let (_handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -9485,7 +9485,7 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     let first = fixture_vault();
     let second = tempfile::tempdir().expect("second vault");
     write(
-        &second.path().join(".sic/workspace.json"),
+        &second.path().join(".ksic/workspace.json"),
         r#"{"task_grouping":"project"}"#,
     );
     let config = tempfile::tempdir().expect("config dir");

@@ -17,7 +17,7 @@ use calcard::icalendar::{
 use crate::store::atomic_create;
 use crate::{CalendarFile, CalendarStore, Error, StoreError, text};
 
-const PRODID: &str = "-//sic//calendar//EN";
+const PRODID: &str = "-//ksic//calendar//EN";
 
 /// Result of importing one calendar file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

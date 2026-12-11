@@ -12,7 +12,7 @@ pub struct AppPaths {
 }
 
 impl AppPaths {
-    /// Resolve from `SIC_*_DIR` overrides, then the OS conventions.
+    /// Resolve from `KSIC_*_DIR` overrides, then the OS conventions.
     pub fn resolve() -> Result<Self, RuntimeError> {
         Self::resolve_with(|name| std::env::var_os(name))
     }
@@ -20,26 +20,30 @@ impl AppPaths {
     fn resolve_with(lookup: impl Fn(&str) -> Option<OsString>) -> Result<Self, RuntimeError> {
         let config = resolve_dir(
             &lookup,
-            "SIC_CONFIG_DIR",
-            || dirs::config_dir().map(sic_dir),
+            "KSIC_CONFIG_DIR",
+            || dirs::config_dir().map(ksic_dir),
             "config",
         )?;
         let data = resolve_dir(
             &lookup,
-            "SIC_DATA_DIR",
-            || dirs::data_dir().map(sic_dir),
+            "KSIC_DATA_DIR",
+            || dirs::data_dir().map(ksic_dir),
             "data",
         )?;
         let state = resolve_dir(
             &lookup,
-            "SIC_STATE_DIR",
-            || dirs::state_dir().or_else(dirs::data_local_dir).map(sic_dir),
+            "KSIC_STATE_DIR",
+            || {
+                dirs::state_dir()
+                    .or_else(dirs::data_local_dir)
+                    .map(ksic_dir)
+            },
             "state",
         )?;
         Ok(Self::from_dirs(config, data, state))
     }
 
-    /// Use explicit app directories. Each path is the `sic` directory itself.
+    /// Use explicit app directories. Each path is the `ksic` directory itself.
     pub fn from_dirs(config: PathBuf, data: PathBuf, state: PathBuf) -> Self {
         Self {
             config,
@@ -89,8 +93,8 @@ impl AppPaths {
     }
 }
 
-fn sic_dir(base: PathBuf) -> PathBuf {
-    base.join("sic")
+fn ksic_dir(base: PathBuf) -> PathBuf {
+    base.join("ksic")
 }
 
 fn resolve_dir<F: Fn(&str) -> Option<OsString>>(
@@ -131,9 +135,9 @@ mod tests {
     #[test]
     fn env_overrides_are_used_as_app_directories() {
         let paths = AppPaths::resolve_with(|name| match name {
-            "SIC_CONFIG_DIR" => Some(OsString::from("/cfg")),
-            "SIC_DATA_DIR" => Some(OsString::from("/data")),
-            "SIC_STATE_DIR" => Some(OsString::from("/state")),
+            "KSIC_CONFIG_DIR" => Some(OsString::from("/cfg")),
+            "KSIC_DATA_DIR" => Some(OsString::from("/data")),
+            "KSIC_STATE_DIR" => Some(OsString::from("/state")),
             _ => None,
         })
         .expect("paths");

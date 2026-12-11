@@ -1,9 +1,9 @@
-//! Real WebDAV round trip. Run with the keyring secret (`sic secret set webdav`) or
-//! the `SIC_WEBDAV_*` variables set:
+//! Real WebDAV round trip. Run with the keyring secret (`ksic secret set webdav`) or
+//! the `KSIC_WEBDAV_*` variables set:
 //!
 //! ```text
-//! SIC_WEBDAV_URL=http://127.0.0.1:8080/remote.php/dav/files/admin \
-//! SIC_WEBDAV_ROOT=sic-test SIC_WEBDAV_USERNAME=admin SIC_WEBDAV_PASSWORD=secret \
+//! KSIC_WEBDAV_URL=http://127.0.0.1:8080/remote.php/dav/files/admin \
+//! KSIC_WEBDAV_ROOT=sic-test KSIC_WEBDAV_USERNAME=admin KSIC_WEBDAV_PASSWORD=secret \
 //!   cargo test -p app-sync -- --ignored
 //! ```
 
@@ -11,11 +11,11 @@ use app_sync::secrets::{self, SecretKind};
 use app_sync::{RemoteStore, WebDavStore, WriteCondition};
 
 #[test]
-#[ignore = "needs a real WebDAV server in SIC_WEBDAV_URL"]
+#[ignore = "needs a real WebDAV server in KSIC_WEBDAV_URL"]
 fn webdav_round_trips_and_refuses_stale_writes() {
-    let endpoint = std::env::var("SIC_WEBDAV_URL").expect("SIC_WEBDAV_URL");
-    let root = std::env::var("SIC_WEBDAV_ROOT").expect("SIC_WEBDAV_ROOT");
-    let username = std::env::var("SIC_WEBDAV_USERNAME").ok();
+    let endpoint = std::env::var("KSIC_WEBDAV_URL").expect("KSIC_WEBDAV_URL");
+    let root = std::env::var("KSIC_WEBDAV_ROOT").expect("KSIC_WEBDAV_ROOT");
+    let username = std::env::var("KSIC_WEBDAV_USERNAME").ok();
     let password = secrets::resolve(SecretKind::WebDav).expect("resolve webdav secret");
     let store = WebDavStore::open(
         &endpoint,

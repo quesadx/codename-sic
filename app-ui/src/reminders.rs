@@ -1,4 +1,4 @@
-//! Desktop reminders while sic runs.
+//! Desktop reminders while ksic runs.
 //!
 //! The vdir files stay the source of truth: a background thread re-reads
 //! `<vault>/calendar` every 30 s and turns `VALARM` entries into desktop notifications.
@@ -51,7 +51,7 @@ pub(crate) fn set_vault(vault: Option<PathBuf>) {
     }
     POLLER.get_or_init(|| {
         let spawned = std::thread::Builder::new()
-            .name("sic-reminders".to_string())
+            .name("ksic-reminders".to_string())
             .spawn(|| {
                 let mut scheduler = Scheduler::default();
                 loop {
@@ -207,7 +207,7 @@ fn start_label(time: &EventTime) -> String {
 
 fn notify(reminder: &DueReminder) -> Result<(), notify_rust::error::Error> {
     notify_rust::Notification::new()
-        .appname("sic")
+        .appname("ksic")
         .summary(&reminder.summary)
         .body(&reminder.body)
         .show()?;

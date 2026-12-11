@@ -77,7 +77,7 @@ pub fn init(cx: &mut App, preference: app_runtime::Theme) {
     apply(cx, preference);
 }
 
-/// Switch the mode and reinstall sic's palette for it.
+/// Switch the mode and reinstall ksic's palette for it.
 pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
     let mode = match preference {
         app_runtime::Theme::Dark => ThemeMode::Dark,
