@@ -32,6 +32,13 @@ struct Branch<'a> {
     notes: Vec<(&'a str, usize)>,
 }
 
+/// One note whose text must change after a rename or move.
+struct LinkRewrite {
+    /// New vault path the rewritten text is written to.
+    path: String,
+    text: String,
+}
+
 /// The flattened tree and the row sizes its virtual list renders.
 ///
 /// `sizes` holds one entry per row, so the list and the rows cannot disagree.
@@ -864,27 +871,8 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        let result = {
-            let Some(view) = self.vault.as_mut() else {
-                self.close_palette(window, cx);
-                return;
-            };
-            view.vault
-                .rename(from, &to)
-                .map_err(|error| error.to_string())
-        };
-        match result {
-            Ok(()) => {
-                self.remap_entry_paths(from, &to);
-                self.entry_message = None;
-                self.close_palette(window, cx);
-                self.reload_tree();
-                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
-                    self.load_projects(window, cx);
-                }
-                self.show_notice(Notice::info(format!("Renamed {from} to {to}.")), cx);
-                cx.notify();
-            }
+        match self.retarget_entry(from, &to, "Renamed", "renaming", window, cx) {
+            Ok(()) => self.close_palette(window, cx),
             Err(message) => {
                 self.entry_message = Some(message);
                 cx.notify();
@@ -895,7 +883,6 @@ impl Shell {
     /// Move a note or folder to another vault folder, keeping its name.
     ///
     /// The destination must already exist and cannot sit inside a moved folder.
-    /// Wikilinks are not rewritten, same as Rename.
     pub(super) fn move_entry(
         &mut self,
         from: &str,
@@ -946,32 +933,145 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        let result = {
-            let Some(view) = self.vault.as_mut() else {
-                self.close_palette(window, cx);
-                return;
-            };
-            view.vault
-                .rename(from, &to)
-                .map_err(|error| error.to_string())
-        };
-        match result {
-            Ok(()) => {
-                self.remap_entry_paths(from, &to);
-                self.entry_message = None;
-                self.close_palette(window, cx);
-                self.reload_tree();
-                if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
-                    self.load_projects(window, cx);
-                }
-                self.show_notice(Notice::info(format!("Moved {from} to {to}.")), cx);
-                cx.notify();
-            }
+        match self.retarget_entry(from, &to, "Moved", "moving", window, cx) {
+            Ok(()) => self.close_palette(window, cx),
             Err(message) => {
                 self.entry_message = Some(message);
                 cx.notify();
             }
         }
+    }
+
+    /// Rename or move `from` to `to`, then rewrite the links that pointed at it.
+    ///
+    /// The rewrite pass runs before the filesystem change and refuses when an affected
+    /// note has unsaved edits, so a buffer can never save a stale link over it. Link
+    /// write failures are reported after the rename, whose own write already succeeded.
+    fn retarget_entry(
+        &mut self,
+        from: &str,
+        to: &str,
+        verb: &str,
+        action: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let rewrites = self.link_rewrites(from, to, action, cx)?;
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return Err("No vault is open.".to_owned());
+        };
+        vault.rename(from, to).map_err(|error| error.to_string())?;
+        self.remap_entry_paths(from, to);
+
+        let mut failures = Vec::new();
+        for rewrite in rewrites {
+            match vault.write_note(&rewrite.path, &rewrite.text) {
+                Ok(hash) => self.apply_tab_text(
+                    &rewrite.path,
+                    NoteContent {
+                        text: rewrite.text,
+                        hash,
+                    },
+                    window,
+                    cx,
+                ),
+                Err(error) => failures.push(format!("{}: {error}", rewrite.path)),
+            }
+        }
+        self.entry_message = None;
+        self.reload_tree();
+        if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
+            self.load_projects(window, cx);
+        }
+        self.reindex_links_if_visible(window, cx);
+        let notice = if failures.is_empty() {
+            Notice::info(format!("{verb} {from} to {to}."))
+        } else {
+            Notice::danger(format!(
+                "{verb} {from} to {to}, but link updates failed for {}.",
+                failures.join(", ")
+            ))
+        };
+        self.show_notice(notice, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Text changes for every note whose links resolve into the `from` -> `to` move.
+    // shortcut: the read, parse and rewrite run on the UI thread, upgrade when a
+    // vault's note count makes rename or move visibly stutter.
+    fn link_rewrites(
+        &self,
+        from: &str,
+        to: &str,
+        action: &str,
+        cx: &App,
+    ) -> Result<Vec<LinkRewrite>, String> {
+        let Some(view) = &self.vault else {
+            return Ok(Vec::new());
+        };
+        let renamed: BTreeMap<String, String> = view
+            .notes
+            .iter()
+            .filter_map(|path| {
+                let rest = path.strip_prefix(from)?;
+                (rest.is_empty() || rest.starts_with('/'))
+                    .then(|| (path.clone(), format!("{to}{rest}")))
+            })
+            .collect();
+        if renamed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let old = Resolver::new(&view.notes);
+        let mut new_paths: Vec<String> = view
+            .notes
+            .iter()
+            .map(|path| renamed.get(path).cloned().unwrap_or_else(|| path.clone()))
+            .collect();
+        new_paths.sort();
+        let new = Resolver::new(&new_paths);
+
+        // A dirty buffer with an affected link cannot be written and must not be left
+        // holding the old target until its next save.
+        for tab in self.tabs.iter().filter(|tab| tab.is_dirty(cx)) {
+            let NoteBody::Loaded { editor, .. } = &tab.body else {
+                continue;
+            };
+            if old
+                .rewrite_links(&new, &tab.path, editor.read(cx).text(), &renamed)
+                .is_some()
+            {
+                return Err(format!(
+                    "Unsaved changes: save {} before {action} {from}.",
+                    tab.path
+                ));
+            }
+        }
+
+        let mut rewrites = Vec::new();
+        for path in &view.notes {
+            let Ok(content) = view.vault.read_note(path) else {
+                continue;
+            };
+            let Some(text) = old.rewrite_links(&new, path, &content.text, &renamed) else {
+                continue;
+            };
+            if self
+                .tabs
+                .iter()
+                .any(|tab| &tab.path == path && tab.is_dirty(cx))
+            {
+                return Err(format!(
+                    "Unsaved changes: save {path} before {action} {from}."
+                ));
+            }
+            let new_path = renamed.get(path).cloned().unwrap_or_else(|| path.clone());
+            rewrites.push(LinkRewrite {
+                path: new_path,
+                text,
+            });
+        }
+        Ok(rewrites)
     }
 
     /// Point tabs, folds and the open project at a renamed or moved path prefix.

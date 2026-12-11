@@ -5,7 +5,8 @@ markdown-first surfaces done (M11-001…M11-007, gate met 2026-12-10); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
-M9-003 live editor core landed on 2026-12-10 (M9-004 is todo); M6 done
+M9-003 live editor core landed on 2026-12-10 (M9-004 is todo); M13 link rewriting done
+(M13-001, 2026-12-10); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
 2026-11-25). Projects are folders with one optional repo path and Open, and events can
@@ -341,9 +342,10 @@ link navigation and validation edges; the gate stays met.
 
 ## M13 — Link integrity
 
-Renaming or moving a note or folder rewrites the wikilinks and local Markdown links that
-pointed at it (D-0042). No new entity or link table: one pass over the vault's note
-bytes. Event link paths remain as D-0040 describes.
+Done 2026-12-10 (M13-001). Renaming or moving a note or folder rewrites the wikilinks
+and local Markdown links that pointed at it (D-0042). No new entity or link table: one
+pass over the vault's note bytes; affected dirty buffers refuse the change. Event link
+paths remain as D-0040 describes.
 
 | Task | Title |
 |---|---|

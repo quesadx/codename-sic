@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -985,10 +986,173 @@ impl Resolver {
         self.lookup(normalized.to_str()?)
     }
 
+    /// Rewrite links in `text` that resolve into `renamed`, returning the new text.
+    ///
+    /// `renamed` maps old vault paths to their new paths; `new` resolves the post-change
+    /// vault so a bare wikilink stays bare only while the stem still lands on the same
+    /// note. `source` is mapped through `renamed` first, so relative Markdown links in a
+    /// moved note stay relative to its new folder. Links that cannot be located
+    /// byte-for-byte, such as reference-style or escaped destinations, are left alone.
+    pub fn rewrite_links(
+        &self,
+        new: &Resolver,
+        source: &str,
+        text: &str,
+        renamed: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if renamed.is_empty() {
+            return None;
+        }
+        let facts = markdown::parse(text);
+        let new_source = renamed.get(source).map_or(source, String::as_str);
+        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+
+        for link in &facts.wikilinks {
+            let Some(old) = self.wikilink(&link.target) else {
+                continue;
+            };
+            let Some(target) = renamed.get(old) else {
+                continue;
+            };
+            let (path, _) = split_link_suffix(&link.target, &['#', '^']);
+            if path.is_empty() {
+                continue;
+            }
+            let replacement = wiki_link_target(new, path, target);
+            if replacement == path {
+                continue;
+            }
+            let open = link.range.start + if link.embed { 3 } else { 2 };
+            let Some(close) = link.range.end.checked_sub(2) else {
+                continue;
+            };
+            let Some(inner) = text.get(open..close) else {
+                continue;
+            };
+            let Some(start) = inner.find(path) else {
+                continue;
+            };
+            edits.push((open + start..open + start + path.len(), replacement));
+        }
+
+        for link in &facts.links {
+            let Some(old) = self.markdown(source, &link.destination) else {
+                continue;
+            };
+            let target = renamed.get(old);
+            // A moved note's untouched relative links still need their `../` depth
+            // updated, even when the target itself did not move.
+            if target.is_none() && new_source == source {
+                continue;
+            }
+            let (path, suffix) = split_link_suffix(&link.destination, &['#', '?']);
+            if path.is_empty() {
+                continue;
+            }
+            let target = target.map_or(old, String::as_str);
+            let replacement = markdown_link_target(new_source, path, target);
+            if replacement == path {
+                continue;
+            }
+            let Some(raw) = text.get(link.range.clone()) else {
+                continue;
+            };
+            let Some(open) = raw.rfind("](").map(|open| open + 2) else {
+                continue;
+            };
+            let Some(destination) = raw.get(open..) else {
+                continue;
+            };
+            let padding = destination.len() - destination.trim_start().len();
+            // Angle-bracket, escaped or reference-style destinations are not rewritten.
+            let Some(destination) = destination.get(padding..) else {
+                continue;
+            };
+            if !destination.starts_with(link.destination.as_str()) {
+                continue;
+            }
+            let start = link.range.start + open + padding;
+            edits.push((
+                start..start + link.destination.len(),
+                format!("{replacement}{suffix}"),
+            ));
+        }
+
+        if edits.is_empty() {
+            return None;
+        }
+        edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
+        let mut updated = text.to_owned();
+        for (range, replacement) in edits {
+            updated.replace_range(range, &replacement);
+        }
+        Some(updated)
+    }
+
     fn lookup(&self, name: &str) -> Option<&str> {
         let name = name.strip_suffix(".md").unwrap_or(name);
         self.by_name.get(&name.to_lowercase()).map(String::as_str)
     }
+}
+
+/// Split a link target at its heading, block or query suffix.
+fn split_link_suffix<'a>(target: &'a str, markers: &[char]) -> (&'a str, &'a str) {
+    let end = target.find(markers).unwrap_or(target.len());
+    (&target[..end], &target[end..])
+}
+
+/// The path part of a wikilink target after `old` became `target`.
+fn wiki_link_target(new: &Resolver, old_path: &str, target: &str) -> String {
+    let extension = old_path.ends_with(".md");
+    let stem = target.strip_suffix(".md").unwrap_or(target);
+    let path = if old_path.contains('/') {
+        stem
+    } else {
+        // Keep `[[Stem]]` bare unless the renamed note would lose that name to
+        // another note; then spell out the path that still resolves to it.
+        let name = stem.rsplit('/').next().unwrap_or(stem);
+        if new.wikilink(name) == Some(target) {
+            name
+        } else {
+            stem
+        }
+    };
+    if extension {
+        format!("{path}.md")
+    } else {
+        path.to_owned()
+    }
+}
+
+/// The destination of a Markdown link after `old` became `target`.
+fn markdown_link_target(new_source: &str, old: &str, target: &str) -> String {
+    let file = if old.ends_with(".md") {
+        target.to_owned()
+    } else {
+        target.strip_suffix(".md").unwrap_or(target).to_owned()
+    };
+    if old.starts_with('/') {
+        return format!("/{file}");
+    }
+    let parent = new_source.rsplit_once('/').map_or("", |(parent, _)| parent);
+    relative_path(parent, &file)
+}
+
+/// A vault-relative path from `from_dir` to `target`, both `/`-separated.
+fn relative_path(from_dir: &str, target: &str) -> String {
+    let from: Vec<&str> = from_dir
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .collect();
+    let to: Vec<&str> = target.split('/').filter(|part| !part.is_empty()).collect();
+    let common = from
+        .iter()
+        .zip(&to)
+        .take_while(|(from, to)| from == to)
+        .count();
+    let mut parts: Vec<&str> = vec![".."; from.len() - common];
+    parts.extend(&to[common..]);
+    parts.join("/")
 }
 
 fn has_scheme(destination: &str) -> bool {
@@ -1672,6 +1836,95 @@ mod tests {
         assert_eq!(
             index.note("plain.md").expect("note").expect("row").title,
             "Plain line"
+        );
+    }
+
+    #[test]
+    fn rewrite_links_updates_wikilinks_and_markdown_destinations() {
+        let old_paths = vec![
+            "alpha.md".to_owned(),
+            "folder/beta.md".to_owned(),
+            "gamma.md".to_owned(),
+        ];
+        let old = Resolver::new(&old_paths);
+        let mut renamed = BTreeMap::new();
+        renamed.insert("alpha.md".to_owned(), "renamed.md".to_owned());
+        let new = Resolver::new(&[
+            "folder/beta.md".to_owned(),
+            "gamma.md".to_owned(),
+            "renamed.md".to_owned(),
+        ]);
+
+        let text = "[[alpha]] [[Alpha|alias]] ![[alpha#Heading]] [[alpha.md]]\n\
+                    [[folder/beta]] [a](../alpha.md) [b](/alpha.md) [c](alpha.md)\n\
+                    [same](../folder/beta.md) [web](https://example.com/alpha.md)\n";
+        let updated = old
+            .rewrite_links(&new, "folder/beta.md", text, &renamed)
+            .expect("links changed");
+
+        assert_eq!(
+            updated,
+            "[[renamed]] [[renamed|alias]] ![[renamed#Heading]] [[renamed.md]]\n\
+             [[folder/beta]] [a](../renamed.md) [b](/renamed.md) [c](alpha.md)\n\
+             [same](../folder/beta.md) [web](https://example.com/alpha.md)\n"
+        );
+
+        // A root note keeps a root-relative destination relative.
+        assert_eq!(
+            old.rewrite_links(
+                &new,
+                "gamma.md",
+                "[one](alpha.md) [two](alpha.md#H)",
+                &renamed
+            )
+            .expect("links changed"),
+            "[one](renamed.md) [two](renamed.md#H)"
+        );
+        assert_eq!(
+            old.rewrite_links(&new, "gamma.md", "[[folder/beta]]", &renamed),
+            None
+        );
+    }
+
+    #[test]
+    fn rewrite_links_handles_a_renamed_folder() {
+        let old_paths = vec![
+            "course/index.md".to_owned(),
+            "course/notes.md".to_owned(),
+            "guide.md".to_owned(),
+            "index.md".to_owned(),
+            "other/notes.md".to_owned(),
+        ];
+        let old = Resolver::new(&old_paths);
+        let mut renamed = BTreeMap::new();
+        renamed.insert(
+            "course/index.md".to_owned(),
+            "archive/course/index.md".to_owned(),
+        );
+        renamed.insert(
+            "course/notes.md".to_owned(),
+            "archive/course/notes.md".to_owned(),
+        );
+        let new = Resolver::new(&[
+            "archive/course/index.md".to_owned(),
+            "archive/course/notes.md".to_owned(),
+            "guide.md".to_owned(),
+            "index.md".to_owned(),
+            "other/notes.md".to_owned(),
+        ]);
+
+        let text = "[[course/notes]] [[notes]] [sibling](notes.md) [root](/course/notes.md) \
+                    [guide](../guide.md)";
+        let updated = old
+            .rewrite_links(&new, "course/index.md", text, &renamed)
+            .expect("links changed");
+
+        // `[[notes]]` still resolves to the moved note, so it stays bare; the relative
+        // guide link gains one `..` because the source moved down a level.
+        assert_eq!(
+            updated,
+            "[[archive/course/notes]] [[notes]] [sibling](notes.md) \
+             [root](/archive/course/notes.md) [guide](../../guide.md)"
         );
     }
 

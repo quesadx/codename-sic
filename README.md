@@ -95,7 +95,9 @@ Clicking a `[[wikilink]]` or `#tag` opens its note, creating it once when missin
 vault. `ctrl-enter` follows the link at the caret and `ctrl-shift-enter` opens the
 selected note in a new tab; an inline link click replaces the active tab because the
 editor's link events carry no modifiers. `ctrl-w` closes the active tab and
-`ctrl-tab`/`ctrl-shift-tab` cycle the open tabs.
+`ctrl-tab`/`ctrl-shift-tab` cycle the open tabs. Renaming or moving a note or folder
+rewrites the `[[wikilinks]]` and local `.md` links that pointed at it; if an affected
+note has unsaved changes, save it first.
 
 The Live and Source editors paint their own text and expose no accesskit text node, so
 a screen reader cannot read the note body; keyboard-first actions remain the

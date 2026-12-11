@@ -319,6 +319,193 @@ fn rename_repoints_the_open_tab_and_the_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn rename_rewrites_links_and_refreshes_a_clean_tab(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "alpha");
+    write(
+        &temp.path().join("folder/beta.md"),
+        "See [[alpha]] and [link](../alpha.md).\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("folder/beta.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the linking note");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("alpha.md", "renamed", window, cx)
+        });
+    })
+    .expect("rename the note");
+    cx.run_until_parked();
+
+    let expected = "See [[renamed]] and [link](../renamed.md).\n";
+    assert_eq!(
+        fs::read_to_string(temp.path().join("folder/beta.md")).expect("beta bytes"),
+        expected
+    );
+    let tab_text = cx.update(|cx| {
+        let shell = shell.read(cx);
+        let tab = shell
+            .tabs
+            .iter()
+            .find(|tab| tab.path == "folder/beta.md")
+            .expect("beta tab");
+        match &tab.body {
+            NoteBody::Loaded { editor, .. } => editor.read(cx).text().to_owned(),
+            other => panic!("beta tab is not loaded: {other:?}"),
+        }
+    });
+    assert_eq!(tab_text, expected);
+}
+
+#[gpui_kit::test]
+fn rename_is_refused_when_a_linking_note_is_dirty(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "alpha");
+    write(&temp.path().join("beta.md"), "See [[alpha]].\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("beta.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the linking note");
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("alpha.md", "renamed", window, cx);
+            let message = shell.entry_message.as_deref().expect("refusal message");
+            assert!(message.contains("save beta.md"), "{message}");
+        });
+    })
+    .expect("rename refused");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("alpha.md").is_file());
+    assert!(!temp.path().join("renamed.md").exists());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("beta.md")).expect("beta bytes"),
+        "See [[alpha]].\n"
+    );
+}
+
+#[gpui_kit::test]
+fn rename_is_refused_when_a_dirty_buffer_holds_the_only_link(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "alpha");
+    write(&temp.path().join("beta.md"), "Beta body\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("beta.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the note");
+    cx.run_until_parked();
+    append_to_editor(handle, "[[alpha]]", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("alpha.md", "renamed", window, cx);
+            let message = shell.entry_message.as_deref().expect("refusal message");
+            assert!(message.contains("save beta.md"), "{message}");
+        });
+    })
+    .expect("rename refused");
+
+    assert!(temp.path().join("alpha.md").is_file());
+}
+
+#[gpui_kit::test]
+fn folder_rename_rewrites_path_links_and_leaves_still_valid_stems(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("course/index.md"),
+        "[[course/notes]] [[notes]]\n",
+    );
+    write(&temp.path().join("course/notes.md"), "notes");
+    write(&temp.path().join("other/notes.md"), "other");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("course", "semester", window, cx)
+        });
+    })
+    .expect("rename the folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("semester/notes.md").is_file());
+    assert!(!temp.path().join("course").exists());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("semester/index.md")).expect("index bytes"),
+        "[[semester/notes]] [[semester/notes]]\n"
+    );
+    assert_eq!(
+        cx.update(|cx| tab_paths(shell.read(cx))),
+        ["semester/index.md"]
+    );
+}
+
+#[gpui_kit::test]
+fn move_rewrites_links_to_the_new_path(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("course/index.md"),
+        "[[course/notes.md]] [a](notes.md)\n",
+    );
+    write(&temp.path().join("course/notes.md"), "notes");
+    write(&temp.path().join("archive/keep.md"), "archive");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("course/index.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the course note");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.move_entry("course", "archive", window, cx)
+        });
+    })
+    .expect("move the folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("archive/course/notes.md").is_file());
+    assert_eq!(
+        fs::read_to_string(temp.path().join("archive/course/index.md")).expect("index bytes"),
+        "[[archive/course/notes.md]] [a](notes.md)\n"
+    );
+    assert_eq!(
+        cx.update(|cx| tab_paths(shell.read(cx))),
+        ["archive/keep.md", "archive/course/index.md"]
+    );
+}
+
+#[gpui_kit::test]
 fn trash_moves_the_note_into_the_bin_and_closes_its_tab(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
