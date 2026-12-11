@@ -120,11 +120,13 @@ appearance.
   header row under the tabs. The open calendar or project is the last tab, named
   Calendar or the project title: it stays in the strip while a note is active, clicking
   it returns to that surface, and its close control closes the view.
-- Editor: the buffer starts directly under the tab strip and uses the full width;
-  the reading view reads in a 672px column centred in the pane so long lines stay
-  readable. Live Preview renders Markdown as the buffer changes and reveals the
-  caret's construct as source; Source shows the same buffer plain; the mode is per
-  tab and the reading view returns to whichever editing mode was active.
+- Editor: the buffer starts directly under the tab strip. Readable line width (View
+  menu, on by default) centers note text in a 672px column with side padding; with it
+  off the buffer uses the full pane width. The reading view shares the same measure,
+  so long lines stay readable. Live Preview renders Markdown as the buffer changes and
+  reveals the caret's construct as source (formatting markers included); Source shows
+  the same buffer plain; the mode is per tab and the reading view returns to whichever
+  editing mode was active.
 - Garden: a dashboard tab with one horizontal bed per folder, a muted 12px
   `folder · count` label and a 1px ground line. One plant per note, drawn in code with
   its name on a 12px marker under the ground; beds with few notes spread their plants

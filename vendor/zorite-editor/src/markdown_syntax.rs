@@ -125,12 +125,12 @@ struct Style {
     /// A syntax marker (`**`, `#`, `[`, …) — dimmed when shown, and removed
     /// entirely when the line's markers are hidden (W6, reveal-on-caret).
     hide: bool,
-    /// A formatting marker (`**`, `*`, `~~`, `` ` ``, `<mark>`, `<u>`) stays
-    /// hidden even with the caret inside its construct — Cditor-style: the
-    /// styling IS the feedback, and the toggles (⌘B/I/U/…, the selection
-    /// format bar) edit it. Structural markers (links, headings, math) keep
-    /// the reveal, since their raw text is the only way to edit them.
-    always_hide: bool,
+    /// A formatting marker (`**`, `*`, `~~`, `` ` ``, `<mark>`, `<u>`): it
+    /// reveals with the caret's construct like every other marker, so the
+    /// source can be edited or removed from the keyboard. The styling is still
+    /// the feedback while the caret is elsewhere, and the toggles (⌘B/I/U/…,
+    /// the selection format bar) edit it without revealing anything.
+    formatting: bool,
     /// Non-zero on a formatting marker: the opener and closer of one construct
     /// share an id, so `fmt_marker_pairs` can pair them even with NESTED
     /// constructs between (adjacency no longer identifies the pair).
@@ -368,8 +368,13 @@ pub(crate) fn hidden_runs(
         let in_construct = reveal.start <= span.range.start && span.range.end <= reveal.end;
         let in_prefix = span.range.end <= reveal_prefix;
         let force = span.range.end <= hide_prefix;
+        // Formatting markers reveal with the caret's construct. A selection
+        // still shows the rendered form (its styling markers stay hidden),
+        // while structural markers come back for the copied text.
         let hidden = span.style.hide
-            && (span.style.always_hide || force || (!reveal_inline && !in_construct && !in_prefix));
+            && (force
+                || (reveal_inline && span.style.formatting)
+                || (!reveal_inline && !in_construct && !in_prefix));
         if !hidden {
             segs.push((span.range.clone(), Some(&span.style), None));
         } else if let Some(rep) = span.style.replace.clone() {
@@ -461,9 +466,9 @@ fn scan(text: &str, st: &SyntaxStyle) -> Vec<Span> {
     out
 }
 
-/// The always-hidden formatting-marker PAIRS on a line, as
-/// `(opening range, closing range)` per construct — for the editor's
-/// Cditor-style delete (skip the invisible bytes; collapse an emptied pair).
+/// The formatting-marker PAIRS on a line, as `(opening range, closing range)`
+/// per construct — for the editor's Cditor-style delete (skip an invisible
+/// marker pair; collapse it when its body is emptied).
 pub(crate) fn fmt_marker_pairs(line: &str, st: &SyntaxStyle) -> Vec<(Range<usize>, Range<usize>)> {
     let mut spans = scan(line, st);
     spans.sort_by_key(|s| s.range.start);
@@ -472,7 +477,7 @@ pub(crate) fn fmt_marker_pairs(line: &str, st: &SyntaxStyle) -> Vec<(Range<usize
     // adjacency walk assumed at most one body span).
     let mut open: Vec<(u16, Range<usize>)> = Vec::new();
     let mut pairs = Vec::new();
-    for sp in spans.into_iter().filter(|s| s.style.always_hide) {
+    for sp in spans.into_iter().filter(|s| s.style.formatting) {
         let id = sp.style.pair_id;
         if id == 0 {
             continue;
@@ -500,9 +505,8 @@ fn marker(out: &mut Vec<Span>, range: Range<usize>, color: Hsla) {
     });
 }
 
-/// A formatting marker that NEVER reveals (not even with the caret inside its
-/// construct) — see [`Style::always_hide`]. The construct's opener and closer
-/// share `pair_id` (see [`fmt_marker_pairs`]).
+/// A formatting marker (see [`Style::formatting`]). The construct's opener and
+/// closer share `pair_id`, so [`fmt_marker_pairs`] can pair them.
 /// `0xRRGGBBAA` (from `syntax::css_color`) as a gpui color.
 fn hsla_of(rgba: u32) -> Hsla {
     gpui::rgba(rgba).into()
@@ -514,7 +518,7 @@ fn fmt_marker(out: &mut Vec<Span>, range: Range<usize>, color: Hsla, pair_id: u1
         style: Style {
             color: Some(color),
             hide: true,
-            always_hide: true,
+            formatting: true,
             pair_id,
             ..Default::default()
         },
@@ -2380,9 +2384,9 @@ pub(crate) mod tests {
     fn selection_reveal_shows_inline_but_not_prefix() {
         let (font, c, st) = (Font::default(), Hsla::default(), test_style());
         // A selected list line: the `- ` prefix stays hidden behind its
-        // painted bullet — and formatting markers stay hidden too now
-        // (always_hide wins over the selection reveal; structural markers
-        // like links still come back).
+        // painted bullet — and formatting markers stay hidden too (the
+        // selection reveal shows the structural markers, not the styling
+        // markers).
         let (disp, _, _) = hidden_runs(
             "- a **b** c",
             &font,
@@ -3348,8 +3352,8 @@ pub(crate) mod tests {
         let st = test_style();
 
         let line = "**bold** *it*";
-        // Formatting markers never reveal — not even under the caret
-        // (Cditor-style; see `formatting_markers_never_reveal`).
+        // Formatting markers reveal with the caret's construct, so the raw
+        // body can be edited or removed.
         let (disp, _, _) = hidden_runs(
             line,
             &font,
@@ -3363,8 +3367,8 @@ pub(crate) mod tests {
             false,
             &st,
         );
-        assert_eq!(disp, "bold it");
-        // Caret in plain text reveals nothing either.
+        assert_eq!(disp, "**bold** it");
+        // Caret in plain text reveals nothing.
         let (disp, _, _) = hidden_runs(
             "a **b**",
             &font,
@@ -3379,6 +3383,21 @@ pub(crate) mod tests {
             &st,
         );
         assert_eq!(disp, "a b");
+        // The caret's own construct reveals; its neighbours stay rendered.
+        let (disp, _, _) = hidden_runs(
+            line,
+            &font,
+            c,
+            &[],
+            &DiagnosticStyle::default(),
+            None,
+            Some(10),
+            0,
+            0,
+            false,
+            &st,
+        );
+        assert_eq!(disp, "bold *it*");
         // No caret on the line → fully hidden (W6).
         let (disp, _, _) = hidden_runs(
             line,
@@ -3648,19 +3667,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn formatting_markers_never_reveal() {
-        // Cditor-style: even with the caret INSIDE the construct, formatting
-        // markers stay hidden (the styling is the feedback; toggles edit it).
+    fn formatting_markers_reveal_with_caret() {
+        // Obsidian-style: with the caret INSIDE the construct, its markers come
+        // back so they can be edited or deleted; elsewhere the styling is the
+        // feedback and the markers stay hidden.
         let font = gpui::font("Helvetica");
         let c = hsla(0., 0., 0., 1.);
         let st = test_style();
-        for (line, disp) in [
-            ("**bold** x", "bold x"),
-            ("*it* x", "it x"),
-            ("~~s~~ x", "s x"),
-            ("`c` x", "c x"),
-            ("<u>u</u> x", "u x"),
-            ("<mark>m</mark> x", "m x"),
+        for line in [
+            "**bold** x",
+            "*it* x",
+            "~~s~~ x",
+            "`c` x",
+            "<u>u</u> x",
+            "<mark>m</mark> x",
         ] {
             let caret_inside = Some(3.min(line.len() - 1));
             let (d, _, _) = hidden_runs(
@@ -3671,6 +3691,30 @@ pub(crate) mod tests {
                 &DiagnosticStyle::default(),
                 None,
                 caret_inside,
+                0,
+                0,
+                false,
+                &st,
+            );
+            assert_eq!(d, line, "{line:?}");
+        }
+        // Caret outside every construct keeps the rendered form.
+        for (line, disp) in [
+            ("**bold** x", "bold x"),
+            ("*it* x", "it x"),
+            ("~~s~~ x", "s x"),
+            ("`c` x", "c x"),
+            ("<u>u</u> x", "u x"),
+            ("<mark>m</mark> x", "m x"),
+        ] {
+            let (d, _, _) = hidden_runs(
+                line,
+                &font,
+                c,
+                &[],
+                &DiagnosticStyle::default(),
+                None,
+                Some(line.len() - 1),
                 0,
                 0,
                 false,

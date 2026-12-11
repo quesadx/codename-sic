@@ -1,4 +1,4 @@
-# D-0044: Vendor zorite-editor for the grip and caret patches
+# D-0044: Vendor zorite-editor for the grip, caret and reveal patches
 
 - Status: accepted
 - Date: 2026-12-11
@@ -31,14 +31,20 @@ are:
   `set_grip_visible(false)` when it creates a note editor; the move-lines
   keyboard actions still work;
 - a 500 ms caret blink in `EditorState`, reset to visible on every edit or
-  caret move and stopped on blur (with the paint gate in `element.rs`).
+  caret move and stopped on blur (with the paint gate in `element.rs`);
+- a formatting-marker reveal: `**`, `*`, `~~`, `` ` ``, `<u>` and `<mark>` are
+  ordinary markers now, so the caret's construct shows its raw source like links
+  and headings do. Upstream's Cditor-style rule kept them hidden even under the
+  caret, which left no keyboard path to remove the markers. The scanner keeps a
+  `formatting` flag for pair detection, and `fmt_delete_range` skips only markers
+  the last paint left hidden.
 
-Storage, parsing, layout and host providers are untouched.
+Storage and host providers are untouched.
 
 ## Consequences
 
 A dependency is now vendored, so D-0035's no-patch gate no longer holds for
-this release. Future zorite upgrades must re-apply the two small deltas (see
+this release. Future zorite upgrades must re-apply the three small deltas (see
 `vendor/zorite-editor/PATCH.md`) or drop them once upstream ships equivalents.
 The vendored source still goes through `cargo deny`, clippy and the licence
 checks like the registry copy.

@@ -124,6 +124,8 @@ pub(super) struct Layout {
     pub(super) sidebar: bool,
     pub(super) sidebar_side: SidebarSide,
     pub(super) status_bar: bool,
+    /// Center note text on a readable measure instead of the full pane width.
+    pub(super) readable_width: bool,
 }
 
 impl Default for Layout {
@@ -132,6 +134,7 @@ impl Default for Layout {
             sidebar: true,
             sidebar_side: SidebarSide::Left,
             status_bar: true,
+            readable_width: true,
         }
     }
 }
@@ -153,6 +156,7 @@ impl Layout {
             match (key.trim(), value.trim()) {
                 ("sidebar", value) => layout.sidebar = value != "0",
                 ("status_bar", value) => layout.status_bar = value != "0",
+                ("readable_width", value) => layout.readable_width = value != "0",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
                 _ => {}
@@ -167,9 +171,10 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
+            u8::from(self.readable_width),
         )
     }
 
@@ -224,6 +229,19 @@ impl Shell {
         self.layout.save(self.layout_path.as_deref());
         cx.notify();
     }
+
+    /// Center note text on a readable measure, or use the full pane width.
+    ///
+    /// The measure changes line wrapping and scroll height, so the next frame
+    /// must bring the active caret back into view.
+    pub(super) fn toggle_readable_width(&mut self, cx: &mut Context<Self>) {
+        self.layout.readable_width = !self.layout.readable_width;
+        for tab in &mut self.tabs {
+            tab.reveal_caret = true;
+        }
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
@@ -236,8 +254,12 @@ mod tests {
             sidebar: false,
             sidebar_side: SidebarSide::Right,
             status_bar: false,
+            readable_width: false,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
         assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
+        // A file written before the readable-width key keeps the default.
+        assert!(Layout::parse("sidebar=1\nstatus_bar=1\nsidebar_side=left\n").readable_width);
+        assert!(!Layout::parse("readable_width=0\n").readable_width);
     }
 }

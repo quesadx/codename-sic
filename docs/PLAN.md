@@ -6,7 +6,8 @@ calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
-M9-003 live editor core landed on 2026-12-10 (M9-004 is todo); M14 garden view done
+M9-003 live editor core landed on 2026-12-10, and M9-004/M9-005 closed the
+interaction and polish gaps on 2026-12-11; M14 garden view done
 (M14-001, 2026-12-10); M13 link rewriting done
 (M13-001, 2026-12-10); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
@@ -372,11 +373,11 @@ note, and the status line carries name, references and last edit. Reuses the ind
 
 ## M9 — Live Preview (post-release, spike-gated)
 
-Gate: **M9-001 go; M9-002 platform upgrade and M9-003 live editor core done on
-2026-12-10.** True
+Gate: **M9-001 go; M9-002 platform upgrade, M9-003 live editor core, M9-004
+interactions and M9-005 polish done on 2026-12-11.** True
 Obsidian-style Live Preview in the note tabs, with rendered Markdown while typing and
-source revealed under the caret. M9-004 is todo. M10 and M11 land before the first
-release, so M9 does not gate it.
+source revealed under the caret. M10 and M11 land before the first release, so M9 does
+not gate it.
 
 | Task | Title |
 |---|---|
@@ -384,6 +385,7 @@ release, so M9 does not gate it.
 | [M9-002](tasks/M9-002-gpui-kit-upgrade.md) | gpui-kit 0.13 and Rust 1.100 upgrade |
 | [M9-003](tasks/M9-003-live-editor-core.md) | Live editor core |
 | [M9-004](tasks/M9-004-live-editor-interactions.md) | Live editor interactions and hardening |
+| [M9-005](tasks/M9-005-live-preview-polish.md) | Live Preview polish — caret reveal and readable width |
 
 M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
 `gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;
@@ -392,8 +394,9 @@ D-0035 records the accepted path and the go/no-go gates (app build, 100 KB typin
 under 50 ms, reveal-on-caret, scroll, undo, save/conflict, IME and accessibility). On a go, M9-002
 lands the upgrade, M9-003 replaces the note editor with zorite while keeping the save
 and tab contracts, and M9-004 routes links and hardens scroll, keybindings and
-accessibility. On a no-go, D-0035 is rejected, D-0012 stays, and the read-only preview is
-the fallback.
+accessibility. M9-005 reveals formatting markers on caret and adds the persisted
+readable-width option. On a no-go, D-0035 is rejected, D-0012 stays, and the read-only
+preview is the fallback.
 
 ## Spec map
 

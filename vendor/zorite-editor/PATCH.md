@@ -14,10 +14,16 @@ Deltas:
 - **Caret blink.** `src/lib.rs`: 500 ms visible/hidden phases while focused,
   reset to visible on every edit or caret move, stopped on blur (also from
   `src/element.rs`'s paint gate). Upstream 0.11.13 paints a steady caret.
+- **Formatting marker reveal.** `src/markdown_syntax.rs`: the `Style::always_hide`
+  flag is now `formatting`, and `hidden_runs` no longer exempts formatting markers
+  from the caret's construct reveal, so `**`, `*`, `~~`, `` ` ``, `<u>` and `<mark>`
+  show while the caret is inside the construct and hide again outside it.
+  `src/lib.rs`'s `fmt_delete_range` skips only markers the last paint left hidden,
+  so backspace on a revealed marker removes the marker itself, not the body.
 
 Updating to a new zorite version: copy the new registry source over this
-directory, bump the exact pin in `app-ui/Cargo.toml` to match, re-apply both
-deltas, then run `./scripts/check.sh`. Remove this vendor directory and the
-`[patch.crates-io]` entry in the workspace `Cargo.toml` when upstream covers
-both:
+directory, bump the exact pin in `app-ui/Cargo.toml` to match, re-apply all
+three deltas, then run `./scripts/check.sh`. Remove this vendor directory and
+the `[patch.crates-io]` entry in the workspace `Cargo.toml` when upstream covers
+all of them:
 https://github.com/packetThrower/zorite-editor

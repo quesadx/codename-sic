@@ -5481,7 +5481,7 @@ impl EditorState {
     }
 
     /// One VISIBLE position left of `offset`: a grapheme step, extended while
-    /// the display column doesn't change — always-hidden formatting markers
+    /// the display column doesn't change — hidden formatting markers
     /// (`**`, `~~`, …) are zero-width on screen, so crossing one must not cost
     /// extra keypresses. Rows without a display map (raw/code) step plainly.
     fn prev_visible_boundary(&self, offset: usize) -> usize {
@@ -5545,7 +5545,21 @@ impl EditorState {
         if pairs.is_empty() {
             return None;
         }
-        let markers: Vec<&Range<usize>> = pairs.iter().flat_map(|(o, c)| [o, c]).collect();
+        // A pair the caret's construct has revealed is ordinary text now:
+        // backspace must remove the marker character itself, not skip it. The
+        // painted display map holds an entry for every visible source byte, so
+        // a marker with no entry in its range is the only one to skip.
+        let map = self.offset_maps.get(row).and_then(Option::as_ref);
+        let markers: Vec<&Range<usize>> = pairs
+            .iter()
+            .flat_map(|(o, c)| [o, c])
+            .filter(|sp| {
+                map.is_some_and(|map| !map.iter().any(|&s| sp.start <= s && s < sp.end))
+            })
+            .collect();
+        if markers.is_empty() {
+            return None;
+        }
         // Skip marker bytes in the deletion direction to the visible char.
         let mut edge = col;
         if back {

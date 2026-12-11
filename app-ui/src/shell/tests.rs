@@ -3220,6 +3220,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Calendar",
                 "Projects",
                 "Toggle preview",
+                "Readable line width",
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",
@@ -3324,6 +3325,70 @@ fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
         assert!(window.try_find("sidebar").is_some());
     })
     .expect("restore and move the sidebar");
+}
+
+#[gpui_kit::test]
+fn view_menu_readable_width_centers_notes_and_persists(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    reveal_menu_bar(handle, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.resize(size(px(1400.), px(900.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("alpha.md".into(), OpenMode::Replace, window, cx)
+        });
+    })
+    .expect("open alpha");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.readable_width);
+        let pane = window.find("note-editor").bounds();
+        let column = window.find("note-editor-column").bounds();
+        assert_eq!(
+            column.size.width,
+            px(42. * f32::from(window.rem_size())),
+            "{column:?}"
+        );
+        assert!(
+            column.left() > pane.left() && column.right() < pane.right(),
+            "centered: {column:?} in {pane:?}"
+        );
+
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        window.click("menu-view-readable-width", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.readable_width);
+        let pane = window.find("note-editor").bounds();
+        let column = window.find("note-editor-column").bounds();
+        assert_eq!(column.size.width, pane.size.width, "{column:?} in {pane:?}");
+
+        // Reading shares the same measure.
+        window.press("f5", cx);
+        window.render_frame(cx);
+        let pane = window.find("note-preview").bounds();
+        let column = window.find("note-preview-column").bounds();
+        assert_eq!(column.size.width, pane.size.width, "{column:?} in {pane:?}");
+    })
+    .expect("readable width");
+
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("readable_width=0"), "{saved}");
+    assert!(!Layout::load(&layout_path).readable_width);
 }
 
 #[gpui_kit::test]
@@ -4528,8 +4593,9 @@ fn a_live_task_checkbox_dirties_the_buffer_and_saves_on_request(cx: &mut TestApp
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
-        // The painted checkbox sits at the left of the first line.
-        window.click_at("note-editor", point(px(18.), px(16.)), cx);
+        // The painted checkbox sits at the left of the first line inside the
+        // readable column.
+        window.click_at("note-editor-column", point(px(38.), px(16.)), cx);
         window.render_frame(cx);
         assert_eq!(editor_value(shell.read(cx), cx), "- [x] first task\n");
         assert!(tab_dirty(window, shell.read(cx), cx));

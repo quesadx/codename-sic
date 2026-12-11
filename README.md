@@ -111,7 +111,9 @@ defaults for that action; an empty array disables it. See
 
 In note tabs, `f5` opens the reading view and returns to the previous editing mode;
 `note::ToggleSource` (`ctrl-shift-m`) switches Live and Source on the same buffer. The
-Live editor also uses `ctrl-b`/`ctrl-i`/`ctrl-u`/`ctrl-e` for bold, italic, underline
+caret's Markdown formatting markers reveal for editing and hide again outside the
+construct; View > Readable line width centers note text (on by default). The Live
+editor also uses `ctrl-b`/`ctrl-i`/`ctrl-u`/`ctrl-e` for bold, italic, underline
 and inline code, and `ctrl-shift-x`/`ctrl-shift-h` for strikethrough and highlight.
 Clicking a `[[wikilink]]` or `#tag` opens its note, creating it once when missing;
 `[text](url)` clicks open `http(s)` links externally and local `.md` links in the

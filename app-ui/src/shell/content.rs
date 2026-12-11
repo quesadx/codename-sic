@@ -5,6 +5,8 @@ use super::*;
 /// Note body text at 1x: `text_sm`, inherited by Reading and set explicitly for
 /// the editor. Reading headings scale from it.
 const NOTE_TEXT_REMS: f32 = 0.875;
+/// The readable measure shared by the editor and the reading view, in rems.
+const READABLE_REMS: f32 = 42.;
 
 impl Shell {
     pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -117,11 +119,16 @@ impl Shell {
                             .justify_center()
                             .child(
                                 div()
+                                    .id("note-preview-column")
+                                    .test_support()
                                     .w_full()
-                                    .max_w(rems(42.))
                                     .min_h_0()
-                                    .px_8()
-                                    .py_6()
+                                    .when(self.layout.readable_width, |column| {
+                                        column.max_w(rems(READABLE_REMS)).px_8().py_6()
+                                    })
+                                    .when(!self.layout.readable_width, |column| {
+                                        column.px_3().py_2()
+                                    })
                                     .child(
                                         TextView::new(&note.preview_state)
                                             .style(preview_style(
@@ -139,12 +146,21 @@ impl Shell {
                             .min_w_0()
                             .overflow_y_scroll()
                             .track_scroll(&note.scroll)
-                            .px_3()
-                            .py_2()
-                            // Zorite inherits the ambient text style; headings scale
-                            // from this size.
-                            .text_size(rems(NOTE_TEXT_REMS))
-                            .child(editor.clone())
+                            .child(
+                                div()
+                                    .id("note-editor-column")
+                                    .test_support()
+                                    .w_full()
+                                    .when(self.layout.readable_width, |column| {
+                                        column.max_w(rems(READABLE_REMS)).mx_auto().px_8()
+                                    })
+                                    .when(!self.layout.readable_width, |column| column.px_3())
+                                    .py_2()
+                                    // Zorite inherits the ambient text style; headings
+                                    // scale from this size.
+                                    .text_size(rems(NOTE_TEXT_REMS))
+                                    .child(editor.clone()),
+                            )
                             .into_any_element(),
                     };
                     let mut pane = div().flex().flex_col().flex_1().min_h_0();

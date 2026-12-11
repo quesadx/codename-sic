@@ -358,6 +358,14 @@ impl Shell {
             cx,
             |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
         ));
+        rows.push(top_menu_item(
+            "menu-view-readable-width",
+            "Readable line width",
+            true,
+            self.layout.readable_width,
+            cx,
+            |this, _, cx| this.toggle_readable_width(cx),
+        ));
         rows.push(top_menu_separator(cx));
         rows.push(top_menu_item(
             "menu-view-sidebar",
