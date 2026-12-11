@@ -2,7 +2,7 @@
 id: M9-004
 title: Live editor interactions and hardening
 phase: M9
-status: blocked
+status: todo
 depends_on: [M9-003]
 branch: ""
 ---
@@ -99,6 +99,12 @@ keymap checks, accessibility output and screenshot paths.
 
 - 2026-12-08 agent: cut as the interaction/hardening task after M9-003. Blocked until the
   core editor and the M9-002 pins land.
+- 2026-12-10 agent: unblocked after M9-003. Carry these findings into this task:
+  zorite's `with_text`/`set_text` normalizes `$$` fences, so a math note can be
+  rewritten in normalized form on save; the editor has no public selection-range
+  accessor; the test harness backspace/undo path changes the buffer without emitting
+  `EditorEvent::Changed` (the shell settles dirty/words from the buffer each frame);
+  `OpenLink`/`OpenWikiLink` are currently ignored.
 
 ## Result
 

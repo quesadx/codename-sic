@@ -2,7 +2,7 @@
 id: M9-003
 title: Live editor core
 phase: M9
-status: doing
+status: done
 depends_on: [M9-002]
 branch: task/M9-003-live-editor-core
 ---
@@ -74,16 +74,30 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Note tabs render Live Preview while typing; the caret's construct shows its
-      Markdown and renders again when the caret leaves.
-- [ ] Live vs Source uses one buffer and preserves caret/undo; `f5` reading returns to
-      the previous editing mode; modes are per tab.
-- [ ] Save, dirty, conflict, reload/overwrite, quit and tab switching keep the existing
-      data-safety contract.
-- [ ] A 100 KB note meets the spike's typing gate in the real app and the caret stays
-      visible while typing.
-- [ ] The full test suite and `./scripts/check.sh` pass; UI evidence is recorded.
-- [ ] No provider/plugin scope leaks into this task.
+- [x] Note tabs render Live Preview while typing; the caret's construct shows its
+      Markdown and renders again when the caret leaves. Evidence:
+      `/tmp/opencode/sic-m9-003-live-rendering.png` (heading marker under the caret) and
+      `/tmp/opencode/sic-m9-003-live-heading-hidden.png` (marker hidden after Down).
+- [x] Live vs Source uses one buffer and preserves caret/undo; `f5` reading returns to
+      the previous editing mode; modes are per tab. Tests:
+      `source_mode_toggles_the_same_buffer_and_f5_returns_to_it`,
+      `live_and_source_modes_are_per_tab`; screenshots `sic-m9-003-source.png`,
+      `sic-m9-003-reading.png`, `sic-m9-003-source-return.png`.
+- [x] Save, dirty, conflict, reload/overwrite, quit and tab switching keep the existing
+      data-safety contract. The adapted suite includes `save_writes...`,
+      `external_change...`, `quit_dialog_cancels_discards_and_saves_all_dirty_tabs`,
+      `switching_with_unsaved_text_prompts_and_saves`,
+      `tab_switch_preserves_dirty_text_caret_and_mode` and
+      `a_live_task_checkbox_dirties_the_buffer_and_saves_on_request`.
+- [x] A 100 KB note meets the spike's typing gate in the real app and the caret stays
+      visible while typing. 115 KB note, 45 keystrokes at the end: p50 11.0 ms, p95
+      19.7 ms, worst 20.2 ms (method: release build under X11, `xdotool type --delay 60`,
+      timestamp on `EditorEvent::Changed`, read by a canvas painted after the editor in
+      the same frame; the temporary probe was reverted). Screenshot
+      `sic-m9-003-large-typed.png`.
+- [x] The full test suite and `./scripts/check.sh` pass; UI evidence is recorded.
+- [x] No provider/plugin scope leaks into this task. Only `zorite-editor` and its normal
+      MIT dependencies were added; images/math/Mermaid/transclusion providers stay off.
 
 ## Verification
 
@@ -110,7 +124,35 @@ undo across a tab switch and the 100 KB latency result.
   after opening can be rewritten in normalized form; there is no public selection-range
   accessor (tests use `cursor`); link events (`OpenLink`/`OpenWikiLink`) are ignored
   until M9-004 routes them.
+- 2026-12-10 agent: ran the release app under X11 against a live vault. Live Preview
+  rendered headings, emphasis, inline code, link, wikilink, tag, tasks, alert, table
+  and code; the heading marker revealed under the caret and hid on the next line.
+  Source showed the same 296-character buffer raw and `f5` returned to Source. Typed 45
+  characters at the end of the 115 KB note (p95 19.7 ms) and saved it with `ctrl-s`;
+  the unsaved dot cleared.
 
 ## Result
 
-Not started.
+Done. Note tabs now use `zorite-editor =0.11.13` per tab. The host wraps the
+auto-growing editor in a per-tab scroll container, reveals the caret from
+`caret_screen_bounds`, and keeps Live/Source/Reading as per-tab state (`f5` reading
+returns to the editing mode it left). Source uses `clear_markdown_style` on the same
+buffer, so text, caret and undo survive; the mode is in the command palette
+("Toggle source mode") and the configurable `note::ToggleSource` (`ctrl-shift-m`).
+The Markdown palette derives from the app theme and is reinstalled on a theme toggle.
+Dirty, word count and char count settle from the buffer on each painted frame, which
+also covers key paths that reach the buffer without a `Changed` event.
+
+Verification: `cargo test -p app-ui` (243 passed), `./scripts/check.sh` green on this
+branch. 100 KB typing: 45 samples at the end of a 115 KB note, p50 11.0 ms, p95
+19.7 ms, worst 20.2 ms; the 50 ms gate holds. Screenshots:
+`/tmp/opencode/sic-m9-003-live-rendering.png`,
+`sic-m9-003-live-heading-hidden.png`, `sic-m9-003-source.png`,
+`sic-m9-003-reading.png`, `sic-m9-003-source-return.png`,
+`sic-m9-003-large-typed.png`, `sic-m9-003-large-saved.png` (untracked).
+
+Known limits for M9-004: zorite with_text/set_text normalizes `$$` fences, so a math
+note can be rewritten in normalized form on save; link events are ignored; no public
+selection-range accessor; the test harness key path for backspace/undo changes the
+buffer without `EditorEvent::Changed`. No new decision is needed; D-0035 already covers
+this path. M9-004 is the next task.

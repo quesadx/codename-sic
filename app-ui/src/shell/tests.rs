@@ -3686,6 +3686,39 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+fn quick_switcher_enter_opens_a_clean_buffer(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-p", cx);
+        window.input("beta", cx);
+    })
+    .expect("type the switcher query");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open beta from the switcher");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            active_path(shell.read(cx)).as_deref(),
+            Some("folder/beta.md")
+        );
+        assert_eq!(editor_value(shell.read(cx), cx), "Beta body\n");
+        assert!(!tab_dirty(window, shell.read(cx), cx));
+    })
+    .expect("clean opened buffer");
+}
+
+#[gpui_kit::test]
 fn source_mode_toggles_the_same_buffer_and_f5_returns_to_it(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
