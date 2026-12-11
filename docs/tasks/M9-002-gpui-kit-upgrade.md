@@ -2,9 +2,9 @@
 id: M9-002
 title: gpui-kit 0.13 and Rust 1.100 upgrade
 phase: M9
-status: todo
+status: doing
 depends_on: [M9-001]
-branch: ""
+branch: task/M9-002-gpui-kit-upgrade
 ---
 
 ## Goal
