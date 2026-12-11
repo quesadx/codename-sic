@@ -25,90 +25,9 @@ pub(super) fn preview_line_count(text: &str) -> usize {
 
 /// The inline notice shown when a note is too large to render as Markdown.
 pub(super) fn preview_limit_message(lines: usize) -> String {
-    format!("Preview is limited to {PREVIEW_MAX_LINES} lines (this note has {lines}); edit it raw.")
-}
-
-/// Count words in a byte range of a rope without materializing it.
-pub(super) fn words_in_range(text: &Rope, range: std::ops::Range<usize>) -> usize {
-    let mut count = 0;
-    let mut in_word = false;
-    for chunk in text.slice(range).chunks() {
-        for character in chunk.chars() {
-            if character.is_whitespace() {
-                in_word = false;
-            } else if !in_word {
-                in_word = true;
-                count += 1;
-            }
-        }
-    }
-    count
-}
-
-/// The character ending at `at`, when `at` is a byte offset boundary.
-fn char_before(text: &Rope, at: usize) -> Option<char> {
-    if at == 0 {
-        return None;
-    }
-    let mut start = at - 1;
-    while start > 0 && !text.is_char_boundary(start) {
-        start -= 1;
-    }
-    Some(text.char(start))
-}
-
-/// Count the words that an edit can create or destroy.
-///
-/// The window includes the words on both sides of the edited range, so deleting
-/// the whitespace between two words counts the merge correctly.
-pub(super) fn words_around(text: &Rope, start: usize, end: usize) -> usize {
-    let mut left = start;
-    if left > 0 && !char_before(text, left).is_some_and(char::is_whitespace) {
-        while let Some(character) = char_before(text, left)
-            && !character.is_whitespace()
-        {
-            left -= character.len_utf8();
-        }
-    } else {
-        while let Some(character) = char_before(text, left)
-            && character.is_whitespace()
-        {
-            left -= character.len_utf8();
-        }
-        while let Some(character) = char_before(text, left)
-            && !character.is_whitespace()
-        {
-            left -= character.len_utf8();
-        }
-    }
-
-    let mut right = end;
-    if right < text.len() && !text.char(right).is_whitespace() {
-        while right < text.len() {
-            let character = text.char(right);
-            if character.is_whitespace() {
-                break;
-            }
-            right += character.len_utf8();
-        }
-    } else {
-        while right < text.len() {
-            let character = text.char(right);
-            if !character.is_whitespace() {
-                break;
-            }
-            right += character.len_utf8();
-        }
-        while right < text.len() {
-            let character = text.char(right);
-            if character.is_whitespace() {
-                break;
-            }
-            right += character.len_utf8();
-        }
-    }
-
-    words_in_range(text, left..right)
+    format!(
+        "Preview is limited to {PREVIEW_MAX_LINES} lines (this note has {lines}); edit it in Source."
+    )
 }
 
 /// Tabs show the file name, then the last directory/name, then the full path.

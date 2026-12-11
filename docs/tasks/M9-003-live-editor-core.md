@@ -101,6 +101,15 @@ undo across a tab switch and the 100 KB latency result.
 
 - 2026-12-08 agent: cut as the core editor integration. Blocked until M9-001 passes and
   M9-002 lands the pins. It keeps the M8 tab model and the save contract.
+- 2026-12-10 agent: swapped the per-tab note `TextareaState` for zorite `EditorState`.
+  The host owns the outer scroll and caret reveal; dirty and word count settle from the
+  buffer on each painted frame because the harness key path (backspace, undo) reaches
+  the buffer without emitting `EditorEvent::Changed`. Live is per tab, Source clears
+  the Markdown style, and `f5` returns to the previous editing mode. API notes for
+  M9-004: zorite's `with_text`/`set_text` normalizes `$$` fences, so a math note saved
+  after opening can be rewritten in normalized form; there is no public selection-range
+  accessor (tests use `cursor`); link events (`OpenLink`/`OpenWikiLink`) are ignored
+  until M9-004 routes them.
 
 ## Result
 

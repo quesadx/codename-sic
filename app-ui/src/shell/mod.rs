@@ -27,9 +27,7 @@ use gpui_kit::base::{
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::{DialogEntrance, DialogFooter, DialogTitle};
-use gpui_kit::component::input::{
-    Editor, EditorState, Input, InputEditsEvent, InputEvent, InputState, Redo, Rope, Undo,
-};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState};
@@ -40,10 +38,12 @@ use gpui_kit::{
     Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
     DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
     Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled,
-    Subscription, TestSupportExt, WeakEntity, Window, div, prelude::*, px, relative, rems, size,
+    Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative, rems,
+    size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
+use zorite_editor::{EditorEvent, EditorState};
 
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
@@ -51,7 +51,14 @@ gpui_kit::actions!(vault, [ReloadNotes]);
 gpui_kit::actions!(view, [ShowNotes, ZoomIn, ZoomOut, ZoomReset]);
 gpui_kit::actions!(
     note,
-    [NewNote, SaveNote, TogglePreview, OpenLink, OpenInNewTab]
+    [
+        NewNote,
+        SaveNote,
+        TogglePreview,
+        ToggleSource,
+        OpenLink,
+        OpenInNewTab
+    ]
 );
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
@@ -70,10 +77,11 @@ const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
 /// Shown when a due-date write would race an unsaved buffer.
 const UNSAVED_DUE: &str = "Unsaved changes: save before changing a due date.";
 const DUE_FORMAT: &str = "Use a due date like 2026-12-01.";
-const RAW_MODE: &str = "Raw";
-const PREVIEW_MODE: &str = "Preview";
+const LIVE_MODE: &str = "Live";
+const SOURCE_MODE: &str = "Source";
+const PREVIEW_MODE: &str = "Reading";
 /// The pinned renderer keeps roughly 45 KB per rendered block; past this many
-/// non-empty lines a preview can cost hundreds of MB, so the raw editor stays.
+/// non-empty lines a preview can cost hundreds of MB, so the editor stays.
 // shortcut: a flat line limit, upgrade when the pinned renderer's per-block cost
 // drops or a virtualized preview lands.
 const PREVIEW_MAX_LINES: usize = 1_000;
@@ -94,7 +102,7 @@ const CAPTURE_NOTE: &str = "Inbox.md";
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 19] = [
+const COMMANDS: [(&str, CommandId); 20] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -110,6 +118,7 @@ const COMMANDS: [(&str, CommandId); 19] = [
     ("Group tasks by due", CommandId::GroupByDue),
     ("Go to projects", CommandId::Projects),
     ("Open in new tab", CommandId::OpenInNewTab),
+    ("Toggle source mode", CommandId::ToggleSource),
     ("Reload notes", CommandId::ReloadNotes),
     ("Import ICS", CommandId::ImportIcs),
     ("Export ICS", CommandId::ExportIcs),
@@ -140,19 +149,21 @@ enum CommandId {
     ClearDueDate,
     NewEvent,
     OpenInNewTab,
+    ToggleSource,
     ReloadNotes,
     ImportIcs,
     ExportIcs,
     Quit,
 }
 
-const CONFIGURABLE_ACTIONS: [&str; 12] = [
+const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
     "note::NewNote",
     "note::SaveNote",
     "note::OpenInNewTab",
+    "note::ToggleSource",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
@@ -182,6 +193,9 @@ const NOTICE_DURATION: Duration = Duration::from_secs(4);
 const NOTICE_ENTER_DURATION: Duration = Duration::from_millis(140);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
+    // The editor's own editing keys, scoped to its key context so the app's
+    // shortcuts below still win inside a note.
+    zorite_editor::bind_keys(cx);
     let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
         KeyBinding::new("ctrl-enter", OpenLink, None),
@@ -238,6 +252,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::OpenInNewTab",
         "ctrl-shift-enter",
         OpenInNewTab,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::ToggleSource",
+        "ctrl-shift-m",
+        ToggleSource,
     ));
     bindings.extend(bind_action(
         cx,
@@ -696,70 +717,44 @@ struct NoteView {
     body: NoteBody,
     /// Kept so replacing the view removes the change observers.
     _editor_events: Vec<Subscription>,
-    /// Word count and the text it was counted from; edits update it in place.
+    /// Word count, recomputed for the active tab each frame it changes.
     words: WordCount,
-    /// A change event may have skipped the edit batch (undo and redo do).
-    pending_change: bool,
-    /// An edit batch updated `words` since the last frame.
-    edits_applied: bool,
-    /// Cached dirty state; edits set it, undo/redo recompute it next frame.
+    /// Cached dirty state, settled at the frame that paints the tab.
     dirty: bool,
     /// Set when the on-disk bytes changed under us; save asks the user to choose.
     conflict: bool,
     /// Inline save/switch error, cleared on the next successful action.
     message: Option<String>,
-    /// Raw editor or rendered Markdown, per tab.
+    /// Reading mode: the rendered view replaces the editor.
     preview: bool,
+    /// The editing mode to return to from Reading: Live when true, Source when
+    /// false.
+    live: bool,
+    /// A change or selection move asked the next frame to scroll the caret in.
+    reveal_caret: bool,
+    /// Host scroll for the auto-growing editor; kept per tab.
+    scroll: ScrollHandle,
     /// Keeps the reading scroll across mode and tab switches.
     preview_state: Entity<TextViewState>,
     /// Incremented per read so a stale result cannot populate this tab.
     load_id: u64,
 }
 
-/// Incrementally maintained word count for one editor buffer.
+/// Whitespace-delimited word count for one editor buffer.
 #[derive(Debug, Default)]
 struct WordCount {
     count: usize,
-    text: Rope,
 }
 
 impl WordCount {
-    fn new(text: &Rope) -> Self {
+    fn new(text: &str) -> Self {
         Self {
-            count: words_in_range(text, 0..text.len()),
-            text: text.clone(),
+            count: text.split_whitespace().count(),
         }
     }
 
     fn count(&self) -> usize {
         self.count
-    }
-
-    /// Apply one batch in order; each entry carries the text after that edit.
-    ///
-    /// An edit can be delivered after a later frame already recounted the text
-    /// (undo queues its events), so a range that does not fit the cached text
-    /// falls back to the batch's final text instead of applying a stale delta.
-    fn apply(&mut self, edits: &InputEditsEvent) {
-        let Some((_, last_text)) = edits.edits().last() else {
-            return;
-        };
-        for (edit, text) in edits.edits() {
-            if edit.start_byte > edit.old_end_byte
-                || edit.start_byte > edit.new_end_byte
-                || edit.old_end_byte > self.text.len()
-                || edit.new_end_byte > text.len()
-                || self.text.len() + edit.new_end_byte - edit.old_end_byte != text.len()
-            {
-                self.count = words_in_range(last_text, 0..last_text.len());
-                self.text = last_text.clone();
-                return;
-            }
-            let old = words_around(&self.text, edit.start_byte, edit.old_end_byte);
-            let new = words_around(text, edit.start_byte, edit.new_end_byte);
-            self.count = self.count - old + new;
-            self.text = text.clone();
-        }
     }
 }
 
@@ -782,12 +777,13 @@ impl NoteView {
             body: NoteBody::Loading,
             _editor_events: Vec::new(),
             words: WordCount::default(),
-            pending_change: false,
-            edits_applied: false,
             dirty: false,
             conflict: false,
             message: None,
             preview: false,
+            live: true,
+            reveal_caret: false,
+            scroll: ScrollHandle::new(),
             preview_state: cx.new(|cx| TextViewState::markdown("", cx)),
             load_id: 0,
         }
@@ -815,30 +811,27 @@ impl NoteView {
         let (body, editor_events, words) = match result {
             Ok(content) => {
                 let NoteContent { text, hash } = content;
-                let editor = cx.new(|cx| {
-                    EditorState::new(window, cx)
-                        // syntect: Markdown headings, emphasis, code and links.
-                        .language("markdown")
-                        .line_number(false)
-                        .folding(false)
-                        .default_value(text)
-                });
-                let events = vec![
-                    cx.subscribe(&editor, |shell, editor, event: &InputEditsEvent, cx| {
-                        shell.note_edited(&editor, event, cx);
-                        cx.notify();
-                    }),
-                    cx.subscribe(&editor, |shell, editor, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            shell.note_changed(&editor);
+                let editor = cx.new(|cx| EditorState::new(window, cx).with_text(text));
+                if self.live {
+                    let style = crate::theme::syntax_style(cx);
+                    editor.update(cx, |editor, cx| editor.set_markdown_style(style, cx));
+                }
+                let events =
+                    vec![
+                        cx.subscribe(&editor, |shell, editor, event: &EditorEvent, cx| {
+                            match event {
+                                EditorEvent::Changed => shell.note_changed(&editor, cx),
+                                EditorEvent::SelectionChanged => shell.note_caret_moved(&editor),
+                                // Link routing and structural editors are M9-004.
+                                _ => return,
+                            }
                             cx.notify();
-                        }
-                    }),
-                ];
+                        }),
+                    ];
                 // Only a tab in reading mode renders the preview, and switching to
                 // it re-syncs from the editor, so opening a note parses no Markdown.
                 if self.preview {
-                    let text = editor.read(cx).value();
+                    let text = editor.read(cx).text().to_owned();
                     let lines = preview_line_count(&text);
                     if lines > PREVIEW_MAX_LINES {
                         self.preview = false;
@@ -850,7 +843,7 @@ impl NoteView {
                     }
                 }
                 let words = WordCount::new(editor.read(cx).text());
-                let saved = editor.read(cx).text().clone();
+                let saved = editor.read(cx).text().to_owned();
                 (
                     NoteBody::Loaded {
                         saved,
@@ -870,17 +863,12 @@ impl NoteView {
         self.body = body;
         self._editor_events = editor_events;
         self.words = words;
-        self.pending_change = false;
-        self.edits_applied = false;
         self.dirty = false;
         self.conflict = false;
         self.message = preview_refused;
     }
 
     fn is_dirty(&self, cx: &App) -> bool {
-        if self.pending_change {
-            return self.compute_dirty(cx);
-        }
         if !self.dirty {
             return false;
         }
@@ -889,17 +877,7 @@ impl NoteView {
             // the saved length needs the compare.
             NoteBody::Loaded { saved, editor, .. } => {
                 let text = editor.read(cx).text();
-                text.len() != saved.len() || text != saved
-            }
-            _ => false,
-        }
-    }
-
-    fn compute_dirty(&self, cx: &App) -> bool {
-        match &self.body {
-            NoteBody::Loaded { saved, editor, .. } => {
-                let text = editor.read(cx).text();
-                text.len() != saved.len() || text != saved
+                text.len() != saved.len() || text != saved.as_str()
             }
             _ => false,
         }
@@ -919,9 +897,8 @@ impl NoteView {
 enum NoteBody {
     Loading,
     Loaded {
-        /// The bytes last read or written, shared with the editor's rope so a tab
-        /// keeps one copy of its note rather than a `String` and a rope.
-        saved: Rope,
+        /// The text last read or written; compared against the editor buffer.
+        saved: String,
         hash: blake3::Hash,
         editor: Entity<EditorState>,
     },
@@ -1168,65 +1145,40 @@ impl Shell {
         })
     }
 
-    /// Apply one edit batch to the tab's word count and dirty state.
-    fn note_edited(&mut self, editor: &Entity<EditorState>, edits: &InputEditsEvent, cx: &App) {
-        let Some(note) = self.tab_for_editor(editor) else {
+    /// A user edit landed in the buffer: settle dirty and words at once so a
+    /// close or tab switch in the same turn still sees the unsaved bytes.
+    fn note_changed(&mut self, editor: &Entity<EditorState>, cx: &App) {
+        if let Some(note) = self.tab_for_editor(editor) {
+            note.reveal_caret = true;
+            if let NoteBody::Loaded { saved, editor, .. } = &note.body {
+                let text = editor.read(cx).text();
+                note.dirty = text != saved.as_str();
+                note.words = WordCount::new(text);
+            }
+        }
+    }
+
+    /// An edit or caret move asks the next frame to scroll the caret into view.
+    fn note_caret_moved(&mut self, editor: &Entity<EditorState>) {
+        if let Some(note) = self.tab_for_editor(editor) {
+            note.reveal_caret = true;
+        }
+    }
+
+    /// Settle the active tab's buffer: dirty and word count for this frame.
+    ///
+    /// shortcut: the active note's word count rescans the buffer on every painted
+    /// frame; upgrade if 400 KB typing frames measure over the spike gate.
+    fn refresh_word_counts(&mut self, cx: &App) {
+        let Some(note) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
             return;
         };
-        note.words.apply(edits);
-        note.edits_applied = true;
-        // A different length is dirty without a buffer pass; an edit back to the
-        // saved length needs the compare so deleting what was typed clears it.
-        note.dirty = match &note.body {
-            NoteBody::Loaded { saved, editor, .. } => {
-                let text = editor.read(cx).text();
-                text.len() != saved.len() || text != saved
-            }
-            _ => false,
+        let NoteBody::Loaded { saved, editor, .. } = &note.body else {
+            return;
         };
-    }
-
-    /// Some changes (deletes, undo, redo) arrive without an edit batch.
-    fn note_changed(&mut self, editor: &Entity<EditorState>) {
-        if let Some(note) = self.tab_for_editor(editor) {
-            note.pending_change = true;
-        }
-    }
-
-    /// Undo and redo change the buffer without an edit batch; recount next frame.
-    pub(super) fn mark_active_changed(&mut self, cx: &mut Context<Self>) {
-        if let Some(note) = self.active.and_then(|index| self.tabs.get_mut(index)) {
-            note.pending_change = true;
-            note.edits_applied = false;
-        }
-        cx.notify();
-    }
-
-    /// Re-count words for changes that skipped `InputEditsEvent`; an edit batch
-    /// already applied its delta.
-    fn refresh_word_counts(&mut self, cx: &App) {
-        for note in &mut self.tabs {
-            if note.pending_change {
-                note.pending_change = false;
-                if !note.edits_applied
-                    && let NoteBody::Loaded { editor, .. } = &note.body
-                {
-                    note.words = WordCount::new(editor.read(cx).text());
-                }
-                note.dirty = note.compute_dirty(cx);
-                note.edits_applied = false;
-            }
-            // A delete can return a dirty buffer to the saved length without an
-            // edit batch; the compare is one pass only in that same-length case.
-            if note.dirty
-                && let NoteBody::Loaded { saved, editor, .. } = &note.body
-            {
-                let text = editor.read(cx).text();
-                if text.len() == saved.len() {
-                    note.dirty = text != saved;
-                }
-            }
-        }
+        let text = editor.read(cx).text();
+        note.dirty = text != saved.as_str();
+        note.words = WordCount::new(text);
     }
 
     /// A dashboard replaces the note content while a tab stays active.

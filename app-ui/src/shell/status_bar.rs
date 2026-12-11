@@ -31,7 +31,7 @@ impl Shell {
                             // Both counts are O(1): the word cache is maintained from
                             // the editor's edit batches, chars from the rope.
                             cells.push(count_label(words.count(), "word"));
-                            cells.push(count_label(editor.read(cx).text().len_chars(), "char"));
+                            cells.push(count_label(editor.read(cx).text().chars().count(), "char"));
                         }
                         cells
                     }
@@ -164,8 +164,15 @@ impl Shell {
             return None;
         };
         let state = editor.read(cx);
-        let position = state.cursor_position();
-        // `cursor_position` counts chars in the line, matching the old prefix scan.
-        Some((position.line as usize + 1, position.character as usize + 1))
+        let text = state.text();
+        let cursor = state.cursor().min(text.len());
+        let before = &text[..cursor];
+        let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .map_or(0, |line| line.chars().count())
+            + 1;
+        Some((line, column))
     }
 }

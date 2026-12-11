@@ -63,9 +63,7 @@ impl Shell {
             match &tab.body {
                 // Match the visible buffer, not `saved`: a dirty tab may have
                 // moved the hit, and a saved offset can be past its end.
-                NoteBody::Loaded { editor, .. } => {
-                    match_offset(&editor.read(cx).text().to_string(), &query)
-                }
+                NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query),
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,
                 NoteBody::Error(_) => None,
@@ -82,7 +80,7 @@ impl Shell {
         else {
             return false;
         };
-        editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+        editor.update(cx, |state, cx| state.set_cursor(offset, cx));
         self.pending_caret = None;
         self.focus_active_note(window, cx);
         true
@@ -334,7 +332,7 @@ impl Shell {
         &mut self,
         path: &str,
         content: NoteContent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let text = content.text;
@@ -348,12 +346,11 @@ impl Shell {
             editor,
         } = &mut tab.body
         {
-            editor.update(cx, |state, cx| state.set_value(text.clone(), window, cx));
-            *saved = editor.read(cx).text().clone();
+            editor.update(cx, |state, cx| state.set_text(text.clone(), cx));
+            let current = editor.read(cx).text().to_owned();
+            *saved = current.clone();
             *loaded_hash = hash;
-            tab.words = WordCount::new(editor.read(cx).text());
-            tab.pending_change = false;
-            tab.edits_applied = false;
+            tab.words = WordCount::new(&current);
             tab.dirty = false;
             // The applied bytes are the new disk truth, so any conflict is over.
             tab.conflict = false;
@@ -572,7 +569,13 @@ impl Shell {
             .active_tab()
             .filter(|_| !self.is_dashboard_open())
             .map(|tab| {
-                let mode = if tab.preview { PREVIEW_MODE } else { RAW_MODE };
+                let mode = if tab.preview {
+                    PREVIEW_MODE
+                } else if tab.live {
+                    LIVE_MODE
+                } else {
+                    SOURCE_MODE
+                };
                 div()
                     .id("note-mode")
                     .role(Role::Button)

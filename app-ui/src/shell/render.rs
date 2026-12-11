@@ -5,6 +5,7 @@ use super::*;
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_word_counts(cx);
+        self.reveal_caret(window, cx);
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         div()
@@ -130,6 +131,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::open_in_new_tab))
             .on_action(cx.listener(Self::toggle_preview))
+            .on_action(cx.listener(Self::toggle_source))
             .on_action(cx.listener(Self::toggle_tasks))
             .on_action(cx.listener(Self::toggle_agenda))
             .on_action(cx.listener(Self::toggle_projects))

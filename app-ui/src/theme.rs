@@ -7,8 +7,8 @@
 
 use std::borrow::Cow;
 
-use gpui_kit::component::{Theme, ThemeMode};
-use gpui_kit::{App, Hsla, px, rgb};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
+use gpui_kit::{App, Hsla, font, px, rgb};
 
 /// The bundled Lilex faces, so the app does not depend on system fonts.
 const FONTS: &[&[u8]] = &[
@@ -29,6 +29,43 @@ pub(crate) fn accent(theme: &Theme) -> Hsla {
         rgb(ACCENT).into()
     } else {
         rgb(ACCENT_LIGHT).into()
+    }
+}
+
+/// The Live editor's Markdown palette, derived from the active theme.
+///
+/// Zorite stores the palette per editor, so the theme toggle reinstalls this on
+/// every open tab's editor.
+pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    let soft = |color: Hsla| color.opacity(0.35);
+    zorite_editor::SyntaxStyle {
+        marker: colors.muted_foreground,
+        code: colors.warning,
+        code_bg: soft(colors.input),
+        link: colors.link,
+        tag: colors.success,
+        quote: colors.muted_foreground,
+        alert_note: colors.info,
+        alert_tip: colors.success,
+        alert_important: colors.link,
+        alert_warning: colors.warning,
+        alert_caution: colors.danger,
+        alert_icons: None,
+        rule: colors.border,
+        mark_bg: soft(colors.warning),
+        block_label: None,
+        block_label_gen: 0,
+        block_ref_count: None,
+        popover_bg: colors.popover,
+        popover_border: colors.border,
+        popover_fg: colors.popover_foreground,
+        popover_hover: soft(colors.accent),
+        popover_divider: colors.border,
+        popover_danger: colors.danger,
+        mono: font(theme.mono_font_family.clone()),
+        property_icon: None,
     }
 }
 

@@ -146,7 +146,7 @@ impl Shell {
         }
     }
 
-    /// Whether the active raw editor owns keyboard focus.
+    /// Whether the active note editor owns keyboard focus.
     pub(super) fn editor_focused(&self, window: &Window, cx: &App) -> bool {
         self.active_tab().is_some_and(|note| {
             !note.preview
@@ -189,10 +189,11 @@ impl Shell {
         }
     }
 
-    /// f5: swap the active tab between the raw editor and a preview of its buffer.
+    /// f5: swap the active tab between the Live editor and the reading view.
     ///
-    /// Focus leaves the hidden editor for the shell in preview mode, so typing
-    /// cannot silently change a buffer nobody can see.
+    /// Focus leaves the hidden editor for the shell in reading mode, so typing
+    /// cannot silently change a buffer nobody can see. Returning restores the
+    /// tab's editing mode, Live or Source.
     pub(super) fn toggle_preview(
         &mut self,
         _: &TogglePreview,
@@ -210,7 +211,7 @@ impl Shell {
         };
         let entering = !tab.preview;
         if entering && let NoteBody::Loaded { editor, .. } = &tab.body {
-            let text = editor.read(cx).value().to_string();
+            let text = editor.read(cx).text().to_owned();
             let lines = preview_line_count(&text);
             if lines > PREVIEW_MAX_LINES {
                 tab.message = Some(preview_limit_message(lines));
@@ -231,6 +232,87 @@ impl Shell {
             self.focus_editor(window, cx);
         }
         cx.notify();
+    }
+
+    /// Switch the active tab between Live and Source on the same buffer.
+    ///
+    /// Source clears the Markdown style without touching the text, caret or
+    /// undo history, so toggling back is lossless.
+    pub(super) fn toggle_source(
+        &mut self,
+        _: &ToggleSource,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
+            return;
+        }
+        let Some(note) = self.active_tab_mut() else {
+            return;
+        };
+        if note.preview {
+            return;
+        }
+        let NoteBody::Loaded { editor, .. } = &note.body else {
+            return;
+        };
+        note.live = !note.live;
+        let live = note.live;
+        let editor = editor.clone();
+        let style = crate::theme::syntax_style(cx);
+        editor.update(cx, |editor, cx| {
+            if live {
+                editor.set_markdown_style(style, cx);
+            } else {
+                editor.clear_markdown_style(cx);
+            }
+        });
+        self.focus_editor(window, cx);
+        cx.notify();
+    }
+
+    /// Scroll the active editor so its caret stays visible after an edit.
+    ///
+    /// Zorite lays the caret out during its paint, so the offset is applied on
+    /// the next frame, once `caret_screen_bounds` is fresh.
+    pub(super) fn reveal_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.active_tab_mut() else {
+            return;
+        };
+        if note.preview || !note.reveal_caret {
+            return;
+        }
+        note.reveal_caret = false;
+        let NoteBody::Loaded { editor, .. } = &note.body else {
+            return;
+        };
+        let editor = editor.clone();
+        let scroll = note.scroll.clone();
+        let entity = cx.entity().entity_id();
+        window.on_next_frame(move |_window, cx| {
+            let Some(caret) = editor.read(cx).caret_screen_bounds() else {
+                return;
+            };
+            let margin = px(48.);
+            let viewport = scroll.bounds();
+            let top_limit = viewport.top() + margin;
+            let bottom_limit = viewport.bottom() - margin;
+            let delta = if caret.top() < top_limit {
+                top_limit - caret.top()
+            } else if caret.bottom() > bottom_limit {
+                bottom_limit - caret.bottom()
+            } else {
+                px(0.)
+            };
+            if delta != px(0.) {
+                let offset = scroll.offset();
+                let max = scroll.max_offset();
+                // GPUI scrolls down with a negative Y offset.
+                let y = (offset.y + delta).min(px(0.)).max(-max.y);
+                scroll.set_offset(point(offset.x, y));
+                cx.notify(entity);
+            }
+        });
     }
 
     /// ctrl-s: re-read the file, then write only if nobody changed it under us.
@@ -265,7 +347,7 @@ impl Shell {
         }
         let (loaded_hash, editor, text) = match &note.body {
             NoteBody::Loaded { hash, editor, .. } => {
-                (*hash, editor.clone(), editor.read(cx).value().to_string())
+                (*hash, editor.clone(), editor.read(cx).text().to_owned())
             }
             _ => return false,
         };
@@ -280,7 +362,7 @@ impl Shell {
         }
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
-                let saved = editor.read(cx).text().clone();
+                let saved = editor.read(cx).text().to_owned();
                 note.body = NoteBody::Loaded {
                     saved,
                     hash,
@@ -357,14 +439,12 @@ impl Shell {
             return;
         };
         let (editor, text) = match &note.body {
-            NoteBody::Loaded { editor, .. } => {
-                (editor.clone(), editor.read(cx).value().to_string())
-            }
+            NoteBody::Loaded { editor, .. } => (editor.clone(), editor.read(cx).text().to_owned()),
             _ => return,
         };
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
-                let saved = editor.read(cx).text().clone();
+                let saved = editor.read(cx).text().to_owned();
                 note.body = NoteBody::Loaded {
                     saved,
                     hash,

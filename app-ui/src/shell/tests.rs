@@ -128,21 +128,10 @@ fn task_record(
 }
 
 #[test]
-fn word_windows_include_words_on_both_sides_of_an_edit() {
-    let text = Rope::from("alpha beta gamma");
-    // Deleting the space merges two words, so both must be in the window.
-    assert_eq!(words_around(&text, 5, 6), 2);
-    let merged = Rope::from("alphabeta gamma");
-    assert_eq!(words_around(&merged, 5, 5), 1);
-    // Splitting a word creates one more; the whole word is in the window.
-    let split = Rope::from("alpha beta gamma");
-    assert_eq!(words_around(&split, 5, 6), 2);
-    // Multi-byte text around the edit keeps the byte boundaries intact.
-    let accented = Rope::from("héllo wörld");
-    assert_eq!(words_around(&accented, 6, 7), 2);
-    let accented_merged = Rope::from("héllowörld");
-    assert_eq!(words_around(&accented_merged, 6, 6), 1);
-    assert_eq!(words_in_range(&text, 0..text.len()), 3);
+fn word_count_splits_on_whitespace() {
+    assert_eq!(WordCount::new("alpha beta gamma").count(), 3);
+    assert_eq!(WordCount::new("héllo wörld").count(), 2);
+    assert_eq!(WordCount::new("  \n\t ").count(), 0);
 }
 
 #[test]
@@ -1263,7 +1252,7 @@ fn tab_switch_preserves_dirty_text_caret_and_mode(cx: &mut TestAppContext) {
         assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
         assert!(tab_dirty(window, shell.read(cx), cx));
         let editor = active_editor(shell.read(cx));
-        assert_eq!(editor.read(cx).selected_range(), 8..8);
+        assert_eq!(editor.read(cx).cursor(), 8);
         assert!(editor.read(cx).value().ends_with('!'));
 
         window.press("f5", cx);
@@ -1723,13 +1712,13 @@ fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
         (
             active_path(shell),
             editor.read(cx).value().to_string(),
-            editor.read(cx).selected_range(),
+            editor.read(cx).cursor(),
         )
     });
     assert_eq!(path, Some("alpha.md".to_owned()));
     assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
     let expected = text.find("needle").expect("needle offset");
-    assert_eq!(selected, expected..expected);
+    assert_eq!(selected, expected);
 }
 
 #[gpui_kit::test]
@@ -2923,11 +2912,11 @@ fn search_enter_opens_the_note_at_the_first_match(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         let (path, content) = loaded_note(shell);
         let editor = active_editor(shell);
-        (path, content.text, editor.read(cx).selected_range())
+        (path, content.text, editor.read(cx).cursor())
     });
     assert_eq!(path, "alpha.md");
     let expected = text.find("needle").expect("needle offset");
-    assert_eq!(selected, expected..expected);
+    assert_eq!(selected, expected);
     assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
 
     // A hit in another note arrives after its background read.
@@ -2948,11 +2937,11 @@ fn search_enter_opens_the_note_at_the_first_match(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         let (path, content) = loaded_note(shell);
         let editor = active_editor(shell);
-        (path, content.text, editor.read(cx).selected_range())
+        (path, content.text, editor.read(cx).cursor())
     });
     assert_eq!(path, "folder/beta.md");
     let expected = text.find("another").expect("another offset");
-    assert_eq!(selected, expected..expected);
+    assert_eq!(selected, expected);
 }
 
 #[gpui_kit::test]
@@ -3140,11 +3129,11 @@ fn search_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext)
         let shell = shell.read(cx);
         let (path, content) = loaded_note(shell);
         let editor = active_editor(shell);
-        (path, content.text, editor.read(cx).selected_range())
+        (path, content.text, editor.read(cx).cursor())
     });
     assert_eq!(path, "folder/beta.md");
     let expected = text.find("another").expect("another offset");
-    assert_eq!(selected, expected..expected);
+    assert_eq!(selected, expected);
 }
 
 fn link_fixture() -> TempDir {
@@ -3164,7 +3153,7 @@ fn link_fixture() -> TempDir {
 fn set_caret(shell: &Entity<Shell>, offset: usize, cx: &mut TestAppContext) {
     let editor = cx.update(|cx| active_editor(shell.read(cx)));
     cx.update(|cx| {
-        editor.update(cx, |state, cx| state.set_selected_range(offset..offset, cx));
+        editor.update(cx, |state, cx| state.set_cursor(offset, cx));
     });
 }
 
@@ -3675,7 +3664,7 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-editor").is_some());
-        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
 
         window.press("f5", cx);
         window.render_frame(cx);
@@ -3689,11 +3678,120 @@ fn f5_switches_modes_without_losing_the_buffer_or_dirty_state(cx: &mut TestAppCo
         window.render_frame(cx);
         assert!(window.try_find("note-editor").is_some());
         assert!(window.try_find("note-preview").is_none());
-        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
         assert!(tab_dirty(window, shell.read(cx), cx));
         assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
     })
     .expect("toggle modes");
+}
+
+#[gpui_kit::test]
+fn source_mode_toggles_the_same_buffer_and_f5_returns_to_it(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+    set_caret(&shell, 21, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
+
+        window.press("ctrl-shift-m", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(SOURCE_MODE));
+        assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+        assert!(tab_dirty(window, shell.read(cx), cx));
+
+        // Source is the same buffer: typing continues at the same caret.
+        window.input("?", cx);
+        assert_eq!(
+            editor_value(shell.read(cx), cx),
+            "# Alpha\n\n- one\n- two!?"
+        );
+        assert_eq!(active_editor(shell.read(cx)).read(cx).cursor(), 22);
+
+        // Reading returns to the previous editing mode, not to Live.
+        window.press("f5", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(PREVIEW_MODE));
+        window.press("f5", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(SOURCE_MODE));
+
+        // Undo survives the mode switches.
+        window.press("ctrl-z", cx);
+        window.render_frame(cx);
+        assert_eq!(editor_value(shell.read(cx), cx), "# Alpha\n\n- one\n- two!");
+    })
+    .expect("source mode");
+}
+
+#[gpui_kit::test]
+fn live_and_source_modes_are_per_tab(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-m", cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("folder/beta.md".to_owned(), OpenMode::NewTab, window, cx);
+        });
+    })
+    .expect("open a second tab");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
+
+        shell.update(cx, |shell, cx| shell.activate_tab(0, window, cx));
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(SOURCE_MODE));
+
+        shell.update(cx, |shell, cx| shell.activate_tab(1, window, cx));
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
+    })
+    .expect("per-tab modes");
+}
+
+#[gpui_kit::test]
+fn a_live_task_checkbox_dirties_the_buffer_and_saves_on_request(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("tasks.md"), "- [ ] first task\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
+        // The painted checkbox sits at the left of the first line.
+        window.click_at("note-editor", point(px(18.), px(16.)), cx);
+        window.render_frame(cx);
+        assert_eq!(editor_value(shell.read(cx), cx), "- [x] first task\n");
+        assert!(tab_dirty(window, shell.read(cx), cx));
+    })
+    .expect("toggle the checkbox");
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("tasks.md")).expect("task file"),
+        "- [ ] first task\n",
+        "a checkbox click must not write the file"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-s", cx);
+    })
+    .expect("save the checked task");
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("tasks.md")).expect("task file"),
+        "- [x] first task\n"
+    );
 }
 
 #[gpui_kit::test]
@@ -3713,7 +3811,7 @@ fn preview_refuses_a_note_over_the_line_limit(cx: &mut TestAppContext) {
 
         assert!(window.try_find("note-preview").is_none());
         assert!(window.try_find("note-editor").is_some());
-        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
         let message = window.find("note-message");
         let message = message.label().expect("message");
         assert!(
@@ -3751,7 +3849,7 @@ fn a_preview_that_reloads_over_the_line_limit_returns_to_raw(cx: &mut TestAppCon
         window.render_frame(cx);
         assert!(window.try_find("note-preview").is_none());
         assert!(window.try_find("note-editor").is_some());
-        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
         let message = window.find("note-message");
         assert!(
             message
@@ -7730,8 +7828,8 @@ fn pending_caret_matches_the_edited_buffer(cx: &mut TestAppContext) {
     })
     .expect("apply the pending caret");
 
-    let selected = cx.update(|cx| active_editor(shell.read(cx)).read(cx).selected_range());
-    assert_eq!(selected, expected..expected);
+    let selected = cx.update(|cx| active_editor(shell.read(cx)).read(cx).cursor());
+    assert_eq!(selected, expected);
 }
 
 #[gpui_kit::test]
@@ -7765,13 +7863,12 @@ fn a_same_length_edit_still_marks_the_tab_and_status_unsaved(cx: &mut TestAppCon
         window.press("enter", cx);
     })
     .expect("focus the editor");
-    let editor = cx.update(|cx| active_editor(shell.read(cx)));
-    cx.update(|cx| {
-        editor.update(cx, |state, cx| state.set_selected_range(0..1, cx));
-    });
+    set_caret(&shell, 0, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        // Delete then type: the buffer keeps the saved length but not its text.
+        window.press("delete", cx);
         window.input("X", cx);
     })
     .expect("replace one character");
@@ -7819,7 +7916,7 @@ fn an_external_write_refuses_an_over_limit_preview_and_clears_conflict(cx: &mut 
             assert!(!tab.conflict, "the applied bytes resolve the conflict");
         });
         window.render_frame(cx);
-        assert_eq!(window.find("note-mode").label(), Some(RAW_MODE));
+        assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
         let message = window
             .find("note-message")
             .label()

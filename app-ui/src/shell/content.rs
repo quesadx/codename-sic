@@ -125,22 +125,14 @@ impl Shell {
                             .flex_1()
                             .min_h_0()
                             .min_w_0()
+                            .overflow_y_scroll()
+                            .track_scroll(&note.scroll)
                             .px_3()
                             .py_2()
-                            .capture_action(cx.listener(|this, _: &Undo, _, cx| {
-                                this.mark_active_changed(cx);
-                            }))
-                            .capture_action(cx.listener(|this, _: &Redo, _, cx| {
-                                this.mark_active_changed(cx);
-                            }))
-                            .child(
-                                Editor::new(editor)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .font_family(theme.mono_font_family.clone())
-                                    .text_size(rems(0.875))
-                                    .h_full(),
-                            )
+                            // Zorite inherits the ambient text style; headings scale
+                            // from this size.
+                            .text_size(rems(0.875))
+                            .child(editor.clone())
                             .into_any_element(),
                     };
                     let mut pane = div().flex().flex_col().flex_1().min_h_0();

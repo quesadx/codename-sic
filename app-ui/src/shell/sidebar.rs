@@ -317,7 +317,7 @@ impl Shell {
         };
         let state = editor.read(cx);
         let caret = state.cursor();
-        app_core::markdown::parse(&state.value())
+        app_core::markdown::parse(state.text())
             .wikilinks
             .into_iter()
             .find(|link| link.range.start <= caret && caret <= link.range.end)

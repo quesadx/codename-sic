@@ -73,6 +73,7 @@ back to defaults; the app never creates or rewrites them.
   "palette::OpenCommands": "ctrl-shift-p",
   "note::NewNote": "ctrl-shift-n",
   "note::SaveNote": "ctrl-s",
+  "note::ToggleSource": "ctrl-shift-m",
   "tasks::ToggleAgenda": "ctrl-g",
   "tasks::QuickCapture": "ctrl-n",
   "calendar::ToggleCalendar": "ctrl-shift-c",
@@ -84,6 +85,11 @@ A relative vault path resolves against the config directory. A vault passed as t
 first command-line argument overrides `settings.json`. Keymap entries replace the
 defaults for that action; an empty array disables it. See
 [D-0013](docs/decisions/0013-settings-keymap.md) for the accepted syntax and limits.
+
+In note tabs, `f5` opens the reading view and returns to the previous editing mode;
+`note::ToggleSource` (`ctrl-shift-m`) switches Live and Source on the same buffer. The
+Live editor also uses `ctrl-b`/`ctrl-i`/`ctrl-u`/`ctrl-e` for bold, italic, underline
+and inline code, and `ctrl-shift-x`/`ctrl-shift-h` for strikethrough and highlight.
 
 Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is not available in this build.
 Old `sync` and `caldav` settings are ignored with a warning; see

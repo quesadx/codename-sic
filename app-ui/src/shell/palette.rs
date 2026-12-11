@@ -369,6 +369,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.open_context_in_new_tab(window, cx);
                     }
+                    CommandId::ToggleSource => {
+                        self.close_palette(window, cx);
+                        self.toggle_source(&ToggleSource, window, cx);
+                    }
                     CommandId::ReloadNotes => {
                         self.close_palette(window, cx);
                         self.reload(window, cx);

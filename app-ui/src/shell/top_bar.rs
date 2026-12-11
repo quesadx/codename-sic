@@ -381,6 +381,18 @@ impl Shell {
             theme.font_size = px(BASE_FONT_SIZE * self.zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * self.zoom);
         });
+        // Zorite keeps its palette per editor, so every Live tab takes the new one.
+        let style = crate::theme::syntax_style(cx);
+        for tab in &self.tabs {
+            if tab.preview || !tab.live {
+                continue;
+            }
+            if let NoteBody::Loaded { editor, .. } = &tab.body {
+                editor.update(cx, |editor, cx| {
+                    editor.set_markdown_style(style.clone(), cx)
+                });
+            }
+        }
         if let Some(Err(error)) = self.app_paths.as_ref().map(|paths| paths.save_theme(next)) {
             tracing::warn!(%error, "theme changed, but settings.json was not updated");
         }
