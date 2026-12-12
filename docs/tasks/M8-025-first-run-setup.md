@@ -78,4 +78,6 @@ and every refusal (blank name, path separator, existing folder, filesystem error
 one-line inline message that creates nothing. The rail and sidebar still wait for a
 vault, and a vault-open error still keeps the sidebar message. Accepted limits: no
 recent-vault list and no template content; a name that already exists is refused
-rather than opened.
+rather than opened. At 200% zoom in a 640×480 window the sheet is taller than the body,
+so the focused name field starts below the fold until the user scrolls; shortcut: no
+scroll-to-focus on first run, upgrade when a zoomed first run is reported.
