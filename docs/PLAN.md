@@ -379,8 +379,8 @@ note, and the status line carries name, references and last edit. Reuses the ind
 ## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **M9-001 go; M9-002 platform upgrade, M9-003 live editor core, M9-004
-interactions, M9-005 polish, M9-006 padding, M9-007/M9-008 setup window and M9-009
-narrow-sidebar polish done on 2026-12-11.** True
+interactions, M9-005 polish, M9-006 padding, M9-007/M9-008 setup window, M9-009
+narrow-sidebar polish and M9-010 tasks/calendar state polish done on 2026-12-12.** True
 Obsidian-style Live Preview in the note tabs, with rendered Markdown while typing and
 source revealed under the caret. M10 and M11 land before the first release, so M9 does
 not gate it.
@@ -396,6 +396,7 @@ not gate it.
 | [M9-007](tasks/M9-007-setup-window-polish.md) | Setup window logo, layout and fixed size |
 | [M9-008](tasks/M9-008-setup-window-resize.md) | Setup window resize and layout polish |
 | [M9-009](tasks/M9-009-sidebar-polish.md) | Narrow sidebar row and calendar header polish |
+| [M9-010](tasks/M9-010-tasks-calendar-polish.md) | Tasks and calendar state polish |
 
 M9-001 is the parallel spike. The stack evidence: `zorite-editor 0.11.13` needs
 `gpui-pre ^0.3.16`; `gpui-kit 0.13.0` pins `gpui-pre =0.3.16` and needs Rust 1.100;
