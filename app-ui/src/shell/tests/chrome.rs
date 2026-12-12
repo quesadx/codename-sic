@@ -1,0 +1,673 @@
+use super::*;
+
+#[gpui_kit::test]
+fn info_notice_hides_after_its_time_bar_runs_out(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.trash_entry("alpha.md", window, cx));
+    })
+    .expect("trash the note");
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_some()));
+
+    cx.executor()
+        .advance_clock(NOTICE_DURATION + Duration::from_millis(1));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_none()));
+}
+
+#[gpui_kit::test]
+fn the_menu_bar_slides_out_from_behind_its_trigger(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+
+    let (closed, rem_size) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(
+                window.try_find("menu-file").is_none(),
+                "the strip starts hidden"
+            );
+            let trigger = window.find("menu-bar-toggle");
+            assert_eq!(trigger.expanded(), Some(false));
+            (trigger.bounds(), f32::from(window.rem_size()))
+        })
+        .expect("render the closed bar");
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.click("menu-bar-toggle", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("menu-bar-toggle").expanded(), Some(true));
+            window.find("menu-bar-cells").bounds().origin.x
+        })
+        .expect("reveal the menu bar");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(window.find("menu-bar-toggle").bounds(), closed);
+            assert_eq!(
+                window.find("menu-file").bounds().left(),
+                closed.right(),
+                "the strip starts at the trigger's trailing edge"
+            );
+            window.find("menu-bar-cells").bounds().origin.x
+        })
+        .expect("settle the menu bar");
+
+    assert!(
+        opening < settled,
+        "the strip enters from behind the trigger: {opening:?} then {settled:?}"
+    );
+    let travel = f32::from(settled - opening);
+    let expected = super::top_bar::MENU_STRIP_REMS * rem_size;
+    assert!(
+        (travel - expected).abs() < 0.5,
+        "the strip sweeps its own width: {travel} px, expected {expected} px"
+    );
+}
+
+#[gpui_kit::test]
+fn the_file_menu_settles_down_from_above(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("open the File menu");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("settle the File menu");
+
+    assert!(
+        opening < settled,
+        "the menu enters from above: {opening:?} then {settled:?}"
+    );
+    let drop = f32::from(settled - opening);
+    assert!(
+        (drop - 8.0).abs() < 0.5,
+        "the menu settles 0.5rem: {opening:?} then {settled:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn reduced_motion_opens_the_file_menu_settled(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-file", cx);
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("open the File menu");
+    cx.executor().advance_clock(motion::ENTER * 4);
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("top-menu").bounds().origin.y
+        })
+        .expect("redraw the File menu");
+
+    assert_eq!(opening, settled);
+}
+
+#[gpui_kit::test]
+fn the_top_menu_cells_snap_to_the_bar(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("top-bar").bounds();
+        let trigger = window.find("menu-bar-toggle").bounds();
+        let file = window.find("menu-file").bounds();
+        let view = window.find("menu-view").bounds();
+        let settings = window.find("menu-settings").bounds();
+
+        for (name, cell) in [("File", file), ("View", view), ("Settings", settings)] {
+            assert_eq!(cell.top(), bar.top(), "{name} starts at the bar's top edge");
+            assert_eq!(
+                cell.size.height,
+                bar.size.height - px(1.),
+                "{name} fills the bar down to its bottom hairline"
+            );
+        }
+        assert_eq!(
+            trigger.left(),
+            bar.left(),
+            "the trigger sits flush with the rail below"
+        );
+        assert_eq!(file.left(), trigger.right(), "File follows the trigger");
+        assert_eq!(file.right(), view.left(), "File and View abut");
+        assert_eq!(view.right(), settings.left(), "View and Settings abut");
+
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("top-menu").bounds().left(),
+            view.left(),
+            "the panel hangs from its cell"
+        );
+    })
+    .expect("render the top bar");
+}
+
+#[gpui_kit::test]
+fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx, app_runtime::Theme::Dark);
+
+        let theme = Theme::global(cx);
+        assert_eq!(theme.mode, ThemeMode::Dark);
+        assert_eq!(theme.colors.ring, crate::theme::accent(theme));
+        assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+        assert_eq!(theme.radius, px(0.));
+        assert_eq!(theme.radius_lg, px(0.));
+    });
+}
+
+#[gpui_kit::test]
+fn light_theme_keeps_the_single_accent(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::init(cx, app_runtime::Theme::Light);
+
+        let theme = Theme::global(cx);
+        assert_eq!(theme.mode, ThemeMode::Light);
+        assert_eq!(theme.colors.ring, crate::theme::accent(theme));
+        assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+        assert_eq!(theme.radius, px(0.));
+        assert_eq!(theme.radius_lg, px(0.));
+    });
+}
+
+#[gpui_kit::test]
+fn shell_renders_its_regions_and_empty_state(cx: &mut TestAppContext) {
+    let (handle, _) = open_shell(None, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+
+        // Nothing to browse: the no-vault state owns the window; the rail and
+        // sidebar wait for a vault.
+        assert!(window.try_find("sidebar").is_none());
+        assert!(window.try_find("sidebar-rail").is_none());
+        assert!(window.try_find("sidebar-empty").is_none());
+        assert_eq!(window.find("content").label(), Some("No vault open"));
+        assert_eq!(window.find("status-vault").label(), Some("No vault open"));
+        // First-run setup owns its own window; a shell without a vault still
+        // keeps the File menu's way in.
+        assert!(window.try_find("onboarding-name").is_none());
+        assert!(window.try_find("content-choose-vault").is_some());
+    })
+    .expect("render shell");
+}
+
+#[test]
+fn zoom_is_clamped_and_read_from_disk() {
+    assert_eq!(clamp_zoom(0.1), 0.5);
+    assert_eq!(clamp_zoom(3.0), 2.0);
+    assert_eq!(clamp_zoom(f32::NAN), 1.0);
+    assert_eq!(clamp_zoom(1.06), 1.1);
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("zoom");
+    fs::write(&path, "1.20\n").expect("zoom file");
+    assert_eq!(load_zoom(&path), 1.2);
+    fs::write(&path, "nope").expect("bad zoom file");
+    assert_eq!(load_zoom(&path), 1.0);
+    assert_eq!(load_zoom(&temp.path().join("missing")), 1.0);
+}
+
+#[test]
+fn sidebar_width_is_clamped_and_read_from_disk() {
+    assert_eq!(clamp_sidebar_width(1.0), SIDEBAR_MIN_WIDTH);
+    assert_eq!(clamp_sidebar_width(100.0), SIDEBAR_MAX_WIDTH);
+    assert_eq!(clamp_sidebar_width(f32::NAN), SIDEBAR_WIDTH);
+
+    let temp = tempfile::tempdir().expect("temp dir");
+    let path = temp.path().join("sidebar-width");
+    fs::write(&path, "20.50\n").expect("width file");
+    assert_eq!(load_sidebar_width(&path), 20.5);
+    fs::write(&path, "nope").expect("bad width file");
+    assert_eq!(load_sidebar_width(&path), SIDEBAR_WIDTH);
+    assert_eq!(
+        load_sidebar_width(&temp.path().join("missing")),
+        SIDEBAR_WIDTH
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    // A 32px rail then the default 248px sidebar: the grab band is at 276..280.
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(278.),
+                y: px(120.),
+            },
+            Point {
+                x: px(394.),
+                y: px(120.),
+            },
+            cx,
+        );
+    });
+    assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 22.625);
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(392.),
+                y: px(120.),
+            },
+            Point {
+                x: px(40.),
+                y: px(120.),
+            },
+            cx,
+        );
+        // The rail keeps its 32px; only the pane body clamps with the drag.
+        let sidebar = window.find("sidebar").bounds();
+        let rail = window.find("sidebar-rail").bounds();
+        let links = window.find("tab-links").bounds();
+        assert_eq!(sidebar.size.width, px(160.));
+        assert_eq!(rail.size.width, px(32.));
+        assert!(links.right() <= rail.right());
+    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sidebar_width),
+        SIDEBAR_MIN_WIDTH
+    );
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(190.),
+                y: px(120.),
+            },
+            Point {
+                x: px(700.),
+                y: px(120.),
+            },
+            cx,
+        );
+    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sidebar_width),
+        SIDEBAR_MAX_WIDTH
+    );
+}
+
+#[gpui_kit::test]
+fn the_rail_pins_the_create_actions_below_the_panes(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let rail = window.find("sidebar-rail").bounds();
+        let new_note = window.find("rail-new-note").bounds();
+        let new_folder = window.find("rail-new-folder").bounds();
+        let notes = window.find("tab-notes").bounds();
+        assert_eq!(rail.size.width, px(32.));
+        assert!(rail.left() <= new_note.left() && notes.right() <= rail.right());
+        assert!(notes.bottom() <= new_note.top());
+        assert!(new_note.bottom() <= new_folder.top());
+        assert!(new_folder.bottom() <= rail.bottom());
+        assert!(rail.bottom() - new_folder.bottom() <= px(1.));
+
+        window.click("rail-new-note", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewNote)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+
+        window.click("rail-new-folder", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewFolder)
+        );
+    })
+    .expect("rail create actions");
+}
+
+#[gpui_kit::test]
+fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_sidebar_side(cx)));
+
+    // An 800px window puts the 32px rail at 768..800, the right sidebar at
+    // 518..768 and its grab band at 518..523.
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(520.),
+                y: px(120.),
+            },
+            Point {
+                x: px(400.),
+                y: px(120.),
+            },
+            cx,
+        );
+    });
+    assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 25.0);
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.drag(
+            Point {
+                x: px(368.),
+                y: px(120.),
+            },
+            Point {
+                x: px(780.),
+                y: px(120.),
+            },
+            cx,
+        );
+        assert_eq!(window.find("sidebar").bounds().size.width, px(160.));
+    });
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sidebar_width),
+        SIDEBAR_MIN_WIDTH
+    );
+}
+
+#[test]
+fn file_urls_encode_spaces_and_windows_drive_letters() {
+    assert_eq!(
+        file_url(Path::new("/home/a b/settings.json")),
+        "file:///home/a%20b/settings.json"
+    );
+    assert_eq!(
+        file_url(Path::new(r"C:\Users\A B\x.json")),
+        "file:///C:/Users/A%20B/x.json"
+    );
+}
+
+#[gpui_kit::test]
+fn zoom_keys_scale_the_rem_and_clamp(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+    fn press(handle: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
+        cx.update_window(handle, |_, window, cx| window.press(key, cx))
+            .expect("zoom key");
+        cx.run_until_parked();
+    }
+    fn rem(handle: AnyWindowHandle, cx: &mut TestAppContext) -> f32 {
+        cx.update_window(handle, |_, window, _| f32::from(window.rem_size()))
+            .expect("rem size")
+    }
+
+    assert_eq!(rem(handle, cx), 16.0);
+
+    press(handle, "ctrl-=", cx);
+    assert!((rem(handle, cx) - 17.6).abs() < 0.01);
+    let label = cx
+        .update_window(handle, |_, window, _| {
+            window.find("status-zoom").label().map(str::to_owned)
+        })
+        .expect("zoom label");
+    assert!(
+        label.as_ref().is_some_and(|label| label.contains("110%")),
+        "{label:?}"
+    );
+
+    press(handle, "ctrl--", cx);
+    assert_eq!(rem(handle, cx), 16.0);
+
+    for _ in 0..20 {
+        press(handle, "ctrl--", cx);
+    }
+    assert!((rem(handle, cx) - 8.0).abs() < 0.01);
+    assert_eq!(cx.update(|cx| shell.read(cx).zoom), 0.5);
+
+    for _ in 0..30 {
+        press(handle, "ctrl-=", cx);
+    }
+    assert!((rem(handle, cx) - 32.0).abs() < 0.01);
+    assert_eq!(cx.update(|cx| shell.read(cx).zoom), 2.0);
+
+    press(handle, "ctrl-0", cx);
+    assert!((rem(handle, cx) - 16.0).abs() < 0.01);
+}
+
+#[gpui_kit::test]
+fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            menu_rows(window),
+            [
+                "Notes",
+                "Tasks",
+                "Calendar",
+                "Projects",
+                "Toggle preview",
+                "Readable line width",
+                "Sidebar",
+                "Status bar",
+                "Sidebar on the right",
+                "Dark theme",
+                "Zoom in",
+                "Zoom out",
+                "Reset zoom"
+            ]
+        );
+        window.click("menu-view-zoom-in", cx);
+        window.render_frame(cx);
+        let label = window
+            .find("status-zoom")
+            .label()
+            .expect("zoom label")
+            .to_owned();
+        assert!(label.contains("110%"), "{label:?}");
+        assert!(menu_rows(window).is_empty());
+    })
+    .expect("view menu");
+}
+
+#[gpui_kit::test]
+fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
+    // A vault keeps the sidebar real: without one the no-vault state owns the
+    // window whatever the stored layout says.
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.sidebar);
+        // The panel stays mounted for its collapse; the rail keeps the way back.
+        assert!(window.try_find("sidebar-rail").is_some());
+
+        window.click("menu-view", cx);
+        window.click("menu-view-status", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("status").is_none());
+        assert!(!shell.read(cx).layout.status_bar);
+    })
+    .expect("hide panels");
+
+    cx.executor().advance_clock(motion::ENTER * 4);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("sidebar").is_none());
+
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar", cx);
+        window.click("menu-view", cx);
+        window.click("menu-view-sidebar-right", cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).layout.sidebar_side, SidebarSide::Right);
+        assert!(window.try_find("sidebar").is_some());
+    })
+    .expect("restore and move the sidebar");
+}
+
+#[gpui_kit::test]
+fn view_menu_readable_width_centers_notes_and_persists(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    reveal_menu_bar(handle, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.resize(size(px(1400.), px(900.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("alpha.md".into(), OpenMode::Replace, window, cx)
+        });
+    })
+    .expect("open alpha");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.readable_width);
+        let pane = window.find("note-editor").bounds();
+        let column = window.find("note-editor-column").bounds();
+        assert_eq!(
+            column.size.width,
+            px(42. * f32::from(window.rem_size())),
+            "{column:?}"
+        );
+        assert!(
+            column.left() > pane.left() && column.right() < pane.right(),
+            "centered: {column:?} in {pane:?}"
+        );
+
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        window.click("menu-view-readable-width", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.readable_width);
+        let pane = window.find("note-editor").bounds();
+        let column = window.find("note-editor-column").bounds();
+        assert_eq!(column.size.width, pane.size.width, "{column:?} in {pane:?}");
+
+        // Reading shares the same measure.
+        window.press("f5", cx);
+        window.render_frame(cx);
+        let pane = window.find("note-preview").bounds();
+        let column = window.find("note-preview-column").bounds();
+        assert_eq!(column.size.width, pane.size.width, "{column:?} in {pane:?}");
+    })
+    .expect("readable width");
+
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("readable_width=0"), "{saved}");
+    assert!(!Layout::load(&layout_path).readable_width);
+}
+
+#[gpui_kit::test]
+fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-settings", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            menu_rows(window),
+            [
+                "Change vault folder…",
+                "Open config folder",
+                "Open settings.json",
+                "Open keymap.json"
+            ]
+        );
+    })
+    .expect("settings menu");
+}
+
+#[gpui_kit::test]
+fn status_bar_reports_the_caret_line_and_column(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("status-caret").label(),
+            Some("Line 4, column 7")
+        );
+    })
+    .expect("caret status");
+}
+
+#[gpui_kit::test]
+fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("pane-hint").is_none());
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("tab-notes").selected(), Some(true));
+        assert!(window.try_find("pane-hint").is_none());
+    })
+    .expect("escape from tasks");
+}
