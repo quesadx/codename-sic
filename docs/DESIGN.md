@@ -190,14 +190,13 @@ so zoom scales the whole app.
   vault and no vault-open error opens a separate 720×600 setup window instead of the
   shell. A 248px brand panel in the popover fill holds the original ksic logo at
   128px at its top, the lowercase `ksic` wordmark and *A local-first workspace*, and
-  one muted line at its foot: the files stay in a folder the user chooses, with no
-  account and no telemetry. The content pane starts on the brand panel's top line
-  with one 14px title, one 14px sentence on what a vault is, then two paths
-  split by a 1px `or` rule: **Create a vault** (name, location field at the home
-  directory with Change… inside it, primary Create vault) and **Open an existing
-  folder** over the platform picker. An inline refusal sits under the action that
-  caused it. The config folder is one quiet link at the foot, on the panel's foot
-  line.
+  one muted line at its foot: no account, no telemetry. The content pane starts on
+  the brand panel's top line with one 14px title, one 14px sentence on what a vault
+  is, then one form: Vault name, the location field at the home directory with
+  Change… inside it, and one action row at the trailing edge — **Open folder…**
+  (ghost, the platform picker for an existing folder) beside the primary **Create
+  vault**. An inline refusal sits under the action row. The config folder is one
+  quiet link at the column's foot, on the panel's foot line.
   Choosing or creating a folder saves it to settings, opens the 1200×800 workspace
   window and closes setup, so the shell is built only once there is something to show.
   A vault-open error from settings keeps the shell and its sidebar message.

@@ -20,7 +20,7 @@ use gpui_kit::{
 /// Called with the canonical vault root once the user has chosen one.
 type OnOpen = Box<dyn FnMut(PathBuf, &mut Window, &mut Context<Onboarding>)>;
 
-/// Which of the two actions an inline refusal belongs under.
+/// Which path's inline refusal a failure fills.
 #[derive(Clone, Copy)]
 enum MessageSlot {
     Create,
@@ -31,7 +31,7 @@ pub struct Onboarding {
     name: Entity<InputState>,
     /// Parent folder the new vault is created in; the vault is one folder under it.
     parent: Option<PathBuf>,
-    /// Inline refusals under their own action, cleared on the next edit or success.
+    /// Inline refusals, one per path; the create one clears on the next edit.
     create_message: Option<String>,
     open_message: Option<String>,
     paths: AppPaths,
@@ -204,17 +204,17 @@ impl Onboarding {
         let foreground = theme.foreground;
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
-        let border = theme.border;
         let name_empty = self.name.read(cx).value().trim().is_empty();
         let parent = self.parent.as_ref().map(|path| path.display().to_string());
 
-        let mut create = div()
+        // The form is the create path; the foot row offers the existing folder
+        // beside the primary result, so the screen has one decision, not two.
+        let form = div()
             .id("onboarding-create")
             .test_support()
             .flex()
             .flex_col()
             .gap_3()
-            .child(section_label("Create a vault", muted))
             .child(field(
                 "Vault name",
                 "onboarding-name",
@@ -225,104 +225,79 @@ impl Onboarding {
                     .w_full()
                     .into_any_element(),
             ))
-            .child(
+            .child(field(
+                "Location",
+                "onboarding-location",
+                muted,
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().text_color(muted).child("Location"))
+                    .items_center()
+                    .h(px(crate::scale::BAR_PX))
+                    .border_1()
+                    .border_color(theme.input)
+                    .bg(theme.background)
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .h(px(crate::scale::BAR_PX))
-                            .border_1()
-                            .border_color(theme.input)
-                            .bg(theme.background)
-                            .child(
-                                div()
-                                    .id("onboarding-parent")
-                                    .test_support()
-                                    .aria_label(parent.clone().unwrap_or_default())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .px_2()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis_start()
-                                    .text_sm()
-                                    .text_color(muted)
-                                    .child(parent.unwrap_or_else(|| "Choose a folder".to_owned())),
-                            )
-                            .child(
-                                Button::new("onboarding-change-parent")
-                                    .label("Change…")
-                                    .ghost()
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.choose_vault_parent(window, cx);
-                                    })),
-                            ),
-                    ),
-            );
-        if let Some(message) = &self.create_message {
-            create = create.child(
-                div()
-                    .id("onboarding-create-message")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(message.clone())
-                    .text_xs()
-                    .text_color(danger)
-                    .child(message.clone()),
-            );
-        }
-        create = create.child(
-            div().flex().justify_end().child(
-                Button::new("onboarding-create-button")
-                    .label("Create vault")
-                    .primary()
-                    .disabled(name_empty)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.create_vault(window, cx);
-                    })),
-            ),
-        );
+                            .id("onboarding-parent")
+                            .test_support()
+                            .aria_label(parent.clone().unwrap_or_default())
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_start()
+                            .text_sm()
+                            // A chosen parent is a value, not a hint.
+                            .text_color(if self.parent.is_some() {
+                                foreground
+                            } else {
+                                muted
+                            })
+                            .child(parent.unwrap_or_else(|| "Choose a folder".to_owned())),
+                    )
+                    .child(
+                        Button::new("onboarding-change-parent")
+                            .label("Change…")
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_vault_parent(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            ));
 
-        let mut open = div()
-            .id("onboarding-open")
-            .test_support()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(section_label("Open an existing folder", muted))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .line_height(relative(1.4))
-                    .child("Choose a folder of Markdown notes, including one made in Obsidian."),
-            );
-        if let Some(message) = &self.open_message {
-            open = open.child(
-                div()
-                    .id("onboarding-open-message")
-                    .test_support()
-                    .role(Role::Alert)
-                    .aria_label(message.clone())
-                    .text_xs()
-                    .text_color(danger)
-                    .child(message.clone()),
-            );
-        }
-        open = open.child(
-            div().flex().justify_end().child(
-                Button::new("onboarding-open-button")
-                    .label("Open folder…")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.choose_vault(window, cx);
-                    })),
-            ),
+        let mut actions = div().flex().flex_col().gap_2().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("onboarding-open-button")
+                        .label("Open folder…")
+                        .ghost()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.choose_vault(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("onboarding-create-button")
+                        .label("Create vault")
+                        .primary()
+                        .disabled(name_empty)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.create_vault(window, cx);
+                        })),
+                ),
         );
+        // A refusal sits under the row that caused it, whichever path failed.
+        if let Some(message) = &self.create_message {
+            actions = actions.child(refusal("onboarding-create-message", message, danger));
+        }
+        if let Some(message) = &self.open_message {
+            actions = actions.child(refusal("onboarding-open-message", message, danger));
+        }
 
         let content = div()
             .w_full()
@@ -345,20 +320,11 @@ impl Onboarding {
                             .text_sm()
                             .line_height(relative(1.5))
                             .text_color(muted)
-                            .child("A vault is a folder of Markdown notes. Create one here, or open a folder you already have."),
+                            .child("A vault is a folder of Markdown notes."),
                     ),
             )
-            .child(create)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(div().flex_1().h(px(crate::scale::HAIRLINE_PX)).bg(border))
-                    .child(div().text_xs().text_color(muted).child("or"))
-                    .child(div().flex_1().h(px(crate::scale::HAIRLINE_PX)).bg(border)),
-            )
-            .child(open);
+            .child(form)
+            .child(actions);
 
         let mut pane = div().flex_1().min_w_0().flex().flex_col().child(
             div()
@@ -370,7 +336,7 @@ impl Onboarding {
                 .flex_col()
                 .overflow_y_scroll()
                 .px_7()
-                .py_7()
+                .pt_7()
                 .child(
                     div()
                         .id("onboarding-column")
@@ -378,19 +344,20 @@ impl Onboarding {
                         .w_full()
                         .max_w(rems(crate::scale::SETUP_COLUMN))
                         .mx_auto()
+                        .pb_7()
                         .child(content),
                 ),
         );
-        // The config folder is the recovery path when settings need editing, so
-        // it stays reachable without competing with the two vault actions.
+        // The config folder is the recovery path when settings need editing; it
+        // is a quiet link on the column's foot line, below both vault actions.
         if self.paths.config_dir().is_dir() {
             pane = pane.child(
-                div().w_full().px_7().pb_5().flex().justify_center().child(
+                div().w_full().px_7().pb_7().child(
                     div()
                         .w_full()
                         .max_w(rems(crate::scale::SETUP_COLUMN))
+                        .mx_auto()
                         .flex()
-                        .justify_end()
                         .child(
                             Button::new("onboarding-config-folder")
                                 .label("Open config folder")
@@ -455,9 +422,7 @@ impl Onboarding {
                             .text_xs()
                             .line_height(relative(1.5))
                             .text_color(muted)
-                            .child(
-                                "Your files stay in a folder you choose. No account, no telemetry.",
-                            ),
+                            .child("No account, no telemetry."),
                     ),
             )
             .child(pane)
@@ -470,13 +435,16 @@ impl Render for Onboarding {
     }
 }
 
-/// A 12px metadata label, the same step the Tasks groups and project sections
-/// use.
-fn section_label(label: &'static str, color: Hsla) -> AnyElement {
+/// One inline refusal, in the same 12px step as the form's labels.
+fn refusal(id: &'static str, message: &str, color: Hsla) -> AnyElement {
     div()
+        .id(id)
+        .test_support()
+        .role(Role::Alert)
+        .aria_label(message.to_owned())
         .text_xs()
         .text_color(color)
-        .child(label)
+        .child(message.to_owned())
         .into_any_element()
 }
 
@@ -663,16 +631,21 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn the_form_scrolls_at_the_minimum_window_size(cx: &mut TestAppContext) {
+    fn the_form_fits_the_minimum_window_size(cx: &mut TestAppContext) {
         let (handle, _, _, _, _app) = open(cx);
 
         cx.update_window(handle, |_, window, cx| {
             window.resize(size(px(560.), px(480.)));
             window.bounds_changed(cx);
             window.render_frame(cx);
+            // The distilled form fits without scrolling; the scroll stays for a
+            // long refusal or a future field.
             let scroll = window.find("onboarding-scroll").bounds();
             let column = window.find("onboarding-column").bounds();
-            assert!(column.size.height > scroll.size.height);
+            assert!(
+                column.size.height <= scroll.size.height,
+                "the setup form overflows the minimum window: {column:?} in {scroll:?}"
+            );
         })
         .expect("the minimum setup window");
     }
