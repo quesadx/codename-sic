@@ -201,10 +201,11 @@ so zoom scales the whole app.
   Choosing or creating a folder saves it to settings, opens the 1200×800 workspace
   window and closes setup, so the shell is built only once there is something to show.
   A vault-open error from settings keeps the shell and its sidebar message.
-- The workspace window has a 640×480 minimum; the setup window is fixed at 720×600
-  and opens as a non-resizable dialog, so it cannot be resized or maximized. Calendar
-  and project headers wrap to a second row instead of clipping when the content pane
-  is narrow.
+- The workspace window has a 640×480 minimum. The setup window opens at 720×600 as a
+  dialog, resizes down to 560×480, and keeps its form in a centred 480px column: a
+  window manager that gives it more room adds background rather than wider fields.
+  Calendar and project headers wrap to a second row instead of clipping when the
+  content pane is narrow.
 
 ## Motion
 

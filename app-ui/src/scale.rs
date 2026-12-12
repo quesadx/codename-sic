@@ -77,6 +77,10 @@ pub(crate) const WORKSPACE_MIN_W: f32 = 640.0;
 pub(crate) const WORKSPACE_MIN_H: f32 = 480.0;
 pub(crate) const SETUP_W: f32 = 720.0;
 pub(crate) const SETUP_H: f32 = 600.0;
+pub(crate) const SETUP_MIN_W: f32 = 560.0;
+pub(crate) const SETUP_MIN_H: f32 = 480.0;
+/// The setup form's column, so a wider window adds background, not wider fields.
+pub(crate) const SETUP_COLUMN: f32 = 30.0;
 
 #[cfg(test)]
 mod tests {

@@ -213,11 +213,14 @@ fn onboarding_options(cx: &mut App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(scale::SETUP_W), px(scale::SETUP_H)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        // Fixed: the setup is one form, so there is nothing to gain from
-        // resizing, and dialog semantics keep the maximize control away.
-        // shortcut: GPUI exposes no max-size hint; upgrade when it does.
-        window_min_size: Some(size(px(scale::SETUP_W), px(scale::SETUP_H))),
-        is_resizable: false,
+        // One form, so the window opens at a comfortable measure and can be
+        // resized down to the column it holds. The dialog kind still tells
+        // window managers to float setup instead of tiling it, and the form
+        // stops at `SETUP_COLUMN`, so a wider window adds background rather
+        // than stretching the fields.
+        // shortcut: GPUI exposes no max window size hint; upgrade when it does.
+        window_min_size: Some(size(px(scale::SETUP_MIN_W), px(scale::SETUP_MIN_H))),
+        is_resizable: true,
         kind: WindowKind::Dialog,
         titlebar: Some(TitlebarOptions {
             title: Some("ksic".into()),

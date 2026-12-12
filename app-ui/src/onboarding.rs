@@ -14,7 +14,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable};
 use gpui_kit::{
     AnyElement, AppContext, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Render,
-    Role, Styled, Subscription, TestSupportExt, Window, div, img, prelude::*, px, relative,
+    Role, Styled, Subscription, TestSupportExt, Window, div, img, prelude::*, px, relative, rems,
 };
 
 /// Called with the canonical vault root once the user has chosen one.
@@ -250,7 +250,7 @@ impl Onboarding {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_ellipsis_start()
-                                    .text_xs()
+                                    .text_sm()
                                     .text_color(muted)
                                     .child(parent.unwrap_or_else(|| "Choose a folder".to_owned())),
                             )
@@ -363,25 +363,43 @@ impl Onboarding {
         let mut pane = div().flex_1().min_w_0().flex().flex_col().child(
             div()
                 .id("onboarding-scroll")
+                .test_support()
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
                 .overflow_y_scroll()
-                .child(div().w_full().p_7().child(content)),
+                .px_7()
+                .py_7()
+                .child(
+                    div()
+                        .id("onboarding-column")
+                        .test_support()
+                        .w_full()
+                        .max_w(rems(crate::scale::SETUP_COLUMN))
+                        .mx_auto()
+                        .child(content),
+                ),
         );
         // The config folder is the recovery path when settings need editing, so
         // it stays reachable without competing with the two vault actions.
         if self.paths.config_dir().is_dir() {
             pane = pane.child(
-                div().flex().justify_end().px_7().pb_5().child(
-                    Button::new("onboarding-config-folder")
-                        .label("Open config folder")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            cx.open_url(&file_url(this.paths.config_dir()));
-                        })),
+                div().w_full().px_7().pb_5().flex().justify_center().child(
+                    div()
+                        .w_full()
+                        .max_w(rems(crate::scale::SETUP_COLUMN))
+                        .flex()
+                        .justify_end()
+                        .child(
+                            Button::new("onboarding-config-folder")
+                                .label("Open config folder")
+                                .small()
+                                .ghost()
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    cx.open_url(&file_url(this.paths.config_dir()));
+                                })),
+                        ),
                 ),
             );
         }
@@ -624,6 +642,39 @@ mod tests {
             cx.update(|cx| view.read(cx).parent.clone()),
             Some(second.path().to_path_buf())
         );
+    }
+
+    #[gpui_kit::test]
+    fn the_form_keeps_its_column_when_the_window_widens(cx: &mut TestAppContext) {
+        let (handle, _, _, _, _app) = open(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.resize(size(px(1000.), px(740.)));
+            window.bounds_changed(cx);
+            window.render_frame(cx);
+            let column = window.find("onboarding-column").bounds();
+            assert_eq!(
+                column.size.width,
+                px(crate::scale::SETUP_COLUMN * f32::from(window.rem_size())),
+                "the setup form stretched: {column:?}"
+            );
+        })
+        .expect("a wider setup window");
+    }
+
+    #[gpui_kit::test]
+    fn the_form_scrolls_at_the_minimum_window_size(cx: &mut TestAppContext) {
+        let (handle, _, _, _, _app) = open(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.resize(size(px(560.), px(480.)));
+            window.bounds_changed(cx);
+            window.render_frame(cx);
+            let scroll = window.find("onboarding-scroll").bounds();
+            let column = window.find("onboarding-column").bounds();
+            assert!(column.size.height > scroll.size.height);
+        })
+        .expect("the minimum setup window");
     }
 
     #[gpui_kit::test]
