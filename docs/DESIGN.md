@@ -172,15 +172,21 @@ appearance.
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no
   vault and no vault-open error opens a separate 720×600 setup window instead of the
-  shell: the 36px pixel mark and lowercase `ksic` at the top of the column, the title,
-  one sentence on what a vault is, a **Create a vault** form (name, location at the
-  home directory, Change… to pick another, primary Create vault) and an **Open an
-  existing folder** action over the platform picker. The column stays 32rem wide and
-  centred; the config folder is one quiet link at the foot. Choosing or creating a
-  folder saves it to settings, opens the 1200×800 workspace window and closes setup,
-  so the shell is built only once there is something to show. A vault-open error from
-  settings keeps the shell and its sidebar message.
-- The workspace window has a 640×480 minimum; the setup window's is 560×520. Calendar
+  shell. A 248px brand panel in the popover fill holds the original ksic logo at
+  128px at its top, the lowercase `ksic` wordmark and *A local-first workspace*, and
+  one muted line at its foot: the files stay in a folder the user chooses, with no
+  account and no telemetry. The content pane starts on the brand panel's top line
+  with one 14px bold title, one 14px sentence on what a vault is, then two paths
+  split by a 1px `or` rule: **Create a vault** (name, location field at the home
+  directory with Change… inside it, primary Create vault) and **Open an existing
+  folder** over the platform picker. An inline refusal sits under the action that
+  caused it. The config folder is one quiet link at the foot, on the panel's foot
+  line.
+  Choosing or creating a folder saves it to settings, opens the 1200×800 workspace
+  window and closes setup, so the shell is built only once there is something to show.
+  A vault-open error from settings keeps the shell and its sidebar message.
+- The workspace window has a 640×480 minimum; the setup window is fixed at 720×600
+  and opens as a non-resizable dialog, so it cannot be resized or maximized. Calendar
   and project headers wrap to a second row instead of clipping when the content pane
   is narrow.
 

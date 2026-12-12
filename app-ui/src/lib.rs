@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use app_runtime::AppPaths;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext, Bounds, Global, SharedString, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    WindowKind, WindowOptions, px, size,
 };
 
 /// The kit's component icon subset plus the Lucide icons ksic's own panes use.
@@ -49,11 +49,11 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/sprout.svg"
             ))));
         }
-        if path == "icons/ksic-mark.svg" {
-            // The brand mark from resources/branding/ksic/mark_white, with
-            // `currentColor` so one file serves both themes.
+        if path == "branding/ksic-original.png" {
+            // The original branded icon from
+            // resources/branding/ksic/original/png, tile and all.
             return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icons/ksic-mark.svg"
+                "../assets/branding/ksic-original.png"
             ))));
         }
         gpui_kit::assets::Assets.load(path)
@@ -208,7 +208,12 @@ fn onboarding_options(cx: &mut App) -> WindowOptions {
     let bounds = Bounds::centered(None, size(px(720.), px(600.)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(560.), px(520.))),
+        // Fixed: the setup is one form, so there is nothing to gain from
+        // resizing, and dialog semantics keep the maximize control away.
+        // shortcut: GPUI exposes no max-size hint; upgrade when it does.
+        window_min_size: Some(size(px(720.), px(600.))),
+        is_resizable: false,
+        kind: WindowKind::Dialog,
         titlebar: Some(TitlebarOptions {
             title: Some("ksic".into()),
             ..Default::default()
