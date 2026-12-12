@@ -1,6 +1,7 @@
 # ksic — development plan
 
-Status: M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M15 overhaul planned, ADRs D-0045–D-0048 proposed and awaiting acceptance (tasks
+M15-001…M15-011 are `todo`; plan in [plans/overhaul.md](plans/overhaul.md)); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -57,6 +58,7 @@ not, split it before starting. Tasks are written one phase ahead, not all at onc
 | **M11 Markdown-first surfaces** | One Tasks pane with By project / By due, project work surface, Calendar Day list with open due tasks, multi-day spans | The surface rule holds; groupings survive restart; the project page and Day list pass their checks; check green |
 | **M12 Course workspace** | Events link to one vault path, project pages list their events, repositories are a path and Open | A semester folder with two course projects links an event to one course; the Day list and course page both show it; check green |
 | **M14 Garden** | A notes-and-references garden tab: plants on folder beds, leaves from incoming links, roots to neighbours | 0, 1 and 1,000 notes open without lag; broken and self links add no leaves; check green |
+| **M15 Overhaul** | One tab-based navigation model, projects from a registry and `.git` with a real hub, friendlier task and event input, `.ksic/` storage | A new user lands on Home, captures a task and an event from one prompt, opens a project hub, and sees no `calendar/`, `.ksic/` or ksic marker file; a repo stays `git status` clean; check green |
 | **M9 Live Preview** | Spike-gated zorite + gpui-kit 0.13 migration, true Live Preview in the tabs (post-release) | 100 KB typing, reveal-on-caret and save/undo/tab safety pass the spike gate |
 
 Releases: **v0.1** = M0–M2, **v0.2** = M3–M4, **v0.3** = M5 (projects and git),
@@ -376,6 +378,35 @@ note, and the status line carries name, references and last edit. Reuses the ind
 | Task | Title |
 |---|---|
 | [M14-001](tasks/M14-001-garden-view.md) | Garden view |
+
+## M15 — Overhaul
+
+Gate: not met. The sidebar navigates and the main area shows: everything in the main area
+is a tab (D-0045). A project is a registry entry or a `.git` folder with a hub, and ksic
+writes no marker in project folders (D-0046). Tasks and events share one input, date
+picker and row (D-0047). Everything ksic remembers lives in `.ksic/`, and capture routes
+to the active note, then the inbox (D-0048). D-0045…D-0048 are `proposed`: no task
+starts until the user accepts them. Evidence per task: its log and X11 screenshots; the
+gate walkthrough is in [plans/overhaul.md](plans/overhaul.md) and M15-011.
+
+| Task | Title |
+|---|---|
+| [M15-001](tasks/M15-001-plumbing-hidden.md) | Plumbing hidden |
+| [M15-002](tasks/M15-002-ksic-storage.md) | .ksic storage and the inbox setting |
+| [M15-003](tasks/M15-003-tab-enum.md) | One Tab enum |
+| [M15-004](tasks/M15-004-tasks-view.md) | Tasks view in the main area |
+| [M15-005](tasks/M15-005-task-input.md) | Task input, date picker and capture routing |
+| [M15-006](tasks/M15-006-calendar-tab.md) | Calendar tab with the Day panel |
+| [M15-007](tasks/M15-007-projects-registry-hub.md) | Projects registry, view and hub |
+| [M15-008](tasks/M15-008-hub-repo-status.md) | Repo status in the hub |
+| [M15-009](tasks/M15-009-home-panel-rail.md) | Home tab, right panel and five-cell rail |
+| [M15-010](tasks/M15-010-events-from-prompt.md) | Events from the capture prompt |
+| [M15-011](tasks/M15-011-docs-hardening.md) | Docs and hardening |
+
+Each of 004, 006 and 007 removes one sidebar pane so every merge leaves the app coherent;
+008 is isolated behind 007; 009 lands last because it needs every view to exist. D-0046
+amends D-0041 (repository state returns, read-only). The M15 amendments to DESIGN land
+in M15-011; until then DESIGN describes the shipped app.
 
 ## M9 — Live Preview (post-release, spike-gated)
 
