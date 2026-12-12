@@ -317,35 +317,54 @@ impl Shell {
     }
 
     fn notes_empty_state(cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
         div()
-            .id("sidebar-empty")
-            .test_support()
-            .aria_label("No notes yet")
             .flex()
             .flex_col()
             .items_start()
-            .gap_2()
-            .p_3()
-            .child(div().text_sm().text_color(muted).child("No notes yet"))
+            .child(empty_state_hint(
+                "No notes yet",
+                "Create one to start writing.",
+                cx,
+            ))
             .child(
-                Button::new("empty-new-note")
-                    .label("New note")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
-                    })),
-            )
-            .child(
-                Button::new("empty-new-folder")
-                    .label("New folder")
-                    .small()
-                    .ghost()
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
-                    })),
+                // The same inline ghost actions as the other empty panes; the
+                // rail repeats them but the empty pane should carry its next step.
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .child(
+                        Button::new("empty-new-note")
+                            .label("New note")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_entry_prompt(
+                                    PaletteMode::NewNote,
+                                    None,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new("empty-new-folder")
+                            .label("New folder")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_entry_prompt(
+                                    PaletteMode::NewFolder,
+                                    None,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
             )
             .into_any_element()
     }

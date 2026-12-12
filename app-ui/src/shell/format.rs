@@ -356,7 +356,7 @@ pub(super) fn pane_action(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             on_click(this, window, cx);
         }))
-        .child(Icon::new(IconName::Plus).size(rems(0.75)))
+        .child(Icon::new(IconName::Plus).size(rems(0.875)))
         .child(label)
         .into_any_element()
 }

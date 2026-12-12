@@ -1199,6 +1199,9 @@ fn empty_vault_has_no_selection(cx: &mut TestAppContext) {
 
         assert_eq!(window.find("sidebar-empty").label(), Some("No notes yet"));
         assert!(window.try_find("note-0").is_none());
+        // The empty pane carries its next step, like the other panes.
+        assert!(window.try_find("empty-new-note").is_some());
+        assert!(window.try_find("empty-new-folder").is_some());
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("0 notes"), "status was {status:?}");
@@ -5390,6 +5393,39 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn narrow_calendar_day_list_gives_the_title_the_row(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    shell.update(cx, |shell, cx| {
+        shell.set_sidebar_width(SIDEBAR_MIN_WIDTH, cx);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-day-task-0").label(),
+            Some("[ ] today task")
+        );
+        // The header drops the Today/Tomorrow prefix that would push it past
+        // the narrow edge; the counts keep their place after the date.
+        let header = window
+            .find("calendar-day-header")
+            .label()
+            .expect("day header")
+            .to_owned();
+        assert!(
+            header.starts_with(&calendar_view::day_date(today)),
+            "{header:?}"
+        );
+        assert!(!header.contains("Today"), "{header:?}");
+        assert!(header.contains("2 open tasks"), "{header:?}");
+    })
+    .expect("narrow day list");
+}
+
+#[gpui_kit::test]
 fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
     let today = jiff::ZonedDateTime::now().date();
     let next = today.tomorrow().expect("tomorrow");
@@ -6852,6 +6888,29 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         assert!(status.contains("3 open tasks"), "status was {status:?}");
     })
     .expect("render tasks");
+}
+
+#[gpui_kit::test]
+fn narrow_tasks_pane_gives_the_title_the_row(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_task_pane(handle, cx);
+
+    shell.update(cx, |shell, cx| {
+        shell.set_sidebar_width(SIDEBAR_MIN_WIDTH, cx);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("task-0").label(), Some("[ ] alpha task"));
+        assert_eq!(window.find("task-1").label(), Some("[ ] later task"));
+        // A section header stays on one line instead of wrapping into its row.
+        assert_eq!(
+            window.find("task-group-no-project").label(),
+            Some("No project · 3 open")
+        );
+    })
+    .expect("narrow tasks");
 }
 
 #[gpui_kit::test]

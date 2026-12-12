@@ -99,6 +99,11 @@ const TREE_ROW_REMS: f32 = 1.625;
 const SIDEBAR_WIDTH: f32 = 15.5;
 const SIDEBAR_MIN_WIDTH: f32 = 10.;
 const SIDEBAR_MAX_WIDTH: f32 = 30.;
+/// Below this width the sidebar's full labels stop fitting.
+const SIDEBAR_LABEL_MIN: f32 = 11.5;
+/// Below this width a row's trailing fact would leave the title a word or two,
+/// so the sidebar drops the fact and the title keeps its text.
+const SIDEBAR_METADATA_MIN: f32 = 14.;
 
 /// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
 /// configurable capture target or daily notes.

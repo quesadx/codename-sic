@@ -517,7 +517,7 @@ impl Shell {
         let by_project = self.task_grouping == TaskGrouping::Project;
         // At the narrowest sidebar the two full labels no longer fit; the
         // grouping names alone keep the header complete.
-        let (project_label, due_label) = if self.sidebar_width < 11.5 {
+        let (project_label, due_label) = if self.sidebar_width < SIDEBAR_LABEL_MIN {
             ("Project", "Due")
         } else {
             ("By project", "By due")
@@ -629,24 +629,42 @@ impl Shell {
                                                     .id(id.clone())
                                                     .test_support()
                                                     .aria_label(label.clone())
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(muted)
+                                                    .flex()
+                                                    .items_center()
                                                     .px_3()
                                                     .pt_2()
                                                     .pb_1()
-                                                    .child(label.clone())
+                                                    // One line like every row; the narrow
+                                                    // sidebar ellipsizes instead of wrapping
+                                                    // into the row below.
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w_0()
+                                                            .truncate()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(muted)
+                                                            .child(label.clone()),
+                                                    )
                                                     .into_any_element(),
                                             );
                                         }
                                         TaskRow::Task { index, show_due } => {
                                             if let Some(task) = tasks.get(*index) {
+                                                let details = if shell.sidebar_width
+                                                    >= SIDEBAR_METADATA_MIN
+                                                {
+                                                    sidebar_task_detail(task, *show_due)
+                                                } else {
+                                                    String::new()
+                                                };
                                                 children.push(
                                                     task_row(
                                                         *index,
                                                         task,
                                                         selected == *index,
-                                                        sidebar_task_detail(task, *show_due),
+                                                        details,
                                                         cx,
                                                     )
                                                     .into_any_element(),
@@ -830,11 +848,13 @@ impl Shell {
             }
             BacklinkLoad::Loaded(paths) => {
                 let mut rows = Vec::with_capacity(paths.len());
+                let show_parent = self.sidebar_width >= SIDEBAR_METADATA_MIN;
                 for (index, path) in paths.iter().enumerate() {
                     rows.push(backlink_row(
                         index,
                         path,
                         self.backlink_selected == index,
+                        show_parent,
                         cx,
                     ));
                 }
@@ -884,7 +904,13 @@ impl Shell {
         let today = jiff::ZonedDateTime::now().date();
         let day = view.anchor;
         let category = view.category.as_deref();
-        let label = calendar_view::day_label(day, today);
+        // A narrow pane drops the Today/Tomorrow prefix: the date carries the
+        // header, and the prefix is what pushes it past the edge.
+        let label = if self.sidebar_width < SIDEBAR_LABEL_MIN {
+            calendar_view::day_date(day)
+        } else {
+            calendar_view::day_label(day, today)
+        };
         let day_text = day.to_string();
 
         let mut body: Vec<AnyElement> = Vec::new();
@@ -927,7 +953,15 @@ impl Shell {
             ),
             TaskList::Loaded(tasks) => {
                 for index in due_tasks {
-                    body.push(calendar_task_row(index, &tasks[index], cx).into_any_element());
+                    body.push(
+                        calendar_task_row(
+                            index,
+                            &tasks[index],
+                            self.sidebar_width >= SIDEBAR_METADATA_MIN,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
                 }
             }
         }
@@ -1006,7 +1040,8 @@ impl Shell {
             .pb_1()
             .text_xs()
             .text_color(muted)
-            .child(label)
+            // The day is the section heading; the counts stay regular beside it.
+            .child(div().font_weight(FontWeight::BOLD).child(label))
             // The count keeps its own line rather than clipping when the
             // sidebar is at its narrowest.
             .when(!count.is_empty(), |header| {

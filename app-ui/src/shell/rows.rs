@@ -263,6 +263,7 @@ pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<
 pub(super) fn calendar_task_row(
     index: usize,
     task: &TaskRecord,
+    show_details: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static + use<> {
     let theme = cx.theme();
@@ -273,7 +274,11 @@ pub(super) fn calendar_task_row(
     let title = task.title.clone();
     // The day header already names the date; the row carries the other fact
     // (priority, then source note) so the title keeps its width.
-    let details = sidebar_task_detail(task, false);
+    let details = if show_details {
+        sidebar_task_detail(task, false)
+    } else {
+        String::new()
+    };
     let mut label = format!("{marker} {title}");
     if !details.is_empty() {
         label.push_str(" · ");
@@ -439,12 +444,25 @@ pub(super) fn backlink_row(
     index: usize,
     path: &str,
     selected: bool,
+    show_parent: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
     let foreground = theme.sidebar_foreground;
+    let muted = theme.muted_foreground;
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
+    // A backlink scans like a note row: its name leads, the folder it came from
+    // is the muted trailing fact. The aria label keeps the full path.
+    let name = display_name(path.rsplit('/').next().unwrap_or(path)).to_owned();
+    let parent = if show_parent {
+        path.rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .filter(|parent| !parent.is_empty())
+            .map(str::to_owned)
+    } else {
+        None
+    };
     // Resolve the captured path, not the row index: a refresh can renumber the
     // backlink list between this frame and a click.
     let target = path.to_owned();
@@ -458,9 +476,11 @@ pub(super) fn backlink_row(
         .w_full()
         .flex()
         .items_center()
+        .gap_2()
         .h(rems(1.625))
         .px_3()
         .cursor_pointer()
+        .overflow_hidden()
         .text_sm()
         .text_color(foreground)
         .when(selected, |row| row.bg(selected_background))
@@ -492,5 +512,16 @@ pub(super) fn backlink_row(
                 )
             }
         })
-        .child(div().flex_1().min_w_0().truncate().child(path.to_owned()))
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .when_some(parent, |row, parent| {
+            row.child(
+                div()
+                    .flex_none()
+                    .max_w(relative(0.5))
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(parent),
+            )
+        })
 }

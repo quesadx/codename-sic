@@ -570,11 +570,6 @@ impl Shell {
                         } else {
                             muted
                         };
-                        let opacity = if selected.is_none() || is_selected || is_linked {
-                            1.
-                        } else {
-                            0.48
-                        };
                         let plate_width = spot.slot - rem * 0.5;
                         content = content.child(
                             div()
@@ -585,8 +580,10 @@ impl Shell {
                                 .truncate()
                                 .text_center()
                                 .text_xs()
+                                // The fill is invisible over the pane; it masks the
+                                // roots so a selected plant's roots pass under its name.
+                                .bg(theme.background)
                                 .text_color(color)
-                                .opacity(opacity)
                                 .child(plant.title.clone()),
                         );
                     }
@@ -830,7 +827,12 @@ fn paint(
         let highlighted = selected.is_none() || selected == Some(spot.index);
         let linked = connected.contains(&spot.index);
         let opacity = if highlighted || linked { 1.0 } else { 0.35 };
-        let color = plant_color(plant, now, colors).opacity(opacity);
+        // The selected plant carries the one accent on stem, leaves and flower.
+        let color = if selected == Some(spot.index) {
+            colors.accent
+        } else {
+            plant_color(plant, now, colors).opacity(opacity)
+        };
         let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
         let height = spot.base - spot.top;
         let top_y = spot.top;
@@ -845,13 +847,8 @@ fn paint(
                 px((spot.base + top_y) * 0.5 + oy),
             ),
         );
-        let stem_color = if selected == Some(spot.index) {
-            colors.accent
-        } else {
-            color
-        };
         if let Ok(path) = stem.build() {
-            window.paint_path(path, stem_color);
+            window.paint_path(path, color);
         }
 
         let leaves = plant.in_refs.min(12);
