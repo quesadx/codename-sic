@@ -5,7 +5,8 @@ markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
-met 2026-12-09); M9 Live Preview spike passed, the M9-002 platform upgrade and the
+met 2026-12-09; M8-028 followed up on 2026-12-11 with the sidebar's narrow-width rows
+and the garden's selection and label colours); M9 Live Preview spike passed, the M9-002 platform upgrade and the
 M9-003 live editor core landed on 2026-12-10, and M9-004/M9-005/M9-006 closed the
 interaction and polish gaps on 2026-12-11; M14 garden view done
 (M14-001, 2026-12-10); M13 link rewriting done
@@ -250,6 +251,7 @@ green. No tab persistence, drag-reorder or splits.
 | [M8-012](tasks/M8-012-first-run-layout.md) | First-run layout |
 | [M8-013](tasks/M8-013-theme-toggle.md) | Theme toggle |
 | [M8-014](tasks/M8-014-snappy-interactions.md) | Snappy interactions |
+| [M8-028](tasks/M8-028-sidebar-and-garden-polish.md) | Sidebar narrow width and garden polish |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;

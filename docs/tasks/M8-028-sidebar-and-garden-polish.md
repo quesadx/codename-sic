@@ -2,7 +2,7 @@
 id: M8-028
 title: Sidebar narrow width and garden polish
 phase: M8
-status: doing
+status: done
 depends_on: []
 branch: task/M8-028-sidebar-garden-polish
 ---
@@ -62,3 +62,18 @@ nix develop -c ./scripts/check.sh
 - 2026-12-11 agent: garden selection paints stem, leaves and flower in the accent,
   nameplates mask the roots behind them, and labels rely on the muted role rather than
   a 0.48 opacity; the plants still dim to 0.35.
+- 2026-12-11 agent: `nix develop -c ./scripts/check.sh` green (test, clippy, fmt, task
+  board, dependency policy). Two narrow-width shell tests and an empty-state assertion
+  added.
+
+## Result
+
+The sidebar now keeps a readable row at its 160px minimum: titles keep their words
+instead of trailing facts, Tasks group headers ellipsize on one line, the Calendar Day
+header drops its relative prefix, and backlinks and the empty Notes pane follow the
+shared row and empty-state patterns. The garden's selected plant is one accent from root
+to flower, roots pass behind the nameplates, and non-selected labels stay legible in
+light theme.
+
+Follow-up not taken: the top bar's `Go to note` control is still a rounded pill against
+the zero-radius rule; it needs its own small task.
