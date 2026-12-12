@@ -2,9 +2,9 @@
 id: M15-001
 title: Plumbing hidden
 phase: M15
-status: todo
+status: doing
 depends_on: []
-branch:
+branch: task/M15-001-plumbing-hidden
 ---
 
 ## Goal
