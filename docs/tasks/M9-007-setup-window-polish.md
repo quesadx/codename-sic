@@ -58,6 +58,8 @@ nix develop -c ./scripts/check.sh
   `is_resizable: false` and `WindowKind::Dialog`; GPUI has no max-size hint, so
   the dialog kind is the platform signal that keeps maximize away.
 - 2026-12-11 agent: `cargo test -p app-ui` green and `./scripts/check.sh` green.
+- 2026-12-11 agent: `graphify . --update` skipped the doc extraction (no LLM API
+  key); the code graph rebuilds from the commit hook.
 
 ## Result
 
