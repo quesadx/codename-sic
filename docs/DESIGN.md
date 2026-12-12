@@ -89,13 +89,17 @@ so zoom scales the whole app.
   cell has a tooltip naming the pane and what it holds. The rail stays when the sidebar
   hides, so its toggle, a pane cell or the View menu brings the sidebar back. The rail
   shares the sidebar fill and is cut from the pane body by a hairline.
-- Notes, Tasks, Projects and Links are lenses: selecting one may load data and move
-  focus, but it never replaces the open note or closes the calendar/project surface. The
-  Calendar and Garden rail cells are the destinations: each opens its dashboard tab and
-  leaves the note in its tab. Content otherwise changes only from an explicit open or
-  close action. When a dashboard is open, selecting Notes focuses the tree; Escape from a
-  lens returns to Notes without closing the surface, and the surface's close control, its
-  tab close or `ctrl-shift-c` closes the dashboard.
+- Everything in the main area is a tab (D-0045): a note is one tab per file, Calendar
+  and Garden are one tab each, and a project page is one tab per project folder.
+  Opening what is already open selects its tab, and the strip keeps the order tabs were
+  opened in; the open tabs, their order and the selected tab persist in
+  `.ksic/workspace.json`. The sidebar panes (Notes, Tasks, Projects, Links) only choose
+  what the sidebar lists: selecting one may load data and move focus, but it never
+  changes the selected tab. The Calendar and Garden rail cells and a project row open or
+  select their tab and leave the others in the strip. A tab's close control, `ctrl-w` or
+  (Calendar) `ctrl-shift-c` closes it, and the main area returns to the note you were
+  in, else the nearest tab. When a view is selected, choosing Notes focuses the tree and
+  Escape from a pane returns to Notes without closing the view.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160–480px, double-click the edge to reset), holding a flush 24px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent

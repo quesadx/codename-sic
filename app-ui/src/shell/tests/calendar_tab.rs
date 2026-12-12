@@ -70,18 +70,12 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
-        assert!(
-            shell.read(cx).view_active(),
-            "Escape closed the calendar"
-        );
+        assert!(shell.read(cx).view_active(), "Escape closed the calendar");
         assert!(window.try_find("calendar-title").is_some());
 
         window.press("ctrl-shift-c", cx);
         window.render_frame(cx);
-        assert!(
-            !shell.read(cx).view_active(),
-            "ctrl-shift-c must close it"
-        );
+        assert!(!shell.read(cx).view_active(), "ctrl-shift-c must close it");
         assert!(window.try_find("calendar-title").is_none());
     })
     .expect("escape and close");
@@ -112,7 +106,10 @@ fn closing_a_tab_under_the_calendar_keeps_focus_out_of_the_hidden_editor(cx: &mu
         window.render_frame(cx);
         window.click("tab-close:folder/beta.md", cx);
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar_tab().is_some(), "the dashboard stays");
+        assert!(
+            shell.read(cx).calendar_tab().is_some(),
+            "the dashboard stays"
+        );
         assert!(
             !active_editor(shell.read(cx))
                 .read(cx)
@@ -1044,9 +1041,7 @@ fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppC
         let titles: Vec<_> = groups.iter().map(|group| group.title.to_string()).collect();
         assert_eq!(titles, ["Projects", "Open notes", "All notes"]);
         assert_eq!(groups[0].items, ["Sic"]);
-        let active = shell
-            .active_note_path()
-            .expect("an active tab");
+        let active = shell.active_note_path().expect("an active tab");
         assert_eq!(groups[1].items.len(), 1);
         assert_eq!(groups[1].items[0], active);
         assert!(

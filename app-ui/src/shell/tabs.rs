@@ -418,7 +418,10 @@ impl Shell {
         let index = match mode {
             OpenMode::Replace => match self.active {
                 Some(index) if self.note(index).is_some_and(|tab| tab.is_dirty(cx)) => {
-                    let from = self.note(index).map(|tab| tab.path.clone()).unwrap_or_default();
+                    let from = self
+                        .note(index)
+                        .map(|tab| tab.path.clone())
+                        .unwrap_or_default();
                     if let Some(tab) = self.note_mut(index) {
                         tab.message = None;
                     }

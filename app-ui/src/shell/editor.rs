@@ -170,7 +170,7 @@ impl Shell {
     }
 
     /// Focus the visible buffer, or the shell while it is loading, failed, or in
-    /// preview, a dashboard or an empty pane.
+    /// preview, a view tab or an empty pane.
     pub(super) fn focus_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() || self.calendar_editor.is_some() {
             return;

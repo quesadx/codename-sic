@@ -1167,8 +1167,7 @@ fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
                 .notes()
                 .map(|tab| tab.path.clone())
                 .collect::<Vec<_>>(),
-            shell
-                .active_note_path(),
+            shell.active_note_path(),
             shell.collapsed.clone(),
         )
     });

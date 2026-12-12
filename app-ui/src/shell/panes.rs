@@ -43,7 +43,7 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // Keep rows already on screen while the reload runs; swapping in the
-        // loading row would blank a dashboard or the Tasks pane mid-refresh.
+        // loading row would blank a view tab or the Tasks pane mid-refresh.
         let keep_rows = self.selected_project().is_some()
             || (self.view_selected() && self.pane == SidebarPane::Calendar)
             || matches!(self.tasks, TaskList::Loaded(_));
@@ -203,7 +203,7 @@ impl Shell {
         self.load_projects(window, cx);
     }
 
-    /// The Notes lens. A dashboard stays open; focus goes to the tree, not the
+    /// The Notes pane. A selected view tab stays selected; focus goes to the tree, not the
     /// editor hidden behind it.
     pub(super) fn show_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {

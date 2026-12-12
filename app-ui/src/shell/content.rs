@@ -1,4 +1,4 @@
-//! The content pane: note editor, preview and dashboard dispatch.
+//! The content pane: note editor, preview and view-tab dispatch.
 
 use super::*;
 

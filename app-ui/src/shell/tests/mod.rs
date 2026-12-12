@@ -15,7 +15,9 @@ impl Shell {
     }
 
     fn note_at(&self, index: usize) -> &NoteView {
-        self.notes().nth(index).expect("a note tab at that position")
+        self.notes()
+            .nth(index)
+            .expect("a note tab at that position")
     }
 
     fn note_at_mut(&mut self, index: usize) -> &mut NoteView {
@@ -54,7 +56,8 @@ impl Shell {
 
     /// Title of the project page tab.
     fn project_tab_title_for_test(&self) -> Option<String> {
-        self.project_marker().map(|marker| self.project_title(marker))
+        self.project_marker()
+            .map(|marker| self.project_title(marker))
     }
 
     /// Open a project page tab for `marker` without selecting it or loading data.
@@ -648,5 +651,6 @@ mod note_tabs;
 mod notes;
 mod palette_search;
 mod projects_pane;
+mod tab_model;
 mod tasks_pane;
 mod vault_tree;

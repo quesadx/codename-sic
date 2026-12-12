@@ -1259,7 +1259,7 @@ impl Shell {
     }
 
     /// Point tabs, folds and the open project at a renamed or moved path prefix.
-    fn remap_entry_paths(&mut self, from: &str, to: &str) {
+    pub(super) fn remap_entry_paths(&mut self, from: &str, to: &str) {
         for tab in &mut self.tabs {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
