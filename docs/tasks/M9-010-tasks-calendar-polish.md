@@ -2,7 +2,7 @@
 id: M9-010
 title: Tasks and calendar state polish
 phase: M9
-status: doing
+status: done
 depends_on: [M9-009]
 branch: task/M9-010-tasks-calendar-polish
 ---
@@ -66,6 +66,8 @@ nix develop -c ./scripts/check.sh
 - 2026-12-12 agent: a new `calendar_with_an_empty_folder_shows_the_empty_state` test
   covers the empty folder, and `calendar_events_render_when_tasks_fail` now asserts the
   retry. Captures at 1440×900, 900×800 and 660×560, dark and light.
+- 2026-12-12 agent: rebased onto `main` after M9-009; the Day list's `Loaded` guard and
+  the M9-009 empty-state branch merged without conflict. `./scripts/check.sh` green.
 
 ## Result
 
