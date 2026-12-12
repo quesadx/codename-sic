@@ -34,7 +34,7 @@ fn empty_label(filter: TaskFilter) -> &'static str {
 
 impl Shell {
     /// The project a task belongs to, for its row.
-    fn task_project_title(&self, index: usize) -> Option<&str> {
+    pub(super) fn task_project_title(&self, index: usize) -> Option<&str> {
         let ProjectState::Loaded(projects) = &self.projects else {
             return None;
         };
@@ -42,8 +42,8 @@ impl Shell {
         projects.get(slot).map(|project| project.title.as_str())
     }
 
-    /// The width in rems the list sits in: the window less the rail and any sidebar.
-    fn tasks_measure(&self, window: &Window) -> f32 {
+    /// The width in rems the main area has: the window less the rail and any sidebar.
+    pub(super) fn main_measure(&self, window: &Window) -> f32 {
         let rem = f32::from(window.rem_size());
         let mut width = f32::from(window.viewport_size().width) / rem - scale::BAR;
         if self.layout.sidebar {
@@ -64,6 +64,8 @@ impl Shell {
             id: format!("task-{index}"),
             marker: task_marker(&task.status).to_owned(),
             marker_id: format!("task-toggle-{index}"),
+            toggles: true,
+            trailing: None,
             title: task.title.clone(),
             context: task_context_text(task, self.task_project_title(index), &self.inbox),
             date: task_date_text(task),
@@ -170,7 +172,7 @@ impl Shell {
                     .into_any_element()
             }
             TaskList::Loaded(tasks) => {
-                let width = self.tasks_measure(window);
+                let width = self.main_measure(window);
                 let base = BASE_FONT_SIZE * self.zoom;
                 // A project header is taller than a row: 8px padding around the 12px
                 // line box, rounded to the size scale.

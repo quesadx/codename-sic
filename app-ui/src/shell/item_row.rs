@@ -11,9 +11,13 @@ use super::*;
 /// action; the row owns the anatomy.
 pub(super) struct ItemRow {
     pub(super) id: String,
-    /// `[ ]`, `[x]` or a time: state, not title text.
+    /// `[ ]`, `[x]` or a time: state, not title text. Empty for an all-day event.
     pub(super) marker: String,
     pub(super) marker_id: String,
+    /// The marker is a button that acts on the item (a task); an event's is text.
+    pub(super) toggles: bool,
+    /// An action at the trailing edge, such as an event's link button.
+    pub(super) trailing: Option<AnyElement>,
     pub(super) title: String,
     /// `project - note`, empty when the item has neither.
     pub(super) context: String,
@@ -89,32 +93,42 @@ where
     let selected_background = theme.list_active;
     let hover_background = theme.list_hover;
     let meta = item_row_meta(&spec.context, &spec.date);
-    let mut label = format!("{} {}", spec.marker, spec.title);
+    // An all-day event has no marker; the label must not start with a stray space.
+    let mut label = format!("{} {}", spec.marker, spec.title).trim().to_owned();
     if !meta.is_empty() {
         label.push_str(" - ");
         label.push_str(&meta);
     }
     let on_marker = actions.marker;
-    let marker = div()
-        .id(spec.marker_id.clone())
-        .role(Role::Button)
-        .aria_label("Toggle task")
-        .test_support()
-        .flex_none()
-        .cursor_pointer()
-        .text_xs()
-        .text_color(muted)
-        .on_click(move |event, window, cx| {
-            cx.stop_propagation();
-            on_marker(event, window, cx);
-        })
-        .child(spec.marker.clone());
+    let marker = (!spec.marker.is_empty()).then(|| {
+        let marker = div()
+            .id(spec.marker_id.clone())
+            .test_support()
+            .flex_none()
+            .text_xs()
+            .text_color(muted)
+            .child(spec.marker.clone());
+        if spec.toggles {
+            marker
+                .role(Role::Button)
+                .aria_label("Toggle task")
+                .cursor_pointer()
+                .on_click(move |event, window, cx| {
+                    cx.stop_propagation();
+                    on_marker(event, window, cx);
+                })
+                .into_any_element()
+        } else {
+            marker.into_any_element()
+        }
+    });
 
     let title = div()
         .min_w_0()
         .truncate()
         .text_sm()
         .child(spec.title.clone());
+    let meta_id = format!("{}-meta", spec.id);
     let row = div()
         .id(spec.id.clone())
         .role(Role::ListItem)
@@ -139,13 +153,13 @@ where
     if spec.stacked {
         // The marker stays on the title's line; the metadata takes the line below.
         row.items_start()
-            .child(
+            .children(marker.map(|marker| {
                 div()
                     .h(rems(scale::ROW))
                     .flex()
                     .items_center()
-                    .child(marker),
-            )
+                    .child(marker)
+            }))
             .child(
                 div()
                     .flex_1()
@@ -161,6 +175,9 @@ where
                     )
                     .child(
                         div()
+                            .id(meta_id)
+                            .test_support()
+                            .aria_label(meta.clone())
                             .min_w_0()
                             .truncate()
                             .text_xs()
@@ -168,13 +185,31 @@ where
                             .child(meta),
                     ),
             )
+            .children(spec.trailing.map(|trailing| {
+                div()
+                    .h(rems(scale::ROW))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .child(trailing)
+            }))
     } else {
         row.items_center()
-            .child(marker)
+            .children(marker)
             .child(title.flex_1())
             .when(!meta.is_empty(), |row| {
-                row.child(div().flex_none().text_xs().text_color(muted).child(meta))
+                row.child(
+                    div()
+                        .id(meta_id)
+                        .test_support()
+                        .aria_label(meta.clone())
+                        .flex_none()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(meta),
+                )
             })
+            .children(spec.trailing)
     }
 }
 

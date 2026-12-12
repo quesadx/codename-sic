@@ -310,8 +310,8 @@ impl Shell {
         // decides which of these destination items is checked.
         let has_note = self.active_tab().is_some() && !self.view_selected();
         let tasks = self.tasks_surface();
-        let notes = self.pane == SidebarPane::Notes && !tasks;
-        let calendar = self.pane == SidebarPane::Calendar;
+        let calendar = self.calendar_surface();
+        let notes = self.pane == SidebarPane::Notes && !tasks && !calendar;
         let projects = self.pane == SidebarPane::Projects;
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;

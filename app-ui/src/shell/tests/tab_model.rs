@@ -271,7 +271,7 @@ fn a_restored_calendar_reads_its_events(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let shell = shell.read(cx);
         assert!(shell.calendar_selected());
-        assert!(shell.pane == SidebarPane::Calendar);
+        assert!(shell.calendar_surface());
         assert!(
             !matches!(shell.calendar_data, CalendarLoad::Loading),
             "the restored calendar finished loading"

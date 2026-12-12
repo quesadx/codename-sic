@@ -346,7 +346,6 @@ impl Shell {
             SidebarPane::Projects => self
                 .project_at(self.project_selected)
                 .map(|project| project.path.clone()),
-            SidebarPane::Calendar => None,
             SidebarPane::Garden => None,
         };
         if let Some(path) = path {
@@ -393,7 +392,6 @@ impl Shell {
         } else if self.vault.is_some() {
             match self.pane {
                 SidebarPane::Notes => self.notes_body(cx),
-                SidebarPane::Calendar => self.calendar_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
                 SidebarPane::Garden => self.notes_body(cx),
@@ -451,12 +449,14 @@ impl Shell {
             (false, false) => ("Show sidebar", IconName::PanelRightOpen),
         };
 
-        // Tasks is a main-area tab, not a sidebar pane, but it keeps its place between
-        // Notes and Calendar. A selected view tab lights its own cell, not Notes.
+        // Tasks and Calendar are main-area tabs, not sidebar panes, but they keep their
+        // place after Notes. A selected view tab lights its own cell, not Notes.
         let tasks_selected = self.tasks_surface();
-        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 1);
+        let calendar_selected = self.calendar_surface();
+        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 2);
         for pane in SidebarPane::ALL {
-            let active = self.pane == pane && !(pane == SidebarPane::Notes && tasks_selected);
+            let active = self.pane == pane
+                && !(pane == SidebarPane::Notes && (tasks_selected || calendar_selected));
             cells.push(pane_tool(pane.tab_id(), pane, active, cx));
             if pane == SidebarPane::Notes {
                 cells.push(rail_cell(
@@ -467,6 +467,15 @@ impl Shell {
                     tasks_selected,
                     cx,
                     |this, window, cx| this.select_tasks(window, cx),
+                ));
+                cells.push(rail_cell(
+                    "tab-calendar",
+                    "Calendar",
+                    Icon::default().path("icons/calendar.svg"),
+                    "Calendar - Events and due tasks by day".to_owned(),
+                    calendar_selected,
+                    cx,
+                    |this, window, cx| this.select_calendar(window, cx),
                 ));
             }
         }
@@ -664,6 +673,14 @@ impl Shell {
         self.show_tasks(window, cx);
     }
 
+    /// The rail's Calendar cell: open the tab, with the sidebar shown like any rail cell.
+    pub(super) fn select_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layout.sidebar {
+            self.toggle_sidebar(cx);
+        }
+        self.show_calendar(window, cx);
+    }
+
     pub(super) fn select_pane(
         &mut self,
         pane: SidebarPane,
@@ -675,197 +692,10 @@ impl Shell {
         }
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
-            SidebarPane::Calendar => self.show_calendar(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
             SidebarPane::Garden => self.show_garden(window, cx),
         }
-    }
-
-    /// The Calendar Day list: open tasks due the selected day, then all-day
-    /// events, then timed events. Task and event loads fail independently.
-    // shortcut: the Day list is pointer-first, add a focus model when it becomes a
-    // primary task surface.
-    pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let Some(view) = self.calendar_view() else {
-            return empty_state("Loading calendar…", muted).into_any_element();
-        };
-        let today = jiff::ZonedDateTime::now().date();
-        let day = view.anchor;
-        let category = view.category.as_deref();
-        // A narrow pane drops the Today/Tomorrow prefix: the date carries the
-        // header, and the prefix is what pushes it past the edge.
-        let label = if self.sidebar_width < SIDEBAR_LABEL_MIN {
-            calendar_view::day_date(day)
-        } else {
-            calendar_view::day_label(day, today)
-        };
-        let day_text = day.to_string();
-
-        let mut body: Vec<AnyElement> = Vec::new();
-        let due_tasks: Vec<usize> = match &self.tasks {
-            TaskList::Loaded(tasks) => tasks
-                .iter()
-                .enumerate()
-                .filter(|(_, task)| {
-                    task.status == TaskStatus::Todo.as_str()
-                        && task.due.as_deref() == Some(day_text.as_str())
-                })
-                .map(|(index, _)| index)
-                .collect(),
-            _ => Vec::new(),
-        };
-        let task_count = due_tasks.len();
-        match &self.tasks {
-            TaskList::Loading => body.push(
-                div()
-                    .id("calendar-tasks-loading")
-                    .test_support()
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Loading tasks…")
-                    .into_any_element(),
-            ),
-            // A failed task load keeps the events and offers the same retry the
-            // calendar's own failure does, so the Day list never strands a
-            // half-loaded day.
-            TaskList::Error(error) => body.push(sidebar_error(
-                "calendar-task-error",
-                error.clone(),
-                cx,
-                |this, window, cx| this.load_tasks(window, cx),
-            )),
-            TaskList::Loaded(tasks) => {
-                for index in due_tasks {
-                    body.push(
-                        calendar_task_row(
-                            index,
-                            &tasks[index],
-                            self.sidebar_width >= SIDEBAR_METADATA_MIN,
-                            &self.inbox,
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
-                }
-            }
-        }
-        let mut event_count = 0;
-        match &self.calendar_data {
-            CalendarLoad::Loading => {
-                body.push(empty_state("Loading calendar…", muted).into_any_element());
-            }
-            CalendarLoad::Error(error) => {
-                body.push(sidebar_error(
-                    "calendar-sidebar-error",
-                    error.clone(),
-                    cx,
-                    |this, window, cx| this.load_calendar(window, cx),
-                ));
-            }
-            CalendarLoad::Loaded(data) => {
-                let all_day: Vec<_> = data
-                    .events_on(day)
-                    .filter(|item| item.has_category(category))
-                    .filter(|item| item.time.is_none())
-                    .collect();
-                let timed: Vec<_> = data
-                    .events_on(day)
-                    .filter(|item| item.has_category(category))
-                    .filter(|item| item.time.is_some())
-                    .collect();
-                event_count = all_day.len() + timed.len();
-                // Tasks are part of "this day is empty", so wait for their load:
-                // a "Nothing on this day" under "Loading tasks…" would be a lie.
-                if event_count == 0 && task_count == 0 && matches!(self.tasks, TaskList::Loaded(_))
-                {
-                    // A missing calendar folder is the pane's empty state, so it
-                    // takes the shared label + hint; a quiet day is just a line.
-                    if data.missing {
-                        body.push(
-                            empty_state_hint(
-                                "No events yet",
-                                "The calendar folder appears with the first one.",
-                                cx,
-                            )
-                            .into_any_element(),
-                        );
-                    } else {
-                        body.push(
-                            div()
-                                .id("calendar-day-empty")
-                                .test_support()
-                                .aria_label("Nothing on this day")
-                                .p_3()
-                                .text_sm()
-                                .text_color(muted)
-                                .child("Nothing on this day")
-                                .into_any_element(),
-                        );
-                    }
-                }
-                for (index, item) in all_day.into_iter().chain(timed).enumerate() {
-                    body.push(calendar_event_row(index, item, day, cx).into_any_element());
-                }
-            }
-        }
-        let mut counts = Vec::new();
-        if task_count > 0 {
-            counts.push(count_label(task_count, "open task"));
-        }
-        if event_count > 0 {
-            counts.push(count_label(event_count, "event"));
-        }
-        let count = counts.join(" - ");
-        let header_label = if count.is_empty() {
-            label.clone()
-        } else {
-            format!("{label} - {count}")
-        };
-        let day_header = div()
-            .id("calendar-day-header")
-            .test_support()
-            .aria_label(header_label)
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .justify_between()
-            .gap_2()
-            .px_3()
-            .py_1()
-            .text_xs()
-            .text_color(muted)
-            // The day is the section heading; the counts stay regular beside it.
-            .child(div().child(label))
-            // At the narrowest sidebar the count drops to its own line; it
-            // starts at the label's edge instead of stranded against the right.
-            .when(!count.is_empty(), |header| {
-                header.child(div().min_w_0().truncate().text_color(muted).child(count))
-            });
-
-        div()
-            .id("calendar-sidebar")
-            .test_support()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(day_header)
-            .child(
-                div()
-                    .id("calendar-day-list")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(body),
-            )
-            .into_any_element()
     }
 }
 

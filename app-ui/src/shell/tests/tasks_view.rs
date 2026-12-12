@@ -64,22 +64,6 @@ fn a_task_row_names_its_project_note_and_date() {
     assert_eq!(task_date_text(&inbox), "");
 }
 
-#[test]
-fn sidebar_task_detail_names_the_axis_the_group_does_not() {
-    let mut task = task_record("folder/alpha.md", "todo", "task", Some("2026-11-20"), 0);
-
-    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "20 Nov");
-    assert_eq!(sidebar_task_detail(&task, false, "Inbox.md"), "alpha");
-
-    task.due = None;
-    task.scheduled = Some("2026-11-21".to_owned());
-    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "sched 21 Nov");
-
-    task.scheduled = None;
-    task.priority = Some("high".to_owned());
-    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "high");
-}
-
 #[gpui_kit::test]
 fn the_rail_toggle_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
     let temp = fixture_vault();
@@ -1701,11 +1685,11 @@ fn a_task_row_hides_its_source_only_for_the_inbox() {
     let other = task_record("Inbox.md", "todo", "task", None, 0);
     let nested = task_record("Course/Todo.md", "todo", "task", None, 0);
 
-    assert_eq!(sidebar_task_detail(&inbox, false, "Todo.md"), "");
+    assert_eq!(task_context_text(&inbox, None, "Todo.md"), "");
     // The old default name is an ordinary note once the setting moves.
-    assert_eq!(sidebar_task_detail(&other, false, "Todo.md"), "Inbox");
-    assert_eq!(sidebar_task_detail(&nested, false, "Todo.md"), "Todo");
-    assert_eq!(sidebar_task_detail(&other, false, "Inbox.md"), "");
+    assert_eq!(task_context_text(&other, None, "Todo.md"), "Inbox");
+    assert_eq!(task_context_text(&nested, None, "Todo.md"), "Todo");
+    assert_eq!(task_context_text(&other, None, "Inbox.md"), "");
 }
 
 #[gpui_kit::test]

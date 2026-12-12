@@ -2,7 +2,8 @@
 //!
 //! One component serves every date input. The model is plain data so its keys and
 //! choices are unit-tested without a window; the shell owns the one open picker and a
-//! `DateTarget` says what a choice writes. M15-006 and M15-010 add event targets.
+//! `DateTarget` says what a choice writes. The event form is the second target; M15-010 adds
+//! the capture prompt.
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -15,6 +16,8 @@ use super::*;
 pub(super) enum DateTarget {
     /// One task's `📅` due date.
     TaskDue(DuePrompt),
+    /// The date field of the open event form.
+    EventDate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +54,8 @@ pub(super) struct DatePicker {
     pub(super) today: Date,
     /// The date the field holds now; Clear is offered only when there is one.
     pub(super) current: Option<Date>,
+    /// Whether "No date" is offered; an event always has a day.
+    pub(super) clearable: bool,
     stage: Stage,
     /// A refused write, shown under the choices until the next attempt.
     pub(super) message: Option<String>,
@@ -68,6 +73,7 @@ impl DatePicker {
             title: title.into(),
             today,
             current,
+            clearable: true,
             stage: Stage::Menu(0),
             message: None,
         }
@@ -80,7 +86,7 @@ impl DatePicker {
             DateChoice::NextWeek,
             DateChoice::Pick,
         ];
-        if self.current.is_some() {
+        if self.current.is_some() && self.clearable {
             choices.push(DateChoice::Clear);
         }
         choices
@@ -283,6 +289,7 @@ impl Shell {
                 };
                 match target {
                     DateTarget::TaskDue(prompt) => self.write_task_due(&prompt, date, window, cx),
+                    DateTarget::EventDate => self.apply_event_date(date, window, cx),
                 }
             }
         }

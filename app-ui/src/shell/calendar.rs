@@ -649,13 +649,7 @@ impl Shell {
         if summary.is_empty() {
             return Err("An event needs a title.".to_string());
         }
-        let date = editor
-            .date
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<jiff::civil::Date>()
-            .map_err(|_| "Date must be YYYY-MM-DD.".to_string())?;
+        let date = editor.date;
         let time_text = editor.time.read(cx).value().trim().to_string();
         let time = if time_text.is_empty() {
             None
@@ -762,6 +756,37 @@ impl Shell {
         cx.notify();
     }
 
+    /// Open the shared date picker for the form's date field.
+    pub(super) fn open_event_date_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(date) = self.calendar_editor.as_ref().map(|editor| editor.date) else {
+            return;
+        };
+        let mut picker = DatePicker::new(
+            DateTarget::EventDate,
+            "Event date",
+            Some(date),
+            jiff::ZonedDateTime::now().date(),
+        );
+        picker.clearable = false;
+        self.open_date_picker(picker, window, cx);
+    }
+
+    /// A day chosen in the picker goes into the open form; the draft keeps its other fields.
+    pub(super) fn apply_event_date(
+        &mut self,
+        date: Option<jiff::civil::Date>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(date), Some(editor)) = (date, self.calendar_editor.as_mut()) {
+            editor.date = date;
+        }
+        self.close_date_picker(window, cx);
+        if let Some(editor) = &self.calendar_editor {
+            editor.title.update(cx, |title, cx| title.focus(window, cx));
+        }
+    }
+
     pub(super) fn calendar_editor_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(editor) = &self.calendar_editor else {
             return div().into_any_element();
@@ -785,6 +810,18 @@ impl Shell {
         // that they wrap to one column instead of pushing a control out of line.
         // 14.5rem is 232px at the default 16px rem, the Time label's width.
         let field_min = rems(scale::FIELD);
+
+        // The one shared date input (D-0047): the field shows the day and opens the picker.
+        let today = jiff::ZonedDateTime::now().date();
+        let date_text = date_picker::picker_date(editor.date, today);
+        let date_button = Button::new("calendar-editor-date-pick")
+            .outline()
+            .w_full()
+            .label(date_text.clone())
+            .accessibility_label(format!("Event date, {date_text}"))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_event_date_picker(window, cx);
+            }));
 
         let destructive = editor.source.as_ref().map(|_| {
             Button::new("calendar-editor-delete")
@@ -895,10 +932,7 @@ impl Shell {
                                                                 field(
                                                                     "Date",
                                                                     "calendar-editor-date",
-                                                                    Input::new(&editor.date)
-                                                                        .aria_label("Event date")
-                                                                        .text_sm()
-                                                                        .into_any_element(),
+                                                                    date_button.into_any_element(),
                                                                 ),
                                                             ),
                                                         )
@@ -1005,7 +1039,7 @@ impl Shell {
         .into_any_element()
     }
 
-    pub(super) fn calendar_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn calendar_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
@@ -1211,6 +1245,13 @@ impl Shell {
             },
         };
 
+        // The grid and the Day panel are one surface: the panel is a right column, or a
+        // strip under the grid when the area is too narrow for both.
+        let measure = self.main_measure(window);
+        let beside = measure >= scale::DAY_PANEL_BESIDE_MIN;
+        let panel =
+            self.calendar_day_panel(if beside { scale::DAY_PANEL } else { measure }, beside, cx);
+
         div()
             .id("calendar")
             .test_support()
@@ -1222,11 +1263,336 @@ impl Shell {
             .flex_col()
             .bg(background)
             .child(header)
-            .child(body)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .when(!beside, |split| split.flex_col())
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(body),
+                    )
+                    .child(panel),
+            )
             .when(self.calendar_editor.is_some(), |pane| {
                 pane.child(self.calendar_editor_view(cx))
             })
             .into_any_element()
+    }
+
+    /// The Day panel: open tasks due the selected day, then all-day events, then timed
+    /// events, all as shared item rows. Task and event loads fail independently.
+    // shortcut: the panel is pointer-first, add a focus model when it becomes a primary
+    // task surface.
+    fn calendar_day_panel(&self, width: f32, beside: bool, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let Some(view) = self.calendar_view() else {
+            return div().into_any_element();
+        };
+        let today = jiff::ZonedDateTime::now().date();
+        let day = view.anchor;
+        let category = view.category.as_deref();
+        let label = calendar_view::day_label(day, today);
+        let day_text = day.to_string();
+
+        let mut body: Vec<AnyElement> = Vec::new();
+        let due_tasks: Vec<usize> = match &self.tasks {
+            TaskList::Loaded(tasks) => tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| {
+                    task.status == TaskStatus::Todo.as_str()
+                        && task.due.as_deref() == Some(day_text.as_str())
+                })
+                .map(|(index, _)| index)
+                .collect(),
+            _ => Vec::new(),
+        };
+        let task_count = due_tasks.len();
+        match &self.tasks {
+            TaskList::Loading => body.push(
+                div()
+                    .id("calendar-tasks-loading")
+                    .test_support()
+                    .px_3()
+                    .py_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child("Loading tasks…")
+                    .into_any_element(),
+            ),
+            // A failed task load keeps the events and offers the same retry the
+            // calendar's own failure does, so the panel never strands a half-loaded day.
+            TaskList::Error(error) => body.push(sidebar_error(
+                "calendar-task-error",
+                error.clone(),
+                cx,
+                |this, window, cx| this.load_tasks(window, cx),
+            )),
+            TaskList::Loaded(_) => {
+                for (position, index) in due_tasks.into_iter().enumerate() {
+                    body.push(self.day_task_row(position, index, width, cx));
+                }
+            }
+        }
+        let mut event_count = 0;
+        match &self.calendar_data {
+            CalendarLoad::Loading => {
+                body.push(empty_state("Loading calendar…", muted).into_any_element());
+            }
+            CalendarLoad::Error(error) => {
+                body.push(sidebar_error(
+                    "calendar-day-error",
+                    error.clone(),
+                    cx,
+                    |this, window, cx| this.load_calendar(window, cx),
+                ));
+            }
+            CalendarLoad::Loaded(data) => {
+                let all_day = data
+                    .events_on(day)
+                    .filter(|item| item.has_category(category))
+                    .filter(|item| item.time.is_none());
+                let timed = data
+                    .events_on(day)
+                    .filter(|item| item.has_category(category))
+                    .filter(|item| item.time.is_some());
+                let events: Vec<_> = all_day.chain(timed).collect();
+                event_count = events.len();
+                // Tasks are part of "this day is empty", so wait for their load:
+                // a "Nothing on this day" under "Loading tasks…" would be a lie.
+                if event_count == 0 && task_count == 0 && matches!(self.tasks, TaskList::Loaded(_))
+                {
+                    // A missing calendar folder is the calendar's empty state, so it
+                    // takes the shared label + hint; a quiet day is just a line.
+                    if data.missing {
+                        body.push(
+                            empty_state_hint(
+                                "No events yet",
+                                "The calendar folder appears with the first one.",
+                                cx,
+                            )
+                            .into_any_element(),
+                        );
+                    } else {
+                        body.push(
+                            div()
+                                .id("calendar-day-empty")
+                                .test_support()
+                                .aria_label("Nothing on this day")
+                                .p_3()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("Nothing on this day")
+                                .into_any_element(),
+                        );
+                    }
+                }
+                for (position, item) in events.into_iter().enumerate() {
+                    body.push(self.day_event_row(position, item, day, width, cx));
+                }
+            }
+        }
+        let mut counts = Vec::new();
+        if task_count > 0 {
+            counts.push(count_label(task_count, "open task"));
+        }
+        if event_count > 0 {
+            counts.push(count_label(event_count, "event"));
+        }
+        let count = counts.join(" - ");
+        let header_label = if count.is_empty() {
+            label.clone()
+        } else {
+            format!("{label} - {count}")
+        };
+        let day_header = div()
+            .id("calendar-day-header")
+            .test_support()
+            .aria_label(header_label)
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .flex_shrink_0()
+            .text_xs()
+            .text_color(muted)
+            // The day is the section heading; the counts stay regular beside it.
+            .child(div().child(label))
+            .when(!count.is_empty(), |header| {
+                header.child(div().min_w_0().truncate().text_color(muted).child(count))
+            });
+
+        div()
+            .id("calendar-day-panel")
+            .test_support()
+            .flex_shrink_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .border_color(border)
+            .when(beside, |panel| panel.w(rems(scale::DAY_PANEL)).border_l_1())
+            .when(!beside, |panel| {
+                panel
+                    .w_full()
+                    .h(rems(scale::DAY_PANEL_STACKED_H))
+                    .border_t_1()
+            })
+            .child(day_header)
+            .child(
+                div()
+                    .id("calendar-day-list")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(body),
+            )
+            .into_any_element()
+    }
+
+    /// One open task due on the selected day, as a shared item row: the marker toggles
+    /// it, the row opens its note. The header names the date, so the row's date cell
+    /// carries only the priority.
+    fn day_task_row(
+        &self,
+        position: usize,
+        index: usize,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return div().into_any_element();
+        };
+        let Some(task) = tasks.get(index) else {
+            return div().into_any_element();
+        };
+        let context = task_context_text(task, self.task_project_title(index), &self.inbox);
+        let date = task.priority.clone().unwrap_or_default();
+        let meta = item_row::item_row_meta(&context, &date);
+        let spec = ItemRow {
+            id: format!("calendar-day-task-{position}"),
+            marker: task_marker(&task.status).to_owned(),
+            marker_id: format!("calendar-day-task-toggle-{position}"),
+            toggles: true,
+            trailing: None,
+            title: task.title.clone(),
+            context,
+            date,
+            closed: false,
+            selected: false,
+            stacked: item_row::item_row_stacked(&task.title, &meta, width),
+        };
+        let actions = ItemRowActions {
+            open: cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.open_task(index, window, cx);
+            }),
+            marker: cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.toggle_task(index, window, cx);
+            }),
+            menu: task_context_menu(index, task.due.is_some(), cx.entity().downgrade()),
+        };
+        item_row(spec, actions, cx).into_any_element()
+    }
+
+    /// One event on the selected day, as a shared item row: the time is the marker, the
+    /// row edits the event, the trailing button opens its link.
+    fn day_event_row(
+        &self,
+        position: usize,
+        item: &crate::calendar_view::CalendarItem,
+        day: jiff::civil::Date,
+        width: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let text = item.day_text_on(day);
+        // Only the start day carries the time; an all-day event has no marker.
+        let marker = if day == item.start {
+            item.time.clone().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let title = text
+            .strip_prefix(&format!("{marker} "))
+            .filter(|_| !marker.is_empty())
+            .unwrap_or(&text)
+            .to_owned();
+        let context = item.categories.join(", ");
+        let meta = item_row::item_row_meta(&context, "");
+        let name = item.name.clone();
+        let uid = item.uid.clone();
+        let menu_name = item.name.clone();
+        let menu_uid = item.uid.clone();
+        let link = item.link.clone().map(|link| {
+            let label = crate::calendar_view::link_label(&link);
+            Button::new(format!("calendar-day-event-link-{position}"))
+                .flex_none()
+                .small()
+                .ghost()
+                .icon(Icon::default().path("icons/external-link.svg"))
+                .accessibility_label(format!("Open {link}"))
+                .tooltip(format!("Open {label}"))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_event_link(&link, window, cx);
+                }))
+                .into_any_element()
+        });
+        // The link button takes a fixed slot beside the title.
+        let room = if link.is_some() {
+            width - scale::X8
+        } else {
+            width
+        };
+        let spec = ItemRow {
+            id: format!("calendar-day-event-{position}"),
+            marker_id: format!("calendar-day-event-time-{position}"),
+            marker,
+            toggles: false,
+            trailing: link,
+            stacked: item_row::item_row_stacked(&title, &meta, room),
+            title,
+            context,
+            date: String::new(),
+            closed: false,
+            selected: false,
+        };
+        let actions = ItemRowActions {
+            open: cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.edit_calendar_event(&name, uid.clone(), window, cx);
+            }),
+            marker: |_: &ClickEvent, _: &mut Window, _: &mut App| {},
+            menu: {
+                let shell = cx.entity().downgrade();
+                move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                    let shell = shell.clone();
+                    let name = menu_name.clone();
+                    let uid = menu_uid.clone();
+                    menu.item(
+                        PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |this, cx| {
+                                this.edit_calendar_event(&name, uid.clone(), window, cx);
+                            });
+                        }),
+                    )
+                }
+            },
+        };
+        item_row(spec, actions, cx).into_any_element()
     }
 
     /// A failed calendar load keeps its message and offers one retry.
@@ -1310,20 +1676,25 @@ impl Shell {
                     .child(label),
             );
         }
-        let due_dates: BTreeSet<String> = match &self.tasks {
-            TaskList::Loaded(tasks) => tasks
-                .iter()
-                .filter(|task| task.status == TaskStatus::Todo.as_str())
-                .filter_map(|task| task.due.clone())
-                .collect(),
-            _ => BTreeSet::new(),
-        };
+        // Open tasks by due date, as indices into the loaded list.
+        let mut due_tasks: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        if let TaskList::Loaded(tasks) = &self.tasks {
+            for (index, task) in tasks.iter().enumerate() {
+                if task.status == TaskStatus::Todo.as_str()
+                    && let Some(due) = task.due.as_deref()
+                {
+                    due_tasks.entry(due).or_default().push(index);
+                }
+            }
+        }
         let days = calendar_view::month_days(view.anchor);
         let mut weeks = Vec::with_capacity(6);
         for week in days.chunks(7) {
             let mut cells = Vec::with_capacity(7);
             for date in week {
-                let due = due_dates.contains(&date.to_string());
+                let due = due_tasks
+                    .get(date.to_string().as_str())
+                    .map_or(&[][..], Vec::as_slice);
                 cells.push(self.calendar_day(*date, data, view, today, due, cx));
             }
             weeks.push(div().flex_1().min_h_0().flex().children(cells));
@@ -1460,7 +1831,7 @@ impl Shell {
         data: &CalendarData,
         view: &CalendarView,
         today: jiff::civil::Date,
-        due: bool,
+        due: &[usize],
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -1474,10 +1845,17 @@ impl Shell {
         let is_today = date == today;
         let in_month = date.month() == view.anchor.month() && date.year() == view.anchor.year();
         let category = view.category.as_deref();
-        let total = data
+        let events: Vec<_> = data
             .events_on(date)
             .filter(|item| item.has_category(category))
-            .count();
+            .collect();
+        // A cell lists up to three items, events first and then due tasks, and counts
+        // the rest as `+n`; the Day panel holds the full list.
+        // shortcut: a short cell clips lines (overflow is hidden), upgrade to a cell
+        // height based line count if the smallest window needs it.
+        let total = events.len() + due.len();
+        let shown = total.min(MONTH_CELL_ITEMS);
+        let shown_events = events.len().min(shown);
         // The Monday-first grid: only the columns after the first draw a hairline.
         let left_border = date.weekday().to_monday_zero_offset() != 0;
 
@@ -1496,28 +1874,9 @@ impl Shell {
                         .when(is_today, move |number| number.text_color(accent))
                         .child(date.day().to_string()),
                 )
-                .when(due, |row| {
-                    row.child(
-                        div()
-                            .id(format!("calendar-due-{date}"))
-                            .test_support()
-                            .aria_label("Tasks due")
-                            .w(px(scale::MARK_PX))
-                            .h(px(scale::MARK_PX))
-                            .bg(accent),
-                    )
-                })
                 .into_any_element(),
         );
-        // A month cell has room for two event lines plus the day number; when
-        // more events exist, one line stays and the rest get a week link.
-        let shown = if total > 2 { 1 } else { total };
-        for (index, item) in data
-            .events_on(date)
-            .filter(|item| item.has_category(category))
-            .take(shown)
-            .enumerate()
-        {
+        for (index, item) in events.iter().take(shown_events).enumerate() {
             children.push(calendar_pill(
                 format!("calendar-event-{date}-{index}"),
                 item,
@@ -1525,28 +1884,31 @@ impl Shell {
                 cx,
             ));
         }
+        if let TaskList::Loaded(tasks) = &self.tasks {
+            for (slot, index) in due.iter().take(shown - shown_events).enumerate() {
+                if let Some(task) = tasks.get(*index) {
+                    children.push(calendar_task_pill(
+                        format!("calendar-task-{date}-{slot}"),
+                        task,
+                        muted,
+                    ));
+                }
+            }
+        }
         if total > shown {
             let extra = total - shown;
+            // Not a control: a click lands on the cell, which selects the day, and the
+            // Day panel lists everything on it.
             children.push(
                 div()
                     .id(format!("calendar-more-{date}"))
                     .test_support()
-                    .role(Role::Button)
                     .aria_label(format!("+{extra} more"))
                     .flex_shrink_0()
-                    // A narrow cell keeps the count on one line; wrapping pushed
-                    // the row into the next one and clipped it.
                     .truncate()
-                    .cursor_pointer()
                     .text_xs()
                     .text_color(accent)
-                    .hover(move |more| more.text_color(foreground))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.select_calendar_day(date, cx);
-                        this.set_calendar_span(CalendarSpan::Week, cx);
-                    }))
-                    .child(format!("+{extra} more"))
+                    .child(format!("+{extra}"))
                     .into_any_element(),
             );
         }
@@ -1610,12 +1972,11 @@ pub(super) fn new_calendar_editor(
         .map(|time| time.strftime("%H:%M").to_string())
         .unwrap_or_default();
     let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
-    let date = cx.new(|cx| InputState::new(window, cx).default_value(fields.date.to_string()));
     let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
     let categories =
         cx.new(|cx| InputState::new(window, cx).default_value(fields.categories.join(", ")));
-    let mut events = Vec::with_capacity(4);
-    for input in [&title, &date, &time, &categories] {
+    let mut events = Vec::with_capacity(3);
+    for input in [&title, &time, &categories] {
         events.push(
             cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
                 // Typing repaints the input itself; only Enter saves.
@@ -1630,7 +1991,7 @@ pub(super) fn new_calendar_editor(
         source,
         uid,
         title,
-        date,
+        date: fields.date,
         time,
         categories,
         link,
@@ -1703,6 +2064,26 @@ fn parse_categories(raw: &str) -> Vec<String> {
         }
     }
     categories
+}
+
+/// Items a month cell lists before it counts the rest as `+n`.
+const MONTH_CELL_ITEMS: usize = 3;
+
+/// An open task due on a month cell's day. It has no action of its own: the cell
+/// selects the day and the Day panel carries the row.
+fn calendar_task_pill(id: String, task: &TaskRecord, muted: Hsla) -> AnyElement {
+    let text = format!("{} {}", task_marker(&task.status), task.title);
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(text.clone())
+        .flex_shrink_0()
+        .w_full()
+        .truncate()
+        .text_xs()
+        .text_color(muted)
+        .child(text)
+        .into_any_element()
 }
 
 pub(super) fn calendar_pill(

@@ -51,7 +51,13 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
                 window.try_find("tab-close:view:calendar").is_some(),
                 "{pane:?} dropped the view tab"
             );
-            assert_eq!(window.find(pane.tab_id()).selected(), Some(true));
+            // Notes with the calendar open is the calendar's surface: its cell is lit.
+            let lit = if pane == SidebarPane::Notes {
+                "tab-calendar"
+            } else {
+                pane.tab_id()
+            };
+            assert_eq!(window.find(lit).selected(), Some(true));
             assert_eq!(shell.read(cx).pane, pane);
             assert!(shell.read(cx).view_active(), "{pane:?} closed it");
             assert_eq!(
@@ -161,7 +167,7 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
 
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("calendar-month-grid").is_some());
-        assert!(window.try_find("calendar-sidebar").is_some());
+        assert!(window.try_find("calendar-day-panel").is_some());
         let status = window
             .find("status-vault")
             .label()
@@ -179,8 +185,8 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         );
         // The grid cell and the selected-day list both carry the event.
         assert_eq!(window.find_all_by_label("Release day").len(), 2);
-        // The sidebar keeps the events the month cell has no room for.
-        assert!(window.try_find_by_label("09:00 Standup").is_some());
+        // The grid cell and the Day panel both list the timed event.
+        assert_eq!(window.find_all_by_label("09:00 Standup").len(), 2);
         assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
         assert!(window.try_find_by_label("Hidden").is_none());
 
@@ -206,10 +212,9 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         );
         window.press("t", cx);
 
-        // The extra events on today are behind a link that opens the week.
-        let more = format!("calendar-more-{today}");
-        assert_eq!(window.find(more.clone()).label(), Some("+2 more"));
-        window.click(more, cx);
+        // Today holds three events, which a month cell lists whole: no `+n`.
+        assert!(window.try_find(format!("calendar-more-{today}")).is_none());
+        window.press("w", cx);
         assert!(window.try_find("calendar-week-grid").is_some());
         assert_eq!(
             window.find(format!("calendar-day-{today}")).selected(),
@@ -292,8 +297,8 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
 
         // The pane opens the grid and its selected-day companion together.
         assert!(window.try_find("calendar").is_some());
-        assert!(window.try_find("calendar-sidebar").is_some());
-        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
+        assert!(window.try_find("calendar-day-panel").is_some());
+        assert!(shell.read(cx).calendar_surface());
         assert_eq!(window.find_all_by_label("Release day").len(), 2);
         let header = window
             .find("calendar-day-header")
@@ -377,10 +382,20 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
             .to_owned();
         assert!(header.contains("2 open tasks"), "{header:?}");
         assert!(header.contains("2 events"), "{header:?}");
-        assert!(window.try_find(format!("calendar-due-{today}")).is_some());
+        // The month cell lists the events first, then a due task, and counts the rest.
+        assert_eq!(
+            window.find(format!("calendar-task-{today}-0")).label(),
+            Some("[ ] today task")
+        );
         assert!(
-            window.try_find("calendar-sidebar-new").is_none(),
-            "the duplicate sidebar New event is gone"
+            window
+                .try_find(format!("calendar-task-{today}-1"))
+                .is_none(),
+            "a cell lists three items, not four"
+        );
+        assert_eq!(
+            window.find(format!("calendar-more-{today}")).label(),
+            Some("+1 more")
         );
         window.click("calendar-day-task-toggle-0", cx);
     })
@@ -470,40 +485,48 @@ fn calendar_day_task_menu_toggles_without_leaving_the_calendar(cx: &mut TestAppC
         assert!(window.try_find("calendar").is_some());
     })
     .expect("stay on the calendar");
-    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Calendar);
+    assert!(cx.update(|cx| shell.read(cx).calendar_surface()));
 }
 
 #[gpui_kit::test]
-fn narrow_calendar_day_list_gives_the_title_the_row(cx: &mut TestAppContext) {
-    let (temp, today) = calendar_task_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+fn a_long_task_title_keeps_its_row_in_the_day_panel(cx: &mut TestAppContext) {
+    let today = jiff::ZonedDateTime::now().date();
+    let temp = tempfile::tempdir().expect("temp vault");
+    let long = "Write the tokenizer and the parser for the compiler course project \
+                before the review with the whole team on Friday";
+    write(
+        &temp.path().join("tasks.md"),
+        &format!("- [ ] {long} 📅 {today}\n- [ ] short 📅 {today}\n"),
+    );
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
 
-    shell.update(cx, |shell, cx| {
-        shell.set_sidebar_width(SIDEBAR_MIN_WIDTH, cx);
-    });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        let rem = window.rem_size();
+        // The title keeps the line; the metadata drops under it instead of cutting it.
+        let long_row = window.find("calendar-day-task-0");
         assert_eq!(
-            window.find("calendar-day-task-0").label(),
-            Some("[ ] today task")
+            long_row.bounds().size.height,
+            rem * item_row::item_row_height(true)
         );
-        // The header drops the Today/Tomorrow prefix that would push it past
-        // the narrow edge; the counts keep their place after the date.
+        assert!(
+            long_row.label().is_some_and(|label| label.contains(long)),
+            "the row names the whole title"
+        );
+        assert_eq!(
+            window.find("calendar-day-task-1").bounds().size.height,
+            rem * item_row::item_row_height(false)
+        );
         let header = window
             .find("calendar-day-header")
             .label()
             .expect("day header")
             .to_owned();
-        assert!(
-            header.starts_with(&calendar_view::day_date(today)),
-            "{header:?}"
-        );
-        assert!(!header.contains("Today"), "{header:?}");
         assert!(header.contains("2 open tasks"), "{header:?}");
     })
-    .expect("narrow day list");
+    .expect("long title in the Day panel");
 }
 
 #[gpui_kit::test]
@@ -698,7 +721,7 @@ fn calendar_tasks_render_when_events_fail(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("calendar-sidebar-error").is_some());
+        assert!(window.try_find("calendar-day-error").is_some());
         assert_eq!(
             window.find("calendar-day-task-0").label(),
             Some("[ ] today task - tasks")
@@ -738,12 +761,12 @@ fn palette_navigates_to_the_calendar_and_starts_an_event(cx: &mut TestAppContext
     };
 
     run(handle, "go to calendar", cx);
-    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Calendar);
+    assert!(cx.update(|cx| shell.read(cx).calendar_surface()));
 
     run(handle, "new calendar event", cx);
     cx.update(|cx| {
         let shell = shell.read(cx);
-        assert_eq!(shell.pane, SidebarPane::Calendar);
+        assert!(shell.calendar_surface());
         assert!(shell.calendar_editor.is_some());
     });
 }
@@ -1085,7 +1108,7 @@ fn calendar_form_creates_categories_and_filters_events(cx: &mut TestAppContext) 
         assert!(!window.find_all_by_label("Lab event").is_empty());
         assert!(window.try_find("calendar-category-filter").is_some());
         assert_eq!(
-            window.find("calendar-day-event-categories-0").label(),
+            window.find("calendar-day-event-0-meta").label(),
             Some("Lab")
         );
 
@@ -1383,7 +1406,11 @@ fn event_link_chip_refuses_while_the_form_is_open(cx: &mut TestAppContext) {
         window.click("calendar-day-event-0", cx);
         window.render_frame(cx);
         assert!(shell.read(cx).calendar_editor.is_some());
+        // The overlay covers the link button; the guard answers any other request.
         window.click("calendar-day-event-link-0", cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_event_link("target.md", window, cx);
+        });
         window.render_frame(cx);
         let editor = shell
             .read(cx)
@@ -1465,7 +1492,7 @@ fn the_event_editor_marks_a_series(cx: &mut TestAppContext) {
 fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("note.md"), "# Note\n");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
 
@@ -1474,32 +1501,8 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
         assert!(window.try_find("calendar-empty").is_some());
         window.press("n", cx);
         window.render_frame(cx);
-        window.input("First event", cx);
 
-        // Put bad text in the date field; saving keeps the overlay open.
-        let date = shell
-            .read(cx)
-            .calendar_editor
-            .as_ref()
-            .expect("editor")
-            .date
-            .clone();
-        shell.update(cx, |_, cx| {
-            date.update(cx, |state, cx| state.focus(window, cx));
-        });
-        window.render_frame(cx);
-        window.press("ctrl-a", cx);
-        window.input("2026-13-40", cx);
-        let typed = shell
-            .read(cx)
-            .calendar_editor
-            .as_ref()
-            .expect("editor")
-            .date
-            .read(cx)
-            .value()
-            .to_string();
-        assert_eq!(typed, "2026-13-40");
+        // An empty title keeps the overlay open with its message.
         window.click("calendar-editor-save", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
@@ -1508,9 +1511,9 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
             .label()
             .expect("validation message")
             .to_owned();
-        assert!(message.contains("YYYY-MM-DD"), "{message}");
+        assert!(message.contains("title"), "{message}");
     })
-    .expect("invalid date");
+    .expect("invalid event");
     assert!(!temp.path().join("calendar").exists());
 
     // Escape cancels; a fresh form then creates the folder on save.
@@ -1737,7 +1740,7 @@ fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-editor").is_some());
         assert!(shell.read(cx).calendar_editor.is_some());
         // The calendar owns the draft, so the pane stays on the calendar.
-        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
+        assert!(shell.read(cx).calendar_surface());
     })
     .expect("draft kept");
 }
@@ -1788,7 +1791,7 @@ fn calendar_week_label_names_the_start_year_when_the_week_crosses_new_year() {
 }
 
 #[gpui_kit::test]
-fn a_calendar_draft_survives_a_sidebar_event_click(cx: &mut TestAppContext) {
+fn a_calendar_draft_survives_a_day_panel_click(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -1798,11 +1801,16 @@ fn a_calendar_draft_survives_a_sidebar_event_click(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("n", cx);
         window.input("Draft", cx);
-        // The sidebar stays visible beside the modal form; its rows must not
-        // replace the draft behind the form's back.
+        // The form's overlay covers the Day panel, so its rows cannot replace the
+        // draft; the editor's own guard refuses the same request from anywhere else.
         window.click("calendar-day-event-0", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
+        assert!(window.try_find("calendar-editor-message").is_none());
+        shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("one.ics", "all-day".to_owned(), window, cx);
+        });
+        window.render_frame(cx);
         let message = window
             .find("calendar-editor-message")
             .label()
@@ -1810,7 +1818,7 @@ fn a_calendar_draft_survives_a_sidebar_event_click(cx: &mut TestAppContext) {
             .to_owned();
         assert!(message.contains("Save or cancel"), "{message:?}");
     })
-    .expect("sidebar click keeps the draft");
+    .expect("a covered click keeps the draft");
     let title = cx.update(|cx| {
         shell
             .read(cx)
@@ -2060,4 +2068,70 @@ fn the_event_form_keeps_its_footer_in_view_at_the_minimum_window(cx: &mut TestAp
         );
     })
     .expect("minimum window");
+}
+
+#[gpui_kit::test]
+fn the_event_form_takes_its_date_from_the_shared_picker(cx: &mut TestAppContext) {
+    let (temp, today, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    let tomorrow = today.tomorrow().expect("tomorrow");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Review", cx);
+        // The form opens on the selected day and offers the picker, not a text field.
+        assert_eq!(
+            shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .map(|form| form.date),
+            Some(today)
+        );
+        window.click("calendar-editor-date-pick", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_some());
+        // An event always has a day, so there is no "No date" row.
+        assert!(window.try_find("date-clear").is_none());
+        window.click("date-tomorrow", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_none());
+        assert_eq!(
+            shell
+                .read(cx)
+                .calendar_editor
+                .as_ref()
+                .map(|form| form.date),
+            Some(tomorrow),
+            "the form keeps the chosen day and its draft"
+        );
+        assert!(window.try_find("calendar-editor").is_some());
+
+        // Escape closes the picker alone, not the form under it.
+        window.click("calendar-editor-date-pick", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_none());
+        assert!(window.try_find("calendar-editor").is_some());
+
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("pick the event date");
+    cx.run_until_parked();
+
+    let saved = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar folder")
+        .filter_map(Result::ok)
+        .map(|entry| fs::read_to_string(entry.path()).unwrap_or_default())
+        .find(|text| text.contains("SUMMARY:Review"))
+        .expect("the new event");
+    assert!(
+        saved.contains(&tomorrow.strftime("%Y%m%d").to_string()),
+        "{saved}"
+    );
 }

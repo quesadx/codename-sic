@@ -97,8 +97,6 @@ const BASE_MONO_SIZE: f32 = crate::scale::BASE_MONO_PX;
 const SIDEBAR_WIDTH: f32 = crate::scale::SIDEBAR;
 const SIDEBAR_MIN_WIDTH: f32 = crate::scale::SIDEBAR_MIN;
 const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
-/// Below this width the sidebar's full labels stop fitting.
-const SIDEBAR_LABEL_MIN: f32 = crate::scale::SIDEBAR_LABEL_MIN;
 /// Below this width a row's trailing fact would leave the title a word or two,
 /// so the sidebar drops the fact and the title keeps its text.
 const SIDEBAR_METADATA_MIN: f32 = crate::scale::SIDEBAR_METADATA_MIN;
@@ -578,7 +576,8 @@ struct CalendarEditor {
     source: Option<StoredCalendar>,
     uid: String,
     title: Entity<InputState>,
-    date: Entity<InputState>,
+    /// Chosen in the shared date picker, so it is always a valid day.
+    date: jiff::civil::Date,
     time: Entity<InputState>,
     categories: Entity<InputState>,
     link: Entity<LinkSelect>,
@@ -624,7 +623,6 @@ enum TopMenu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarPane {
     Notes,
-    Calendar,
     Projects,
     Links,
     Garden,
@@ -633,18 +631,11 @@ enum SidebarPane {
 impl SidebarPane {
     /// Every pane in toolbar order. One list keeps the buttons, the labels and
     /// the info lines in step.
-    const ALL: [Self; 5] = [
-        Self::Notes,
-        Self::Calendar,
-        Self::Projects,
-        Self::Links,
-        Self::Garden,
-    ];
+    const ALL: [Self; 4] = [Self::Notes, Self::Projects, Self::Links, Self::Garden];
 
     fn label(self) -> &'static str {
         match self {
             Self::Notes => "Notes",
-            Self::Calendar => "Calendar",
             Self::Projects => "Projects",
             Self::Links => "Links",
             Self::Garden => "Garden",
@@ -655,7 +646,6 @@ impl SidebarPane {
     fn tab_id(self) -> &'static str {
         match self {
             Self::Notes => "tab-notes",
-            Self::Calendar => "tab-calendar",
             Self::Projects => "tab-projects",
             Self::Links => "tab-links",
             Self::Garden => "tab-garden",
@@ -667,7 +657,6 @@ impl SidebarPane {
     fn icon(self) -> Icon {
         let path = match self {
             Self::Notes => "icons/file-text.svg",
-            Self::Calendar => "icons/calendar.svg",
             Self::Projects => "icons/folder.svg",
             Self::Links => "icons/external-link.svg",
             Self::Garden => "icons/sprout.svg",
@@ -679,7 +668,6 @@ impl SidebarPane {
     fn info(self) -> &'static str {
         match self {
             Self::Notes => "All notes in the vault",
-            Self::Calendar => "Events and due tasks by day",
             Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
             Self::Garden => "Notes as plants on folder beds",

@@ -19,7 +19,7 @@ impl Shell {
         let hover = theme.list_hover;
 
         let body = if self.calendar_selected() {
-            self.calendar_content(cx)
+            self.calendar_content(window, cx)
         } else if self.tasks_selected() {
             self.tasks_content(window, cx)
         } else if self.garden_selected() {

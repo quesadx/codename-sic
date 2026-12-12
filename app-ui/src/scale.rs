@@ -36,8 +36,12 @@ pub(crate) const HAIRLINE_PX: f32 = 1.0;
 pub(crate) const SIDEBAR: f32 = 15.5;
 pub(crate) const SIDEBAR_MIN: f32 = 10.0;
 pub(crate) const SIDEBAR_MAX: f32 = 30.0;
-pub(crate) const SIDEBAR_LABEL_MIN: f32 = 11.5;
 pub(crate) const SIDEBAR_METADATA_MIN: f32 = 14.0;
+/// The Calendar's Day panel: a right column, or a strip under the grid below the
+/// measure at which the grid still has room for seven columns beside it.
+pub(crate) const DAY_PANEL: f32 = 20.0;
+pub(crate) const DAY_PANEL_STACKED_H: f32 = 16.0;
+pub(crate) const DAY_PANEL_BESIDE_MIN: f32 = 52.0;
 pub(crate) const MENU: f32 = 15.0;
 pub(crate) const MENU_WIDE: f32 = 24.0;
 pub(crate) const MENU_MAX_H: f32 = 14.0;
@@ -61,7 +65,6 @@ pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS;
 // The rem base the theme and zoom start from.
 pub(crate) const BASE_PX: f32 = 16.0;
 /// Marks and chrome bars as raw pixels, for the kit components that size in px.
-pub(crate) const MARK_PX: f32 = MARK * BASE_PX;
 pub(crate) const BAR_PX: f32 = BAR * BASE_PX;
 pub(crate) const SIDEBAR_PX: f32 = SIDEBAR * BASE_PX;
 pub(crate) const LOGO_PX: f32 = LOGO * BASE_PX;
@@ -107,8 +110,10 @@ mod tests {
             SIDEBAR,
             SIDEBAR_MIN,
             SIDEBAR_MAX,
-            SIDEBAR_LABEL_MIN,
             SIDEBAR_METADATA_MIN,
+            DAY_PANEL,
+            DAY_PANEL_STACKED_H,
+            DAY_PANEL_BESIDE_MIN,
             MENU,
             MENU_WIDE,
             MENU_MAX_H,

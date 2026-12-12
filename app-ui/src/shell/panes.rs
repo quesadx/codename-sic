@@ -45,7 +45,7 @@ impl Shell {
         // Keep rows already on screen while the reload runs; swapping in the
         // loading row would blank a view tab or the Tasks view mid-refresh.
         let keep_rows = self.selected_project().is_some()
-            || (self.view_selected() && self.pane == SidebarPane::Calendar)
+            || self.calendar_selected()
             || matches!(self.tasks, TaskList::Loaded(_));
         if !keep_rows {
             self.tasks = TaskList::Loading;
@@ -196,7 +196,7 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // A page that is already on screen keeps its rows while the reload runs.
-        let page_open = self.selected_project().is_some();
+        let page_open = self.selected_project().is_some() || self.calendar_selected();
         if !page_open {
             self.projects = ProjectState::Loading;
             self.tasks = TaskList::Loading;
@@ -295,7 +295,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Make the calendar the content surface and its day list the sidebar body.
+    /// Open or return to the Calendar tab and refresh it. The sidebar goes back to the
+    /// notes tree: the Day panel lives inside the tab (D-0045).
     pub(super) fn show_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
@@ -304,11 +305,11 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.pane = SidebarPane::Calendar;
+        self.pane = SidebarPane::Notes;
         self.show_calendar_view(window, cx);
-        // The Day list and the month dots pair events with the tasks due that day;
-        // reload on every entry so edits made in another pane are reflected.
-        self.load_tasks(window, cx);
+        // The Day panel and the month cells pair events with the tasks due that day, and
+        // name each task's project; reload on every entry so edits made elsewhere show.
+        self.load_projects(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }

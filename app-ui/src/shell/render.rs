@@ -57,7 +57,7 @@ impl Render for Shell {
                     this.garden_key(&event.keystroke.key, window, cx);
                     return;
                 }
-                if this.calendar_selected() && this.pane == SidebarPane::Calendar {
+                if this.calendar_surface() {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     // `n` opens the form and focuses its title; the same key must
                     // not also type into that title.

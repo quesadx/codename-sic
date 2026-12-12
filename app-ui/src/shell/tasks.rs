@@ -502,12 +502,11 @@ impl Shell {
     }
 
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tasks_selected() {
+        if self.tasks_selected() || self.calendar_selected() {
             self.load_tasks(window, cx);
             return;
         }
         match self.pane {
-            SidebarPane::Calendar => self.load_tasks(window, cx),
             SidebarPane::Projects => self.load_projects(window, cx),
             SidebarPane::Notes | SidebarPane::Links | SidebarPane::Garden => {}
         }

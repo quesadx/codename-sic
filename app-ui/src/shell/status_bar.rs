@@ -19,7 +19,7 @@ impl Shell {
                 ),
                 _ => "Tasks".to_owned(),
             }]
-        } else if self.pane == SidebarPane::Calendar {
+        } else if self.calendar_surface() {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
             match &self.calendar_data {
@@ -42,7 +42,6 @@ impl Shell {
                         }
                         cells
                     }
-                    SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Garden => Vec::new(),
                     SidebarPane::Projects if self.project_marker().is_some() => {
                         match self.open_project_ref() {
@@ -111,6 +110,7 @@ impl Shell {
         // The char count and the caret cell mirror the live buffer, so they
         // ride in the right group rather than with the vault facts.
         let chars = match (self.pane, self.active_tab()) {
+            // The calendar owns the bar while it is on the surface, as the pane did.
             (
                 SidebarPane::Notes,
                 Some(NoteView {
@@ -118,7 +118,7 @@ impl Shell {
                     words,
                     ..
                 }),
-            ) => Some(words.chars()),
+            ) if !self.calendar_surface() => Some(words.chars()),
             _ => None,
         };
         let caret = self.caret_position(cx);

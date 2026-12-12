@@ -100,6 +100,12 @@ impl Shell {
             .is_some_and(|index| self.calendar_index() == Some(index))
     }
 
+    /// The Calendar tab is on the content surface and the sidebar is not asking for a
+    /// lens of its own, so the calendar keys, status and rail cell apply.
+    pub(super) fn calendar_surface(&self) -> bool {
+        self.calendar_selected() && self.pane == SidebarPane::Notes
+    }
+
     pub(super) fn garden_index(&self) -> Option<usize> {
         self.tabs
             .iter()

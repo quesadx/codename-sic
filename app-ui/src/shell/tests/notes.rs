@@ -121,7 +121,7 @@ fn the_char_count_belongs_to_the_notes_pane(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Calendar);
+        assert!(shell.read(cx).calendar_surface());
         assert!(
             shell.read(cx).active_tab().is_some(),
             "the note tab stays open behind the calendar"
