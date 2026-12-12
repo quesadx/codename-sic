@@ -2,9 +2,9 @@
 id: M15-005
 title: Task input, date picker and capture routing
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-002, M15-004]
-branch:
+branch: task/M15-005-task-input
 ---
 
 ## Goal
