@@ -41,11 +41,12 @@ pub(super) fn item_row_meta(context: &str, date: &str) -> String {
         .join(" - ")
 }
 
-// Average glyph widths in rems for the 14px title and the 12px metadata. A measured
+// Glyph widths in rems for the 14px title and the 12px metadata, sized for the
+// monospace UI font (0.6 em) with a little margin. A measured
 // width would need the text system for every row of a long list; this estimate only
 // picks between two layouts, and the title keeps the whole line either way.
-const TITLE_GLYPH: f32 = 0.5;
-const META_GLYPH: f32 = 0.42;
+const TITLE_GLYPH: f32 = 0.55;
+const META_GLYPH: f32 = 0.47;
 /// Side padding, the marker with its gap and the gap before the metadata.
 const ROW_OVERHEAD: f32 = scale::X3 * 2. + scale::X6 + scale::X2 + scale::X3;
 
