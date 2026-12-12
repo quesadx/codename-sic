@@ -286,10 +286,10 @@ impl Shell {
                     count_label(report.components, "item")
                 );
                 if !report.skipped.is_empty() {
-                    notice.push_str(&format!(" · {} skipped", report.skipped.len()));
+                    notice.push_str(&format!(" - {} skipped", report.skipped.len()));
                 }
                 if !report.warnings.is_empty() {
-                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                    notice.push_str(&format!(" - {} warnings", report.warnings.len()));
                 }
                 self.set_calendar_notice(notice, cx);
                 self.load_calendar(window, cx);
@@ -340,7 +340,7 @@ impl Shell {
                     path.display()
                 );
                 if !report.warnings.is_empty() {
-                    notice.push_str(&format!(" · {} warnings", report.warnings.len()));
+                    notice.push_str(&format!(" - {} warnings", report.warnings.len()));
                 }
                 self.set_calendar_notice(notice, cx);
             }
@@ -789,8 +789,8 @@ impl Shell {
         };
         // Paired fields share a row only while the longest label fits; below
         // that they wrap to one column instead of pushing a control out of line.
-        // 14.6875rem is 235px at the default 16px rem, the Time label's width.
-        let field_min = rems(14.6875);
+        // 14.5rem is 232px at the default 16px rem, the Time label's width.
+        let field_min = rems(scale::FIELD);
 
         let destructive = editor.source.as_ref().map(|_| {
             Button::new("calendar-editor-delete")
@@ -826,7 +826,7 @@ impl Shell {
                 .occlude()
                 .flex()
                 .flex_col()
-                .pt(rems(4.5))
+                .pt(rems(scale::PANEL_TOP))
                 .pb_3()
                 .bg(overlay)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -848,7 +848,7 @@ impl Shell {
                             div()
                                 .id("calendar-editor")
                                 .test_support()
-                                .w(rems(32.))
+                                .w(rems(scale::DIALOG))
                                 .max_w_full()
                                 // A short window scrolls the form instead of pushing
                                 // Save and Cancel past the bottom edge.
@@ -949,8 +949,12 @@ impl Shell {
                                                                 "calendar-editor-link",
                                                                 Select::new(&editor.link)
                                                                     .w_full()
-                                                                    .menu_width(rems(24.))
-                                                                    .menu_max_h(rems(14.))
+                                                                    .menu_width(rems(
+                                                                        scale::MENU_WIDE,
+                                                                    ))
+                                                                    .menu_max_h(rems(
+                                                                        scale::MENU_MAX_H,
+                                                                    ))
                                                                     .placeholder("No link")
                                                                     .search_placeholder(
                                                                         "Search projects and notes",
@@ -969,12 +973,12 @@ impl Shell {
                                                 .id("calendar-editor-series")
                                                 .test_support()
                                                 .aria_label(
-                                                    "Series · only the stored occurrence is shown",
+                                                    "Series - only the stored occurrence is shown",
                                                 )
                                                 .text_xs()
                                                 .text_color(muted)
                                                 .child(
-                                                    "Series · only the stored occurrence is shown",
+                                                    "Series - only the stored occurrence is shown",
                                                 ),
                                         )
                                                 })
@@ -1053,7 +1057,7 @@ impl Shell {
                     .items_center()
                     .flex_wrap()
                     .gap_2()
-                    .min_h(rems(2.125))
+                    .min_h(rems(scale::BAR))
                     .py_1()
                     .px_3()
                     .child(
@@ -1080,9 +1084,8 @@ impl Shell {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
-                                    // The period is the surface's title; weight,
+                                    // The period is the surface's title; colour,
                                     // not size, keeps it ahead of the controls.
-                                    .font_weight(FontWeight::BOLD)
                                     .text_color(foreground)
                                     .child(title),
                             )
@@ -1494,8 +1497,8 @@ impl Shell {
                             .id(format!("calendar-due-{date}"))
                             .test_support()
                             .aria_label("Tasks due")
-                            .w(px(4.))
-                            .h(px(4.))
+                            .w(px(scale::MARK_PX))
+                            .h(px(scale::MARK_PX))
                             .bg(accent),
                     )
                 })
@@ -1556,7 +1559,7 @@ impl Shell {
             .when(left_border, |day| day.border_l_1())
             .border_color(border)
             .px_1()
-            .py(px(1.))
+            .py(px(scale::HAIRLINE_PX))
             .line_height(relative(1.1))
             .overflow_hidden()
             .cursor_pointer()

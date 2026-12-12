@@ -13,9 +13,8 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, ClickEvent, Context, Entity, FontWeight, Hsla, IntoElement,
-    ParentElement, Render, Role, Styled, Subscription, TestSupportExt, Window, div, img,
-    prelude::*, px, relative,
+    AnyElement, AppContext, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Render,
+    Role, Styled, Subscription, TestSupportExt, Window, div, img, prelude::*, px, relative,
 };
 
 /// Called with the canonical vault root once the user has chosen one.
@@ -236,7 +235,7 @@ impl Onboarding {
                         div()
                             .flex()
                             .items_center()
-                            .h(px(32.))
+                            .h(px(crate::scale::BAR_PX))
                             .border_1()
                             .border_color(theme.input)
                             .bg(theme.background)
@@ -338,7 +337,6 @@ impl Onboarding {
                     .child(
                         div()
                             .text_sm()
-                            .font_weight(FontWeight::BOLD)
                             .text_color(foreground)
                             .child("Set up a vault"),
                     )
@@ -356,9 +354,9 @@ impl Onboarding {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(div().flex_1().h(px(1.)).bg(border))
+                    .child(div().flex_1().h(px(crate::scale::HAIRLINE_PX)).bg(border))
                     .child(div().text_xs().text_color(muted).child("or"))
-                    .child(div().flex_1().h(px(1.)).bg(border)),
+                    .child(div().flex_1().h(px(crate::scale::HAIRLINE_PX)).bg(border)),
             )
             .child(open);
 
@@ -403,7 +401,7 @@ impl Onboarding {
                     .id("onboarding-mark")
                     .test_support()
                     .flex_shrink_0()
-                    .w(px(248.))
+                    .w(px(crate::scale::SIDEBAR_PX))
                     .h_full()
                     .flex()
                     .flex_col()
@@ -417,19 +415,15 @@ impl Onboarding {
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(img("branding/ksic-original.png").size(px(128.)))
+                            .child(
+                                img("branding/ksic-original.png").size(px(crate::scale::LOGO_PX)),
+                            )
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(foreground)
-                                            .child("ksic"),
-                                    )
+                                    .child(div().text_sm().text_color(foreground).child("ksic"))
                                     .child(
                                         div()
                                             .text_xs()
@@ -458,12 +452,11 @@ impl Render for Onboarding {
     }
 }
 
-/// A 12px bold metadata label, the same step the Tasks groups and project
-/// sections use.
+/// A 12px metadata label, the same step the Tasks groups and project sections
+/// use.
 fn section_label(label: &'static str, color: Hsla) -> AnyElement {
     div()
         .text_xs()
-        .font_weight(FontWeight::BOLD)
         .text_color(color)
         .child(label)
         .into_any_element()
@@ -513,19 +506,22 @@ mod tests {
         fs::create_dir_all(paths.config_dir()).expect("config dir");
         let chosen: Chosen = Rc::new(RefCell::new(None));
         let mut view = None;
-        let window = cx.open_window(size(px(720.), px(600.)), |window, cx| {
-            let chosen = chosen.clone();
-            let entity = cx.new(|cx| {
-                Onboarding::new(
-                    paths.clone(),
-                    move |path, _, _| *chosen.borrow_mut() = Some(path),
-                    window,
-                    cx,
-                )
-            });
-            view = Some(entity.clone());
-            Root::new(entity, window, cx)
-        });
+        let window = cx.open_window(
+            size(px(crate::scale::SETUP_W), px(crate::scale::SETUP_H)),
+            |window, cx| {
+                let chosen = chosen.clone();
+                let entity = cx.new(|cx| {
+                    Onboarding::new(
+                        paths.clone(),
+                        move |path, _, _| *chosen.borrow_mut() = Some(path),
+                        window,
+                        cx,
+                    )
+                });
+                view = Some(entity.clone());
+                Root::new(entity, window, cx)
+            },
+        );
         (
             window.into(),
             view.expect("the window ran its builder"),

@@ -3,16 +3,16 @@
 use super::motion::{SETTLE_REMS, enter, overlay_enter};
 use super::*;
 
-/// The top bar's height: one 34px chrome unit.
-const TOP_BAR_REMS: f32 = 2.125;
+/// The top bar is one chrome bar high.
+const TOP_BAR_REMS: f32 = scale::BAR;
 /// The trigger's square cell; the menu strip slides out from behind it.
-const MENU_TRIGGER_REMS: f32 = 2.125;
-/// Sizes are label width plus 1.5rem of leading and trailing inset, so the strip
+const MENU_TRIGGER_REMS: f32 = scale::BAR;
+/// Sizes are label width plus the 12px leading and trailing inset, so the strip
 /// reads as one row with even gaps and every panel stays pinned under its cell.
-const MENU_FILE_REMS: f32 = 3.125;
-const MENU_VIEW_REMS: f32 = 3.5;
-const MENU_SETTINGS_REMS: f32 = 5.375;
-pub(super) const MENU_STRIP_REMS: f32 = MENU_FILE_REMS + MENU_VIEW_REMS + MENU_SETTINGS_REMS;
+const MENU_FILE_REMS: f32 = scale::MENU_FILE;
+const MENU_VIEW_REMS: f32 = scale::MENU_VIEW;
+const MENU_SETTINGS_REMS: f32 = scale::MENU_SETTINGS;
+pub(super) const MENU_STRIP_REMS: f32 = scale::MENU_STRIP;
 
 impl Shell {
     pub(super) fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -180,7 +180,7 @@ impl Shell {
                 .occlude()
                 .absolute()
                 .left(rems(left))
-                .w(rems(15.))
+                .w(rems(scale::MENU))
                 .py_1()
                 .bg(popover)
                 .text_color(foreground)
@@ -525,8 +525,8 @@ impl Shell {
     }
 }
 
-/// The one control that reveals the menu strip: a 34px cell flush with the
-/// rail's icon column, carrying the three-line icon and closing into an X.
+/// The one control that reveals the menu strip: a bar-high cell flush with
+/// the rail's icon column, carrying the three-line icon and closing into an X.
 fn top_menu_trigger(open: bool, cx: &mut Context<Shell>) -> AnyElement {
     let theme = cx.theme();
     let foreground = theme.foreground;
@@ -550,12 +550,12 @@ fn top_menu_trigger(open: bool, cx: &mut Context<Shell>) -> AnyElement {
         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu_bar(cx)))
         .child(if open {
             Icon::new(IconName::Close)
-                .size(rems(0.875))
+                .size(rems(scale::ICON))
                 .with_animation("menu-bar-close", enter(), |icon, delta| icon.opacity(delta))
                 .into_any_element()
         } else {
             Icon::new(IconName::Menu)
-                .size(rems(0.875))
+                .size(rems(scale::ICON))
                 .into_any_element()
         })
         .into_any_element()
@@ -621,8 +621,8 @@ pub(super) fn top_menu_item(
         .flex()
         .items_center()
         .gap_4()
-        // The same 26px row as the kit's popup menus and the pane lists.
-        .h(rems(1.625))
+        // The same 24px row as the kit's popup menus and the pane lists.
+        .h(rems(scale::ROW))
         .px_3()
         .when(enabled, |row| {
             row.cursor_pointer()
@@ -640,12 +640,12 @@ pub(super) fn top_menu_item(
                 .gap_2()
                 .child(
                     div()
-                        .w(rems(0.75))
+                        .w(rems(scale::ICON_SM))
                         .flex()
                         .justify_center()
                         .text_color(foreground)
                         .when(checked, |slot| {
-                            slot.child(Icon::new(IconName::Check).size(rems(0.75)))
+                            slot.child(Icon::new(IconName::Check).size(rems(scale::ICON_SM)))
                         }),
                 )
                 .child(
@@ -662,7 +662,7 @@ pub(super) fn top_menu_separator(cx: &mut Context<Shell>) -> AnyElement {
     // Full bleed like every other seam; a 1px device line, not a rem that
     // thickens with zoom.
     div()
-        .h(px(1.))
+        .h(px(scale::HAIRLINE_PX))
         .my_1()
         .bg(cx.theme().border)
         .into_any_element()

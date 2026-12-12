@@ -843,11 +843,11 @@ impl Shell {
         let muted = theme.muted_foreground;
         let hover = theme.list_hover;
         let when = format!(
-            "{} · {}",
+            "{} - {}",
             item.start.strftime("%a %d %b"),
             item.time.as_deref().unwrap_or("all-day")
         );
-        let label = format!("{when} · {}", item.summary);
+        let label = format!("{when} - {}", item.summary);
         let name = item.name.clone();
         let uid = item.uid.clone();
         let menu_name = name.clone();
@@ -867,7 +867,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .h(rems(1.625))
+            .h(rems(scale::ROW))
             .px_3()
             .cursor_pointer()
             .overflow_hidden()
@@ -910,7 +910,7 @@ impl Shell {
                 row.child(
                     div()
                         .flex_none()
-                        .max_w(rems(8.))
+                        .max_w(rems(scale::X8))
                         .truncate()
                         .text_xs()
                         .text_color(muted)
@@ -1034,7 +1034,7 @@ impl Shell {
             .items_center()
             .flex_wrap()
             .gap_2()
-            .min_h(rems(2.125))
+            .min_h(rems(scale::BAR))
             .py_1()
             .px_3()
             .bg(background)
@@ -1070,7 +1070,6 @@ impl Shell {
                             .text_sm()
                             // The page's own name outranks the actions beside it
                             // without leaving the 14px UI size.
-                            .font_weight(FontWeight::BOLD)
                             .text_color(foreground)
                             .hover(move |title| title.bg(hover))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1117,11 +1116,11 @@ impl Shell {
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(rems(1.625))
+                .h(rems(scale::ROW))
                 .child(
                     Icon::default()
                         .path("icons/git-branch.svg")
-                        .size(rems(0.875))
+                        .size(rems(scale::ICON))
                         .text_color(muted),
                 )
                 .child(
@@ -1168,7 +1167,7 @@ impl Shell {
                 .test_support()
                 .flex()
                 .items_center()
-                .h(rems(1.625))
+                .h(rems(scale::ROW))
                 .child(
                     Button::new("project-link-repo")
                         .ghost()
@@ -1205,7 +1204,7 @@ impl Shell {
         let label = if open == 0 {
             "Tasks".to_owned()
         } else {
-            format!("Tasks · {open} open")
+            format!("Tasks - {open} open")
         };
         // The closed count rides on the section line: the status bar carries it
         // too, so it never earns a row of its own.
@@ -1303,11 +1302,11 @@ impl Shell {
         if let Some(path) = self.row_path(index) {
             parts.push(path);
         }
-        let detail = parts.join(" · ");
+        let detail = parts.join(" - ");
         let label = if detail.is_empty() {
             title.clone()
         } else {
-            format!("{title} · {detail}")
+            format!("{title} - {detail}")
         };
         let open = cx.entity().downgrade();
         div()
@@ -1321,7 +1320,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_2()
-            .h(rems(1.625))
+            .h(rems(scale::ROW))
             .px_3()
             .cursor_pointer()
             .overflow_hidden()
@@ -1370,7 +1369,7 @@ impl Shell {
     }
 }
 
-/// A section heading inside the project page: 12px bold like the Tasks group
+/// A section heading inside the project page: 12px like the Tasks group
 /// headers, with an optional muted fact at the trailing edge.
 fn section_heading(
     id: &'static str,
@@ -1393,7 +1392,6 @@ fn section_heading(
                 .min_w_0()
                 .truncate()
                 .text_xs()
-                .font_weight(FontWeight::BOLD)
                 .text_color(color)
                 .child(label),
         )

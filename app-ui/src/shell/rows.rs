@@ -23,7 +23,7 @@ pub(super) fn task_row(
     let title = task.title.clone();
     let mut label = format!("{marker} {title}");
     if !details.is_empty() {
-        label.push_str(" · ");
+        label.push_str(" - ");
         label.push_str(&details);
     }
     div()
@@ -37,7 +37,7 @@ pub(super) fn task_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(rems(1.625))
+        .h(rems(scale::ROW))
         .px_3()
         .cursor_pointer()
         .overflow_hidden()
@@ -145,7 +145,7 @@ pub(super) fn task_details(task: &TaskRecord) -> String {
     if let Some(source) = task_source(task) {
         details.push(source);
     }
-    details.join(" · ")
+    details.join(" - ")
 }
 
 /// The one trailing fact a Tasks-pane row shows.
@@ -285,7 +285,7 @@ pub(super) fn calendar_task_row(
     };
     let mut label = format!("{marker} {title}");
     if !details.is_empty() {
-        label.push_str(" · ");
+        label.push_str(" - ");
         label.push_str(&details);
     }
     div()
@@ -298,7 +298,7 @@ pub(super) fn calendar_task_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(rems(1.625))
+        .h(rems(scale::ROW))
         .px_3()
         .cursor_pointer()
         .overflow_hidden()
@@ -343,7 +343,7 @@ pub(super) fn calendar_task_row(
         })
 }
 
-/// One event in the calendar sidebar's day list, at the shared 26px row height.
+/// One event in the calendar sidebar's day list, at the shared 24px row height.
 pub(super) fn calendar_event_row(
     index: usize,
     item: &crate::calendar_view::CalendarItem,
@@ -374,7 +374,7 @@ pub(super) fn calendar_event_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(rems(1.625))
+        .h(rems(scale::ROW))
         .px_3()
         .cursor_pointer()
         .overflow_hidden()
@@ -486,7 +486,7 @@ pub(super) fn backlink_row(
         .flex()
         .items_center()
         .gap_2()
-        .h(rems(1.625))
+        .h(rems(scale::ROW))
         .px_3()
         .cursor_pointer()
         .overflow_hidden()

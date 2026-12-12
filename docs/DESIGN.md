@@ -39,22 +39,38 @@ appearance.
 
 - One font: Lilex (OFL-1.1) for the UI and the editor, bundled so the app does not
   depend on system fonts. Editor 14px.
-- UI sizes stay on the existing rem scale: 14px rows and controls, 12px metadata and
-  status. Every button label uses the 14px control size; metadata, section labels and
-  the status bar are the only roles that step down. No display sizes inside the app.
-- Section labels (project sections, Tasks group headers) use the 12px metadata size in
-  bold, so they read as headings while staying quieter than a row title. Task-list
-  markers are 12px muted: state, not title text.
+- UI text has two sizes: 14px controls and body, 12px metadata and status. Every
+  button label uses the 14px control size; metadata, section labels and the status bar
+  are the only roles that step down. No display sizes and no bold in the UI chrome;
+  hierarchy comes from colour and position, never from weight. Markdown content keeps
+  its own emphasis.
+- Section labels (project sections, Tasks group headers) use the 12px metadata size, so
+  they read as headings while staying quieter than a row title. Task-list markers are
+  12px muted: state, not title text.
 - Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
   modes never resizes a heading.
 - The reading view sets 1.5 line height and a 1rem paragraph gap; the editor keeps its
-  tighter leading. Project and calendar page titles take the 14px control size in bold,
-  so they lead without stepping up a size.
+  tighter leading. Project and calendar page titles take the 14px control size in the
+  primary text colour, so they lead without stepping up a size.
 - Tab and panel titles are sentence case.
+
+## Size scale
+
+Every dimension comes from `app-ui/src/scale.rs`; no surface invents a size. Lengths are
+rem at the 16px base, on a 4px rhythm (4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 72, 128),
+so zoom scales the whole app.
+
+- `ROW` 24px: list rows, menu rows, the status bar and small text toggles.
+- `BAR` 32px: top bar, rail width and cells, tab strip, calendar and project headers.
+- `ICON` 14px beside control text, `ICON_SM` 12px beside metadata.
+- `MARK` 4px: accent squares, the unsaved dot and the notice time bar.
+- Hairlines are one physical pixel, never a rem.
+- Panel measures stay on the same rhythm: sidebar 248px (160-480), menus 240px, dialogs
+  512px, palette 600px, toast 320px, readable column 672px.
 
 ## Structure
 
-- Top bar 34px across the whole window: a 34px trigger carries the three-line
+- Top bar 32px across the whole window: a 32px trigger carries the three-line
   Lucide `Menu` icon flush at the left, centred on the rail's icon column. Opening it
   slides File, View and Settings out from behind the trigger as one quiet row: no
   dividers, the same 12px leading inset and an even gap between labels, each the full
@@ -65,9 +81,9 @@ appearance.
   control on the window's midline. The bar's bottom hairline paints over the labels, so
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
-- A 34px vertical rail runs down the window edge on the sidebar's outer side (it
+- A 32px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): the six pane options (Notes,
-  Tasks, Calendar, Projects, Links, Garden) as 34px square cells at the top, then a
+  Tasks, Calendar, Projects, Links, Garden) as 32px square cells at the top, then a
   hairline, the Hide/Show sidebar cell, a hairline, and New note and New folder pinned
   to the bottom. The active option is filled, the others take a hover fill, and every
   cell has a tooltip naming the pane and what it holds. The rail stays when the sidebar
@@ -81,7 +97,7 @@ appearance.
   lens returns to Notes without closing the surface, and the surface's close control, its
   tab close or `ctrl-shift-c` closes the dashboard.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
-  (clamped to 160–480px, double-click the edge to reset), holding a flush 26px-row
+  (clamped to 160–480px, double-click the edge to reset), holding a flush 24px-row
   list. Notes is a folder tree, folders before notes at every level, 12px of indent
   per level, a chevron that folds a folder (the folded set persists in the workspace
   state) and the Markdown suffix hidden. A note row is its name only; folders and notes
@@ -101,12 +117,12 @@ appearance.
   tabs; a dirty buffer refuses it. The rail's Hide/Show cell or the View menu hides
   the sidebar, which can also move to the right edge; the choice persists. The status
   bar counts the active pane; the rail's filled cell marks which one.
-- Tasks is one pane with a 26px **By project** / **By due** header. By project is the
+- Tasks is one pane with a 24px **By project** / **By due** header. By project is the
   inventory: every task grouped by project folder, closed rows muted. By due is the plan:
   open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
   visible in the empty and error states; By due's empty state offers **Show all tasks**
   when closed tasks exist. The grouping persists in `.ksic/workspace.json`.
-- Calendar: a 34px header with previous/title/next, Today, a category filter when the
+- Calendar: a 32px header with previous/title/next, Today, a category filter when the
   loaded events define categories, New event, Month/Week and close; the grid fills the
   pane. The sidebar's Calendar pane is the Day list: open tasks due the selected day,
   then all-day events, then timed events by time. Event rows show their categories as
@@ -115,7 +131,7 @@ appearance.
   counts open tasks and events, and "Nothing on this day" appears only when both are
   empty. The month grid marks a day with open due tasks with a 4px accent square. The
   empty calendar says No events yet and offers New event; saving creates `calendar/`.
-- Note tabs: one 34px strip above the content, flush left, with the close control
+- Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
@@ -131,7 +147,7 @@ appearance.
   the same buffer plain; the mode is per tab and the reading view returns to whichever
   editing mode was active.
 - Garden: a dashboard tab with one horizontal bed per folder, a muted 12px
-  `folder · count` label and a 1px ground line. One plant per note, drawn in code with
+  `folder - count` label and a 1px ground line. One plant per note, drawn in code with
   its name on a 12px marker under the ground; beds with few notes spread their plants
   across the pane, crowded beds wrap. The stem scales with note length on a log curve,
   leaves count incoming references (at most 12), and the colour fades from success green
@@ -142,13 +158,13 @@ appearance.
   or its name, or Enter, opens the note. The status bar carries the name, reference
   count and last edit, and the empty garden offers New note. The content scrolls
   vertically and uses only theme colours and 1px lines.
-- Project page: a 34px header that wraps when narrow, with back, the folder-name title
+- Project page: a 32px header that wraps when narrow, with back, the folder-name title
   (opens the project note), the muted folder path when it adds a parent (a top-level
   project repeats its title and omits it), New note, New task, New event and close; the
   header takes the content fill so it joins the project tab, as the calendar does. Under
   it, one repository line: a branch mark, the declared path and an **Open** action, or a
   single **Link repository** action when none is linked. Then the project's open tasks
-  under a `Tasks · n open` heading in the Tasks group-header style, the closed-task count
+  under a `Tasks - n open` heading in the Tasks group-header style, the closed-task count
   trailing on that same line, and the linked upcoming events under an Events heading when
   any exist; an empty Events section is omitted instead of holding an empty line. Closed
   tasks are not rows and there is no notes list: the tree is the index. Escape returns to
@@ -156,7 +172,7 @@ appearance.
   timeline, milestones or owners surface.
 - Toolbars, pane headers and the top bar share the sidebar fill, except the calendar and
   project headers, which take the content fill so they join their dashboard tabs; the
-  status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 26px line of
+  status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 24px line of
   12px metadata carrying the active pane's count and the note's word count on the left,
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
@@ -164,7 +180,7 @@ appearance.
   backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
   both task groupings, New calendar event, ICS and quit. The event form has categories
   and a grouped Link select; both show their values as one line. A recurring event's
-  editor shows a muted "Series · only the stored occurrence is shown" line; a short
+  editor shows a muted "Series - only the stored occurrence is shown" line; a short
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
   and click paths.
@@ -176,7 +192,7 @@ appearance.
   128px at its top, the lowercase `ksic` wordmark and *A local-first workspace*, and
   one muted line at its foot: the files stay in a folder the user chooses, with no
   account and no telemetry. The content pane starts on the brand panel's top line
-  with one 14px bold title, one 14px sentence on what a vault is, then two paths
+  with one 14px title, one 14px sentence on what a vault is, then two paths
   split by a 1px `or` rule: **Create a vault** (name, location field at the home
   directory with Change… inside it, primary Create vault) and **Open an existing
   folder** over the platform picker. An inline refusal sits under the action that
@@ -212,15 +228,15 @@ asks for reduced motion.
 - One accent. Never tint a whole panel or a row with it; use it on the caret, focus,
   today, unsaved and links.
 - A seam between two components is a 1px hairline that snaps to the shared edge and
-  runs its full height. Inline prose and list metadata use `·`; never a `|` glyph.
+  runs its full height. Inline prose and list metadata use ` - `; never a `|` glyph.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
 - Action results use one notice: muted for a confirmation or status, danger for a
   refusal or failure; a success never reads as an error. Notes-pane results are a square
   bottom-right toast on the popover fill, with a hairline border and 12px text. A
-  confirmation leaves after four seconds and drains a 2px bar for its remaining time; a
+  confirmation leaves after four seconds and drains a 4px bar for its remaining time; a
   refusal stays until the next action and has no bar. Prompt footers keep the inline
   form.
-- Lists are contiguous rows, 26px high, one line per item, truncated rather than
+- Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own
   `icons/list-todo.svg` and `icons/folder-plus.svg`) at 14px; no Unicode glyphs as

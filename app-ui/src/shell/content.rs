@@ -2,14 +2,6 @@
 
 use super::*;
 
-/// Note body text at 1x: `text_sm`, inherited by Reading and set explicitly for
-/// the editor. Reading headings scale from it.
-const NOTE_TEXT_REMS: f32 = 0.875;
-/// The readable measure shared by the editor and the reading view, in rems.
-const READABLE_REMS: f32 = 42.;
-/// Side padding on the readable column: 20% under the original 2rem.
-const READABLE_PADDING_REMS: f32 = 1.6;
-
 impl Shell {
     pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_vault = self.vault.is_some();
@@ -113,8 +105,8 @@ impl Shell {
                                     .min_h_0()
                                     .when(self.layout.readable_width, |column| {
                                         column
-                                            .max_w(rems(READABLE_REMS))
-                                            .px(rems(READABLE_PADDING_REMS))
+                                            .max_w(rems(scale::NOTE_MEASURE))
+                                            .px(rems(scale::NOTE_PAD))
                                             .py_6()
                                     })
                                     // Reading is scanned line by line, not edited;
@@ -126,7 +118,7 @@ impl Shell {
                                     .child(
                                         TextView::new(&note.preview_state)
                                             .style(preview_style(
-                                                rems(NOTE_TEXT_REMS).to_pixels(window.rem_size()),
+                                                rems(scale::NOTE_TEXT).to_pixels(window.rem_size()),
                                             ))
                                             .scrollable(true),
                                     ),
@@ -147,15 +139,15 @@ impl Shell {
                                     .w_full()
                                     .when(self.layout.readable_width, |column| {
                                         column
-                                            .max_w(rems(READABLE_REMS))
+                                            .max_w(rems(scale::NOTE_MEASURE))
                                             .mx_auto()
-                                            .px(rems(READABLE_PADDING_REMS))
+                                            .px(rems(scale::NOTE_PAD))
                                     })
                                     .when(!self.layout.readable_width, |column| column.px_3())
                                     .py_2()
                                     // Zorite inherits the ambient text style; headings
                                     // scale from this size.
-                                    .text_size(rems(NOTE_TEXT_REMS))
+                                    .text_size(rems(scale::NOTE_TEXT))
                                     .child(editor.clone()),
                             )
                             .into_any_element(),
@@ -255,5 +247,5 @@ fn preview_style(body: Pixels) -> TextViewStyle {
         .heading_font_size(move |level, _| px(f32::from(body) * scale(level)))
         // A full rem between blocks; the kit's 0.75rem reads as a line skip
         // against the 20px editor rhythm.
-        .paragraph_gap(rems(1.))
+        .paragraph_gap(rems(scale::X4))
 }

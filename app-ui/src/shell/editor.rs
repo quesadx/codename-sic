@@ -296,7 +296,7 @@ impl Shell {
             let Some(caret) = editor.read(cx).caret_screen_bounds() else {
                 return;
             };
-            let margin = px(48.);
+            let margin = px(scale::SCROLL_MARGIN_PX);
             let viewport = scroll.bounds();
             let top_limit = viewport.top() + margin;
             let bottom_limit = viewport.bottom() - margin;

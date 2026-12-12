@@ -263,9 +263,9 @@ pub(crate) fn month_label(anchor: Date) -> String {
 pub(crate) fn day_label(date: Date, today: Date) -> String {
     let day = day_date(date);
     if date == today {
-        format!("Today · {day}")
+        format!("Today - {day}")
     } else if date == today.tomorrow().unwrap_or(today) {
-        format!("Tomorrow · {day}")
+        format!("Tomorrow - {day}")
     } else {
         day
     }
@@ -465,10 +465,10 @@ mod tests {
     fn day_label_names_today_and_tomorrow() {
         let today = date(2026, 11, 25);
 
-        assert_eq!(day_label(today, today), "Today · Wed 25 Nov");
+        assert_eq!(day_label(today, today), "Today - Wed 25 Nov");
         assert_eq!(
             day_label(date(2026, 11, 26), today),
-            "Tomorrow · Thu 26 Nov"
+            "Tomorrow - Thu 26 Nov"
         );
         assert_eq!(day_label(date(2026, 12, 1), today), "Tue 1 Dec");
         assert_eq!(day_date(date(2026, 12, 1)), "Tue 1 Dec");

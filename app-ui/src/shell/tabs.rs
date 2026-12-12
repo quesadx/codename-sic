@@ -552,9 +552,9 @@ impl Shell {
                         .id(format!("tab-dirty:{}", tab.path))
                         .test_support()
                         .aria_label("unsaved")
-                        .ml(rems(0.375))
-                        .mr(-rems(0.5))
-                        .size(rems(0.375))
+                        .ml(rems(scale::MARK))
+                        .mr(-rems(scale::X2))
+                        .size(rems(scale::MARK))
                         .flex_shrink_0()
                         .rounded_full()
                         .bg(accent),
@@ -565,7 +565,7 @@ impl Shell {
                 // the same breathing room from the tab's right edge.
                 div()
                     .opacity(0.)
-                    .mr(rems(0.375))
+                    .mr(rems(scale::MARK))
                     .group_hover(group, |this| this.opacity(1.))
                     .child(
                         Button::new(format!("tab-close:{}", tab.path))
@@ -604,7 +604,7 @@ impl Shell {
             item = item.suffix(
                 div()
                     .opacity(0.)
-                    .mr(rems(0.375))
+                    .mr(rems(scale::MARK))
                     .group_hover("tab-hover:view", |this| this.opacity(1.))
                     .child(
                         Button::new("tab-close:view")
@@ -642,7 +642,7 @@ impl Shell {
                     .aria_label(mode)
                     .flex()
                     .items_center()
-                    .h(px(32.))
+                    .h(px(scale::BAR_PX))
                     .px_3()
                     .border_l_1()
                     .border_color(border)
@@ -661,13 +661,13 @@ impl Shell {
         let mut bar = TabBar::new("note-tabs")
             .w_full()
             .menu(has_tabs)
-            .max_width(rems(15.).to_pixels(window.rem_size()))
+            .max_width(rems(scale::TAB_MAX).to_pixels(window.rem_size()))
             .track_scroll(&self.tab_scroll)
             // The kit's Tab is a fixed 32px at every zoom; match it so the tab
             // fills the strip instead of floating between two bands of bar.
             // shortcut: tabs stay 32px while their text zooms; upgrade when
             // gpui-kit sizes tabs in rem.
-            .h(px(32.))
+            .h(px(scale::BAR_PX))
             .bg(theme.sidebar)
             .children(tabs);
         if let Some(selected) = selected {
@@ -705,7 +705,7 @@ impl Shell {
                             .top_0()
                             .bottom_0()
                             .left_0()
-                            .w(px(1.))
+                            .w(px(scale::HAIRLINE_PX))
                             .bg(theme.tokens.tab_active),
                     )
                 },

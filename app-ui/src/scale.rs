@@ -1,0 +1,128 @@
+//! The app's one size scale.
+//!
+//! Every dimension the UI draws comes from this table, so spacing, chrome and
+//! controls stay consistent and the whole app scales with the rem size. Lengths
+//! are rem at the 16px base; the 4px rhythm is `X1` (4px) through `X8` (32px).
+
+// The 4px rhythm.
+pub(crate) const X1: f32 = 0.25;
+pub(crate) const X2: f32 = 0.5;
+pub(crate) const X3: f32 = 0.75;
+pub(crate) const X4: f32 = 1.0;
+pub(crate) const X5: f32 = 1.25;
+pub(crate) const X6: f32 = 1.5;
+pub(crate) const X7: f32 = 1.75;
+pub(crate) const X8: f32 = 2.0;
+pub(crate) const X10: f32 = 2.5;
+pub(crate) const X16: f32 = 4.0;
+pub(crate) const X18: f32 = 4.5;
+pub(crate) const X32: f32 = 8.0;
+
+// The two component heights: a list row and a chrome bar.
+pub(crate) const ROW: f32 = X6;
+pub(crate) const BAR: f32 = X8;
+
+// Icons match their text: 14px beside 14px labels, 12px beside metadata.
+pub(crate) const ICON: f32 = 0.875;
+pub(crate) const ICON_SM: f32 = 0.75;
+
+// Marks: accent squares, state dots and the draining notice bar.
+pub(crate) const MARK: f32 = X1;
+
+// A device hairline is one physical pixel, so it never thickens with zoom.
+pub(crate) const HAIRLINE_PX: f32 = 1.0;
+
+// Panel and content measures.
+pub(crate) const SIDEBAR: f32 = 15.5;
+pub(crate) const SIDEBAR_MIN: f32 = 10.0;
+pub(crate) const SIDEBAR_MAX: f32 = 30.0;
+pub(crate) const SIDEBAR_LABEL_MIN: f32 = 11.5;
+pub(crate) const SIDEBAR_METADATA_MIN: f32 = 14.0;
+pub(crate) const MENU: f32 = 15.0;
+pub(crate) const MENU_WIDE: f32 = 24.0;
+pub(crate) const MENU_MAX_H: f32 = 14.0;
+pub(crate) const DIALOG: f32 = 32.0;
+pub(crate) const PALETTE: f32 = 37.5;
+pub(crate) const PALETTE_MAX_H: f32 = 20.0;
+pub(crate) const TOAST: f32 = 20.0;
+pub(crate) const FIELD: f32 = 14.5;
+pub(crate) const TAB_MAX: f32 = 15.0;
+pub(crate) const NOTE_MEASURE: f32 = 42.0;
+pub(crate) const NOTE_PAD: f32 = X6;
+pub(crate) const NOTE_TEXT: f32 = 0.875;
+pub(crate) const PANEL_TOP: f32 = X18;
+pub(crate) const LOGO: f32 = 8.0;
+pub(crate) const TREE_INDENT: f32 = X3;
+pub(crate) const MENU_FILE: f32 = 3.0;
+pub(crate) const MENU_VIEW: f32 = 3.5;
+pub(crate) const MENU_SETTINGS: f32 = 5.5;
+pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS;
+
+// The rem base the theme and zoom start from.
+pub(crate) const BASE_PX: f32 = 16.0;
+/// Marks and chrome bars as raw pixels, for the kit components that size in px.
+pub(crate) const MARK_PX: f32 = MARK * BASE_PX;
+pub(crate) const BAR_PX: f32 = BAR * BASE_PX;
+pub(crate) const SIDEBAR_PX: f32 = SIDEBAR * BASE_PX;
+pub(crate) const LOGO_PX: f32 = LOGO * BASE_PX;
+/// The editor's monospace size, still 13px at the 16px base.
+pub(crate) const BASE_MONO_PX: f32 = 13.0;
+/// Editor scroll margin, in pixels like the caret bounds it corrects.
+pub(crate) const SCROLL_MARGIN_PX: f32 = 48.0;
+
+// Window bounds, in pixels.
+pub(crate) const WORKSPACE_W: f32 = 1200.0;
+pub(crate) const WORKSPACE_H: f32 = 800.0;
+pub(crate) const WORKSPACE_MIN_W: f32 = 640.0;
+pub(crate) const WORKSPACE_MIN_H: f32 = 480.0;
+pub(crate) const SETUP_W: f32 = 720.0;
+pub(crate) const SETUP_H: f32 = 600.0;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_layout_size_is_on_the_four_pixel_rhythm() {
+        for size in [
+            X1,
+            X2,
+            X3,
+            X4,
+            X5,
+            X6,
+            X7,
+            X8,
+            X10,
+            X16,
+            X18,
+            X32,
+            ROW,
+            BAR,
+            MARK,
+            SIDEBAR,
+            SIDEBAR_MIN,
+            SIDEBAR_MAX,
+            SIDEBAR_LABEL_MIN,
+            SIDEBAR_METADATA_MIN,
+            MENU,
+            MENU_WIDE,
+            MENU_MAX_H,
+            DIALOG,
+            PALETTE,
+            PALETTE_MAX_H,
+            TOAST,
+            FIELD,
+            TAB_MAX,
+            NOTE_MEASURE,
+            NOTE_PAD,
+            PANEL_TOP,
+            TREE_INDENT,
+            MENU_FILE,
+            MENU_VIEW,
+            MENU_SETTINGS,
+        ] {
+            assert!((size / X1).fract() == 0., "{size} rem is not a 4px step");
+        }
+    }
+}

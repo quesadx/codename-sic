@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
+pub(super) use crate::scale;
 use app_calendar::{
     CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
     import_file,
@@ -38,10 +39,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
-    DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, Hsla, IntoElement, KeyBinding,
-    KeyDownEvent, Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size,
-    Styled, Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative,
-    rems, size,
+    DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
+    Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled,
+    Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative, rems,
+    size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -91,19 +92,17 @@ const PREVIEW_MODE: &str = "Reading";
 // drops or a virtualized preview lands.
 const PREVIEW_MAX_LINES: usize = 1_000;
 /// Base sizes the zoom level multiplies; keep in step with `theme::init`.
-const BASE_FONT_SIZE: f32 = 16.0;
-const BASE_MONO_SIZE: f32 = 13.0;
-/// One tree row, in rems; the virtual list needs the pixel height up front.
-const TREE_ROW_REMS: f32 = 1.625;
+const BASE_FONT_SIZE: f32 = crate::scale::BASE_PX;
+const BASE_MONO_SIZE: f32 = crate::scale::BASE_MONO_PX;
 /// Sidebar width in rem at first launch, and the bounds a drag clamps to.
-const SIDEBAR_WIDTH: f32 = 15.5;
-const SIDEBAR_MIN_WIDTH: f32 = 10.;
-const SIDEBAR_MAX_WIDTH: f32 = 30.;
+const SIDEBAR_WIDTH: f32 = crate::scale::SIDEBAR;
+const SIDEBAR_MIN_WIDTH: f32 = crate::scale::SIDEBAR_MIN;
+const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Below this width the sidebar's full labels stop fitting.
-const SIDEBAR_LABEL_MIN: f32 = 11.5;
+const SIDEBAR_LABEL_MIN: f32 = crate::scale::SIDEBAR_LABEL_MIN;
 /// Below this width a row's trailing fact would leave the title a word or two,
 /// so the sidebar drops the fact and the title keeps its text.
-const SIDEBAR_METADATA_MIN: f32 = 14.;
+const SIDEBAR_METADATA_MIN: f32 = crate::scale::SIDEBAR_METADATA_MIN;
 
 /// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
 /// configurable capture target or daily notes.

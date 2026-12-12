@@ -226,7 +226,7 @@ impl Shell {
 
     /// The Notes pane's action result as a bottom-right toast. It sits above
     /// the status bar, square on the popover fill, and a confirmation drains a
-    /// hairline bar over the time it has left; a refusal has no bar and stays
+    /// short bar over the time it has left; a refusal has no bar and stays
     /// until the next action.
     fn notice_toast(&self, cx: &App) -> Option<AnyElement> {
         let notice = self.notes_notice.as_ref()?;
@@ -236,9 +236,9 @@ impl Shell {
             NoticeTone::Danger => (theme.danger_foreground, Role::Alert),
         };
         let base = if self.layout.status_bar {
-            rems(2.375)
+            rems(scale::ROW + scale::X3)
         } else {
-            rems(0.75)
+            rems(scale::X3)
         };
         let mut toast = div()
             .id("notice-toast")
@@ -246,9 +246,9 @@ impl Shell {
             .test_support()
             .aria_label(notice.message.clone())
             .absolute()
-            .right(rems(0.75))
+            .right(rems(scale::X3))
             .bottom(base)
-            .w(rems(20.))
+            .w(rems(scale::TOAST))
             .flex()
             .flex_col()
             .bg(theme.popover)
@@ -258,7 +258,7 @@ impl Shell {
             .text_color(color)
             .child(div().px_3().py_2().child(notice.message.clone()));
         if notice.tone == NoticeTone::Info {
-            toast = toast.child(div().h(px(2.)).bg(color).with_animation(
+            toast = toast.child(div().h(px(scale::MARK)).bg(color).with_animation(
                 ("notice-time", self.notice_seq),
                 Animation::new(NOTICE_DURATION),
                 |bar, delta| bar.w(relative(1.0 - delta)),

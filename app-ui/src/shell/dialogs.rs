@@ -62,8 +62,8 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let width = window.rem_size() * 32.;
-        let top = rems(4.5).to_pixels(window.rem_size());
+        let width = window.rem_size() * scale::DIALOG;
+        let top = rems(scale::PANEL_TOP).to_pixels(window.rem_size());
         let popover = cx.theme().popover;
         let prefix = prompt.prefix();
         let title = prompt.title();

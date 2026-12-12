@@ -325,7 +325,7 @@ pub(super) fn sidebar_error(
         .into_any_element()
 }
 
-/// A pinned 26px action at the bottom of a sidebar pane, cut by a hairline.
+/// A pinned 24px action at the bottom of a sidebar pane, cut by a hairline.
 pub(super) fn pane_action(
     id: &'static str,
     label: &'static str,
@@ -345,7 +345,7 @@ pub(super) fn pane_action(
         .flex()
         .items_center()
         .gap_2()
-        .h(rems(1.625))
+        .h(rems(scale::ROW))
         .px_3()
         .cursor_pointer()
         .text_sm()
@@ -356,12 +356,12 @@ pub(super) fn pane_action(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             on_click(this, window, cx);
         }))
-        .child(Icon::new(IconName::Plus).size(rems(0.875)))
+        .child(Icon::new(IconName::Plus).size(rems(scale::ICON)))
         .child(label)
         .into_any_element()
 }
 
-/// A flat text toggle used in the 34px headers of the calendar and project
+/// A flat text toggle used in the bar-high headers of the calendar and project
 /// surfaces: square, 24px high, with the active fill from a selected row.
 pub(super) fn text_button(
     id: &'static str,
@@ -382,7 +382,7 @@ pub(super) fn text_button(
         .aria_selected(active)
         .flex()
         .items_center()
-        .h(rems(1.5))
+        .h(rems(scale::ROW))
         .px_2()
         .cursor_pointer()
         .text_sm()

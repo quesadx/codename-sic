@@ -9,9 +9,6 @@ enum TaskRow {
     Task { index: usize, show_due: bool },
 }
 
-/// Group header height in rem: `text_xs` line box plus its top and bottom padding.
-const TASK_HEADER_REMS: f32 = 1.96875;
-
 impl Shell {
     pub(super) fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
@@ -464,7 +461,7 @@ impl Shell {
         div()
             .id("sidebar-rail")
             .test_support()
-            .w(rems(2.125))
+            .w(rems(scale::BAR))
             .flex_shrink_0()
             .flex()
             .flex_col()
@@ -473,7 +470,7 @@ impl Shell {
             .when(!on_left, |rail| rail.border_l_1().border_color(border))
             .children(cells)
             .child(div().flex_1())
-            .child(div().h(px(1.)).bg(border))
+            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
             .child(rail_cell(
                 "rail-sidebar",
                 toggle_label,
@@ -483,7 +480,7 @@ impl Shell {
                 cx,
                 |this, _, cx| this.toggle_sidebar(cx),
             ))
-            .child(div().h(px(1.)).bg(border))
+            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
             .child(rail_cell(
                 "rail-new-note",
                 "New note",
@@ -529,7 +526,7 @@ impl Shell {
             .flex()
             .items_center()
             .gap_1()
-            .h(rems(1.625))
+            .h(rems(scale::ROW))
             // 4px plus the buttons' own 8px aligns their text with the rows'
             // 12px; the labels shorten below 11.5rem.
             .px_1()
@@ -566,7 +563,9 @@ impl Shell {
                 // The row model interleaves group headers and tasks once; the
                 // virtual list still builds only the rows in view.
                 let row_height = tree_row_height(self.zoom);
-                let header_height = px(BASE_FONT_SIZE * self.zoom * TASK_HEADER_REMS);
+                // A group header is taller than a row: 8px padding around the
+                // 12px line box, rounded to the size scale.
+                let header_height = px(BASE_FONT_SIZE * self.zoom * scale::X7);
                 let mut rows = Vec::new();
                 let mut sizes = Vec::new();
                 if self.task_groups.is_empty() {
@@ -581,7 +580,7 @@ impl Shell {
                     for group in &self.task_groups {
                         // By due names the bucket; By project counts its open work.
                         let label = if by_project {
-                            format!("{} · {} open", group.label, group.open)
+                            format!("{} - {} open", group.label, group.open)
                         } else {
                             group.label.clone()
                         };
@@ -632,8 +631,7 @@ impl Shell {
                                                     .flex()
                                                     .items_center()
                                                     .px_3()
-                                                    .pt_2()
-                                                    .pb_1()
+                                                    .py_1()
                                                     // One line like every row; the narrow
                                                     // sidebar ellipsizes instead of wrapping
                                                     // into the row below.
@@ -643,7 +641,6 @@ impl Shell {
                                                             .min_w_0()
                                                             .truncate()
                                                             .text_xs()
-                                                            .font_weight(FontWeight::BOLD)
                                                             .text_color(muted)
                                                             .child(label.clone()),
                                                     )
@@ -704,7 +701,7 @@ impl Shell {
                         .py_1()
                         .text_xs()
                         .text_color(muted)
-                        .child("No open tasks · closed tasks shown")
+                        .child("No open tasks - closed tasks shown")
                 });
                 div()
                     .flex_1()
@@ -1021,11 +1018,11 @@ impl Shell {
         if event_count > 0 {
             counts.push(count_label(event_count, "event"));
         }
-        let count = counts.join(" · ");
+        let count = counts.join(" - ");
         let header_label = if count.is_empty() {
             label.clone()
         } else {
-            format!("{label} · {count}")
+            format!("{label} - {count}")
         };
         let day_header = div()
             .id("calendar-day-header")
@@ -1036,12 +1033,11 @@ impl Shell {
             .flex_wrap()
             .gap_2()
             .px_3()
-            .pt_2()
-            .pb_1()
+            .py_1()
             .text_xs()
             .text_color(muted)
             // The day is the section heading; the counts stay regular beside it.
-            .child(div().font_weight(FontWeight::BOLD).child(label))
+            .child(div().child(label))
             // The count keeps its own line rather than clipping when the
             // sidebar is at its narrowest.
             .when(!count.is_empty(), |header| {
@@ -1125,7 +1121,7 @@ fn pane_tool(
         id,
         pane.label(),
         pane.icon(),
-        format!("{} · {}", pane.label(), pane.info()),
+        format!("{} - {}", pane.label(), pane.info()),
         active,
         cx,
         move |this, window, cx| this.select_pane(pane, window, cx),
@@ -1155,7 +1151,7 @@ fn rail_cell(
         .aria_label(label)
         .aria_selected(active)
         .w_full()
-        .h(rems(2.125))
+        .h(rems(scale::BAR))
         .child(
             Button::new(format!("{id}-button"))
                 .ghost()
@@ -1163,12 +1159,12 @@ fn rail_cell(
                 .accessibility_label(label)
                 .tooltip(tooltip)
                 .w_full()
-                .h(rems(2.125))
+                .h(rems(scale::BAR))
                 .px_0()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     on_click(this, window, cx);
                 }))
-                .child(icon.size(rems(0.875)).text_color(color)),
+                .child(icon.size(rems(scale::ICON)).text_color(color)),
         )
         .into_any_element()
 }

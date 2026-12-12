@@ -89,7 +89,7 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
         theme.font_family = "Lilex".into();
         theme.mono_font_family = "Lilex".into();
         // Matches shell::BASE_MONO_SIZE; the shell rescales both sizes for zoom.
-        theme.mono_font_size = px(13.);
+        theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
         // Sharp corners everywhere; a rounded control would break the world.
         theme.radius = px(0.);
         theme.radius_lg = px(0.);

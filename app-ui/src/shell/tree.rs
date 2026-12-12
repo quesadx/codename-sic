@@ -137,7 +137,7 @@ impl TreeRows {
 
 /// Height of one tree row in pixels, which the virtual list needs up front.
 pub(super) fn tree_row_height(zoom: f32) -> Pixels {
-    px(BASE_FONT_SIZE * zoom * TREE_ROW_REMS)
+    px(BASE_FONT_SIZE * zoom * scale::ROW)
 }
 
 /// Flatten the vault into the rows the sidebar shows.
@@ -414,12 +414,12 @@ impl Shell {
                         } else {
                             IconName::ChevronRight
                         })
-                        .size(rems(0.75))
+                        .size(rems(scale::ICON_SM))
                         .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                     .when_some(mark, |body, mark| {
-                        body.child(mark.icon().size(rems(0.875)).text_color(muted))
+                        body.child(mark.icon().size(rems(scale::ICON)).text_color(muted))
                     });
                 let content = match settling {
                     Some(seq) => row_enter(content, format!("tree-reveal-{seq}-{row_path}"))
@@ -437,8 +437,8 @@ impl Shell {
                     // lets a long name ellipsize instead of widening the list.
                     .w_full()
                     .flex()
-                    .h(rems(TREE_ROW_REMS))
-                    .pl(rems(0.5 + depth as f32 * 0.75))
+                    .h(rems(scale::ROW))
+                    .pl(rems(scale::X2 + depth as f32 * scale::TREE_INDENT))
                     .pr_3()
                     .cursor_pointer()
                     .overflow_hidden()
@@ -502,8 +502,8 @@ impl Shell {
                     // lets a long name ellipsize instead of widening the list.
                     .w_full()
                     .flex()
-                    .h(rems(TREE_ROW_REMS))
-                    .pl(rems(1.5 + depth as f32 * 0.75))
+                    .h(rems(scale::ROW))
+                    .pl(rems(scale::X6 + depth as f32 * scale::TREE_INDENT))
                     .pr_3()
                     .cursor_pointer()
                     .overflow_hidden()

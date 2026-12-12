@@ -5,6 +5,7 @@
 mod calendar_view;
 mod onboarding;
 mod reminders;
+mod scale;
 mod shell;
 mod theme;
 
@@ -113,7 +114,7 @@ pub fn run() {
 /// The first-run window: one form, with the workspace waiting behind it.
 fn open_onboarding(paths: AppPaths, cx: &mut App) {
     let opened = gpui_kit::open_window(onboarding_options(cx), cx, move |window, cx| {
-        window.set_rem_size(px(16.));
+        window.set_rem_size(px(scale::BASE_PX));
         let workspace_paths = paths.clone();
         cx.new(|cx| {
             onboarding::Onboarding::new(
@@ -189,12 +190,16 @@ fn open_workspace(
 }
 
 fn workspace_options(cx: &mut App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    let bounds = Bounds::centered(
+        None,
+        size(px(scale::WORKSPACE_W), px(scale::WORKSPACE_H)),
+        cx,
+    );
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         // Below this the calendar and project headers wrap and the
         // sidebar can no longer show a readable list.
-        window_min_size: Some(size(px(640.), px(480.))),
+        window_min_size: Some(size(px(scale::WORKSPACE_MIN_W), px(scale::WORKSPACE_MIN_H))),
         titlebar: Some(TitlebarOptions {
             title: Some("ksic".into()),
             ..Default::default()
@@ -205,13 +210,13 @@ fn workspace_options(cx: &mut App) -> WindowOptions {
 }
 
 fn onboarding_options(cx: &mut App) -> WindowOptions {
-    let bounds = Bounds::centered(None, size(px(720.), px(600.)), cx);
+    let bounds = Bounds::centered(None, size(px(scale::SETUP_W), px(scale::SETUP_H)), cx);
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         // Fixed: the setup is one form, so there is nothing to gain from
         // resizing, and dialog semantics keep the maximize control away.
         // shortcut: GPUI exposes no max-size hint; upgrade when it does.
-        window_min_size: Some(size(px(720.), px(600.))),
+        window_min_size: Some(size(px(scale::SETUP_W), px(scale::SETUP_H))),
         is_resizable: false,
         kind: WindowKind::Dialog,
         titlebar: Some(TitlebarOptions {

@@ -190,14 +190,14 @@ struct Spot {
 impl Layout {
     /// Lay out beds and wrapped rows for the current content width.
     fn compute(garden: &Garden, width: f32, rem: f32) -> Self {
-        let pad = rem * 1.25;
+        let pad = rem * scale::X5;
         // Beds with few plants spread out for a composed row; crowded beds keep
         // the minimum room every nameplate needs.
-        let min_slot = rem * 8.;
-        let bed_label = rem * 1.5;
+        let min_slot = rem * scale::X32;
+        let bed_label = rem * scale::X6;
         // Ground line to the next row's plant tops: nameplate plus breathing room.
         let soil = rem * 2.35;
-        let gap = rem * 1.25;
+        let gap = rem * scale::X5;
         let available = (width - pad * 2.).max(min_slot);
         let per_row = ((available / min_slot).floor() as usize).max(1);
         let mut y = rem * 0.9;
@@ -215,7 +215,7 @@ impl Layout {
                 if let Some(top) = label_y.take() {
                     layout
                         .labels
-                        .push((format!("{} · {}", folder_label(&bed.folder), bed.len), top));
+                        .push((format!("{} - {}", folder_label(&bed.folder), bed.len), top));
                 }
                 let start = bed.start + row * per_row;
                 let end = (start + per_row).min(bed.start + bed.len);
@@ -551,9 +551,9 @@ impl Shell {
                         content = content.child(
                             div()
                                 .absolute()
-                                .left(rems(1.25))
+                                .left(rems(scale::X5))
                                 .top(px(*y))
-                                .max_w(px((layout.width - rem * 2.5).max(rem * 4.)))
+                                .max_w(px((layout.width - rem * scale::X10).max(rem * scale::X16)))
                                 .truncate()
                                 .text_xs()
                                 .text_color(muted)
@@ -575,7 +575,7 @@ impl Shell {
                             div()
                                 .absolute()
                                 .left(px(spot.x - plate_width * 0.5))
-                                .top(px(spot.base + rem * 0.5))
+                                .top(px(spot.base + rem * scale::X2))
                                 .w(px(plate_width))
                                 .truncate()
                                 .text_center()
@@ -718,7 +718,7 @@ impl Shell {
         } else {
             0.
         };
-        (viewport - rem * (panel + 2.125)).max(rem * 8.)
+        (viewport - rem * (panel + scale::BAR)).max(rem * scale::X32)
     }
 }
 
@@ -790,7 +790,7 @@ fn paint(
     if let Some(selected) = selected
         && let Some(spot) = layout.spot(selected)
     {
-        let mut roots = PathBuilder::stroke(px(1.));
+        let mut roots = PathBuilder::stroke(px(scale::HAIRLINE_PX));
         for &neighbour in &garden.adjacency[selected] {
             let Some(other) = layout.spot(neighbour) else {
                 continue;
@@ -809,7 +809,7 @@ fn paint(
         }
     }
 
-    let mut ground = PathBuilder::stroke(px(1.));
+    let mut ground = PathBuilder::stroke(px(scale::HAIRLINE_PX));
     for line in &layout.lines {
         ground.move_to(point(px(ox + rem * 1.25), px(*line + oy)));
         ground.line_to(point(px(ox + layout.width - rem * 1.25), px(*line + oy)));
@@ -838,7 +838,7 @@ fn paint(
         let top_y = spot.top;
         let top_x = spot.x + lean;
 
-        let mut stem = PathBuilder::stroke(px(1.));
+        let mut stem = PathBuilder::stroke(px(scale::HAIRLINE_PX));
         stem.move_to(point(px(spot.x + ox), px(spot.base + oy)));
         stem.curve_to(
             point(px(top_x + ox), px(top_y + oy)),
@@ -1005,7 +1005,7 @@ mod tests {
             Vec::new(),
         );
         let layout = Layout::compute(&garden, 400., 14.);
-        assert_eq!(layout.labels[0].0, "Vault root · 5");
+        assert_eq!(layout.labels[0].0, "Vault root - 5");
         assert_eq!(layout.rows.len(), 2);
         assert_eq!(layout.rows[0].len(), 3);
         // The nearest column is kept when moving between rows.

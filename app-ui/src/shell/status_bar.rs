@@ -5,7 +5,7 @@ use super::*;
 impl Shell {
     pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
-        // say "Notes · 9 notes". The sidebar toolbar marks the active pane.
+        // say "Notes - 9 notes". The sidebar toolbar marks the active pane.
         let mut cells = if let Some(cells) = self.garden_status() {
             cells
         } else if self.pane == SidebarPane::Calendar {
@@ -83,17 +83,17 @@ impl Shell {
         let zoom = (percent != 100).then(|| format!("{percent}%"));
         let border = cx.theme().status_bar_border;
         // Each fact is a cell cut by a full-height hairline, so the bar snaps to
-        // the same 26px grid as the rows above it. The last cell closes its
+        // the same 24px grid as the rows above it. The last cell closes its
         // group, mirroring the right group's leading cut; the window edges stay
         // open.
         let facts = cells.len();
-        let mut bar = StatusBar::new().h(rems(1.625)).py_0().px_0().left(
+        let mut bar = StatusBar::new().h(rems(scale::ROW)).py_0().px_0().left(
             div()
                 .id("status-vault")
-                .aria_label(cells.join(" · "))
+                .aria_label(cells.join(" - "))
                 .test_support()
                 .flex()
-                .h(rems(1.625))
+                .h(rems(scale::ROW))
                 .items_center()
                 .children(cells.into_iter().enumerate().map(|(index, cell)| {
                     div()
@@ -128,7 +128,7 @@ impl Shell {
                     .id("status-chars")
                     .aria_label(count_label(chars, "char"))
                     .test_support()
-                    .h(rems(1.625))
+                    .h(rems(scale::ROW))
                     .flex()
                     .items_center()
                     .px_3()
@@ -144,7 +144,7 @@ impl Shell {
                     .id("status-caret")
                     .aria_label(format!("Line {line}, column {column}"))
                     .test_support()
-                    .h(rems(1.625))
+                    .h(rems(scale::ROW))
                     .flex()
                     .items_center()
                     .px_3()
@@ -160,7 +160,7 @@ impl Shell {
                     .id("status-zoom")
                     .aria_label(zoom.clone())
                     .test_support()
-                    .h(rems(1.625))
+                    .h(rems(scale::ROW))
                     .flex()
                     .items_center()
                     .px_3()
@@ -171,7 +171,13 @@ impl Shell {
             );
         }
         if !right.is_empty() {
-            bar = bar.right(div().flex().h(rems(1.625)).items_center().children(right));
+            bar = bar.right(
+                div()
+                    .flex()
+                    .h(rems(scale::ROW))
+                    .items_center()
+                    .children(right),
+            );
         }
         div()
             .id("status")

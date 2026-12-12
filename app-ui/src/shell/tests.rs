@@ -2570,11 +2570,11 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
-    // A 34px rail then the default 248px sidebar: the grab band is at 277..282.
+    // A 32px rail then the default 248px sidebar: the grab band is at 276..280.
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(280.),
+                x: px(278.),
                 y: px(120.),
             },
             Point {
@@ -2584,7 +2584,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
             cx,
         );
     });
-    assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 22.5);
+    assert_eq!(shell.read_with(cx, |shell, _| shell.sidebar_width), 22.625);
 
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
@@ -2598,12 +2598,12 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
             },
             cx,
         );
-        // The rail keeps its 34px; only the pane body clamps with the drag.
+        // The rail keeps its 32px; only the pane body clamps with the drag.
         let sidebar = window.find("sidebar").bounds();
         let rail = window.find("sidebar-rail").bounds();
         let links = window.find("tab-links").bounds();
         assert_eq!(sidebar.size.width, px(160.));
-        assert_eq!(rail.size.width, px(34.));
+        assert_eq!(rail.size.width, px(32.));
         assert!(links.right() <= rail.right());
     });
     assert_eq!(
@@ -2614,7 +2614,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
-                x: px(192.),
+                x: px(190.),
                 y: px(120.),
             },
             Point {
@@ -2642,7 +2642,7 @@ fn the_rail_pins_the_create_actions_below_the_panes(cx: &mut TestAppContext) {
         let new_note = window.find("rail-new-note").bounds();
         let new_folder = window.find("rail-new-folder").bounds();
         let notes = window.find("tab-notes").bounds();
-        assert_eq!(rail.size.width, px(34.));
+        assert_eq!(rail.size.width, px(32.));
         assert!(rail.left() <= new_note.left() && notes.right() <= rail.right());
         assert!(notes.bottom() <= new_note.top());
         assert!(new_note.bottom() <= new_folder.top());
@@ -2753,8 +2753,8 @@ fn dragging_the_right_sided_sidebar_edge_resizes(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_sidebar_side(cx)));
 
-    // An 800px window puts the 34px rail at 766..800, the right sidebar at
-    // 518..766 and its grab band at 518..523.
+    // An 800px window puts the 32px rail at 768..800, the right sidebar at
+    // 518..768 and its grab band at 518..523.
     let _ = cx.update_window(handle, |_, window, cx| {
         window.drag(
             Point {
@@ -5330,7 +5330,7 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some("[ ] today task · tasks")
+            Some("[ ] today task - tasks")
         );
         assert_eq!(
             window.find("calendar-day-event-0").label(),
@@ -5378,7 +5378,7 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
         // The refresh re-sorted the open task to the first slot.
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some("[ ] second task · tasks")
+            Some("[ ] second task - tasks")
         );
         window.click("calendar-day-task-0", cx);
     })
@@ -5667,7 +5667,7 @@ fn calendar_tasks_render_when_events_fail(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-sidebar-error").is_some());
         assert_eq!(
             window.find("calendar-day-task-0").label(),
-            Some("[ ] today task · tasks")
+            Some("[ ] today task - tasks")
         );
         let header = window
             .find("calendar-day-header")
@@ -6472,7 +6472,7 @@ fn the_event_editor_marks_a_series(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("calendar-editor-series").label(),
-            Some("Series · only the stored occurrence is shown")
+            Some("Series - only the stored occurrence is shown")
         );
     })
     .expect("series line");
@@ -6720,23 +6720,23 @@ fn tasks_by_due_groups_tasks_and_opens_notes(cx: &mut TestAppContext) {
             Some("No due date")
         );
         let overdue_task = format!(
-            "[ ] overdue task · {} {}",
+            "[ ] overdue task - {} {}",
             yesterday.day(),
             yesterday.strftime("%b")
         );
         assert_eq!(window.find("task-0").label(), Some(overdue_task.as_str()));
         assert_eq!(
             window.find("task-1").label(),
-            Some("[ ] today task · alpha")
+            Some("[ ] today task - alpha")
         );
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] tomorrow task · beta")
+            Some("[ ] tomorrow task - beta")
         );
-        assert_eq!(window.find("task-3").label(), Some("[ ] later task · beta"));
+        assert_eq!(window.find("task-3").label(), Some("[ ] later task - beta"));
         assert_eq!(
             window.find("task-4").label(),
-            Some("[ ] no due task · beta")
+            Some("[ ] no due task - beta")
         );
         assert!(window.try_find("task-5").is_none(), "done task is hidden");
         assert!(
@@ -6870,7 +6870,7 @@ fn by_due_refreshes_after_saving_the_open_note(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let today_task = "[ ] saved task · alpha";
+        let today_task = "[ ] saved task - alpha";
         let labels: Vec<String> = (0..8)
             .filter_map(|index| {
                 window
@@ -6922,16 +6922,16 @@ fn tasks_tab_lists_open_tasks_first_with_metadata(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] alpha task · 20 Nov")
+            Some("[ ] alpha task - 20 Nov")
         );
-        assert_eq!(window.find("task-1").label(), Some("[ ] later task · high"));
+        assert_eq!(window.find("task-1").label(), Some("[ ] later task - high"));
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · sched 21 Nov")
+            Some("[ ] beta task - sched 21 Nov")
         );
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] done task · 19 Nov")
+            Some("[x] done task - 19 Nov")
         );
         assert_eq!(window.find("task-0").selected(), Some(true));
         let status = window.find("status-vault");
@@ -6958,7 +6958,7 @@ fn narrow_tasks_pane_gives_the_title_the_row(cx: &mut TestAppContext) {
         // A section header stays on one line instead of wrapping into its row.
         assert_eq!(
             window.find("task-group-no-project").label(),
-            Some("No project · 3 open")
+            Some("No project - 3 open")
         );
     })
     .expect("narrow tasks");
@@ -7026,7 +7026,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         assert!(!tab_dirty(window, shell.read(cx), cx));
         assert_eq!(
             window.find("task-3").label(),
-            Some("[x] beta task · sched 21 Nov")
+            Some("[x] beta task - sched 21 Nov")
         );
         window.press("end", cx);
         window.press("space", cx);
@@ -7039,7 +7039,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-2").label(),
-            Some("[ ] beta task · sched 21 Nov")
+            Some("[ ] beta task - sched 21 Nov")
         );
     })
     .expect("beta open again");
@@ -7139,7 +7139,7 @@ fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
         // The refresh dropped alpha's tasks; only beta's task remains.
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] beta task · sched 21 Nov")
+            Some("[ ] beta task - sched 21 Nov")
         );
         assert!(window.try_find("task-1").is_none());
     })
@@ -7245,7 +7245,7 @@ fn quick_capture_refreshes_the_tasks_pane(cx: &mut TestAppContext) {
         assert!(
             labels
                 .iter()
-                .any(|label| label == "[ ] captured task · 2 Dec"),
+                .any(|label| label == "[ ] captured task - 2 Dec"),
             "captured task missing from {labels:?}"
         );
         let status = window.find("status-vault");
@@ -7395,7 +7395,7 @@ fn empty_by_due_offers_the_closed_tasks(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
         assert_eq!(window.find("task-group-project").selected(), Some(true));
-        assert_eq!(window.find("task-0").label(), Some("[x] done task · alpha"));
+        assert_eq!(window.find("task-0").label(), Some("[x] done task - alpha"));
     })
     .expect("show all tasks");
 }
@@ -7411,7 +7411,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         assert_eq!(window.find("tab-projects").selected(), Some(true));
-        assert_eq!(window.find("project-0").label(), Some("Sic · 1 open"));
+        assert_eq!(window.find("project-0").label(), Some("Sic - 1 open"));
         assert!(
             window.try_find("project-1").is_none(),
             "no legacy project rows"
@@ -7437,7 +7437,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert_eq!(window.find("project-path").label(), Some("Projects/Sic"));
         assert_eq!(
             window.find("project-tasks-heading").label(),
-            Some("Tasks · 1 open")
+            Some("Tasks - 1 open")
         );
         assert!(
             window.try_find("project-events-heading").is_none(),
@@ -7459,7 +7459,7 @@ fn projects_pane_lists_projects_and_reports_bad_files(cx: &mut TestAppContext) {
         assert!(window.try_find("project-repo-commit").is_none());
         assert_eq!(
             window.find("task-0").label(),
-            Some("[ ] model task · due 2026-12-01 · alpha")
+            Some("[ ] model task - due 2026-12-01 - alpha")
         );
         assert!(
             window.try_find("task-1").is_none(),
@@ -7559,9 +7559,9 @@ fn a_type_project_note_is_an_ordinary_note(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-group-no-project").label(),
-            Some("No project · 1 open")
+            Some("No project - 1 open")
         );
-        assert_eq!(window.find("task-0").label(), Some("[ ] legacy task · Zed"));
+        assert_eq!(window.find("task-0").label(), Some("[ ] legacy task - Zed"));
         assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
     })
     .expect("tasks group by folder");
@@ -10169,14 +10169,14 @@ fn tasks_pane_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-group-Projects/Sic/_project.md").label(),
-            Some("Sic · 1 open")
+            Some("Sic - 1 open")
         );
         assert_eq!(
             window.find("task-group-Projects/Zed/_project.md").label(),
-            Some("Zed · 1 open")
+            Some("Zed - 1 open")
         );
-        assert_eq!(window.find("task-0").label(), Some("[ ] model task · sic"));
-        assert_eq!(window.find("task-1").label(), Some("[ ] zed task · zed"));
+        assert_eq!(window.find("task-0").label(), Some("[ ] model task - sic"));
+        assert_eq!(window.find("task-1").label(), Some("[ ] zed task - zed"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("2 open tasks"), "status was {status:?}");
@@ -10551,7 +10551,7 @@ fn clicking_a_task_marker_toggles_without_opening_the_note(cx: &mut TestAppConte
             window
                 .try_find(format!("task-{index}"))
                 .and_then(|row| row.label().map(str::to_owned))
-                .is_some_and(|label| label == "[x] later task · high")
+                .is_some_and(|label| label == "[x] later task - high")
         });
         assert!(toggled, "the toggled row is listed");
         // The marker is a direct action, not a cursor move.

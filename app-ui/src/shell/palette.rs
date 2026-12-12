@@ -528,7 +528,7 @@ impl Shell {
                         div()
                             .id(id.clone())
                             .test_support()
-                            .aria_label(format!("{title} · {path} · {snippet}"))
+                            .aria_label(format!("{title} - {path} - {snippet}"))
                             .flex()
                             .flex_col()
                             .w_full()
@@ -663,7 +663,7 @@ impl Shell {
             ),
         };
         let command = command
-            .max_h(rems(20.))
+            .max_h(rems(scale::PALETTE_MAX_H))
             .on_confirm(move |index, window, cx| {
                 let _ = confirm.update(cx, |shell, cx| shell.confirm_palette(index, window, cx));
             })
@@ -715,7 +715,7 @@ impl Shell {
         let panel = overlay_enter(
             div()
                 .relative()
-                .w(rems(37.5))
+                .w(rems(scale::PALETTE))
                 .max_w_full()
                 .flex()
                 .flex_col()
@@ -734,7 +734,7 @@ impl Shell {
                 .flex()
                 .justify_center()
                 .items_start()
-                .pt(rems(4.5))
+                .pt(rems(scale::PANEL_TOP))
                 .bg(overlay)
                 .on_action(cx.listener(Self::dismiss_palette))
                 .child(panel),
