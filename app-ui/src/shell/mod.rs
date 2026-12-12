@@ -104,14 +104,14 @@ const SIDEBAR_LABEL_MIN: f32 = crate::scale::SIDEBAR_LABEL_MIN;
 /// so the sidebar drops the fact and the title keeps its text.
 const SIDEBAR_METADATA_MIN: f32 = crate::scale::SIDEBAR_METADATA_MIN;
 
-/// shortcut: one fixed capture note at the vault root, upgrade when settings gain a
-/// configurable capture target or daily notes.
-const CAPTURE_NOTE: &str = "Inbox.md";
+/// The per-folder capture note of a project. The vault's own inbox is the `inbox`
+/// setting; this name goes away with per-folder inboxes in M15-005.
+const PROJECT_INBOX: &str = "Inbox.md";
 
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 21] = [
+const COMMANDS: [(&str, CommandId); 22] = [
     ("Go to note", CommandId::Notes),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
@@ -119,6 +119,7 @@ const COMMANDS: [(&str, CommandId); 21] = [
     ("New project", CommandId::NewProject),
     ("Use folder as project", CommandId::UseFolder),
     ("Capture task", CommandId::CaptureTask),
+    ("Open inbox", CommandId::OpenInbox),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
     ("Go to tasks", CommandId::Tasks),
@@ -156,6 +157,7 @@ enum CommandId {
     ChangeRepository,
     RemoveRepository,
     CaptureTask,
+    OpenInbox,
     SetDueDate,
     ClearDueDate,
     NewEvent,
@@ -461,6 +463,8 @@ pub struct Shell {
     due_message: Option<String>,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
+    /// The vault's capture note, the `inbox` setting; vault-relative.
+    inbox: String,
     /// Notes-pane and vault results or refusals shown as a bottom-right toast.
     notes_notice: Option<Notice>,
     /// Bumped per notice so a stale dismiss timer cannot clear a newer one.
@@ -1077,7 +1081,9 @@ impl Shell {
             TreeRows::build(view, &collapsed, tree_row_height(zoom))
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
-        Self {
+        let config = vault_config(app.as_ref(), vault.as_ref().map(|view| view.vault.root()));
+        let config_notice = config_notice(&config.warnings);
+        let mut shell = Self {
             focus,
             vault,
             error,
@@ -1101,6 +1107,7 @@ impl Shell {
             due_prompt: None,
             due_message: None,
             capture_message: None,
+            inbox: config.settings.inbox,
             notes_notice: None,
             notice_seq: 0,
             entry_message: None,
@@ -1140,7 +1147,12 @@ impl Shell {
             project_open: None,
             project_load_id: 0,
             repo_message: None,
+        };
+        // An unreadable settings or keymap file keeps defaults; say so where it is seen.
+        if let Some(notice) = config_notice {
+            shell.show_notice(notice, cx);
         }
+        shell
     }
 
     /// Show an action result as the window's one toast. A confirmation schedules
@@ -1164,6 +1176,10 @@ impl Shell {
             .ok();
         })
         .detach();
+    }
+
+    fn vault_root(&self) -> Option<&Path> {
+        self.vault.as_ref().map(|view| view.vault.root())
     }
 
     fn active_tab(&self) -> Option<&NoteView> {

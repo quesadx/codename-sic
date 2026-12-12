@@ -131,7 +131,7 @@ pub(super) fn task_marker(status: &str) -> &'static str {
     }
 }
 
-pub(super) fn task_details(task: &TaskRecord) -> String {
+pub(super) fn task_details(task: &TaskRecord, inbox: &str) -> String {
     let mut details = Vec::new();
     if let Some(due) = &task.due {
         details.push(format!("due {due}"));
@@ -142,7 +142,7 @@ pub(super) fn task_details(task: &TaskRecord) -> String {
     if let Some(priority) = &task.priority {
         details.push(priority.clone());
     }
-    if let Some(source) = task_source(task) {
+    if let Some(source) = task_source(task, inbox) {
         details.push(source);
     }
     details.join(" - ")
@@ -152,7 +152,7 @@ pub(super) fn task_details(task: &TaskRecord) -> String {
 ///
 /// The grouping already names one axis, so the row names the other; a joined
 /// detail line would leave the title a few characters at the default width.
-pub(super) fn sidebar_task_detail(task: &TaskRecord, show_due: bool) -> String {
+pub(super) fn sidebar_task_detail(task: &TaskRecord, show_due: bool, inbox: &str) -> String {
     let date = if show_due {
         task.due.as_deref().or(task.scheduled.as_deref())
     } else {
@@ -169,7 +169,7 @@ pub(super) fn sidebar_task_detail(task: &TaskRecord, show_due: bool) -> String {
         }
     })
     .or_else(|| task.priority.clone())
-    .or_else(|| task_source(task))
+    .or_else(|| task_source(task, inbox))
     .unwrap_or_default()
 }
 
@@ -181,10 +181,10 @@ fn short_date(value: &str) -> String {
     )
 }
 
-/// The source note's display name, unless it is the default capture note.
-fn task_source(task: &TaskRecord) -> Option<String> {
+/// The source note's display name, unless it is the vault inbox.
+fn task_source(task: &TaskRecord, inbox: &str) -> Option<String> {
     let source = task.path.rsplit('/').next().unwrap_or(&task.path);
-    (source != "Inbox.md").then(|| source.strip_suffix(".md").unwrap_or(source).to_owned())
+    (task.path != inbox).then(|| source.strip_suffix(".md").unwrap_or(source).to_owned())
 }
 
 /// Open tasks first, then cancelled and done, each by due date and source order.
@@ -268,6 +268,7 @@ pub(super) fn calendar_task_row(
     index: usize,
     task: &TaskRecord,
     show_details: bool,
+    inbox: &str,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static + use<> {
     let theme = cx.theme();
@@ -279,7 +280,7 @@ pub(super) fn calendar_task_row(
     // The day header already names the date; the row carries the other fact
     // (priority, then source note) so the title keeps its width.
     let details = if show_details {
-        sidebar_task_detail(task, false)
+        sidebar_task_detail(task, false, inbox)
     } else {
         String::new()
     };

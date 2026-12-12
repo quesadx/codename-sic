@@ -85,12 +85,12 @@ pub fn run() {
         }
     };
 
-    let config = app_runtime::Config::load(&runtime.paths);
+    let cli_vault = std::env::args_os().nth(1).map(PathBuf::from);
+    // The vault about to open supplies its own keymap and theme; the shell shows any
+    // file warnings when it loads the same files.
+    let config = app_runtime::Config::load_for(&runtime.paths, cli_vault.as_deref());
     let paths = runtime.paths.clone();
-    let vault = startup_vault(
-        std::env::args_os().nth(1).map(PathBuf::from),
-        &config.settings,
-    );
+    let vault = startup_vault(cli_vault, &config.settings);
     let keymap = config.keymap;
     let theme = config.settings.theme;
     gpui_kit::application()
@@ -240,6 +240,7 @@ mod tests {
         let settings = app_runtime::Settings {
             vault: Some("/configured".into()),
             theme: app_runtime::Theme::Light,
+            ..Default::default()
         };
 
         assert_eq!(

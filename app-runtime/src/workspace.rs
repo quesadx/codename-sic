@@ -36,9 +36,27 @@ pub struct Workspace {
     pub task_grouping: TaskGrouping,
 }
 
+/// The vault's own state directory: durable settings and keymap beside the disposable
+/// `workspace.json` (D-0048).
+pub fn ksic_dir(root: &Path) -> PathBuf {
+    root.join(".ksic")
+}
+
+/// Create `.ksic/` and, once, a `.gitignore` for the one disposable file so the rest
+/// commits with the vault. An existing `.gitignore` is the user's and is left alone.
+fn ensure_ksic_dir(root: &Path) -> std::io::Result<PathBuf> {
+    let dir = ksic_dir(root);
+    fs::create_dir_all(&dir)?;
+    let ignore = dir.join(".gitignore");
+    if !ignore.exists() {
+        crate::config::write_atomic(&ignore, b"workspace.json\n")?;
+    }
+    Ok(dir)
+}
+
 impl Workspace {
     pub fn path(root: &Path) -> PathBuf {
-        root.join(".ksic").join("workspace.json")
+        ksic_dir(root).join("workspace.json")
     }
 
     /// Read the workspace; a missing, unreadable or malformed file is empty.
@@ -62,10 +80,7 @@ impl Workspace {
 
     /// Write the workspace atomically, creating `.ksic` on first use.
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
-        let path = Self::path(root);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        let path = ensure_ksic_dir(root)?.join("workspace.json");
         let text = serde_json_lenient::to_string_pretty(self)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         crate::config::write_atomic(&path, text.as_bytes())
@@ -109,5 +124,25 @@ mod tests {
         let workspace = Workspace::load(root);
         assert_eq!(workspace.task_grouping, TaskGrouping::Project);
         assert_eq!(workspace.tabs, ["a.md"]);
+    }
+
+    #[test]
+    fn saving_writes_a_gitignore_for_only_the_disposable_file() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let ignore = temp.path().join(".ksic/.gitignore");
+
+        Workspace::default().save(temp.path()).expect("save");
+        assert_eq!(
+            fs::read_to_string(&ignore).expect("ignore"),
+            "workspace.json\n"
+        );
+
+        // A later save, or a hand-edited file, is never rewritten.
+        fs::write(&ignore, "workspace.json\nmine\n").expect("edit");
+        Workspace::default().save(temp.path()).expect("save again");
+        assert_eq!(
+            fs::read_to_string(&ignore).expect("ignore"),
+            "workspace.json\nmine\n"
+        );
     }
 }

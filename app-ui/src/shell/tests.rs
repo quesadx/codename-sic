@@ -202,16 +202,16 @@ fn due_groups_open_tasks_by_due_date() {
 fn sidebar_task_detail_names_the_axis_the_group_does_not() {
     let mut task = task_record("folder/alpha.md", "todo", "task", Some("2026-11-20"), 0);
 
-    assert_eq!(sidebar_task_detail(&task, true), "20 Nov");
-    assert_eq!(sidebar_task_detail(&task, false), "alpha");
+    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "20 Nov");
+    assert_eq!(sidebar_task_detail(&task, false, "Inbox.md"), "alpha");
 
     task.due = None;
     task.scheduled = Some("2026-11-21".to_owned());
-    assert_eq!(sidebar_task_detail(&task, true), "sched 21 Nov");
+    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "sched 21 Nov");
 
     task.scheduled = None;
     task.priority = Some("high".to_owned());
-    assert_eq!(sidebar_task_detail(&task, true), "high");
+    assert_eq!(sidebar_task_detail(&task, true, "Inbox.md"), "high");
 }
 
 #[test]
@@ -3067,11 +3067,11 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New project",
                 "Use folder as project",
                 "Capture task",
+                "Open inbox",
                 "New calendar event",
                 // The palette shows the rows that fit; grouping commands follow.
                 "Go to calendar",
-                "Go to tasks",
-                "Tasks by due"
+                "Go to tasks"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -7859,7 +7859,11 @@ fn project_new_task_captures_into_the_project_inbox(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("project-dashboard").is_some());
-        assert_eq!(window.find("task-1").label(), Some("[ ] ship parser"));
+        // Only the vault inbox hides its name; a per-folder Inbox.md is an ordinary note.
+        assert_eq!(
+            window.find("task-1").label(),
+            Some("[ ] ship parser - Inbox")
+        );
     })
     .expect("the task appears on the page");
 }
@@ -10827,4 +10831,173 @@ fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let label = cx.update(|cx| shell.read(cx).view_tab_label());
     assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
+}
+
+/// A shell over `vault` with throwaway app directories, so its `.ksic/` files load.
+fn open_shell_with_app_paths(
+    vault: &Path,
+    config: &Path,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let app = AppPaths::from_dirs(
+        config.to_path_buf(),
+        config.join("data"),
+        config.join("state"),
+    );
+    open_shell_with_paths(
+        Some(vault.to_path_buf()),
+        ShellPaths {
+            app: Some(app),
+            ..Default::default()
+        },
+        cx,
+    )
+}
+
+#[test]
+fn a_task_row_hides_its_source_only_for_the_inbox() {
+    let inbox = task_record("Todo.md", "todo", "task", None, 0);
+    let other = task_record("Inbox.md", "todo", "task", None, 0);
+    let nested = task_record("Course/Todo.md", "todo", "task", None, 0);
+
+    assert_eq!(sidebar_task_detail(&inbox, false, "Todo.md"), "");
+    // The old default name is an ordinary note once the setting moves.
+    assert_eq!(sidebar_task_detail(&other, false, "Todo.md"), "Inbox");
+    assert_eq!(sidebar_task_detail(&nested, false, "Todo.md"), "Todo");
+    assert_eq!(sidebar_task_detail(&other, false, "Inbox.md"), "");
+}
+
+#[gpui_kit::test]
+fn the_inbox_setting_is_the_capture_note(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let config = tempfile::tempdir().expect("temp config");
+    write(
+        &vault.path().join(".ksic/settings.json"),
+        r#"{"inbox":"Todo.md"}"#,
+    );
+    write(&vault.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Todo.md");
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.capture_task("buy milk", None, window, cx)
+        });
+    })
+    .expect("capture");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(vault.path().join("Todo.md")).expect("inbox"),
+        "- [ ] buy milk\n"
+    );
+    assert!(!vault.path().join("Inbox.md").exists());
+}
+
+#[gpui_kit::test]
+fn without_a_setting_the_inbox_is_inbox_md(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let config = tempfile::tempdir().expect("temp config");
+    write(&vault.path().join("note.md"), "# Note\n");
+    let (_, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
+    cx.run_until_parked();
+
+    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Inbox.md");
+    assert!(cx.update(|cx| shell.read(cx).notes_notice.is_none()));
+}
+
+#[gpui_kit::test]
+fn open_inbox_creates_and_opens_the_configured_note(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let config = tempfile::tempdir().expect("temp config");
+    write(
+        &vault.path().join(".ksic/settings.json"),
+        r#"{"inbox":"Notes/Todo.md"}"#,
+    );
+    write(&vault.path().join("Notes/other.md"), "# Other\n");
+    let (handle, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
+    cx.run_until_parked();
+    assert!(!vault.path().join("Notes/Todo.md").exists());
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_inbox(window, cx));
+    })
+    .expect("open inbox");
+    cx.run_until_parked();
+
+    assert!(vault.path().join("Notes/Todo.md").is_file());
+    let active = cx.update(|cx| shell.read(cx).active_tab().map(|tab| tab.path.clone()));
+    assert_eq!(active.as_deref(), Some("Notes/Todo.md"));
+
+    // A second use opens the same note instead of failing or replacing it.
+    write(&vault.path().join("Notes/Todo.md"), "- [ ] kept\n");
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_inbox(window, cx));
+    })
+    .expect("open inbox again");
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(vault.path().join("Notes/Todo.md")).expect("inbox"),
+        "- [ ] kept\n"
+    );
+}
+
+#[gpui_kit::test]
+fn open_inbox_is_a_palette_command(cx: &mut TestAppContext) {
+    assert!(
+        COMMANDS
+            .iter()
+            .any(|(label, id)| { *label == "Open inbox" && *id == CommandId::OpenInbox })
+    );
+    let vault = tempfile::tempdir().expect("temp vault");
+    write(&vault.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(vault.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("open inbox", window, cx));
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("run Open inbox");
+    cx.run_until_parked();
+
+    assert!(vault.path().join("Inbox.md").is_file());
+    let active = cx.update(|cx| shell.read(cx).active_tab().map(|tab| tab.path.clone()));
+    assert_eq!(active.as_deref(), Some("Inbox.md"));
+}
+
+#[gpui_kit::test]
+fn an_unreadable_vault_file_warns_and_is_left_alone(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let config = tempfile::tempdir().expect("temp config");
+    let broken = r#"{"inbox": "Todo.md", "#;
+    write(&vault.path().join(".ksic/settings.json"), broken);
+    write(&vault.path().join("note.md"), "# Note\n");
+    let (_, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
+    cx.run_until_parked();
+
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("a visible warning");
+    assert_eq!(notice.tone, NoticeTone::Danger);
+    assert!(
+        notice.message.contains("settings.json"),
+        "{}",
+        notice.message
+    );
+    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Inbox.md");
+    assert_eq!(
+        fs::read_to_string(vault.path().join(".ksic/settings.json")).expect("settings"),
+        broken
+    );
 }

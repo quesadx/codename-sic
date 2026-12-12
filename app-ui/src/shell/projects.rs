@@ -963,7 +963,7 @@ impl Shell {
         let folder = project.folder.clone();
         let note_target = (!folder.is_empty()).then(|| folder.clone());
         let event_folder = folder.clone();
-        let inbox = join_path(Some(&folder), CAPTURE_NOTE);
+        let inbox = join_path(Some(&folder), PROJECT_INBOX);
         let hover = theme.list_hover;
 
         let actions = div()
@@ -1263,7 +1263,7 @@ impl Shell {
                             index,
                             &tasks[index],
                             self.task_selected == index,
-                            task_details(&tasks[index]),
+                            task_details(&tasks[index], &self.inbox),
                             cx,
                         )
                         .into_any_element(),

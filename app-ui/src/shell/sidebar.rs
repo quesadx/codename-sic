@@ -652,7 +652,11 @@ impl Shell {
                                                 let details = if shell.sidebar_width
                                                     >= SIDEBAR_METADATA_MIN
                                                 {
-                                                    sidebar_task_detail(task, *show_due)
+                                                    sidebar_task_detail(
+                                                        task,
+                                                        *show_due,
+                                                        &shell.inbox,
+                                                    )
                                                 } else {
                                                     String::new()
                                                 };
@@ -954,6 +958,7 @@ impl Shell {
                             index,
                             &tasks[index],
                             self.sidebar_width >= SIDEBAR_METADATA_MIN,
+                            &self.inbox,
                             cx,
                         )
                         .into_any_element(),

@@ -219,6 +219,25 @@ impl Notice {
     }
 }
 
+/// The vault's settings and keymap, or defaults when there are no app directories
+/// (unit tests) or no vault.
+pub(super) fn vault_config(app: Option<&AppPaths>, root: Option<&Path>) -> app_runtime::Config {
+    match (app, root) {
+        (Some(paths), Some(root)) => app_runtime::Config::load_for(paths, Some(root)),
+        _ => app_runtime::Config::default(),
+    }
+}
+
+/// One toast for files that were unreadable and left alone: the first problem and a
+/// count, so a second broken file is not hidden.
+pub(super) fn config_notice(warnings: &[String]) -> Option<Notice> {
+    let first = warnings.first()?;
+    Some(Notice::danger(match warnings.len() {
+        1 => first.clone(),
+        more => format!("{first} (+{} more)", more - 1),
+    }))
+}
+
 /// The shared inline notice: 12px text in the tone's colour. Info is muted;
 /// Danger is the theme's error colour. The ARIA role follows the tone so the
 /// meaning is not carried by colour alone.

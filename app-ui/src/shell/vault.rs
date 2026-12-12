@@ -60,6 +60,10 @@ impl Shell {
         };
         let root = opened.vault.root().to_path_buf();
         let saved = self.app_paths.as_ref().map(|paths| paths.save_vault(&root));
+        // shortcut: only the inbox follows a vault switch; its keymap and theme apply
+        // from the next launch, upgrade when bindings can be rebound at runtime.
+        let config = vault_config(self.app_paths.as_ref(), Some(&root));
+        self.inbox = config.settings.inbox;
         let name = opened.name.clone();
         // The previous vault keeps its tabs when the user comes back to it.
         self.save_workspace();
@@ -119,7 +123,8 @@ impl Shell {
             Some(Err(error)) => Notice::danger(format!(
                 "Vault opened, but settings.json was not updated: {error}"
             )),
-            _ => Notice::info(format!("Opened vault {name}.")),
+            _ => config_notice(&config.warnings)
+                .unwrap_or_else(|| Notice::info(format!("Opened vault {name}."))),
         };
         self.show_notice(notice, cx);
         self.pane = SidebarPane::Notes;

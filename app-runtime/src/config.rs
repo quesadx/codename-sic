@@ -9,11 +9,27 @@ use serde_json_lenient::{Map, Value};
 
 use crate::AppPaths;
 
-/// Startup settings loaded from the app-runtime config directory.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// The vault note capture appends to when no other target applies.
+pub const DEFAULT_INBOX: &str = "Inbox.md";
+
+/// Startup settings: `<vault>/.ksic/settings.json`, else the config directory's file.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
+    /// Always read from the config directory: it is needed before any vault is open.
     pub vault: Option<PathBuf>,
     pub theme: Theme,
+    /// Vault-relative path of the capture inbox note.
+    pub inbox: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            vault: None,
+            theme: Theme::default(),
+            inbox: DEFAULT_INBOX.to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -44,6 +60,9 @@ pub struct Keymap {
 pub struct Config {
     pub settings: Settings,
     pub keymap: Keymap,
+    /// Files that could not be read or parsed. Defaults were used and the files were
+    /// left untouched; the UI shows these so the user can fix them.
+    pub warnings: Vec<String>,
 }
 
 /// A settings write that was refused instead of losing the user's file.
@@ -70,30 +89,50 @@ impl AppPaths {
     /// shortcut note on [`write_atomic`].
     pub fn save_vault(&self, vault: &Path) -> Result<(), SaveSettingsError> {
         let vault = vault.to_str().ok_or(SaveSettingsError::PathNotUtf8)?;
-        self.save_setting("vault", Value::String(vault.to_owned()))
-    }
-
-    /// Write the theme into `settings.json`, keeping every other field.
-    pub fn save_theme(&self, theme: Theme) -> Result<(), SaveSettingsError> {
-        self.save_setting("theme", Value::String(theme.as_str().to_owned()))
-    }
-
-    /// Read-modify-write one top-level field of `settings.json`.
-    fn save_setting(&self, key: &str, value: Value) -> Result<(), SaveSettingsError> {
         let path = self.config_dir().join("settings.json");
-        let mut settings = match fs::read_to_string(&path) {
-            Ok(text) => match serde_json_lenient::from_str(&text) {
-                Ok(Value::Object(settings)) => settings,
-                _ => return Err(SaveSettingsError::NotAnObject),
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
-            Err(source) => return Err(SaveSettingsError::Io { path, source }),
-        };
-        settings.insert(key.to_owned(), value);
-        let text = serde_json_lenient::to_string_pretty(&Value::Object(settings))?;
-        write_atomic(&path, text.as_bytes())
-            .map_err(|source| SaveSettingsError::Io { path, source })
+        save_setting(&path, "vault", Value::String(vault.to_owned()))
     }
+
+    /// Write the theme into the settings file in effect for `vault`, keeping every
+    /// other field. A vault never gets a `.ksic/settings.json` from this call: without
+    /// one, the config directory's file is the one written.
+    pub fn save_theme(&self, vault: Option<&Path>, theme: Theme) -> Result<(), SaveSettingsError> {
+        let path = self.vault_file(vault, "settings.json");
+        save_setting(&path, "theme", Value::String(theme.as_str().to_owned()))
+    }
+
+    /// The file in effect for `name`: the vault's `.ksic/` copy when it exists, else the
+    /// config directory's. The old files are the read-through fallback and are never
+    /// moved or deleted.
+    pub fn vault_file(&self, vault: Option<&Path>, name: &str) -> PathBuf {
+        vault
+            .map(|root| crate::workspace::ksic_dir(root).join(name))
+            .filter(|path| path.exists())
+            .unwrap_or_else(|| self.config_dir().join(name))
+    }
+}
+
+/// Read-modify-write one top-level field of a settings file.
+fn save_setting(path: &Path, key: &str, value: Value) -> Result<(), SaveSettingsError> {
+    let mut settings = match fs::read_to_string(path) {
+        Ok(text) => match serde_json_lenient::from_str(&text) {
+            Ok(Value::Object(settings)) => settings,
+            _ => return Err(SaveSettingsError::NotAnObject),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Map::new(),
+        Err(source) => {
+            return Err(SaveSettingsError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    };
+    settings.insert(key.to_owned(), value);
+    let text = serde_json_lenient::to_string_pretty(&Value::Object(settings))?;
+    write_atomic(path, text.as_bytes()).map_err(|source| SaveSettingsError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 // shortcut: the settings rewrite drops JSONC comments, upgrade when settings
@@ -122,27 +161,53 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 impl Config {
+    /// Read the settings and keymap for the configured vault.
+    pub fn load(paths: &AppPaths) -> Self {
+        Self::load_for(paths, None)
+    }
+
     /// Read both files without creating or rewriting them. Bad input only warns.
+    ///
+    /// `vault` is the vault about to open (a command-line argument); without it the
+    /// configured one. Its `.ksic/settings.json` and `.ksic/keymap.json` win when they
+    /// exist, otherwise the config directory's files are read, so existing users keep
+    /// their bindings. A vault file that exists but cannot be read keeps the defaults
+    /// instead of silently falling through to another file.
     ///
     /// Each settings section is parsed on its own, so one bad value does not discard the
     /// vault or theme settings around it.
-    pub fn load(paths: &AppPaths) -> Self {
+    pub fn load_for(paths: &AppPaths, vault: Option<&Path>) -> Self {
         let config_dir = paths.config_dir();
-        let settings_path = config_dir.join("settings.json");
-        let settings = match load_value(&settings_path, "settings") {
-            Some(Value::Object(map)) => map,
-            Some(_) => {
-                tracing::warn!(
-                    path = %settings_path.display(),
-                    "ignoring settings file: the top level must be an object"
-                );
-                Map::new()
-            }
-            None => Map::new(),
+        let mut warnings = Vec::new();
+        let global_path = config_dir.join("settings.json");
+        let global = settings_map(&global_path, &mut warnings);
+
+        // `vault` is only meaningful in the config directory: it is read before any
+        // vault is open.
+        let home = dirs::home_dir();
+        let configured = optional_field::<String>(&global, "vault", &global_path)
+            .as_deref()
+            .and_then(|value| {
+                resolve_vault(value, config_dir, home.as_deref())
+                    .map_err(|error| {
+                        tracing::warn!(
+                            path = %global_path.display(),
+                            "ignoring vault setting: {error}"
+                        );
+                    })
+                    .ok()
+            });
+        let root = vault.map(Path::to_path_buf).or_else(|| configured.clone());
+
+        let settings_path = paths.vault_file(root.as_deref(), "settings.json");
+        let settings = if settings_path == global_path {
+            global
+        } else {
+            settings_map(&settings_path, &mut warnings)
         };
         let unknown: Vec<_> = settings
             .keys()
-            .filter(|key| !matches!(key.as_str(), "vault" | "theme"))
+            .filter(|key| !matches!(key.as_str(), "vault" | "theme" | "inbox"))
             .map(String::as_str)
             .collect();
         if !unknown.is_empty() {
@@ -152,27 +217,29 @@ impl Config {
                 "ignoring unknown settings fields"
             );
         }
-
-        let home = dirs::home_dir();
-        let vault = optional_field::<String>(&settings, "vault", &settings_path)
-            .as_deref()
+        let inbox = optional_field::<String>(&settings, "inbox", &settings_path)
             .and_then(|value| {
-                resolve_vault(value, config_dir, home.as_deref())
-                    .map_err(|error| {
-                        tracing::warn!(
-                            path = %settings_path.display(),
-                            "ignoring vault setting: {error}"
-                        );
-                    })
-                    .ok()
-            });
+                let valid = valid_inbox(&value);
+                if !valid {
+                    warn(
+                        &mut warnings,
+                        &settings_path,
+                        format!("ignoring inbox {value:?}: use a vault-relative .md path"),
+                    );
+                }
+                valid.then_some(value)
+            })
+            .unwrap_or_else(|| DEFAULT_INBOX.to_owned());
+
+        let keymap_path = paths.vault_file(root.as_deref(), "keymap.json");
         let raw_keymap: KeymapFile =
-            load_json(&config_dir.join("keymap.json"), "keymap").unwrap_or_default();
+            load_json(&keymap_path, "keymap", &mut warnings).unwrap_or_default();
         Self {
             settings: Settings {
-                vault,
+                vault: configured,
                 theme: optional_field::<Theme>(&settings, "theme", &settings_path)
                     .unwrap_or_default(),
+                inbox,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -181,7 +248,41 @@ impl Config {
                     .map(|(action, binding)| (action, binding.into_strings()))
                     .collect(),
             },
+            warnings,
         }
+    }
+}
+
+/// An inbox is one visible vault note: relative, no `..`, no dot or plumbing folder.
+fn valid_inbox(value: &str) -> bool {
+    let path = Path::new(value);
+    path.extension().is_some_and(|ext| ext == "md")
+        && path.components().enumerate().all(|(index, part)| {
+            matches!(part, std::path::Component::Normal(name)
+                if !name.to_string_lossy().starts_with('.')
+                    && (index > 0 || name != "calendar"))
+        })
+}
+
+/// Log a file problem and keep it for the UI to show.
+fn warn(warnings: &mut Vec<String>, path: &Path, message: String) {
+    tracing::warn!(path = %path.display(), "{message}");
+    warnings.push(format!("{}: {message}", path.display()));
+}
+
+/// One settings file as a JSON object; missing, unreadable or malformed is empty.
+fn settings_map(path: &Path, warnings: &mut Vec<String>) -> Map<String, Value> {
+    match load_value(path, "settings", warnings) {
+        Some(Value::Object(map)) => map,
+        Some(_) => {
+            warn(
+                warnings,
+                path,
+                "ignoring settings file: the top level must be an object".to_owned(),
+            );
+            Map::new()
+        }
+        None => Map::new(),
     }
 }
 
@@ -207,39 +308,39 @@ struct KeymapFile {
     bindings: BTreeMap<String, Binding>,
 }
 
-fn load_value(path: &Path, kind: &str) -> Option<Value> {
+fn load_value(path: &Path, kind: &str, warnings: &mut Vec<String>) -> Option<Value> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(error) => {
-            tracing::warn!(
-                path = %path.display(),
-                "could not read {kind} file; using built-in defaults: {error}"
-            );
+            let message = format!("could not read {kind} file; using built-in defaults: {error}");
+            warn(warnings, path, message);
             return None;
         }
     };
     match serde_json_lenient::from_str(&text) {
         Ok(value) => Some(value),
         Err(error) => {
-            tracing::warn!(
-                path = %path.display(),
-                "ignoring malformed {kind} file; using built-in defaults: {error}"
-            );
+            let message =
+                format!("ignoring malformed {kind} file; using built-in defaults: {error}");
+            warn(warnings, path, message);
             None
         }
     }
 }
 
-fn load_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Option<T> {
-    let value = load_value(path, kind)?;
+fn load_json<T: DeserializeOwned>(
+    path: &Path,
+    kind: &str,
+    warnings: &mut Vec<String>,
+) -> Option<T> {
+    let value = load_value(path, kind, warnings)?;
     match serde_json_lenient::from_value(value) {
         Ok(value) => Some(value),
         Err(error) => {
-            tracing::warn!(
-                path = %path.display(),
-                "ignoring malformed {kind} file; using built-in defaults: {error}"
-            );
+            let message =
+                format!("ignoring malformed {kind} file; using built-in defaults: {error}");
+            warn(warnings, path, message);
             None
         }
     }
@@ -334,6 +435,7 @@ mod tests {
             Settings {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
+                inbox: DEFAULT_INBOX.to_owned(),
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -353,7 +455,10 @@ mod tests {
         )
         .expect("bad keymap");
 
-        assert_eq!(Config::load(&paths(temp.path())), Config::default());
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings, Settings::default());
+        assert_eq!(config.keymap, Keymap::default());
+        assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
 
         fs::write(temp.path().join("settings.json"), r#"{"theme":"light"}"#)
             .expect("valid settings");
@@ -472,7 +577,7 @@ mod tests {
         .expect("settings fixture");
 
         paths(temp.path())
-            .save_theme(Theme::Light)
+            .save_theme(None, Theme::Light)
             .expect("save theme");
 
         let config = Config::load(&paths(temp.path()));
@@ -495,5 +600,227 @@ mod tests {
             fs::read_to_string(temp.path().join("settings.json")).expect("settings"),
             broken
         );
+    }
+
+    /// A vault root with an optional `.ksic/<name>` file per entry.
+    fn vault_with(files: &[(&str, &str)]) -> TempDir {
+        let vault = tempfile::tempdir().expect("temp vault");
+        fs::create_dir_all(vault.path().join(".ksic")).expect("ksic dir");
+        for (name, text) in files {
+            fs::write(vault.path().join(".ksic").join(name), text).expect("vault file");
+        }
+        vault
+    }
+
+    #[test]
+    fn a_vault_without_ksic_files_falls_back_to_the_config_directory() {
+        let config = fixture();
+        let global_settings = r#"{"theme":"light"}"#;
+        let global_keymap = r#"{"palette::OpenNotes":"ctrl-o"}"#;
+        fs::write(config.path().join("settings.json"), global_settings).expect("settings");
+        fs::write(config.path().join("keymap.json"), global_keymap).expect("keymap");
+        let vault = tempfile::tempdir().expect("temp vault");
+
+        let loaded = Config::load_for(&paths(config.path()), Some(vault.path()));
+
+        assert_eq!(loaded.settings.theme, Theme::Light);
+        assert_eq!(loaded.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
+        assert!(loaded.warnings.is_empty());
+        // Reading never creates, moves or rewrites anything.
+        assert!(!vault.path().join(".ksic").exists());
+        assert_eq!(
+            fs::read_to_string(config.path().join("settings.json")).expect("settings"),
+            global_settings
+        );
+        assert_eq!(
+            fs::read_to_string(config.path().join("keymap.json")).expect("keymap"),
+            global_keymap
+        );
+    }
+
+    #[test]
+    fn vault_files_win_over_the_config_directory() {
+        let config = fixture();
+        fs::write(
+            config.path().join("settings.json"),
+            r#"{"vault":"/elsewhere","theme":"light"}"#,
+        )
+        .expect("settings");
+        fs::write(
+            config.path().join("keymap.json"),
+            r#"{"palette::OpenNotes":"ctrl-o"}"#,
+        )
+        .expect("keymap");
+        let vault = vault_with(&[
+            (
+                "settings.json",
+                r#"{"theme":"dark","inbox":"Notes/Inbox.md"}"#,
+            ),
+            ("keymap.json", r#"{"palette::OpenNotes":"ctrl-p"}"#),
+        ]);
+
+        let loaded = Config::load_for(&paths(config.path()), Some(vault.path()));
+
+        assert_eq!(loaded.settings.theme, Theme::Dark);
+        assert_eq!(loaded.settings.inbox, "Notes/Inbox.md");
+        // `vault` is only read where it can be found before a vault is open.
+        assert_eq!(loaded.settings.vault, Some(PathBuf::from("/elsewhere")));
+        assert_eq!(loaded.keymap.bindings["palette::OpenNotes"], ["ctrl-p"]);
+    }
+
+    #[test]
+    fn the_configured_vault_supplies_its_own_ksic_files() {
+        let vault = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        let config = fixture();
+        fs::write(
+            config.path().join("settings.json"),
+            format!(r#"{{"vault":{:?}}}"#, vault.path().to_str().expect("utf-8")),
+        )
+        .expect("settings");
+
+        let loaded = Config::load(&paths(config.path()));
+
+        assert_eq!(loaded.settings.inbox, "Capture.md");
+    }
+
+    #[test]
+    fn an_unreadable_vault_file_keeps_defaults_warns_and_is_never_overwritten() {
+        let config = fixture();
+        fs::write(config.path().join("settings.json"), r#"{"theme":"light"}"#).expect("settings");
+        fs::write(
+            config.path().join("keymap.json"),
+            r#"{"palette::OpenNotes":"ctrl-o"}"#,
+        )
+        .expect("keymap");
+        let broken_settings = r#"{"theme": "light", "#;
+        let broken_keymap = r#"{"palette::OpenNotes": 42}"#;
+        let vault = vault_with(&[
+            ("settings.json", broken_settings),
+            ("keymap.json", broken_keymap),
+        ]);
+
+        let loaded = Config::load_for(&paths(config.path()), Some(vault.path()));
+
+        // Defaults, not the config directory's files behind the broken ones.
+        assert_eq!(loaded.settings.theme, Theme::Dark);
+        assert_eq!(loaded.settings.inbox, DEFAULT_INBOX);
+        assert!(loaded.keymap.bindings.is_empty());
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+        assert!(loaded.warnings.iter().all(|w| w.contains(".ksic")));
+
+        // A save refuses instead of replacing the file the user must fix.
+        assert!(matches!(
+            paths(config.path()).save_theme(Some(vault.path()), Theme::Light),
+            Err(SaveSettingsError::NotAnObject)
+        ));
+        let ksic = vault.path().join(".ksic");
+        assert_eq!(
+            fs::read_to_string(ksic.join("settings.json")).expect("settings"),
+            broken_settings
+        );
+        assert_eq!(
+            fs::read_to_string(ksic.join("keymap.json")).expect("keymap"),
+            broken_keymap
+        );
+    }
+
+    #[test]
+    fn save_theme_writes_the_file_in_effect() {
+        let config = fixture();
+        fs::write(config.path().join("settings.json"), r#"{"theme":"dark"}"#).expect("settings");
+        let plain = tempfile::tempdir().expect("plain vault");
+        let owned = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        let paths = paths(config.path());
+
+        // Without a vault file the old one is written, and no `.ksic/` appears.
+        paths
+            .save_theme(Some(plain.path()), Theme::Light)
+            .expect("save to config file");
+        assert_eq!(
+            Config::load_for(&paths, Some(plain.path())).settings.theme,
+            Theme::Light
+        );
+        assert!(!plain.path().join(".ksic").exists());
+
+        // With one, that file is written and keeps its other fields.
+        paths
+            .save_theme(Some(owned.path()), Theme::Light)
+            .expect("save to vault file");
+        let loaded = Config::load_for(&paths, Some(owned.path()));
+        assert_eq!(loaded.settings.theme, Theme::Light);
+        assert_eq!(loaded.settings.inbox, "Capture.md");
+        let global: Value = serde_json_lenient::from_str(
+            &fs::read_to_string(config.path().join("settings.json")).expect("settings"),
+        )
+        .expect("parse");
+        assert_eq!(global["theme"], "light");
+    }
+
+    #[test]
+    fn inbox_defaults_and_overrides_but_only_to_a_visible_vault_note() {
+        let config = fixture();
+        let paths = paths(config.path());
+        let inbox_of = |text: &str| {
+            let vault = vault_with(&[("settings.json", text)]);
+            Config::load_for(&paths, Some(vault.path()))
+        };
+
+        assert_eq!(
+            Config::load_for(&paths, None).settings.inbox,
+            DEFAULT_INBOX,
+            "no file"
+        );
+        assert_eq!(inbox_of("{}").settings.inbox, DEFAULT_INBOX);
+        assert_eq!(inbox_of(r#"{"inbox":"Todo.md"}"#).settings.inbox, "Todo.md");
+        for bad in [
+            "",
+            "/etc/inbox.md",
+            "../inbox.md",
+            "notes/inbox.txt",
+            ".ksic/inbox.md",
+            "calendar/inbox.md",
+            "Inbox",
+        ] {
+            let loaded = inbox_of(&format!(r#"{{"inbox":{bad:?}}}"#));
+            assert_eq!(loaded.settings.inbox, DEFAULT_INBOX, "{bad:?}");
+            assert_eq!(loaded.warnings.len(), 1, "{bad:?}");
+        }
+        assert_eq!(
+            inbox_of(r#"{"inbox":"calendar.md"}"#).settings.inbox,
+            "calendar.md"
+        );
+    }
+
+    #[test]
+    fn write_atomic_replaces_whole_files_and_leaves_no_temp_file() {
+        let temp = fixture();
+        let target = temp.path().join("settings.json");
+        fs::write(&target, "old").expect("old");
+
+        write_atomic(&target, b"new").expect("write");
+
+        assert_eq!(fs::read_to_string(&target).expect("read"), "new");
+        let names: Vec<_> = fs::read_dir(temp.path())
+            .expect("dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["settings.json"]);
+    }
+
+    #[test]
+    fn a_failed_atomic_write_keeps_the_target_and_cleans_up() {
+        let temp = fixture();
+        // A rename onto a non-empty directory fails after the temp file is written.
+        let target = temp.path().join("settings.json");
+        fs::create_dir(&target).expect("target dir");
+        fs::write(target.join("keep"), "mine").expect("keep");
+
+        assert!(write_atomic(&target, b"new").is_err());
+
+        assert_eq!(
+            fs::read_to_string(target.join("keep")).expect("keep"),
+            "mine"
+        );
+        assert_eq!(fs::read_dir(temp.path()).expect("dir").count(), 1);
     }
 }

@@ -452,7 +452,11 @@ impl Shell {
                 });
             }
         }
-        if let Some(Err(error)) = self.app_paths.as_ref().map(|paths| paths.save_theme(next)) {
+        if let Some(Err(error)) = self
+            .app_paths
+            .as_ref()
+            .map(|paths| paths.save_theme(self.vault_root(), next))
+        {
             tracing::warn!(%error, "theme changed, but settings.json was not updated");
         }
         cx.notify();
@@ -460,16 +464,16 @@ impl Shell {
 
     fn settings_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folder = self.config_dir.as_deref().map(file_url);
-        let settings = self
-            .config_dir
-            .as_ref()
-            .filter(|dir| dir.join("settings.json").is_file())
-            .map(|dir| file_url(&dir.join("settings.json")));
-        let keymap = self
-            .config_dir
-            .as_ref()
-            .filter(|dir| dir.join("keymap.json").is_file())
-            .map(|dir| file_url(&dir.join("keymap.json")));
+        // The file in effect: the vault's `.ksic/` copy, else the config directory's.
+        let file_link = |name: &str| {
+            self.app_paths
+                .as_ref()
+                .map(|paths| paths.vault_file(self.vault_root(), name))
+                .filter(|path| path.is_file())
+                .map(|path| file_url(&path))
+        };
+        let settings = file_link("settings.json");
+        let keymap = file_link("keymap.json");
 
         let mut rows: Vec<AnyElement> = vec![top_menu_item(
             "menu-settings-vault",

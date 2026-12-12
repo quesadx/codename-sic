@@ -382,7 +382,7 @@ impl Shell {
         {
             return target;
         }
-        CAPTURE_NOTE.to_owned()
+        self.inbox.clone()
     }
 
     /// The nearest project folder's inbox for a note.
@@ -398,7 +398,7 @@ impl Shell {
             .unwrap_or("");
         loop {
             if root.join(folder).join(app_projects::MARKER).is_file() {
-                return Some(join_path(Some(folder), CAPTURE_NOTE));
+                return Some(join_path(Some(folder), PROJECT_INBOX));
             }
             if folder.is_empty() {
                 break;
@@ -423,7 +423,8 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        let target = target.unwrap_or(CAPTURE_NOTE);
+        let target = target.map_or_else(|| self.inbox.clone(), str::to_owned);
+        let target = target.as_str();
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             self.close_palette(window, cx);
             return;
@@ -511,5 +512,5 @@ impl Shell {
 /// The capture note for an open project marker: its folder's `Inbox.md`.
 fn project_capture_path(path: &str) -> String {
     let folder = app_projects::marker_folder(path).unwrap_or("");
-    join_path(Some(folder), CAPTURE_NOTE)
+    join_path(Some(folder), PROJECT_INBOX)
 }

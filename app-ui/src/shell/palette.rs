@@ -365,6 +365,7 @@ impl Shell {
                         }
                     }
                     CommandId::CaptureTask => self.open_capture_prompt(window, cx),
+                    CommandId::OpenInbox => self.open_inbox(window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);
@@ -624,12 +625,12 @@ impl Shell {
                 prompt_command(&palette.state, placeholder, "Rename")
             }
             PaletteMode::Capture => {
-                let target = palette.target.as_deref().unwrap_or(CAPTURE_NOTE);
-                if target == CAPTURE_NOTE {
+                let target = palette.target.as_deref().unwrap_or(&self.inbox);
+                if target == self.inbox {
                     prompt_command(
                         &palette.state,
-                        "Capture a task in Inbox.md",
-                        "Add to Inbox.md",
+                        format!("Capture a task in {target}"),
+                        format!("Add to {target}"),
                     )
                 } else {
                     prompt_command(
