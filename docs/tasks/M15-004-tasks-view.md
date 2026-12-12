@@ -2,9 +2,9 @@
 id: M15-004
 title: Tasks view in the main area
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-003]
-branch:
+branch: task/M15-004-tasks-view
 ---
 
 ## Goal
