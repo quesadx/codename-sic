@@ -1343,8 +1343,10 @@ impl Shell {
                 row.child(
                     div()
                         .flex_none()
-                        // The count stays whole at the default sidebar width.
-                        .max_w(relative(0.6))
+                        // The title leads: the count and a colliding path share
+                        // the trailing edge without squeezing the title below
+                        // 60% of the row.
+                        .max_w(relative(0.4))
                         .truncate()
                         .text_xs()
                         .text_color(muted)

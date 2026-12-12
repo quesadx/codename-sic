@@ -989,22 +989,30 @@ impl Shell {
                 event_count = all_day.len() + timed.len();
                 if event_count == 0 && task_count == 0 && !matches!(self.tasks, TaskList::Error(_))
                 {
-                    let message = if data.missing {
-                        "No events yet. The calendar folder appears with the first one."
-                    } else {
-                        "Nothing on this day"
-                    };
-                    body.push(
-                        div()
-                            .id("calendar-day-empty")
-                            .test_support()
-                            .aria_label(message)
-                            .p_3()
-                            .text_sm()
-                            .text_color(muted)
-                            .child(message)
+                    // A missing calendar folder is the pane's empty state, so it
+                    // takes the shared label + hint; a quiet day is just a line.
+                    if data.missing {
+                        body.push(
+                            empty_state_hint(
+                                "No events yet",
+                                "The calendar folder appears with the first one.",
+                                cx,
+                            )
                             .into_any_element(),
-                    );
+                        );
+                    } else {
+                        body.push(
+                            div()
+                                .id("calendar-day-empty")
+                                .test_support()
+                                .aria_label("Nothing on this day")
+                                .p_3()
+                                .text_sm()
+                                .text_color(muted)
+                                .child("Nothing on this day")
+                                .into_any_element(),
+                        );
+                    }
                 }
                 for (index, item) in all_day.into_iter().chain(timed).enumerate() {
                     body.push(calendar_event_row(index, item, day, cx).into_any_element());
@@ -1031,6 +1039,7 @@ impl Shell {
             .flex()
             .items_center()
             .flex_wrap()
+            .justify_between()
             .gap_2()
             .px_3()
             .py_1()
@@ -1038,17 +1047,10 @@ impl Shell {
             .text_color(muted)
             // The day is the section heading; the counts stay regular beside it.
             .child(div().child(label))
-            // The count keeps its own line rather than clipping when the
-            // sidebar is at its narrowest.
+            // At the narrowest sidebar the count drops to its own line; it
+            // starts at the label's edge instead of stranded against the right.
             .when(!count.is_empty(), |header| {
-                header.child(
-                    div()
-                        .ml_auto()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(muted)
-                        .child(count),
-                )
+                header.child(div().min_w_0().truncate().text_color(muted).child(count))
             });
 
         div()
