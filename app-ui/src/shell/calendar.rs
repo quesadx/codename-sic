@@ -1206,7 +1206,11 @@ impl Shell {
                     .into_any_element()
             }
             CalendarLoad::Error(error) => self.calendar_error_body(error.clone(), cx),
-            CalendarLoad::Loaded(data) if data.missing => self.calendar_empty_body(cx),
+            // The empty state is the calendar's, not the folder's: a vault whose
+            // `calendar/` exists but holds no event has nothing to show either.
+            CalendarLoad::Loaded(data) if data.missing || data.items.is_empty() => {
+                self.calendar_empty_body(data.missing, cx)
+            }
             CalendarLoad::Loaded(data) => match view.span {
                 CalendarSpan::Month => self.calendar_month(data, view, today, cx),
                 CalendarSpan::Week => self.calendar_week(data, view, today, cx),
@@ -1259,10 +1263,19 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The body shown before the first event exists. Saving the first event
+    /// The body shown while the calendar has no event. Saving the first event
     /// creates the vdir folder, so the empty state offers that step directly.
     /// It shares the content-empty pattern with the note and garden states.
-    pub(super) fn calendar_empty_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    ///
+    /// `missing` keeps the hint honest: an existing folder has nothing to create.
+    pub(super) fn calendar_empty_body(&self, missing: bool, cx: &mut Context<Self>) -> AnyElement {
+        let hint = if missing {
+            format!(
+                "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
+            )
+        } else {
+            format!("Events are saved as .ics files in {CALENDAR_DIR}/.")
+        };
         let actions = vec![
             Button::new("calendar-empty-new")
                 .label("New event")
@@ -1276,9 +1289,7 @@ impl Shell {
         centered_hint_message(
             "calendar-empty",
             "No events yet".to_owned(),
-            format!(
-                "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
-            ),
+            hint,
             cx,
             actions,
         )
@@ -1529,6 +1540,9 @@ impl Shell {
                     .role(Role::Button)
                     .aria_label(format!("+{extra} more"))
                     .flex_shrink_0()
+                    // A narrow cell keeps the count on one line; wrapping pushed
+                    // the row into the next one and clipped it.
+                    .truncate()
                     .cursor_pointer()
                     .text_xs()
                     .text_color(accent)

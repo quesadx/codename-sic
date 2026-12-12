@@ -722,7 +722,9 @@ impl Shell {
             .flex()
             .flex_col()
             .child(header)
-            .child(body)
+            // The action is pinned to the pane's foot in every state; a short
+            // loading or error line must not float it up under the header.
+            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .child(pane_action(
                 "task-capture",
                 "Capture task",
@@ -936,18 +938,15 @@ impl Shell {
                     .child("Loading tasks…")
                     .into_any_element(),
             ),
-            TaskList::Error(error) => body.push(
-                div()
-                    .id("calendar-task-error")
-                    .test_support()
-                    .aria_label(error.clone())
-                    .px_3()
-                    .py_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(error.clone())
-                    .into_any_element(),
-            ),
+            // A failed task load keeps the events and offers the same retry the
+            // calendar's own failure does, so the Day list never strands a
+            // half-loaded day.
+            TaskList::Error(error) => body.push(sidebar_error(
+                "calendar-task-error",
+                error.clone(),
+                cx,
+                |this, window, cx| this.load_tasks(window, cx),
+            )),
             TaskList::Loaded(tasks) => {
                 for index in due_tasks {
                     body.push(
@@ -987,7 +986,9 @@ impl Shell {
                     .filter(|item| item.time.is_some())
                     .collect();
                 event_count = all_day.len() + timed.len();
-                if event_count == 0 && task_count == 0 && !matches!(self.tasks, TaskList::Error(_))
+                // Tasks are part of "this day is empty", so wait for their load:
+                // a "Nothing on this day" under "Loading tasks…" would be a lie.
+                if event_count == 0 && task_count == 0 && matches!(self.tasks, TaskList::Loaded(_))
                 {
                     // A missing calendar folder is the pane's empty state, so it
                     // takes the shared label + hint; a quiet day is just a line.

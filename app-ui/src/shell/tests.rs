@@ -5634,6 +5634,10 @@ fn calendar_events_render_when_tasks_fail(cx: &mut TestAppContext) {
             error.label().is_some_and(|error| error.contains("UTF-8")),
             "the task error is inline"
         );
+        assert!(
+            window.try_find("calendar-task-error-retry").is_some(),
+            "the task error offers its retry like the calendar's own failure"
+        );
         assert_eq!(
             window.find("calendar-day-event-0").label(),
             Some("Release day")
@@ -5823,6 +5827,31 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
         assert!(window.try_find("note-editor").is_some());
     })
     .expect("warning and good sibling");
+}
+
+/// A vault whose `calendar/` exists but holds no event shows the calendar's
+/// empty state, not a month of blank cells waiting for content.
+#[gpui_kit::test]
+fn calendar_with_an_empty_folder_shows_the_empty_state(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    fs::create_dir_all(temp.path().join("calendar")).expect("calendar folder");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-month-grid").is_none());
+        let empty = window
+            .find("calendar-empty")
+            .label()
+            .expect("empty label")
+            .to_owned();
+        assert!(empty.contains("No events yet"), "{empty}");
+        assert!(window.try_find("calendar-empty-new").is_some());
+    })
+    .expect("empty calendar folder");
 }
 
 #[gpui_kit::test]
