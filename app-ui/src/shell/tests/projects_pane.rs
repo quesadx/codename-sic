@@ -24,10 +24,10 @@ fn new_project_prompt_creates_a_project_folder(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            shell.read(cx).project_open.as_deref(),
+            shell.read(cx).project_tab().as_deref(),
             Some("Projects/Atlas/_project.md")
         );
-        assert!(shell.read(cx).showing_view);
+        assert!(shell.read(cx).view_active());
         assert_eq!(window.find("project-title").label(), Some("Atlas"));
     })
     .expect("project page");
@@ -44,15 +44,15 @@ fn tab_click_hides_the_project_dashboard(cx: &mut TestAppContext) {
         window.press("enter", cx);
     })
     .expect("open dashboard");
-    assert!(cx.update(|cx| shell.read(cx).project_open.is_some()));
+    assert!(cx.update(|cx| shell.read(cx).project_tab().is_some()));
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click(0usize, cx);
         window.render_frame(cx);
     })
     .expect("tab from dashboard");
-    assert!(cx.update(|cx| shell.read(cx).project_open.is_some()));
-    assert!(cx.update(|cx| !shell.read(cx).showing_view));
+    assert!(cx.update(|cx| shell.read(cx).project_tab().is_some()));
+    assert!(cx.update(|cx| !shell.read(cx).view_active()));
     assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Notes);
 }
 
@@ -77,7 +77,7 @@ fn project_dashboard_header_returns_to_the_project_list(cx: &mut TestAppContext)
     })
     .expect("back to projects");
     assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Projects);
-    assert!(cx.update(|cx| shell.read(cx).project_open.is_none()));
+    assert!(cx.update(|cx| shell.read(cx).project_tab().is_none()));
 }
 
 #[gpui_kit::test]
@@ -274,7 +274,7 @@ fn lenses_never_change_the_project_surface(cx: &mut TestAppContext) {
                 window.try_find("project-dashboard").is_some(),
                 "{pane:?} hid the project page"
             );
-            assert!(shell.read(cx).is_dashboard_open(), "{pane:?} closed it");
+            assert!(shell.read(cx).view_active(), "{pane:?} closed it");
             assert_eq!(shell.read(cx).pane, pane);
         })
         .expect("lens switch");
@@ -286,7 +286,7 @@ fn lenses_never_change_the_project_surface(cx: &mut TestAppContext) {
         window.press("escape", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
-        assert!(shell.read(cx).is_dashboard_open());
+        assert!(shell.read(cx).view_active());
         assert!(window.try_find("project-dashboard").is_some());
     })
     .expect("escape keeps the project page");
@@ -336,7 +336,7 @@ fn project_folders_carry_a_tree_marker_and_open_from_the_menu(cx: &mut TestAppCo
         assert!(window.try_find("project-dashboard").is_some());
         assert_eq!(window.find("project-title").label(), Some("Sic"));
         assert_eq!(shell.read(cx).pane, SidebarPane::Projects);
-        assert!(shell.read(cx).is_dashboard_open());
+        assert!(shell.read(cx).view_active());
     })
     .expect("project page from the tree");
 }
@@ -991,7 +991,7 @@ fn moving_the_open_project_folder_follows_it(cx: &mut TestAppContext) {
 
     assert!(temp.path().join("Archive/Sic/_project.md").is_file());
     assert_eq!(
-        cx.update(|cx| shell.read(cx).project_open.clone()),
+        cx.update(|cx| shell.read(cx).project_tab()),
         Some("Archive/Sic/_project.md".to_owned())
     );
     cx.update_window(handle, |_, window, cx| {
@@ -1099,7 +1099,7 @@ fn trashing_the_open_project_refreshes_the_list(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(cx.update(|cx| shell.read(cx).project_count()), 0);
-    assert_eq!(cx.update(|cx| shell.read(cx).project_open.clone()), None);
+    assert_eq!(cx.update(|cx| shell.read(cx).project_tab()), None);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
@@ -1346,10 +1346,10 @@ fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
     // Before the project list loads, the title falls back to the folder name.
     cx.update(|cx| {
         shell.update(cx, |shell, _| {
-            shell.project_open = Some("Projects/Sic/_project.md".to_owned());
+            shell.set_project_tab("Projects/Sic/_project.md");
         });
     });
-    let label = cx.update(|cx| shell.read(cx).view_tab_label());
+    let label = cx.update(|cx| shell.read(cx).view_tab_label_for_test());
     assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
 
     // Once loaded, the same tab carries the project title.
@@ -1360,6 +1360,6 @@ fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
     })
     .expect("open the project page");
     cx.run_until_parked();
-    let label = cx.update(|cx| shell.read(cx).view_tab_label());
+    let label = cx.update(|cx| shell.read(cx).view_tab_label_for_test());
     assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
 }

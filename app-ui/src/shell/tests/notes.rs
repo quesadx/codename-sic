@@ -440,7 +440,7 @@ fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
             window.find("replace-prompt").label(),
             Some("Save changes to alpha.md before opening folder/beta.md?")
         );
-        assert_eq!(shell.read(cx).tabs.len(), 1);
+        assert_eq!(shell.read(cx).note_count(), 1);
         window.click("replace-save", cx);
     })
     .expect("prompt then save");
@@ -458,7 +458,7 @@ fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
         );
         assert!(window.try_find("replace-prompt").is_none());
         assert_eq!(window.find("note-1").selected(), Some(true));
-        assert_eq!(shell.read(cx).tabs.len(), 1);
+        assert_eq!(shell.read(cx).note_count(), 1);
     })
     .expect("replaced after save");
 }
@@ -666,7 +666,7 @@ fn a_preview_that_reloads_over_the_line_limit_returns_to_raw(cx: &mut TestAppCon
             .read_note("alpha.md")
             .expect("read long note");
         shell.update(cx, |shell, cx| {
-            let tab = shell.tabs.get_mut(0).expect("first tab");
+            let tab = shell.note_at_mut_opt(0).expect("first tab");
             assert!(tab.preview);
             tab.set_loaded(Ok(content), window, cx);
         });

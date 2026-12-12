@@ -199,14 +199,14 @@ fn a_link_replace_starts_the_new_note_at_the_top(cx: &mut TestAppContext) {
     })
     .expect("scroll to the end");
     assert!(
-        cx.update(|cx| shell.read(cx).tabs[0].scroll.offset().y < px(0.)),
+        cx.update(|cx| shell.read(cx).note_at(0).scroll.offset().y < px(0.)),
         "the long note did not scroll"
     );
 
     emit_editor_event(&shell, EditorEvent::OpenLink("short.md".into()), cx);
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "short.md");
     assert_eq!(
-        cx.update(|cx| shell.read(cx).tabs[0].scroll.offset().y),
+        cx.update(|cx| shell.read(cx).note_at(0).scroll.offset().y),
         px(0.),
         "a replaced note must start at the top"
     );

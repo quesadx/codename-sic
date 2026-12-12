@@ -23,8 +23,8 @@ fn the_calendar_is_a_tab_that_survives_note_switches(cx: &mut TestAppContext) {
     })
     .expect("switch between note and calendar tabs");
 
-    assert!(cx.update(|cx| shell.read(cx).calendar.is_some()));
-    assert!(cx.update(|cx| shell.read(cx).showing_view));
+    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_some()));
+    assert!(cx.update(|cx| shell.read(cx).view_active()));
 }
 
 #[gpui_kit::test]
@@ -54,7 +54,7 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
             );
             assert_eq!(window.find(pane.tab_id()).selected(), Some(true));
             assert_eq!(shell.read(cx).pane, pane);
-            assert!(shell.read(cx).is_dashboard_open(), "{pane:?} closed it");
+            assert!(shell.read(cx).view_active(), "{pane:?} closed it");
             assert_eq!(
                 active_path(shell.read(cx)).as_deref(),
                 Some("note.md"),
@@ -71,7 +71,7 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
         assert!(
-            shell.read(cx).is_dashboard_open(),
+            shell.read(cx).view_active(),
             "Escape closed the calendar"
         );
         assert!(window.try_find("calendar-title").is_some());
@@ -79,7 +79,7 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
         window.press("ctrl-shift-c", cx);
         window.render_frame(cx);
         assert!(
-            !shell.read(cx).is_dashboard_open(),
+            !shell.read(cx).view_active(),
             "ctrl-shift-c must close it"
         );
         assert!(window.try_find("calendar-title").is_none());
@@ -112,7 +112,7 @@ fn closing_a_tab_under_the_calendar_keeps_focus_out_of_the_hidden_editor(cx: &mu
         window.render_frame(cx);
         window.click("tab-close:folder/beta.md", cx);
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar.is_some(), "the dashboard stays");
+        assert!(shell.read(cx).calendar_tab().is_some(), "the dashboard stays");
         assert!(
             !active_editor(shell.read(cx))
                 .read(cx)
@@ -137,15 +137,15 @@ fn quit_dialog_keeps_the_calendar_open(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("ctrl-q", cx);
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar.is_some());
-        assert!(shell.read(cx).showing_view);
+        assert!(shell.read(cx).calendar_tab().is_some());
+        assert!(shell.read(cx).view_active());
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("quit-prompt").is_some());
 
         window.click("quit-cancel", cx);
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar.is_some());
-        assert!(shell.read(cx).showing_view);
+        assert!(shell.read(cx).calendar_tab().is_some());
+        assert!(shell.read(cx).view_active());
         assert!(!shell.read(cx).quit_prompt_open);
     })
     .expect("quit dialog over the calendar");
@@ -423,7 +423,7 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
         cx.update(|cx| active_path(shell.read(cx))),
         Some("tasks.md".to_owned())
     );
-    assert!(!cx.update(|cx| shell.read(cx).is_dashboard_open()));
+    assert!(!cx.update(|cx| shell.read(cx).view_active()));
 }
 
 #[gpui_kit::test]
@@ -570,7 +570,7 @@ fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
         assert_eq!(window.find_all_by_label("Offsite").len(), 2);
         assert_eq!(window.find_all_by_label("↳ Offsite").len(), 1);
         assert_eq!(
-            shell.read(cx).calendar.as_ref().map(|view| view.span),
+            shell.read(cx).calendar_tab().map(|view| view.span),
             Some(CalendarSpan::Week)
         );
     })
@@ -1045,9 +1045,7 @@ fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppC
         assert_eq!(titles, ["Projects", "Open notes", "All notes"]);
         assert_eq!(groups[0].items, ["Sic"]);
         let active = shell
-            .active
-            .and_then(|index| shell.tabs.get(index))
-            .map(|tab| tab.path.clone())
+            .active_note_path()
             .expect("an active tab");
         assert_eq!(groups[1].items.len(), 1);
         assert_eq!(groups[1].items[0], active);
@@ -1276,7 +1274,7 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
         cx.update(|cx| active_path(shell.read(cx))),
         Some("Uni/2026-fall/CS101/lecture.md".to_owned())
     );
-    assert!(!cx.update(|cx| shell.read(cx).is_dashboard_open()));
+    assert!(!cx.update(|cx| shell.read(cx).view_active()));
 
     open_calendar(handle, cx);
     cx.update_window(handle, |_, window, cx| {
@@ -1292,10 +1290,10 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
     .expect("open the linked project");
     cx.run_until_parked();
     assert_eq!(
-        cx.update(|cx| shell.read(cx).project_open.clone()),
+        cx.update(|cx| shell.read(cx).project_tab()),
         Some("Uni/2026-fall/CS101/_project.md".to_owned())
     );
-    assert!(cx.update(|cx| shell.read(cx).calendar.is_none()));
+    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_none()));
 }
 
 #[gpui_kit::test]
@@ -1343,8 +1341,7 @@ fn event_link_open_reveals_a_plain_folder(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| {
         shell
             .read(cx)
-            .calendar
-            .as_ref()
+            .calendar_tab()
             .expect("calendar")
             .notice
             .is_none()
@@ -1366,8 +1363,7 @@ fn event_link_open_refuses_paths_outside_the_vault(cx: &mut TestAppContext) {
             });
             let notice = shell
                 .read(cx)
-                .calendar
-                .as_ref()
+                .calendar_tab()
                 .expect("calendar")
                 .notice
                 .clone();
@@ -1404,8 +1400,7 @@ fn event_link_chip_refuses_while_the_form_is_open(cx: &mut TestAppContext) {
         assert!(
             shell
                 .read(cx)
-                .calendar
-                .as_ref()
+                .calendar_tab()
                 .expect("calendar")
                 .notice
                 .is_none()
@@ -1434,7 +1429,7 @@ fn event_link_chip_prompts_instead_of_reporting_a_missing_note(cx: &mut TestAppC
         let shell = shell.read(cx);
         assert!(shell.pending_replace.is_some());
         assert!(
-            shell.calendar.as_ref().expect("calendar").notice.is_none(),
+            shell.calendar_tab().expect("calendar").notice.is_none(),
             "a prompt is not a missing target"
         );
     });
@@ -1722,8 +1717,7 @@ fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
     let message = cx.update(|cx| {
         shell
             .read(cx)
-            .calendar
-            .as_ref()
+            .calendar_tab()
             .and_then(|view| view.message.clone())
             .expect("edit refusal")
     });
@@ -1778,7 +1772,7 @@ fn note_shortcuts_ignore_a_hidden_note_while_the_event_form_is_open(cx: &mut Tes
     cx.update(|cx| {
         let shell = shell.read(cx);
         assert!(shell.calendar_editor.is_some());
-        let tab = shell.tabs.first().expect("note tab");
+        let tab = shell.notes().next().expect("note tab");
         assert!(!tab.preview, "f5 must not flip the hidden note to preview");
         assert!(tab.is_dirty(cx), "the hidden note keeps its unsaved buffer");
     });
@@ -1949,7 +1943,7 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
     open_calendar(handle, cx);
     open_task_pane(handle, cx);
     assert!(
-        cx.update(|cx| shell.read(cx).calendar.is_some()),
+        cx.update(|cx| shell.read(cx).calendar_tab().is_some()),
         "the calendar tab stays open"
     );
     reveal_menu_bar(handle, cx);
@@ -1980,11 +1974,11 @@ fn closing_the_view_tab_index_closes_the_dashboard(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("tab-close:view").is_some());
-        let view_index = shell.read(cx).tabs.len();
+        let view_index = shell.read(cx).view_tab_index().expect("the view tab");
         shell.update(cx, |shell, cx| shell.close_tab(view_index, window, cx));
         window.render_frame(cx);
-        assert!(shell.read(cx).calendar.is_none());
-        assert!(!shell.read(cx).showing_view);
+        assert!(shell.read(cx).calendar_tab().is_none());
+        assert!(!shell.read(cx).view_active());
         assert!(window.try_find("tab-close:view").is_none());
         assert!(window.try_find("note-editor").is_some());
     })

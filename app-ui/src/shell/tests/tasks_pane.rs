@@ -1000,7 +1000,7 @@ fn ctrl_g_toggles_the_grouping_without_opening_the_calendar(cx: &mut TestAppCont
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Due);
-        assert!(!shell.read(cx).is_dashboard_open());
+        assert!(!shell.read(cx).view_active());
         assert!(window.try_find("calendar-title").is_none());
         assert!(window.try_find("task-group-overdue").is_some());
         assert_eq!(Workspace::load(&root).task_grouping, TaskGrouping::Due);
@@ -1008,7 +1008,7 @@ fn ctrl_g_toggles_the_grouping_without_opening_the_calendar(cx: &mut TestAppCont
         window.press("ctrl-g", cx);
         window.render_frame(cx);
         assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
-        assert!(shell.read(cx).calendar.is_none(), "ctrl-g must not open it");
+        assert!(shell.read(cx).calendar_tab().is_none(), "ctrl-g must not open it");
         assert!(window.try_find("task-group-no-project").is_some());
         assert_eq!(Workspace::load(&root).task_grouping, TaskGrouping::Project);
 

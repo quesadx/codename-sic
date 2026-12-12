@@ -200,8 +200,7 @@ fn rename_rewrites_links_and_refreshes_a_clean_tab(cx: &mut TestAppContext) {
     let tab_text = cx.update(|cx| {
         let shell = shell.read(cx);
         let tab = shell
-            .tabs
-            .iter()
+            .notes()
             .find(|tab| tab.path == "folder/beta.md")
             .expect("beta tab");
         match &tab.body {
@@ -567,7 +566,7 @@ fn new_note_creates_opens_and_refuses_dot_names(cx: &mut TestAppContext) {
         let status = status.label().expect("status label");
         assert!(status.contains("4 notes"), "status was {status:?}");
         assert!(active_path(shell.read(cx)).is_some());
-        assert_eq!(shell.read(cx).tabs.len(), 2);
+        assert_eq!(shell.read(cx).note_count(), 2);
     })
     .expect("new note open");
 

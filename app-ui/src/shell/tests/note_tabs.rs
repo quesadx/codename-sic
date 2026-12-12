@@ -350,7 +350,7 @@ fn dirty_replace_cancel_and_discard_keep_their_contract(cx: &mut TestAppContext)
         Some("folder/beta.md".to_owned())
     );
     assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 1);
 }
 
 #[gpui_kit::test]
@@ -533,7 +533,7 @@ fn closing_tabs_selects_the_right_neighbour(cx: &mut TestAppContext) {
         .expect("open extra tabs");
     }
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 3);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 3);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -547,7 +547,7 @@ fn closing_tabs_selects_the_right_neighbour(cx: &mut TestAppContext) {
         );
     })
     .expect("close inactive tab");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 2);
     assert_eq!(
         cx.update(|cx| active_path(shell.read(cx))),
         Some("zeta.md".to_owned())
@@ -558,7 +558,7 @@ fn closing_tabs_selects_the_right_neighbour(cx: &mut TestAppContext) {
         window.click("tab-close:zeta.md", cx);
     })
     .expect("close active tab");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 1);
     assert_eq!(
         cx.update(|cx| active_path(shell.read(cx))),
         Some("Home.md".to_owned())
@@ -575,16 +575,16 @@ fn a_late_load_cannot_populate_a_replaced_or_closed_tab(cx: &mut TestAppContext)
         shell.update(cx, |shell, cx| {
             // The alpha read is in flight when the tab is repointed.
             shell.start_load(0, window, cx);
-            shell.tabs[0].path = "zeta.md".to_owned();
+            shell.note_at_mut(0).path = "zeta.md".to_owned();
         });
     })
     .expect("repoint a loading tab");
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell.read(cx);
-        assert_eq!(shell.tabs[0].path, "zeta.md");
+        assert_eq!(shell.note_at(0).path, "zeta.md");
         assert!(
-            matches!(shell.tabs[0].body, NoteBody::Loading),
+            matches!(shell.note_at(0).body, NoteBody::Loading),
             "the alpha read must not land in zeta's tab"
         );
     });
@@ -597,7 +597,7 @@ fn a_late_load_cannot_populate_a_replaced_or_closed_tab(cx: &mut TestAppContext)
     })
     .expect("close a loading tab");
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 0);
 }
 
 #[gpui_kit::test]
@@ -645,7 +645,7 @@ fn dirty_close_dialog_cancels_discards_and_saves(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("cancel a dirty close");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 1);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 1);
     assert!(cx.update(|cx| shell.read(cx).close_prompt.is_none()));
     assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
 
@@ -669,7 +669,7 @@ fn dirty_close_dialog_cancels_discards_and_saves(cx: &mut TestAppContext) {
         window.click("close-discard", cx);
     })
     .expect("discard a dirty close");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 0);
     assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
 }
 
@@ -688,7 +688,7 @@ fn dirty_close_dialog_saves_and_keeps_a_conflict(cx: &mut TestAppContext) {
         window.click("close-save", cx);
     })
     .expect("save a dirty close");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 0);
     assert!(
         fs::read_to_string(&alpha).expect("alpha").ends_with('!'),
         "Save writes before closing"
@@ -706,7 +706,7 @@ fn dirty_close_dialog_saves_and_keeps_a_conflict(cx: &mut TestAppContext) {
         window.click("close-save", cx);
         window.render_frame(cx);
         assert!(shell.read(cx).close_prompt.is_none());
-        assert_eq!(shell.read(cx).tabs.len(), 1, "the buffer stays open");
+        assert_eq!(shell.read(cx).note_count(), 1, "the buffer stays open");
         assert!(window.try_find("note-conflict").is_some());
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
     })
@@ -734,7 +734,7 @@ fn unsaved_dialog_enter_saves_the_primary_action(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("enter saves");
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 0);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 0);
     assert!(
         fs::read_to_string(&alpha).expect("alpha").ends_with('!'),
         "Enter takes the primary Save action"
@@ -881,7 +881,7 @@ fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
     })
     .expect("open beta tab");
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 2);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -906,7 +906,7 @@ fn search_focuses_an_already_open_tab(cx: &mut TestAppContext) {
         )
     });
     assert_eq!(path, Some("alpha.md".to_owned()));
-    assert_eq!(cx.update(|cx| shell.read(cx).tabs.len()), 2);
+    assert_eq!(cx.update(|cx| shell.read(cx).note_count()), 2);
     let expected = text.find("needle").expect("needle offset");
     assert_eq!(selected, expected);
 }
@@ -925,8 +925,8 @@ fn tab_clicks_hide_calendar_and_project_dashboards(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("tab from calendar");
-    assert!(cx.update(|cx| shell.read(cx).calendar.is_some()));
-    assert!(cx.update(|cx| !shell.read(cx).showing_view));
+    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_some()));
+    assert!(cx.update(|cx| !shell.read(cx).view_active()));
 
     open_calendar(handle, cx);
     cx.update_window(handle, |_, window, cx| {
@@ -1070,7 +1070,7 @@ fn quit_dialog_cancels_discards_and_saves_all_dirty_tabs(cx: &mut TestAppContext
     .expect("save and quit");
     cx.run_until_parked();
     assert!(!cx.update(|cx| shell.read(cx).quit_prompt_open));
-    assert!(cx.update(|cx| shell.read(cx).tabs.iter().all(|tab| !tab.dirty)));
+    assert!(cx.update(|cx| shell.read(cx).notes().all(|tab| !tab.dirty)));
     assert!(fs::read_to_string(&alpha).expect("alpha").ends_with(" one"));
     assert!(fs::read_to_string(&beta).expect("beta").ends_with(" two"));
 }
@@ -1093,7 +1093,7 @@ fn quit_dialog_save_conflict_keeps_the_app_on_the_tab(cx: &mut TestAppContext) {
         assert!(!shell.read(cx).quit_prompt_open);
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("note-conflict").is_some());
-        assert_eq!(shell.read(cx).tabs.len(), 1);
+        assert_eq!(shell.read(cx).note_count(), 1);
     })
     .expect("quit with a save conflict");
     assert_eq!(
@@ -1164,14 +1164,11 @@ fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         (
             shell
-                .tabs
-                .iter()
+                .notes()
                 .map(|tab| tab.path.clone())
                 .collect::<Vec<_>>(),
             shell
-                .active
-                .and_then(|index| shell.tabs.get(index))
-                .map(|tab| tab.path.clone()),
+                .active_note_path(),
             shell.collapsed.clone(),
         )
     });

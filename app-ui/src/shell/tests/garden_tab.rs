@@ -18,7 +18,7 @@ fn the_rail_opens_the_garden(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-garden").selected(), Some(true));
         assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert_eq!(shell.read(cx).pane, SidebarPane::Garden);
-        assert!(shell.read(cx).is_dashboard_open());
+        assert!(shell.read(cx).view_active());
         assert!(window.try_find("garden-loading").is_some() || window.try_find("garden").is_some());
     })
     .expect("garden open");
