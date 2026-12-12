@@ -2,9 +2,9 @@
 id: M15-006
 title: Calendar tab with the Day panel
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-004, M15-005]
-branch:
+branch: task/M15-006-calendar-tab
 ---
 
 ## Goal
