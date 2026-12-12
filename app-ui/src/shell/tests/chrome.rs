@@ -659,7 +659,7 @@ fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_task_pane(handle, cx);
+    open_tasks_tab(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);

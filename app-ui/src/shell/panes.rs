@@ -43,7 +43,7 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // Keep rows already on screen while the reload runs; swapping in the
-        // loading row would blank a view tab or the Tasks pane mid-refresh.
+        // loading row would blank a view tab or the Tasks view mid-refresh.
         let keep_rows = self.selected_project().is_some()
             || (self.view_selected() && self.pane == SidebarPane::Calendar)
             || matches!(self.tasks, TaskList::Loaded(_));
@@ -71,7 +71,7 @@ impl Shell {
                     }
                     Err(error) => TaskList::Error(error.to_string()),
                 };
-                shell.rebuild_task_groups();
+                shell.rebuild_task_view();
                 shell.clamp_task_selection();
                 cx.notify();
             });
@@ -80,33 +80,100 @@ impl Shell {
         cx.notify();
     }
 
-    /// Recompute the Tasks-pane grouping from the current tasks and projects.
+    /// Recompute what the Tasks view lists from the tasks, the projects, the filter,
+    /// the project chip and the grouping.
     ///
-    /// Grouping maps each task to its nearest project folder once per load, so the
-    /// render path never walks the project list per row. By due needs only the task
-    /// list.
-    pub(super) fn rebuild_task_groups(&mut self) {
+    /// Each task maps to its project once per rebuild, so the render path never walks
+    /// the project list per row. Until the projects load the list is flat and the
+    /// chip is not applied; the project load rebuilds it.
+    pub(super) fn rebuild_task_view(&mut self) {
         let TaskList::Loaded(tasks) = &self.tasks else {
+            self.task_visible.clear();
             self.task_groups.clear();
+            self.task_owners.clear();
             return;
         };
-        self.task_groups = match self.task_grouping {
-            TaskGrouping::Project => match &self.projects {
-                ProjectState::Loaded(projects) => projects.task_groups(tasks),
-                _ => Vec::new(),
-            },
-            TaskGrouping::Due => due_groups(tasks, jiff::ZonedDateTime::now().date()),
+        let today = jiff::ZonedDateTime::now().date().to_string();
+        let projects = match &self.projects {
+            ProjectState::Loaded(projects) => Some(projects),
+            _ => None,
         };
+        self.task_owners = projects.map_or_else(Vec::new, |projects| projects.owners(tasks));
+        // A chip on a project that has gone (renamed, trashed) names nothing.
+        let chip = self.tasks_view().and_then(|view| view.project.clone());
+        let chip_slot = match (&chip, projects) {
+            (Some(path), Some(projects)) => Some(projects.position(path)),
+            _ => None,
+        };
+        let chip_gone = chip_slot == Some(None);
+        let chip_slot = chip_slot.flatten();
+        let mut listed: Vec<usize> = tasks
+            .iter()
+            .enumerate()
+            .filter(|(index, task)| {
+                task_matches(task, self.task_filter, &today)
+                    && chip_slot.is_none_or(|slot| {
+                        self.task_owners.get(*index).copied().flatten() == Some(slot)
+                    })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.task_groups = match (self.task_grouping, projects) {
+            (TaskGrouping::Project, Some(projects)) => {
+                projects.group_tasks(&self.task_owners, &listed)
+            }
+            _ => Vec::new(),
+        };
+        if !self.task_groups.is_empty() {
+            // Navigation follows the grouped order, not the sorted one.
+            listed = self
+                .task_groups
+                .iter()
+                .flat_map(|group| group.tasks.iter().copied())
+                .collect();
+        }
+        self.task_visible = listed;
+        if chip_gone && let Some(view) = self.tasks_view_mut() {
+            view.project = None;
+        }
     }
 
-    /// Switch the Tasks grouping, reset the list scroll and keep the selection on a
-    /// visible row.
+    /// Switch the group-by, reset the list scroll and keep the selection on a listed
+    /// row.
     pub(super) fn set_task_grouping(&mut self, grouping: TaskGrouping, cx: &mut Context<Self>) {
         if self.task_grouping != grouping {
             self.task_grouping = grouping;
             self.save_workspace();
             self.task_scroll.scroll_to_item(0, ScrollStrategy::Top);
-            self.rebuild_task_groups();
+            self.rebuild_task_view();
+            self.clamp_task_selection();
+            cx.notify();
+        }
+    }
+
+    /// Switch the filter, like the grouping: save it, restart the list, keep the
+    /// selection on a listed row.
+    pub(super) fn set_task_filter(&mut self, filter: TaskFilter, cx: &mut Context<Self>) {
+        if self.task_filter != filter {
+            self.task_filter = filter;
+            self.save_workspace();
+            self.task_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.rebuild_task_view();
+            self.clamp_task_selection();
+            cx.notify();
+        }
+    }
+
+    /// Narrow the list to one project, or to every project with `None`. The chip is
+    /// not saved: it is this sitting's focus, not a way of working.
+    pub(super) fn set_task_project(&mut self, project: Option<String>, cx: &mut Context<Self>) {
+        let Some(view) = self.tasks_view_mut() else {
+            return;
+        };
+        if view.project != project {
+            view.project = project;
+            self.task_scroll.scroll_to_item(0, ScrollStrategy::Top);
+            self.rebuild_task_view();
             self.clamp_task_selection();
             cx.notify();
         }
@@ -167,7 +234,8 @@ impl Shell {
                     };
                     shell.clamp_task_selection();
                 }
-                shell.rebuild_task_groups();
+                shell.rebuild_task_view();
+                shell.clamp_task_selection();
                 cx.notify();
             });
         })
@@ -175,21 +243,29 @@ impl Shell {
         cx.notify();
     }
 
+    /// Open or return to the Tasks tab and refresh it. The sidebar goes back to the
+    /// notes tree: Tasks is a main-area view, not a sidebar pane (D-0045).
     pub(super) fn show_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = SidebarPane::Tasks;
+        if self.vault.is_none() {
+            return;
+        }
+        self.pane = SidebarPane::Notes;
+        self.open_tasks_tab();
         self.task_message = None;
         window.focus(&self.focus, cx);
-        // The project grouping needs the same combined pass as the Projects pane.
+        // The grouping and the project chip need the same combined pass as the
+        // project page.
         self.load_projects(window, cx);
+        cx.notify();
     }
 
-    /// ctrl-g from another pane: open Tasks grouped by due date.
-    pub(super) fn show_tasks_by_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_task_grouping(TaskGrouping::Due, cx);
+    /// ctrl-g from another tab: open Tasks as one flat list.
+    pub(super) fn show_tasks_flat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_task_grouping(TaskGrouping::Flat, cx);
         self.show_tasks(window, cx);
     }
 

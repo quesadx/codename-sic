@@ -309,8 +309,8 @@ impl Shell {
         // A calendar tab can stay open while another pane shows; only the pane
         // decides which of these destination items is checked.
         let has_note = self.active_tab().is_some() && !self.view_selected();
-        let notes = self.pane == SidebarPane::Notes;
-        let tasks = self.pane == SidebarPane::Tasks;
+        let tasks = self.tasks_surface();
+        let notes = self.pane == SidebarPane::Notes && !tasks;
         let calendar = self.pane == SidebarPane::Calendar;
         let projects = self.pane == SidebarPane::Projects;
         let preview = self.active_tab().is_some_and(|tab| tab.preview);

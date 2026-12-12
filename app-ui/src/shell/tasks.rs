@@ -14,18 +14,23 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        match self.pane {
-            SidebarPane::Notes
-            | SidebarPane::Calendar
-            | SidebarPane::Projects
-            | SidebarPane::Links
-            | SidebarPane::Garden => self.show_tasks(window, cx),
-            SidebarPane::Tasks => self.show_notes(window, cx),
+        if self.tasks_surface() {
+            self.leave_tasks(window, cx);
+        } else {
+            self.show_tasks(window, cx);
         }
     }
 
-    /// ctrl-g: from another pane open Tasks by due; inside Tasks toggle the
-    /// grouping. It never opens the calendar.
+    /// Leave the Tasks tab for the note you are in; the tab stays in the strip.
+    pub(super) fn leave_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.active {
+            Some(index) => self.activate_tab(index, window, cx),
+            None => self.show_notes(window, cx),
+        }
+    }
+
+    /// ctrl-g: from another tab open Tasks as one flat list; inside Tasks toggle the
+    /// group-by. It never opens the calendar.
     pub(super) fn toggle_agenda(
         &mut self,
         _: &ToggleAgenda,
@@ -35,13 +40,13 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        if self.pane != SidebarPane::Tasks {
-            self.show_tasks_by_due(window, cx);
+        if !self.tasks_surface() {
+            self.show_tasks_flat(window, cx);
             return;
         }
         let next = match self.task_grouping {
-            TaskGrouping::Project => TaskGrouping::Due,
-            TaskGrouping::Due => TaskGrouping::Project,
+            TaskGrouping::Project => TaskGrouping::Flat,
+            TaskGrouping::Flat => TaskGrouping::Project,
         };
         self.set_task_grouping(next, cx);
     }
@@ -67,7 +72,7 @@ impl Shell {
             self.task_selected = next;
             // The list is virtualised; a selection moved past the viewport would
             // otherwise be invisible and Enter would open an unseen row.
-            if self.pane == SidebarPane::Tasks
+            if self.tasks_selected()
                 && let Some(row) = self.task_row_of(next)
             {
                 self.task_scroll
@@ -77,10 +82,10 @@ impl Shell {
         }
     }
 
-    /// Flat row index of a task in the Tasks pane's project headers.
+    /// Row index of a task in the Tasks view's list, counting its project headers.
     fn task_row_of(&self, task: usize) -> Option<usize> {
         if self.task_groups.is_empty() {
-            return Some(task);
+            return self.task_visible.iter().position(|&index| index == task);
         }
         let mut row = 0;
         for group in &self.task_groups {
@@ -93,21 +98,18 @@ impl Shell {
         None
     }
 
-    /// The task a pane action targets: the Tasks selection or the project page's.
+    /// The task a view action targets: the Tasks selection or the project page's.
     pub(super) fn task_action_index(&self) -> Option<usize> {
-        match self.pane {
-            SidebarPane::Tasks => match &self.tasks {
-                TaskList::Loaded(tasks) if tasks.get(self.task_selected).is_some() => {
-                    Some(self.task_selected)
-                }
-                _ => None,
-            },
-            SidebarPane::Projects if self.selected_project().is_some() => self
+        if self.tasks_surface() {
+            return self.listed_task();
+        }
+        if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
+            return self
                 .project_task_indices()
                 .contains(&self.task_selected)
-                .then_some(self.task_selected),
-            _ => None,
+                .then_some(self.task_selected);
         }
+        None
     }
 
     /// `d`: open the one-line due-date prompt for a task.
@@ -241,28 +243,20 @@ impl Shell {
         cx.notify();
     }
 
-    /// Task indices visible in the current grouping, in rendered order.
+    /// The selected task, when the Tasks view lists it. A filter can hide the
+    /// selection, and a key must never act on a row the user cannot see.
+    pub(super) fn listed_task(&self) -> Option<usize> {
+        (matches!(self.tasks, TaskList::Loaded(_))
+            && self.task_visible.contains(&self.task_selected))
+        .then_some(self.task_selected)
+    }
+
+    /// Task indices the Tasks view lists, in rendered order.
     pub(super) fn visible_task_indices(&self) -> Vec<usize> {
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return Vec::new();
-        };
-        if !self.task_groups.is_empty() {
-            return self
-                .task_groups
-                .iter()
-                .flat_map(|group| group.tasks.iter().copied())
-                .collect();
+        match &self.tasks {
+            TaskList::Loaded(_) => self.task_visible.clone(),
+            _ => Vec::new(),
         }
-        // Projects have not loaded yet, or there are no tasks to group.
-        tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, task)| {
-                self.task_grouping == TaskGrouping::Project
-                    || task.status == TaskStatus::Todo.as_str()
-            })
-            .map(|(index, _)| index)
-            .collect()
     }
 
     /// Keep the selection on a row the current surface renders.
@@ -273,10 +267,14 @@ impl Shell {
         if !matches!(self.tasks, TaskList::Loaded(_)) {
             return;
         }
-        let visible = if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
+        // The calendar's Day list and the project page pick rows by task index; only
+        // the Tasks view lists a filtered subset to clamp to.
+        let visible = if self.tasks_selected() {
+            self.visible_task_indices()
+        } else if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
             self.project_task_indices()
         } else {
-            self.visible_task_indices()
+            return;
         };
         if visible.is_empty() {
             self.task_selected = 0;
@@ -498,8 +496,12 @@ impl Shell {
     }
 
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks_selected() {
+            self.load_tasks(window, cx);
+            return;
+        }
         match self.pane {
-            SidebarPane::Tasks | SidebarPane::Calendar => self.load_tasks(window, cx),
+            SidebarPane::Calendar => self.load_tasks(window, cx),
             SidebarPane::Projects => self.load_projects(window, cx),
             SidebarPane::Notes | SidebarPane::Links | SidebarPane::Garden => {}
         }

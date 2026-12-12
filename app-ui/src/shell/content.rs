@@ -20,6 +20,8 @@ impl Shell {
 
         let body = if self.calendar_selected() {
             self.calendar_content(cx)
+        } else if self.tasks_selected() {
+            self.tasks_content(window, cx)
         } else if self.garden_selected() {
             self.garden_content(window, cx)
         } else if self.selected_project().is_some() {

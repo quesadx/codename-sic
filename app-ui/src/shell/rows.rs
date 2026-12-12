@@ -82,9 +82,9 @@ pub(super) fn task_row(
         })
 }
 
-/// The task actions shared by the Tasks pane and the calendar Day list, so the
+/// The task actions shared by the Tasks view and the calendar Day list, so the
 /// same task offers the same menu wherever it is a row.
-fn task_context_menu(
+pub(super) fn task_context_menu(
     index: usize,
     has_due: bool,
     shell: WeakEntity<Shell>,
@@ -148,7 +148,7 @@ pub(super) fn task_details(task: &TaskRecord, inbox: &str) -> String {
     details.join(" - ")
 }
 
-/// The one trailing fact a Tasks-pane row shows.
+/// The one trailing fact a calendar Day list row shows.
 ///
 /// The grouping already names one axis, so the row names the other; a joined
 /// detail line would leave the title a few characters at the default width.
@@ -211,55 +211,63 @@ pub(super) fn status_rank(status: &str) -> u8 {
     }
 }
 
-/// One group in the Tasks pane: a project or a due-date bucket, plus the task
-/// indices it shows in `sort_tasks` order.
+/// One project group in the Tasks view: its header and the task indices it lists, in
+/// `sort_tasks` order.
 pub(super) struct TaskGroup {
     pub(super) id: String,
     pub(super) label: String,
-    /// Open tasks in the group, for the project header's count.
-    pub(super) open: usize,
     pub(super) tasks: Vec<usize>,
 }
 
-/// Open tasks grouped for By due. The input must be in `sort_tasks` order.
+/// Whether a task belongs under a Tasks view filter on `today`.
 ///
-/// Due dates come from the index as ISO strings, so lexicographic comparison is
-/// chronological (D-0014). Closed tasks are never part of By due.
-pub(super) fn due_groups(tasks: &[TaskRecord], today: jiff::civil::Date) -> Vec<TaskGroup> {
-    let tomorrow = today.tomorrow().unwrap_or(today).to_string();
-    let today_iso = today.to_string();
-    let mut groups: Vec<TaskGroup> = Vec::new();
-    for (index, task) in tasks.iter().enumerate() {
-        if task.status != TaskStatus::Todo.as_str() {
-            continue;
-        }
-        let (id, label) = match task.due.as_deref() {
-            None => ("no-due".to_owned(), "No due date".to_owned()),
-            Some(due) if due < today_iso.as_str() => ("overdue".to_owned(), "Overdue".to_owned()),
-            Some(due) if due == today_iso => ("today".to_owned(), "Today".to_owned()),
-            Some(due) if due == tomorrow => ("tomorrow".to_owned(), "Tomorrow".to_owned()),
-            Some(due) => (
-                due.to_owned(),
-                due.parse::<jiff::civil::Date>().map_or_else(
-                    |_| due.to_owned(),
-                    |date| calendar_view::day_label(date, today),
-                ),
-            ),
-        };
-        match groups.last_mut() {
-            Some(group) if group.id == id => group.tasks.push(index),
-            _ => groups.push(TaskGroup {
-                id,
-                label,
-                open: 0,
-                tasks: vec![index],
-            }),
-        }
+/// Today, Upcoming, Overdue and No date are open tasks sorted by their due date; Done
+/// is every closed task. Due dates come from the index as ISO strings, so comparing
+/// them as text is chronological (D-0014).
+pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -> bool {
+    let open = task.status == TaskStatus::Todo.as_str();
+    let due = task.due.as_deref();
+    match filter {
+        TaskFilter::Today => open && due == Some(today),
+        TaskFilter::Upcoming => open && due.is_some_and(|due| due > today),
+        TaskFilter::Overdue => open && due.is_some_and(|due| due < today),
+        TaskFilter::NoDate => open && due.is_none(),
+        TaskFilter::Done => !open,
     }
-    for group in &mut groups {
-        group.open = group.tasks.len();
-    }
-    groups
+}
+
+/// The date cell of a task row: its due date, else its scheduled date, then the
+/// priority mark.
+pub(super) fn task_date_text(task: &TaskRecord) -> String {
+    let date = task
+        .due
+        .as_deref()
+        .or(task.scheduled.as_deref())
+        .map(|value| {
+            let short = short_date(value);
+            // A scheduled date is not a deadline; the abbreviated term keeps the
+            // distinction without a long label.
+            if task.due.is_none() {
+                format!("sched {short}")
+            } else {
+                short
+            }
+        });
+    [date, task.priority.clone()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" - ")
+}
+
+/// The context cell of a task row: its project, then its note unless that is the
+/// vault inbox.
+pub(super) fn task_context_text(task: &TaskRecord, project: Option<&str>, inbox: &str) -> String {
+    [project.map(str::to_owned), task_source(task, inbox)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" - ")
 }
 
 /// One open task due in the Calendar Day list: the marker toggles, the row opens

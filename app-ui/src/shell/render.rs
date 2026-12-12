@@ -43,6 +43,11 @@ impl Render for Shell {
                     }
                     return;
                 }
+                if this.tasks_surface() {
+                    let shift = event.keystroke.modifiers.shift;
+                    this.tasks_key(&event.keystroke.key, shift, window, cx);
+                    return;
+                }
                 if this.garden_selected() && this.pane == SidebarPane::Garden {
                     this.garden_key(&event.keystroke.key, window, cx);
                     return;
@@ -97,24 +102,6 @@ impl Render for Shell {
                         "escape" => this.show_notes(window, cx),
                         "enter" => this.open_backlink(this.backlink_selected, window, cx),
                         key => this.move_backlink_selection(key, cx),
-                    }
-                    return;
-                }
-                if this.pane == SidebarPane::Tasks {
-                    if event.keystroke.key == "escape" {
-                        this.show_notes(window, cx);
-                    } else if event.keystroke.key == "space" {
-                        this.toggle_task(this.task_selected, window, cx);
-                    } else if event.keystroke.key == "enter" {
-                        this.open_task(this.task_selected, window, cx);
-                    } else if event.keystroke.key.eq_ignore_ascii_case("d") {
-                        if event.keystroke.modifiers.shift {
-                            this.clear_task_due(this.task_selected, window, cx);
-                        } else {
-                            this.open_due_prompt(this.task_selected, window, cx);
-                        }
-                    } else {
-                        this.move_task_selection(&event.keystroke.key, cx);
                     }
                     return;
                 }

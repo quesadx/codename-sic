@@ -8,6 +8,17 @@ impl Shell {
         // say "Notes - 9 notes". The sidebar toolbar marks the active pane.
         let mut cells = if let Some(cells) = self.garden_status() {
             cells
+        } else if self.tasks_surface() {
+            vec![match &self.tasks {
+                TaskList::Loaded(tasks) => count_label(
+                    tasks
+                        .iter()
+                        .filter(|task| task.status == TaskStatus::Todo.as_str())
+                        .count(),
+                    "open task",
+                ),
+                _ => "Tasks".to_owned(),
+            }]
         } else if self.pane == SidebarPane::Calendar {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
@@ -31,16 +42,6 @@ impl Shell {
                         }
                         cells
                     }
-                    SidebarPane::Tasks => vec![match &self.tasks {
-                        TaskList::Loaded(tasks) => count_label(
-                            tasks
-                                .iter()
-                                .filter(|task| task.status == TaskStatus::Todo.as_str())
-                                .count(),
-                            "open task",
-                        ),
-                        _ => self.pane.label().to_owned(),
-                    }],
                     SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Garden => Vec::new(),
                     SidebarPane::Projects if self.project_marker().is_some() => {

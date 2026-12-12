@@ -81,6 +81,7 @@ impl Shell {
         self.pending_replace = None;
         self.load_seq = self.load_seq.wrapping_add(1);
         let workspace = Workspace::load(&root);
+        self.task_filter = workspace.task_filter;
         self.task_grouping = workspace.task_grouping;
         self.collapsed = workspace
             .collapsed
@@ -105,7 +106,9 @@ impl Shell {
         self.task_load_id = self.task_load_id.wrapping_add(1);
         self.tasks = TaskList::Loading;
         self.task_message = None;
+        self.task_visible.clear();
         self.task_groups.clear();
+        self.task_owners.clear();
         self.project_message = None;
         self.project_load_id = self.project_load_id.wrapping_add(1);
         self.projects = ProjectState::Loading;

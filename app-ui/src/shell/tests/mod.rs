@@ -366,12 +366,24 @@ fn task_fixture() -> TempDir {
     temp
 }
 
-fn open_task_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+fn open_tasks_tab(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-t", cx);
     })
     .expect("open tasks");
+    cx.run_until_parked();
+}
+
+/// Open the Tasks tab on one filter, with the lists loaded.
+fn open_tasks_filtered(
+    handle: AnyWindowHandle,
+    shell: &Entity<Shell>,
+    filter: TaskFilter,
+    cx: &mut TestAppContext,
+) {
+    open_tasks_tab(handle, cx);
+    shell.update(cx, |shell, cx| shell.set_task_filter(filter, cx));
     cx.run_until_parked();
 }
 
@@ -407,7 +419,7 @@ fn due_fixture() -> (TempDir, String, String, String) {
     )
 }
 
-fn open_due_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+fn open_tasks_flat(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-g", cx);
@@ -652,5 +664,5 @@ mod notes;
 mod palette_search;
 mod projects_pane;
 mod tab_model;
-mod tasks_pane;
+mod tasks_view;
 mod vault_tree;

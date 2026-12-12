@@ -2,13 +2,6 @@
 
 use super::*;
 
-/// One fixed-height task row: a group header or a task. The virtual list needs
-/// both before it can lay the pane out.
-enum TaskRow {
-    Group { id: String, label: String },
-    Task { index: usize, show_due: bool },
-}
-
 impl Shell {
     pub(super) fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
@@ -323,6 +316,18 @@ impl Shell {
             self.follow_link(OpenMode::NewTab, window, cx);
             return;
         }
+        if self.tasks_surface() {
+            let path = match &self.tasks {
+                TaskList::Loaded(tasks) => {
+                    tasks.get(self.task_selected).map(|task| task.path.clone())
+                }
+                _ => None,
+            };
+            if let Some(path) = path {
+                self.open_note(path, OpenMode::NewTab, window, cx);
+            }
+            return;
+        }
         let path = match self.pane {
             SidebarPane::Notes => self
                 .vault
@@ -330,12 +335,6 @@ impl Shell {
                 .and_then(|vault| vault.selected_path().map(str::to_owned)),
             SidebarPane::Links => match &self.backlinks {
                 BacklinkLoad::Loaded(paths) => paths.get(self.backlink_selected).cloned(),
-                _ => None,
-            },
-            SidebarPane::Tasks => match &self.tasks {
-                TaskList::Loaded(tasks) => {
-                    tasks.get(self.task_selected).map(|task| task.path.clone())
-                }
                 _ => None,
             },
             SidebarPane::Projects if self.project_marker().is_some() => match &self.tasks {
@@ -394,7 +393,6 @@ impl Shell {
         } else if self.vault.is_some() {
             match self.pane {
                 SidebarPane::Notes => self.notes_body(cx),
-                SidebarPane::Tasks => self.task_body(cx),
                 SidebarPane::Calendar => self.calendar_body(cx),
                 SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
@@ -453,9 +451,24 @@ impl Shell {
             (false, false) => ("Show sidebar", IconName::PanelRightOpen),
         };
 
-        let mut cells = Vec::with_capacity(SidebarPane::ALL.len());
+        // Tasks is a main-area tab, not a sidebar pane, but it keeps its place between
+        // Notes and Calendar. A selected view tab lights its own cell, not Notes.
+        let tasks_selected = self.tasks_surface();
+        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 1);
         for pane in SidebarPane::ALL {
-            cells.push(pane_tool(pane.tab_id(), pane, self.pane == pane, cx));
+            let active = self.pane == pane && !(pane == SidebarPane::Notes && tasks_selected);
+            cells.push(pane_tool(pane.tab_id(), pane, active, cx));
+            if pane == SidebarPane::Notes {
+                cells.push(rail_cell(
+                    "tab-tasks",
+                    "Tasks",
+                    Icon::default().path("icons/circle-check.svg"),
+                    "Tasks - Every task in the vault".to_owned(),
+                    tasks_selected,
+                    cx,
+                    |this, window, cx| this.select_tasks(window, cx),
+                ));
+            }
         }
 
         div()
@@ -502,238 +515,6 @@ impl Shell {
                 |this, window, cx| {
                     this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
                 },
-            ))
-            .into_any_element()
-    }
-
-    pub(super) fn task_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
-        let border = theme.sidebar_border;
-        let by_project = self.task_grouping == TaskGrouping::Project;
-        // At the narrowest sidebar the two full labels no longer fit; the
-        // grouping names alone keep the header complete.
-        let (project_label, due_label) = if self.sidebar_width < SIDEBAR_LABEL_MIN {
-            ("Project", "Due")
-        } else {
-            ("By project", "By due")
-        };
-
-        let header = div()
-            .id("task-grouping")
-            .test_support()
-            .flex()
-            .items_center()
-            .gap_1()
-            .h(rems(scale::ROW))
-            // 4px plus the buttons' own 8px aligns their text with the rows'
-            // 12px; the labels shorten below 11.5rem.
-            .px_1()
-            .flex_shrink_0()
-            .border_b_1()
-            .border_color(border)
-            .child(text_button(
-                "task-group-project",
-                project_label,
-                by_project,
-                cx,
-                |this, _, cx| this.set_task_grouping(TaskGrouping::Project, cx),
-            ))
-            .child(text_button(
-                "task-group-due",
-                due_label,
-                !by_project,
-                cx,
-                |this, _, cx| this.set_task_grouping(TaskGrouping::Due, cx),
-            ));
-
-        let body = match &self.tasks {
-            TaskList::Loading => empty_state("Loading tasks…", muted).into_any_element(),
-            TaskList::Error(error) => {
-                sidebar_error("task-error", error.clone(), cx, |this, window, cx| {
-                    this.load_tasks(window, cx);
-                })
-            }
-            TaskList::Loaded(tasks) if tasks.is_empty() => empty_tasks(tasks, by_project, cx),
-            TaskList::Loaded(tasks) if !by_project && self.task_groups.is_empty() => {
-                empty_tasks(tasks, by_project, cx)
-            }
-            TaskList::Loaded(tasks) => {
-                // The row model interleaves group headers and tasks once; the
-                // virtual list still builds only the rows in view.
-                let row_height = tree_row_height(self.zoom);
-                // A group header is taller than a row: 8px padding around the
-                // 12px line box, rounded to the size scale.
-                let header_height = px(BASE_FONT_SIZE * self.zoom * scale::X7);
-                let mut rows = Vec::new();
-                let mut sizes = Vec::new();
-                if self.task_groups.is_empty() {
-                    for index in 0..tasks.len() {
-                        rows.push(TaskRow::Task {
-                            index,
-                            show_due: true,
-                        });
-                        sizes.push(size(px(0.), row_height));
-                    }
-                } else {
-                    for group in &self.task_groups {
-                        // By due names the bucket; By project counts its open work.
-                        let label = if by_project {
-                            format!("{} - {} open", group.label, group.open)
-                        } else {
-                            group.label.clone()
-                        };
-                        rows.push(TaskRow::Group {
-                            id: format!("task-group-{}", group.id),
-                            label,
-                        });
-                        sizes.push(size(px(0.), header_height));
-                        // Overdue spans several dates, so its rows keep the due; a
-                        // dated bucket already names it.
-                        let show_due = by_project || group.id == "overdue";
-                        for &index in &group.tasks {
-                            rows.push(TaskRow::Task { index, show_due });
-                            sizes.push(size(px(0.), row_height));
-                        }
-                    }
-                }
-                let rows = Rc::new(rows);
-                let list_rows = rows.clone();
-                let list = div()
-                    .id("task-list")
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        v_virtual_list(
-                            cx.entity(),
-                            "task-rows",
-                            Rc::new(sizes),
-                            move |shell, range, _, cx| {
-                                let TaskList::Loaded(tasks) = &shell.tasks else {
-                                    return Vec::new();
-                                };
-                                let selected = shell.task_selected;
-                                let mut children = Vec::with_capacity(range.len());
-                                for index in range {
-                                    let Some(row) = list_rows.get(index) else {
-                                        continue;
-                                    };
-                                    match row {
-                                        TaskRow::Group { id, label } => {
-                                            children.push(
-                                                div()
-                                                    .id(id.clone())
-                                                    .test_support()
-                                                    .aria_label(label.clone())
-                                                    .flex()
-                                                    .items_center()
-                                                    .px_3()
-                                                    .py_1()
-                                                    // One line like every row; the narrow
-                                                    // sidebar ellipsizes instead of wrapping
-                                                    // into the row below.
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .truncate()
-                                                            .text_xs()
-                                                            .text_color(muted)
-                                                            .child(label.clone()),
-                                                    )
-                                                    .into_any_element(),
-                                            );
-                                        }
-                                        TaskRow::Task { index, show_due } => {
-                                            if let Some(task) = tasks.get(*index) {
-                                                let details = if shell.sidebar_width
-                                                    >= SIDEBAR_METADATA_MIN
-                                                {
-                                                    sidebar_task_detail(
-                                                        task,
-                                                        *show_due,
-                                                        &shell.inbox,
-                                                    )
-                                                } else {
-                                                    String::new()
-                                                };
-                                                children.push(
-                                                    task_row(
-                                                        *index,
-                                                        task,
-                                                        selected == *index,
-                                                        details,
-                                                        cx,
-                                                    )
-                                                    .into_any_element(),
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                                children
-                            },
-                        )
-                        .track_scroll(&self.task_scroll)
-                        .flex_1()
-                        .min_h_0(),
-                    );
-                let task_message = self.task_message.as_ref().map(|message| {
-                    div()
-                        .id("task-message")
-                        .test_support()
-                        .aria_label(message.clone())
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .text_color(danger)
-                        .child(message.clone())
-                });
-                let no_open = (by_project
-                    && tasks
-                        .iter()
-                        .all(|task| task.status != TaskStatus::Todo.as_str()))
-                .then(|| {
-                    div()
-                        .id("task-no-open")
-                        .test_support()
-                        .aria_label("No open tasks")
-                        .px_3()
-                        .py_1()
-                        .text_xs()
-                        .text_color(muted)
-                        .child("No open tasks - closed tasks shown")
-                });
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .when_some(task_message, |body, message| body.child(message))
-                    .when_some(no_open, |body, line| body.child(line))
-                    .child(list)
-                    .into_any_element()
-            }
-        };
-
-        div()
-            .id("task-pane")
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            // The action is pinned to the pane's foot in every state; a short
-            // loading or error line must not float it up under the header.
-            .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-            .child(pane_action(
-                "task-capture",
-                "Capture task",
-                cx,
-                |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
             ))
             .into_any_element()
     }
@@ -875,6 +656,14 @@ impl Shell {
         }
     }
 
+    /// The rail's Tasks cell: open the tab, with the sidebar shown like any rail cell.
+    pub(super) fn select_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layout.sidebar {
+            self.toggle_sidebar(cx);
+        }
+        self.show_tasks(window, cx);
+    }
+
     pub(super) fn select_pane(
         &mut self,
         pane: SidebarPane,
@@ -886,7 +675,6 @@ impl Shell {
         }
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
-            SidebarPane::Tasks => self.show_tasks(window, cx),
             SidebarPane::Calendar => self.show_calendar(window, cx),
             SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
@@ -1079,42 +867,6 @@ impl Shell {
             )
             .into_any_element()
     }
-}
-
-/// The Tasks pane with no rows to render. By due offers the way back to the
-/// closed tasks it hides.
-fn empty_tasks(tasks: &[TaskRecord], by_project: bool, cx: &mut Context<Shell>) -> AnyElement {
-    let mut body = div().flex_1().min_h_0().flex().flex_col();
-    if by_project {
-        body = body.child(empty_state_hint(
-            "No tasks",
-            "Capture a task or write - [ ] in a note.",
-            cx,
-        ));
-    } else {
-        body = body.child(empty_state_hint(
-            "No open tasks",
-            "Capture a task or write - [ ] in a note.",
-            cx,
-        ));
-        if tasks
-            .iter()
-            .any(|task| task.status != TaskStatus::Todo.as_str())
-        {
-            body = body.child(
-                div().px_3().child(
-                    Button::new("task-show-all")
-                        .label("Show all tasks")
-                        .small()
-                        .ghost()
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.set_task_grouping(TaskGrouping::Project, cx);
-                        })),
-                ),
-            );
-        }
-    }
-    body.into_any_element()
 }
 
 /// A sidebar pane option in the rail: icon only, with a tooltip that gives the

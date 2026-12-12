@@ -1165,7 +1165,7 @@ impl Shell {
         }
         self.entry_message = None;
         self.reload_tree();
-        if self.project_marker().is_some() || self.pane == SidebarPane::Tasks {
+        if self.project_marker().is_some() || self.tasks_selected() {
             self.load_projects(window, cx);
         }
         self.reindex_links_if_visible(window, cx);
@@ -1264,6 +1264,10 @@ impl Shell {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
                 Tab::Project(page) => &mut page.marker,
+                Tab::Tasks(view) => match &mut view.project {
+                    Some(marker) => marker,
+                    None => continue,
+                },
                 _ => continue,
             };
             if let Some(rest) = path.strip_prefix(from)
@@ -1312,7 +1316,8 @@ impl Shell {
                 // Capture this before closing the page: the project list still needs
                 // the reload when the trashed entry was the open project.
                 let refresh_projects = self.project_marker().is_some()
-                    || matches!(self.pane, SidebarPane::Projects | SidebarPane::Tasks);
+                    || self.tasks_selected()
+                    || matches!(self.pane, SidebarPane::Projects);
                 let gone: Vec<usize> = self
                     .tabs
                     .iter()

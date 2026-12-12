@@ -72,19 +72,38 @@ impl Projects {
 }
 
 impl Projects {
-    /// Assign each task to its project folder, in list order.
+    /// The project that owns a vault path: the longest project folder containing it.
     ///
-    /// Tasks outside every project form one "No project" group at the end. Grouping is
-    /// computed once per task load, never per frame.
-    pub(super) fn task_groups(&self, tasks: &[TaskRecord]) -> Vec<TaskGroup> {
+    /// This is the one project lookup. The Tasks chip and grouping, a task row's
+    /// project, and the capture and link code all resolve through it, so when the
+    /// registry replaces the marker (M15-007) only this function reads differently.
+    pub(super) fn owner(&self, path: &str) -> Option<usize> {
+        self.folders
+            .iter()
+            .enumerate()
+            .filter(|(_, project)| project.folder.is_empty() || in_entry(path, &project.folder))
+            .max_by_key(|(_, project)| project.folder.len())
+            .map(|(slot, _)| slot)
+    }
+
+    /// The project folder that owns `path`, as a project.
+    pub(super) fn containing(&self, path: &str) -> Option<&FolderProject> {
+        self.get(self.owner(path)?)
+    }
+
+    /// The owner of each task, in task order; computed once per load, not per frame.
+    pub(super) fn owners(&self, tasks: &[TaskRecord]) -> Vec<Option<usize>> {
+        tasks.iter().map(|task| self.owner(&task.path)).collect()
+    }
+
+    /// Group the listed tasks by project, in project order.
+    ///
+    /// Tasks outside every project form one "No project" group at the end.
+    pub(super) fn group_tasks(&self, owners: &[Option<usize>], listed: &[usize]) -> Vec<TaskGroup> {
         let mut buckets: Vec<Vec<usize>> = vec![Vec::new(); self.len()];
         let mut ungrouped = Vec::new();
-        for (index, task) in tasks.iter().enumerate() {
-            let owner = (0..self.len()).find(|&slot| {
-                self.get(slot)
-                    .is_some_and(|project| task_in_project(task, project))
-            });
-            match owner {
+        for &index in listed {
+            match owners.get(index).copied().flatten() {
                 Some(slot) => buckets[slot].push(index),
                 None => ungrouped.push(index),
             }
@@ -100,28 +119,18 @@ impl Projects {
             groups.push(TaskGroup {
                 id: project.path.clone(),
                 label: project.title.clone(),
-                open: open_count(tasks, &indices),
                 tasks: indices,
             });
         }
         if !ungrouped.is_empty() {
-            let open = open_count(tasks, &ungrouped);
             groups.push(TaskGroup {
                 id: "no-project".to_owned(),
                 label: "No project".to_owned(),
-                open,
                 tasks: ungrouped,
             });
         }
         groups
     }
-}
-
-fn open_count(tasks: &[TaskRecord], indices: &[usize]) -> usize {
-    indices
-        .iter()
-        .filter(|&&index| tasks[index].status == TaskStatus::Todo.as_str())
-        .count()
 }
 
 pub(super) fn task_in_project(task: &TaskRecord, project: &FolderProject) -> bool {
@@ -632,11 +641,7 @@ impl Shell {
     pub(super) fn nearest_project_folder(&self, folder: &str) -> Option<String> {
         let folder = folder.trim_matches('/');
         if let ProjectState::Loaded(projects) = &self.projects
-            && let Some(project) = projects
-                .folders
-                .iter()
-                .filter(|project| project.folder.is_empty() || in_entry(folder, &project.folder))
-                .max_by_key(|project| project.folder.len())
+            && let Some(project) = projects.containing(folder)
         {
             return Some(project.folder.clone());
         }

@@ -19,7 +19,7 @@ use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
-use app_runtime::workspace::{TabEntry, TaskGrouping, ViewEntry, Workspace};
+use app_runtime::workspace::{TabEntry, TaskFilter, TaskGrouping, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
@@ -125,7 +125,7 @@ const COMMANDS: [(&str, CommandId); 22] = [
     ("Go to tasks", CommandId::Tasks),
     ("Tasks by due", CommandId::TasksByDue),
     ("Group tasks by project", CommandId::GroupByProject),
-    ("Group tasks by due", CommandId::GroupByDue),
+    ("Ungroup tasks", CommandId::Ungroup),
     ("Go to projects", CommandId::Projects),
     ("Open garden", CommandId::Garden),
     ("Open in new tab", CommandId::OpenInNewTab),
@@ -142,7 +142,7 @@ enum CommandId {
     Tasks,
     TasksByDue,
     GroupByProject,
-    GroupByDue,
+    Ungroup,
     Calendar,
     Projects,
     Garden,
@@ -461,8 +461,14 @@ pub struct Shell {
     task_message: Option<String>,
     /// Like `load_id`, but for the task query.
     task_load_id: u64,
-    /// Tasks grouped by project for the Tasks pane, rebuilt on each task load.
+    /// Task indices the Tasks view lists, in rendered order; rebuilt on a load and
+    /// on every filter, project or grouping change.
+    task_visible: Vec<usize>,
+    /// The visible tasks grouped by project; empty when the list is flat.
     task_groups: Vec<TaskGroup>,
+    /// The owning project of each task (an index into the loaded projects), parallel
+    /// to `tasks`; empty until the projects have loaded.
+    task_owners: Vec<Option<usize>>,
     /// The task a due-date prompt is editing; None in every other mode.
     due_prompt: Option<DuePrompt>,
     /// Due-date parse error, shown under the prompt until the next attempt.
@@ -525,9 +531,11 @@ pub struct Shell {
     /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
     tree: TreeRows,
     tree_scroll: VirtualListScrollHandle,
-    /// The task pane renders only the rows in view, like the tree.
+    /// The Tasks view renders only the rows in view, like the tree.
     task_scroll: VirtualListScrollHandle,
-    /// By project or By due; the last choice is saved with the workspace.
+    /// The Tasks view's filter and group-by; the last choices are saved with the
+    /// workspace.
+    task_filter: TaskFilter,
     task_grouping: TaskGrouping,
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
@@ -623,7 +631,6 @@ enum TopMenu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarPane {
     Notes,
-    Tasks,
     Calendar,
     Projects,
     Links,
@@ -633,9 +640,8 @@ enum SidebarPane {
 impl SidebarPane {
     /// Every pane in toolbar order. One list keeps the buttons, the labels and
     /// the info lines in step.
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Notes,
-        Self::Tasks,
         Self::Calendar,
         Self::Projects,
         Self::Links,
@@ -645,7 +651,6 @@ impl SidebarPane {
     fn label(self) -> &'static str {
         match self {
             Self::Notes => "Notes",
-            Self::Tasks => "Tasks",
             Self::Calendar => "Calendar",
             Self::Projects => "Projects",
             Self::Links => "Links",
@@ -657,7 +662,6 @@ impl SidebarPane {
     fn tab_id(self) -> &'static str {
         match self {
             Self::Notes => "tab-notes",
-            Self::Tasks => "tab-tasks",
             Self::Calendar => "tab-calendar",
             Self::Projects => "tab-projects",
             Self::Links => "tab-links",
@@ -670,7 +674,6 @@ impl SidebarPane {
     fn icon(self) -> Icon {
         let path = match self {
             Self::Notes => "icons/file-text.svg",
-            Self::Tasks => "icons/circle-check.svg",
             Self::Calendar => "icons/calendar.svg",
             Self::Projects => "icons/folder.svg",
             Self::Links => "icons/external-link.svg",
@@ -683,7 +686,6 @@ impl SidebarPane {
     fn info(self) -> &'static str {
         match self {
             Self::Notes => "All notes in the vault",
-            Self::Tasks => "Every task in the vault",
             Self::Calendar => "Events and due tasks by day",
             Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
@@ -820,6 +822,15 @@ enum Tab {
     Calendar(CalendarView),
     Project(ProjectTab),
     Garden(GardenView),
+    Tasks(TasksView),
+}
+
+/// The Tasks tab's own state. The filter and the grouping are saved with the
+/// workspace; the project chip is a narrowing for this sitting.
+#[derive(Default)]
+struct TasksView {
+    /// Marker path of the project the chip narrows to; None lists every project.
+    project: Option<String>,
 }
 
 /// A project page tab. The marker path stays the identity until the registry
@@ -1061,6 +1072,7 @@ impl Shell {
                 .cloned()
                 .collect()
         });
+        let task_filter = workspace.task_filter;
         let task_grouping = workspace.task_grouping;
         let mut restored = vault.as_ref().map_or_else(Restored::default, |view| {
             restore_tabs(view, &workspace, window, cx)
@@ -1119,7 +1131,9 @@ impl Shell {
             task_selected: 0,
             task_message: None,
             task_load_id: 0,
+            task_visible: Vec::new(),
             task_groups: Vec::new(),
+            task_owners: Vec::new(),
             due_prompt: None,
             due_message: None,
             capture_message: None,
@@ -1153,6 +1167,7 @@ impl Shell {
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
             task_scroll: VirtualListScrollHandle::new(),
+            task_filter,
             task_grouping,
             projects: ProjectState::Loading,
             project_selected: 0,
@@ -1215,6 +1230,7 @@ impl Shell {
                 .and_then(Tab::entry),
             collapsed: self.collapsed.clone(),
             task_grouping: self.task_grouping,
+            task_filter: self.task_filter,
         };
         if let Err(error) = workspace.save(view.vault.root()) {
             tracing::warn!(%error, "could not save workspace state");
@@ -1351,6 +1367,7 @@ fn restore_tabs(
                 jiff::ZonedDateTime::now().date(),
             ))),
             TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
+            TabEntry::View(ViewEntry::Tasks) => Some(Tab::Tasks(TasksView::default())),
             TabEntry::View(ViewEntry::Project { folder }) => Some(Tab::Project(ProjectTab {
                 marker: join_path(Some(folder), app_projects::MARKER),
             })),
@@ -1391,6 +1408,7 @@ mod dialogs;
 mod editor;
 pub(crate) mod format;
 mod garden;
+mod item_row;
 mod layout;
 mod motion;
 mod palette;
@@ -1402,6 +1420,7 @@ mod sidebar;
 mod status_bar;
 mod tabs;
 mod tasks;
+mod tasks_view;
 #[cfg(test)]
 mod tests;
 mod top_bar;
@@ -1411,6 +1430,7 @@ mod vault;
 use dialogs::UnsavedPrompt;
 use format::*;
 use garden::GardenView;
+use item_row::*;
 use layout::*;
 use rows::*;
 use tree::*;

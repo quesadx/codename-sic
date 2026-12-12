@@ -10,6 +10,7 @@ impl Tab {
             Self::Note(note) => TabEntry::Note(note.path.clone()),
             Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
             Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
+            Self::Tasks(_) => TabEntry::View(ViewEntry::Tasks),
             Self::Project(page) => TabEntry::View(ViewEntry::Project {
                 folder: app_projects::marker_folder(&page.marker)?.to_owned(),
             }),
@@ -124,6 +125,40 @@ impl Shell {
             .is_some_and(|index| self.garden_index() == Some(index))
     }
 
+    pub(super) fn tasks_index(&self) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::Tasks(_)))
+    }
+
+    /// The Tasks tab's state, selected or not.
+    pub(super) fn tasks_view(&self) -> Option<&TasksView> {
+        self.tabs.iter().find_map(|tab| match tab {
+            Tab::Tasks(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    pub(super) fn tasks_view_mut(&mut self) -> Option<&mut TasksView> {
+        self.tabs.iter_mut().find_map(|tab| match tab {
+            Tab::Tasks(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    /// The Tasks tab is on the content surface.
+    pub(super) fn tasks_selected(&self) -> bool {
+        self.selected
+            .is_some_and(|index| self.tasks_index() == Some(index))
+    }
+
+    /// The Tasks tab is on the content surface and the sidebar is not asking for a
+    /// lens of its own, so the Tasks keys, status and rail cell apply. Like the
+    /// calendar, a lens picked while a view is open takes the keys and the status.
+    pub(super) fn tasks_surface(&self) -> bool {
+        self.tasks_selected() && self.pane == SidebarPane::Notes
+    }
+
     pub(super) fn project_index(&self, marker: &str) -> Option<usize> {
         self.tabs
             .iter()
@@ -184,6 +219,18 @@ impl Shell {
             Some(index) => index,
             None => {
                 self.tabs.push(Tab::Garden(GardenView::default()));
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(index);
+    }
+
+    /// Find or open the Tasks tab and select it.
+    pub(super) fn open_tasks_tab(&mut self) {
+        let index = match self.tasks_index() {
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Tasks(TasksView::default()));
                 self.tabs.len() - 1
             }
         };
@@ -356,6 +403,7 @@ impl Shell {
             Some(Tab::Note(_)) => self.activate_note_tab(index, window, cx),
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
+            Some(Tab::Tasks(_)) => self.show_tasks(window, cx),
             Some(Tab::Project(page)) => {
                 let marker = page.marker.clone();
                 self.show_project_view(&marker, window, cx);
@@ -777,6 +825,7 @@ impl Shell {
             Tab::Note(_) => None,
             Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
+            Tab::Tasks(_) => Some(("Tasks".to_owned(), "view:tasks".to_owned())),
             Tab::Project(page) => Some((
                 self.project_title(&page.marker),
                 format!("view:project:{}", page.marker),

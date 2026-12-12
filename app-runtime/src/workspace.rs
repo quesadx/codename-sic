@@ -10,13 +10,31 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The Tasks pane grouping. A missing or older field reads as By project.
+/// The Tasks view's group-by toggle. A missing field reads as By project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskGrouping {
     #[default]
     Project,
-    Due,
+    /// One flat list. Older files called this By due, which was the same flat date
+    /// order once the closed tasks had a filter of their own.
+    #[serde(alias = "due")]
+    Flat,
+}
+
+/// The Tasks view filter: which tasks the list shows. A missing field reads as Today.
+///
+/// Today, Upcoming, Overdue and No date list open tasks by their due date; Done lists
+/// closed ones (done and cancelled).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskFilter {
+    #[default]
+    Today,
+    Upcoming,
+    Overdue,
+    NoDate,
+    Done,
 }
 
 /// One saved tab. A bare string is a note path, the only form older workspaces wrote,
@@ -43,6 +61,7 @@ impl TabEntry {
 pub enum ViewEntry {
     Calendar,
     Garden,
+    Tasks,
     /// A project page, by its vault-relative folder ("" for the vault root).
     Project {
         folder: String,
@@ -63,9 +82,12 @@ pub struct Workspace {
     /// Folded folders, vault-relative paths.
     #[serde(default)]
     pub collapsed: BTreeSet<String>,
-    /// The Tasks pane grouping.
+    /// The Tasks view's group-by toggle.
     #[serde(default)]
     pub task_grouping: TaskGrouping,
+    /// The Tasks view's filter.
+    #[serde(default)]
+    pub task_filter: TaskFilter,
 }
 
 /// The vault's own state directory: durable settings and keymap beside the disposable
@@ -138,10 +160,12 @@ mod tests {
                     folder: "Projects/Sic".to_owned(),
                 }),
                 TabEntry::View(ViewEntry::Garden),
+                TabEntry::View(ViewEntry::Tasks),
             ],
-            active: Some(TabEntry::View(ViewEntry::Calendar)),
+            active: Some(TabEntry::View(ViewEntry::Tasks)),
             collapsed: BTreeSet::from(["folder".to_owned()]),
-            task_grouping: TaskGrouping::Due,
+            task_grouping: TaskGrouping::Flat,
+            task_filter: TaskFilter::Overdue,
         };
         workspace.save(root).expect("save");
         assert_eq!(Workspace::load(root), workspace);
@@ -151,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_workspace_reads_tasks_by_project() {
+    fn an_older_workspace_reads_tasks_by_project_and_today() {
         let temp = tempfile::tempdir().expect("temp dir");
         let root = temp.path();
         fs::create_dir_all(root.join(".ksic")).expect("state dir");
@@ -163,8 +187,19 @@ mod tests {
 
         let workspace = Workspace::load(root);
         assert_eq!(workspace.task_grouping, TaskGrouping::Project);
+        assert_eq!(workspace.task_filter, TaskFilter::Today);
         assert_eq!(workspace.tabs, [TabEntry::note("a.md")]);
         assert_eq!(workspace.active, Some(TabEntry::note("a.md")));
+    }
+
+    #[test]
+    fn the_old_by_due_grouping_reads_as_flat() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        fs::create_dir_all(root.join(".ksic")).expect("state dir");
+        fs::write(Workspace::path(root), r#"{"task_grouping":"due"}"#).expect("write old");
+
+        assert_eq!(Workspace::load(root).task_grouping, TaskGrouping::Flat);
     }
 
     #[test]

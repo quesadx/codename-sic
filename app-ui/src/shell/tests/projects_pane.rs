@@ -234,12 +234,12 @@ fn a_type_project_note_is_an_ordinary_note(cx: &mut TestAppContext) {
     })
     .expect("no project row");
 
-    open_task_pane(handle, cx);
+    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-group-no-project").label(),
-            Some("No project - 1 open")
+            Some("No project - 1 task")
         );
         assert_eq!(window.find("task-0").label(), Some("[ ] legacy task - Zed"));
         assert_eq!(shell.read(cx).task_grouping, TaskGrouping::Project);
@@ -262,7 +262,6 @@ fn lenses_never_change_the_project_surface(cx: &mut TestAppContext) {
 
     for pane in [
         SidebarPane::Notes,
-        SidebarPane::Tasks,
         SidebarPane::Projects,
         SidebarPane::Links,
     ] {

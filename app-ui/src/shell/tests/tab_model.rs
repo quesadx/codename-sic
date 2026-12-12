@@ -12,6 +12,7 @@ fn strip(shell: &Shell) -> Vec<String> {
             Tab::Note(note) => format!("note:{}", note.path),
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
+            Tab::Tasks(_) => "tasks".to_owned(),
             Tab::Project(page) => format!("project:{}", page.marker),
         })
         .collect()
@@ -335,5 +336,88 @@ fn renaming_a_project_folder_moves_its_page_tab(cx: &mut TestAppContext) {
             pages,
             ["project:Uni/Alpha/_project.md", "project:Uni/B/_project.md"]
         );
+    });
+}
+
+#[gpui_kit::test]
+fn tasks_is_one_tab_from_the_rail_the_palette_and_the_keys(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The sidebar lists notes only; Tasks has no pane of its own.
+        assert!(window.try_find("task-pane").is_none());
+        window.click("tab-tasks", cx);
+        window.render_frame(cx);
+        assert_eq!(selected(shell.read(cx)).as_deref(), Some("tasks"));
+        assert!(window.try_find("tasks-view").is_some());
+        assert!(
+            window.try_find("note-0").is_some(),
+            "the sidebar keeps the tree"
+        );
+        assert_eq!(window.find("tab-tasks").selected(), Some(true));
+        assert_eq!(window.find("tab-notes").selected(), Some(false));
+
+        // ctrl-t leaves for the note you are in; the tab stays in the strip.
+        window.press("ctrl-t", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).tasks_index().is_some());
+        assert!(window.try_find("tasks-view").is_none());
+        assert_eq!(window.find("tab-notes").selected(), Some(true));
+
+        // Every way in focuses the one tab instead of adding another.
+        window.press("ctrl-t", cx);
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("tasks-view").is_none(),
+            "Escape leaves Tasks"
+        );
+        window.press("ctrl-g", cx);
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("go to tasks", window, cx));
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open tasks every way");
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let tabs = strip(shell);
+        assert_eq!(
+            tabs.iter().filter(|tab| *tab == "tasks").count(),
+            1,
+            "{tabs:?}"
+        );
+        assert_eq!(selected(shell).as_deref(), Some("tasks"));
+    });
+}
+
+#[gpui_kit::test]
+fn the_tasks_tab_restores_in_its_strip_position(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    write(
+        &temp.path().join(".ksic/workspace.json"),
+        r#"{"tabs":["alpha.md",{"view":"tasks"},"zeta.md"],"active":{"view":"tasks"},"task_filter":"upcoming"}"#,
+    );
+    let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert_eq!(strip(shell), ["note:alpha.md", "tasks", "note:zeta.md"]);
+        assert_eq!(selected(shell).as_deref(), Some("tasks"));
+        assert_eq!(shell.task_filter, TaskFilter::Upcoming);
     });
 }

@@ -36,7 +36,6 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
 
     for pane in [
         SidebarPane::Notes,
-        SidebarPane::Tasks,
         SidebarPane::Projects,
         SidebarPane::Links,
     ] {
@@ -329,9 +328,9 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-editor").is_none());
 
         // Selecting a lens keeps the calendar surface; the explicit close does not.
-        window.click("tab-tasks", cx);
+        window.click("tab-projects", cx);
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Projects);
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("tab-close:view:calendar").is_some());
         window.press("ctrl-shift-c", cx);
@@ -1939,7 +1938,7 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
-    open_task_pane(handle, cx);
+    open_tasks_tab(handle, cx);
     assert!(
         cx.update(|cx| shell.read(cx).calendar_tab().is_some()),
         "the calendar tab stays open"
@@ -1953,11 +1952,13 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         assert_eq!(window.find("menu-view-tasks").selected(), Some(true));
         assert_eq!(window.find("menu-view-calendar").selected(), Some(false));
 
-        window.click("menu-view-notes", cx);
+        // Picking another lens takes the check from the Tasks tab, which stays open.
+        window.click("menu-view-projects", cx);
         window.render_frame(cx);
         window.click("menu-view", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("menu-view-notes").selected(), Some(true));
+        assert_eq!(window.find("menu-view-projects").selected(), Some(true));
+        assert_eq!(window.find("menu-view-tasks").selected(), Some(false));
     })
     .expect("view menu checks");
 }

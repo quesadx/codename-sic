@@ -301,16 +301,16 @@ impl Shell {
                     }
                     CommandId::TasksByDue => {
                         self.close_palette(window, cx);
-                        self.show_tasks_by_due(window, cx);
+                        self.show_tasks_flat(window, cx);
                     }
                     CommandId::GroupByProject => {
                         self.close_palette(window, cx);
                         self.show_tasks(window, cx);
                         self.set_task_grouping(TaskGrouping::Project, cx);
                     }
-                    CommandId::GroupByDue => {
+                    CommandId::Ungroup => {
                         self.close_palette(window, cx);
-                        self.show_tasks_by_due(window, cx);
+                        self.show_tasks_flat(window, cx);
                     }
                     CommandId::Calendar => {
                         self.close_palette(window, cx);

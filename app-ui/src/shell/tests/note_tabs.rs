@@ -790,7 +790,7 @@ fn quit_dialog_and_background_writes_guard_every_dirty_tab(cx: &mut TestAppConte
         Some("folder/beta.md".to_owned())
     );
 
-    open_task_pane(handle, cx);
+    open_tasks_tab(handle, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("space", cx);
