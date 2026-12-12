@@ -6,7 +6,8 @@ calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
 met 2026-12-10); M7 editor v1 done (gate met 2026-12-07); M8 tabs and polish done (gate
 met 2026-12-09; M8-028/M8-029 followed up on 2026-12-11 with the sidebar's narrow
-width, the garden colours, and the Tasks/Calendar row menus and pills); M9 Live Preview spike passed, the M9-002 platform upgrade and the
+width, the garden colours, and the Tasks/Calendar row menus and pills; M8-030 then put
+every size on one scale, dropped bold chrome and moved separators to ` - `); M9 Live Preview spike passed, the M9-002 platform upgrade and the
 M9-003 live editor core landed on 2026-12-10, and M9-004/M9-005/M9-006 closed the
 interaction and polish gaps on 2026-12-11; M14 garden view done
 (M14-001, 2026-12-10); M13 link rewriting done
@@ -253,6 +254,7 @@ green. No tab persistence, drag-reorder or splits.
 | [M8-014](tasks/M8-014-snappy-interactions.md) | Snappy interactions |
 | [M8-028](tasks/M8-028-sidebar-and-garden-polish.md) | Sidebar narrow width and garden polish |
 | [M8-029](tasks/M8-029-tasks-calendar-polish.md) | Tasks and calendar surface polish |
+| [M8-030](tasks/M8-030-size-scale.md) | One size scale, no bold chrome, hyphen separators |
 
 M8-001 ships the tab model, the built-in `TabBar` strip and the open flow. A plain open
 replaces the active tab's file when it is clean; an already-open note activates its tab;
