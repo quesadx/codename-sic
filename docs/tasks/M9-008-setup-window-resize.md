@@ -2,7 +2,7 @@
 id: M9-008
 title: Setup window resize and layout polish
 phase: M9
-status: doing
+status: done
 depends_on: [M9-007]
 branch: task/M9-008-setup-window-resize
 ---
