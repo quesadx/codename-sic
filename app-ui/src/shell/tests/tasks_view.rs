@@ -829,7 +829,7 @@ fn quick_capture_refreshes_the_view(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn quick_capture_refuses_a_dirty_inbox_and_updates_a_clean_one(cx: &mut TestAppContext) {
+fn quick_capture_saves_a_dirty_note_first(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("vault");
     let inbox = temp.path().join("Inbox.md");
     write(&inbox, "# Inbox\n");
@@ -843,46 +843,55 @@ fn quick_capture_refuses_a_dirty_inbox_and_updates_a_clean_one(cx: &mut TestAppC
         window.input("late", cx);
         window.press("enter", cx);
     })
-    .expect("refused capture");
+    .expect("capture into the dirty note");
     cx.run_until_parked();
 
-    assert_eq!(
-        fs::read_to_string(&inbox).expect("dirty inbox"),
-        "# Inbox\n"
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(
-            window.find("capture-message").label(),
-            Some(UNSAVED_CAPTURE)
-        );
-        assert!(window.try_find("palette").is_some());
-    })
-    .expect("refusal stays in the prompt");
-
-    cx.update_window(handle, |_, window, cx| {
-        window.press("escape", cx);
-        window.press("ctrl-s", cx);
-    })
-    .expect("save inbox");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.press("ctrl-n", cx);
-        window.input("after save", cx);
-        window.press("enter", cx);
-    })
-    .expect("capture after save");
-    cx.run_until_parked();
-
+    // The unsaved edit went to disk first, then the task after it.
     let saved = fs::read_to_string(&inbox).expect("updated inbox");
-    assert_eq!(saved, "# Inbox\n!\n- [ ] after save\n");
+    assert_eq!(saved, "# Inbox\n!\n- [ ] late\n");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(window.try_find("palette").is_none());
         assert_eq!(editor_value(shell.read(cx), cx), saved);
         assert!(!tab_dirty(window, shell.read(cx), cx));
     })
     .expect("clean open inbox");
+}
+
+#[gpui_kit::test]
+fn quick_capture_refuses_when_the_dirty_note_cannot_be_saved(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("vault");
+    let inbox = temp.path().join("Inbox.md");
+    write(&inbox, "# Inbox\n");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+    // Another program changed the file under the unsaved buffer.
+    write(&inbox, "# Inbox\nother\n");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-n", cx);
+        window.input("late", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+    })
+    .expect("refused capture");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(&inbox).expect("inbox"),
+        "# Inbox\nother\n",
+        "nothing was written over the other program's change"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let message = window.find("capture-message");
+        let message = message.label().expect("the refusal");
+        assert!(message.contains("changed on disk"), "{message:?}");
+        assert!(window.try_find("palette").is_some(), "the prompt stays");
+    })
+    .expect("refusal stays in the prompt");
 }
 
 #[gpui_kit::test]
@@ -1415,81 +1424,7 @@ fn a_missing_workspace_reads_as_today_by_project(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn capture_target_follows_the_page_and_the_active_note(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).capture_target()),
-        "Projects/Broken/Inbox.md",
-        "the restored first note is inside the Broken project folder"
-    );
-    open_project_pane(handle, cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-    })
-    .expect("open the project");
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).capture_target()),
-        "Projects/Sic/Inbox.md"
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("ctrl-n", cx);
-        assert_eq!(
-            shell
-                .read(cx)
-                .palette
-                .as_ref()
-                .and_then(|palette| palette.target.clone()),
-            Some("Projects/Sic/Inbox.md".to_owned())
-        );
-        window.input("ship it", cx);
-        window.press("enter", cx);
-    })
-    .expect("capture from the page");
-    cx.run_until_parked();
-    assert_eq!(
-        fs::read_to_string(temp.path().join("Projects/Sic/Inbox.md")).expect("inbox"),
-        "- [ ] ship it\n"
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("escape", cx);
-        shell.update(cx, |shell, cx| {
-            shell.open_vault_note("Projects/Sic/alpha.md", window, cx);
-        });
-    })
-    .expect("open a project note");
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).capture_target()),
-        "Projects/Sic/Inbox.md",
-        "the active note's folder wins when no page is open"
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        shell.update(cx, |shell, cx| {
-            shell.open_vault_note("plain.md", window, cx);
-        });
-    })
-    .expect("open a note outside every project");
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).capture_target()),
-        "Inbox.md",
-        "a note outside a project captures into the vault Inbox"
-    );
-}
-
-#[gpui_kit::test]
-fn due_date_prompt_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
+fn the_picker_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let alpha = temp.path().join("alpha.md");
     let before = fs::read_to_string(&alpha).expect("alpha");
@@ -1499,29 +1434,30 @@ fn due_date_prompt_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        // `d` keeps its key but opens the picker, not a text prompt.
         window.press("d", cx);
-        assert_eq!(
-            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
-            Some(PaletteMode::DueDate)
-        );
-        shell.update(cx, |shell, cx| {
-            if let Some(palette) = &shell.palette {
-                palette
-                    .state
-                    .update(cx, |state, cx| state.set_query("2099-12-15", window, cx));
-            }
-        });
+        assert!(shell.read(cx).palette.is_none());
+        assert!(shell.read(cx).date_picker.is_some());
+        window.render_frame(cx);
+        assert!(window.try_find("date-picker").is_some());
+        // Tomorrow is the second row.
+        window.press("down", cx);
         window.press("enter", cx);
     })
     .expect("set the due date");
     cx.run_until_parked();
 
+    let tomorrow = jiff::ZonedDateTime::now()
+        .date()
+        .tomorrow()
+        .expect("tomorrow");
     let text = fs::read_to_string(&alpha).expect("alpha");
     assert!(
-        text.contains("- [ ] alpha task 📅 2099-12-15 project: app\n"),
+        text.contains(&format!("- [ ] alpha task 📅 {tomorrow} project: app\n")),
         "{text:?}"
     );
     assert!(text.contains("- [x] done task 📅 2026-11-19\n"), "{text:?}");
+    assert!(cx.update(|cx| shell.read(cx).date_picker.is_none()));
 
     // The task left Overdue with its new date; its own filter finds it again.
     shell.update(cx, |shell, cx| {
@@ -1539,7 +1475,6 @@ fn due_date_prompt_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
         cleared.contains("- [ ] alpha task project: app\n"),
         "{cleared:?}"
     );
-    assert!(!cleared.contains("2099-12-15"), "{cleared:?}");
     assert_eq!(
         before.matches("📅").count(),
         cleared.matches("📅").count() + 1,
@@ -1548,8 +1483,55 @@ fn due_date_prompt_sets_and_clears_only_the_token(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn due_date_prompt_rejects_an_invalid_date_and_stays_open(cx: &mut TestAppContext) {
+fn the_picker_picks_a_day_from_the_month_and_clears(cx: &mut TestAppContext) {
     let temp = task_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
+
+    // The task is due 2026-11-20, so the grid opens on that day.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("d", cx);
+        window.render_frame(cx);
+        window.click("date-pick", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("date-month").label(), Some("November 2026"));
+        window.click("date-next-month", cx);
+        window.render_frame(cx);
+        window.click("date-day-2026-12-02", cx);
+    })
+    .expect("pick a day");
+    cx.run_until_parked();
+    let text = fs::read_to_string(&alpha).expect("alpha");
+    assert!(
+        text.contains("- [ ] alpha task 📅 2026-12-02 project: app\n"),
+        "{text:?}"
+    );
+
+    // A dated task offers No date; December 2026 is past, so it stays Overdue.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("d", cx);
+        window.render_frame(cx);
+        // A dated task offers No date.
+        window.click("date-clear", cx);
+    })
+    .expect("clear from the picker");
+    cx.run_until_parked();
+    let cleared = fs::read_to_string(&alpha).expect("alpha");
+    assert!(
+        cleared.contains("- [ ] alpha task project: app\n"),
+        "{cleared:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn the_picker_escape_and_backdrop_write_nothing(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let before = fs::read_to_string(&alpha).expect("alpha");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
@@ -1557,33 +1539,42 @@ fn due_date_prompt_rejects_an_invalid_date_and_stays_open(cx: &mut TestAppContex
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("d", cx);
-        shell.update(cx, |shell, cx| {
-            if let Some(palette) = &shell.palette {
-                palette
-                    .state
-                    .update(cx, |state, cx| state.set_query("soon", window, cx));
-            }
-        });
-        window.press("enter", cx);
+        window.press("escape", cx);
+        assert!(shell.read(cx).date_picker.is_none());
+        window.press("d", cx);
+        window.render_frame(cx);
+        window.click("date-picker", cx);
+        assert!(shell.read(cx).date_picker.is_none(), "the scrim closes it");
     })
-    .expect("invalid due date");
+    .expect("dismiss the picker");
     cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
+}
+
+#[gpui_kit::test]
+fn the_picker_refuses_an_unsaved_note_and_stays_open(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let alpha = temp.path().join("alpha.md");
+    let before = fs::read_to_string(&alpha).expect("alpha");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        window.press("d", cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).date_picker.is_some());
         assert_eq!(
-            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
-            Some(PaletteMode::DueDate)
+            window.find("date-message").label(),
+            Some(UNSAVED_DUE),
+            "the refusal shows in the picker"
         );
-        assert_eq!(
-            shell.read(cx).due_message.as_deref(),
-            Some(DUE_FORMAT),
-            "the parse error is stored"
-        );
-        let message = window.find("due-message");
-        assert_eq!(message.label(), Some(DUE_FORMAT));
     })
-    .expect("invalid due date");
+    .expect("refused");
+    assert_eq!(fs::read_to_string(&alpha).expect("alpha"), before);
 }
 
 #[gpui_kit::test]
@@ -1729,7 +1720,7 @@ fn the_inbox_setting_is_the_capture_note(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
     cx.run_until_parked();
 
-    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Todo.md");
+    assert_eq!(cx.update(|cx| shell.read(cx).inbox.clone()), "Todo.md");
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.capture_task("buy milk", None, window, cx)
@@ -1753,7 +1744,7 @@ fn without_a_setting_the_inbox_is_inbox_md(cx: &mut TestAppContext) {
     let (_, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
     cx.run_until_parked();
 
-    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Inbox.md");
+    assert_eq!(cx.update(|cx| shell.read(cx).inbox.clone()), "Inbox.md");
     assert!(cx.update(|cx| shell.read(cx).notes_notice.is_none()));
 }
 

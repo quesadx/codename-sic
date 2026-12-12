@@ -79,10 +79,9 @@ const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
 /// Shown when a repository write would race an unsaved project marker.
 const UNSAVED_REPO: &str = "Unsaved changes: save before changing the repository.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
-const STALE_CAPTURE: &str = "Inbox changed on disk; try again.";
+const STALE_CAPTURE: &str = "That note changed on disk; try again.";
 /// Shown when a due-date write would race an unsaved buffer.
 const UNSAVED_DUE: &str = "Unsaved changes: save before changing a due date.";
-const DUE_FORMAT: &str = "Use a due date like 2026-12-01.";
 const LIVE_MODE: &str = "Live";
 const SOURCE_MODE: &str = "Source";
 const PREVIEW_MODE: &str = "Reading";
@@ -103,10 +102,6 @@ const SIDEBAR_LABEL_MIN: f32 = crate::scale::SIDEBAR_LABEL_MIN;
 /// Below this width a row's trailing fact would leave the title a word or two,
 /// so the sidebar drops the fact and the title keeps its text.
 const SIDEBAR_METADATA_MIN: f32 = crate::scale::SIDEBAR_METADATA_MIN;
-
-/// The per-folder capture note of a project. The vault's own inbox is the `inbox`
-/// setting; this name goes away with per-folder inboxes in M15-005.
-const PROJECT_INBOX: &str = "Inbox.md";
 
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
@@ -469,10 +464,8 @@ pub struct Shell {
     /// The owning project of each task (an index into the loaded projects), parallel
     /// to `tasks`; empty until the projects have loaded.
     task_owners: Vec<Option<usize>>,
-    /// The task a due-date prompt is editing; None in every other mode.
-    due_prompt: Option<DuePrompt>,
-    /// Due-date parse error, shown under the prompt until the next attempt.
-    due_message: Option<String>,
+    /// The one open date picker, over the window; None when closed.
+    date_picker: Option<DatePicker>,
     /// Capture error or refusal, shown under the prompt until the next attempt.
     capture_message: Option<String>,
     /// The vault's capture note, the `inbox` setting; vault-relative.
@@ -1000,6 +993,8 @@ struct Palette {
     return_to_editor: bool,
     /// Folder a new entry goes in, or the note a rename starts from.
     target: Option<String>,
+    /// Capture only: why the target is the inbox instead of the note you are in.
+    hint: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1014,7 +1009,6 @@ enum PaletteMode {
     MoveEntry,
     RenameNote,
     Capture,
-    DueDate,
     ImportIcs,
     ExportIcs,
 }
@@ -1134,8 +1128,7 @@ impl Shell {
             task_visible: Vec::new(),
             task_groups: Vec::new(),
             task_owners: Vec::new(),
-            due_prompt: None,
-            due_message: None,
+            date_picker: None,
             capture_message: None,
             inbox: config.settings.inbox,
             notes_notice: None,
@@ -1404,6 +1397,7 @@ pub(super) struct OpenedVault {
 mod calendar;
 mod commands;
 mod content;
+mod date_picker;
 mod dialogs;
 mod editor;
 pub(crate) mod format;
@@ -1427,10 +1421,12 @@ mod top_bar;
 mod tree;
 mod vault;
 
+use date_picker::{DatePicker, DateTarget};
 use dialogs::UnsavedPrompt;
 use format::*;
 use garden::GardenView;
 use item_row::*;
 use layout::*;
 use rows::*;
+use tasks::{capture_preview, note_name};
 use tree::*;

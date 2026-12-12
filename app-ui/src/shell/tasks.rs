@@ -112,7 +112,7 @@ impl Shell {
         None
     }
 
-    /// `d`: open the one-line due-date prompt for a task.
+    /// `d`: open the date picker for a task.
     pub(super) fn open_due_prompt(
         &mut self,
         index: usize,
@@ -125,20 +125,18 @@ impl Shell {
         }) else {
             return;
         };
-        let prefill = task
-            .due
-            .clone()
-            .unwrap_or_else(|| jiff::ZonedDateTime::now().date().to_string());
-        self.due_prompt = Some(DuePrompt {
-            path: task.path.clone(),
-            start: task.start,
-            title: task.title.clone(),
-        });
-        self.due_message = None;
-        self.open_entry_prompt(PaletteMode::DueDate, None, Some(prefill), window, cx);
-        if self.palette.is_none() {
-            self.due_prompt = None;
-        }
+        let current = task.due.as_deref().and_then(|due| due.parse().ok());
+        let picker = DatePicker::new(
+            DateTarget::TaskDue(DuePrompt {
+                path: task.path.clone(),
+                start: task.start,
+                title: task.title.clone(),
+            }),
+            format!("Due date for \"{}\"", task.title),
+            current,
+            jiff::ZonedDateTime::now().date(),
+        );
+        self.open_date_picker(picker, window, cx);
     }
 
     /// `shift-d`: remove a task's due date without opening the prompt.
@@ -162,31 +160,15 @@ impl Shell {
         self.write_task_due(&prompt, None, window, cx);
     }
 
-    /// Enter in the due-date prompt: rewrite only that task's `📅` token.
-    pub(super) fn confirm_due(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(prompt) = self.due_prompt.clone() else {
-            self.close_palette(window, cx);
-            return;
-        };
-        let Ok(date) = value.trim().parse::<jiff::civil::Date>() else {
-            self.due_message = Some(DUE_FORMAT.to_owned());
-            cx.notify();
-            return;
-        };
-        self.write_task_due(&prompt, Some(date), window, cx);
-    }
-
-    fn write_task_due(
+    /// Rewrite only that task's `📅` token, from the picker or `shift-d`.
+    pub(super) fn write_task_due(
         &mut self,
         prompt: &DuePrompt,
         due: Option<jiff::civil::Date>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let in_prompt = self
-            .palette
-            .as_ref()
-            .is_some_and(|palette| palette.mode == PaletteMode::DueDate);
+        let in_prompt = self.date_picker.is_some();
         if self.dirty_tab(&prompt.path, cx).is_some() {
             self.refuse_due(UNSAVED_DUE.to_owned(), in_prompt, cx);
             return;
@@ -215,18 +197,16 @@ impl Shell {
             return;
         };
         if text == disk.text {
-            self.due_message = None;
             self.task_message = None;
-            self.close_palette(window, cx);
+            self.close_date_picker(window, cx);
             return;
         }
         match vault.write_note(&prompt.path, &text) {
             Ok(hash) => {
-                self.due_message = None;
                 self.task_message = None;
                 let content = NoteContent { text, hash };
                 self.apply_tab_text(&prompt.path, content, window, cx);
-                self.close_palette(window, cx);
+                self.close_date_picker(window, cx);
                 self.refresh_tasks_if_visible(window, cx);
             }
             Err(error) => self.refuse_due(error.to_string(), in_prompt, cx),
@@ -235,8 +215,8 @@ impl Shell {
     }
 
     fn refuse_due(&mut self, message: String, in_prompt: bool, cx: &mut Context<Self>) {
-        if in_prompt {
-            self.due_message = Some(message);
+        if in_prompt && let Some(picker) = self.date_picker.as_mut() {
+            picker.message = Some(message);
         } else {
             self.task_message = Some(message);
         }
@@ -366,66 +346,92 @@ impl Shell {
         self.load_tasks(window, cx);
     }
 
-    /// Where ctrl-n captures: the open project, the active note's project, or the
-    /// vault Inbox. The prompt names this path.
+    /// Where ctrl-n captures, and why (D-0048): the note you are in, else the vault
+    /// inbox. "The note you are in" is the selected tab only; a view tab captures
+    /// into the inbox. A note inside a repository routes to the inbox too, and the
+    /// prompt says so, because ksic never writes into a repository.
+    pub(super) fn capture_route(&self) -> CaptureRoute {
+        let inbox = || self.inbox.clone();
+        let Some(path) = self
+            .selected
+            .and_then(|index| self.tabs.get(index))
+            .and_then(Tab::as_note)
+            .map(|note| note.path.clone())
+        else {
+            return CaptureRoute {
+                target: inbox(),
+                hint: None,
+            };
+        };
+        let in_repo = self
+            .vault
+            .as_ref()
+            .is_some_and(|view| repo_folder(view.vault.root(), &path).is_some());
+        if in_repo && path != self.inbox {
+            return CaptureRoute {
+                target: inbox(),
+                hint: Some(format!(
+                    "{} is in a repository, adding to {} instead",
+                    note_name(&path),
+                    note_name(&self.inbox)
+                )),
+            };
+        }
+        CaptureRoute {
+            target: path,
+            hint: None,
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn capture_target(&self) -> String {
-        if let Some(path) = self.project_marker() {
-            return project_capture_path(path);
-        }
-        if let Some(path) = self.active_tab().map(|tab| tab.path.clone())
-            && let Some(target) = self.note_capture_target(&path)
-        {
-            return target;
-        }
-        self.inbox.clone()
+        self.capture_route().target
     }
 
-    /// The nearest project folder's inbox for a note.
-    ///
-    /// The Projects pane may not have run yet; the marker file is the source of
-    /// truth and one capture action can afford a few stats.
-    fn note_capture_target(&self, path: &str) -> Option<String> {
-        let view = self.vault.as_ref()?;
-        let root = view.vault.root();
-        let mut folder = path
-            .rsplit_once('/')
-            .map(|(parent, _)| parent)
-            .unwrap_or("");
-        loop {
-            if root.join(folder).join(app_projects::MARKER).is_file() {
-                return Some(join_path(Some(folder), PROJECT_INBOX));
-            }
-            if folder.is_empty() {
-                break;
-            }
-            folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
+    /// Why a dirty note could not be saved ahead of a capture.
+    fn capture_save_failure(&self, index: usize) -> String {
+        match self.note(index) {
+            Some(note) if note.conflict => format!(
+                "{} changed on disk: reload or save it before capturing.",
+                note_name(&note.path)
+            ),
+            Some(note) => note.message.as_ref().map_or_else(
+                || UNSAVED_CAPTURE.to_owned(),
+                |message| format!("Could not save {}: {message}", note_name(&note.path)),
+            ),
+            None => UNSAVED_CAPTURE.to_owned(),
         }
-        None
     }
 
-    /// Enter in the capture prompt: append one task to the target note, or the
-    /// vault's Inbox when the prompt has no target.
+    /// Enter in the capture prompt: parse the line and append one task to the target
+    /// note, or the vault's inbox when the prompt has no target.
     ///
-    /// The prompt stays open with its title on failure, so the user can retry.
+    /// A dirty target is saved first through the normal save path; if that fails the
+    /// prompt stays open with the error. The prompt also stays open, with its text,
+    /// when the file changed between the read and the write.
     pub(super) fn capture_task(
         &mut self,
-        title: &str,
+        input: &str,
         target: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if title.trim().is_empty() {
+        let capture = app_core::capture::parse(input, jiff::ZonedDateTime::now().date());
+        if capture.title.is_empty() {
             self.close_palette(window, cx);
             return;
         }
+        let title = capture.task_text();
         let target = target.map_or_else(|| self.inbox.clone(), str::to_owned);
         let target = target.as_str();
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             self.close_palette(window, cx);
             return;
         };
-        if self.dirty_tab(target, cx).is_some() {
-            self.capture_message = Some(UNSAVED_CAPTURE.to_owned());
+        if let Some(index) = self.dirty_tab(target, cx)
+            && !self.try_save_tab(index, cx)
+        {
+            self.capture_message = Some(self.capture_save_failure(index));
             cx.notify();
             return;
         }
@@ -442,7 +448,7 @@ impl Shell {
         } else {
             String::new()
         };
-        let Some(text) = app_core::task::append_capture(&existing, title) else {
+        let Some(text) = app_core::task::append_capture(&existing, &title) else {
             self.close_palette(window, cx);
             return;
         };
@@ -508,8 +514,43 @@ impl Shell {
     }
 }
 
-/// The capture note for an open project marker: its folder's `Inbox.md`.
-fn project_capture_path(path: &str) -> String {
-    let folder = app_projects::marker_folder(path).unwrap_or("");
-    join_path(Some(folder), PROJECT_INBOX)
+/// Where a capture goes and, when it was sent away from the note you are in, why.
+pub(super) struct CaptureRoute {
+    pub(super) target: String,
+    pub(super) hint: Option<String>,
+}
+
+/// The nearest folder above `note` that is a repository (holds `.git`), if any. The
+/// vault root is not a candidate: a vault kept in git would otherwise leave nowhere
+/// to capture.
+pub(super) fn repo_folder(root: &Path, note: &str) -> Option<String> {
+    let mut folder = note.rsplit_once('/').map(|(parent, _)| parent)?;
+    loop {
+        if root.join(folder).join(".git").exists() {
+            return Some(folder.to_owned());
+        }
+        folder = folder.rsplit_once('/').map(|(parent, _)| parent)?;
+    }
+}
+
+/// A note's display name: its file name without `.md`.
+pub(super) fn note_name(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_suffix(".md").unwrap_or(name)
+}
+
+/// The line under the capture prompt: the kind and what the parse took.
+pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<String> {
+    if input.trim().is_empty() {
+        return None;
+    }
+    let capture = app_core::capture::parse(input, today);
+    let mut parts = vec!["Task".to_owned()];
+    if let Some(due) = capture.due {
+        parts.push(date_picker::picker_date(due, today));
+    }
+    if let Some(priority) = capture.priority {
+        parts.push(priority.as_str().to_owned());
+    }
+    Some(parts.join(" - "))
 }

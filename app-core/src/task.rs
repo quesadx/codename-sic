@@ -51,6 +51,20 @@ impl Priority {
     }
 }
 
+impl Priority {
+    /// The Obsidian Tasks mark for this priority; `Normal` has none.
+    pub fn symbol(self) -> Option<&'static str> {
+        match self {
+            Self::Highest => Some("🔺"),
+            Self::High => Some("⏫"),
+            Self::Medium => Some("🔼"),
+            Self::Low => Some("🔽"),
+            Self::Lowest => Some("⏬"),
+            Self::Normal => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
     Todo,
@@ -404,9 +418,38 @@ fn metadata_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>
         .any(|symbol| input.starts_with(symbol))
     {
         priority_field(input)
+    } else if input.starts_with("due:")
+        || input.starts_with("[due::")
+        || input.starts_with("(due::")
+    {
+        due_text_field(input)
     } else {
         text_field(input)
     }
+}
+
+/// `due:2026-12-14` and the Dataview inline fields `[due:: 2026-12-14]` and
+/// `(due:: 2026-12-14)`. They are read as a due date and never written back: a date
+/// edit replaces the whole token with `📅`.
+fn due_text_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
+    let backtrack = || ErrMode::Backtrack(ContextError::new());
+    let original = *input;
+    let (rest, close) = if let Some(rest) = original.strip_prefix("[due::") {
+        (rest.trim_start_matches([' ', '\t']), Some(']'))
+    } else if let Some(rest) = original.strip_prefix("(due::") {
+        (rest.trim_start_matches([' ', '\t']), Some(')'))
+    } else if let Some(rest) = original.strip_prefix("due:") {
+        (rest, None)
+    } else {
+        return Err(backtrack());
+    };
+    let mut cursor = rest;
+    let date = iso_date(&mut cursor).map_err(|_| backtrack())?;
+    if let Some(close) = close {
+        cursor = cursor.strip_prefix(close).ok_or_else(backtrack)?;
+    }
+    *input = cursor;
+    Ok(ParsedField::Due(date))
 }
 
 fn date_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
@@ -733,6 +776,98 @@ mod tests {
         let cleared = parse(text)[0].set_due(text, None).expect("clear");
         assert_eq!(cleared, "- [ ] task ⏫\n");
         assert_eq!(parse(&cleared)[0].set_due("", None), None);
+    }
+
+    #[test]
+    fn plain_and_dataview_due_dates_are_read() {
+        let day = Some(Date::constant(2026, 12, 14));
+        for line in [
+            "- [ ] Pay rent due:2026-12-14\n",
+            "- [ ] Pay rent [due:: 2026-12-14]\n",
+            "- [ ] Pay rent [due::2026-12-14]\n",
+            "- [ ] Pay rent (due:: 2026-12-14)\n",
+            "- [ ] Pay rent due:2026-12-14\r\n",
+        ] {
+            let tasks = parse(line);
+            assert_eq!(tasks.len(), 1, "{line:?}");
+            assert_eq!(tasks[0].title, "Pay rent", "{line:?}");
+            assert_eq!(
+                tasks[0].metadata.due.as_ref().map(|field| field.value),
+                day,
+                "{line:?}"
+            );
+            assert_valid(line, &tasks);
+        }
+        // Not dates: the text stays in the title.
+        for line in [
+            "- [ ] Pay rent due:soon\n",
+            "- [ ] Pay rent due: 2026-12-14\n",
+            "- [ ] Pay rent [due:: 2026-12-14\n",
+            "- [ ] Pay rent due:2026-02-30\n",
+            "- [ ] Pay rent [due:: 2026-12-14)\n",
+        ] {
+            let tasks = parse(line);
+            assert_eq!(tasks[0].metadata.due, None, "{line:?}");
+            assert_eq!(
+                tasks[0].title,
+                line["- [ ] ".len()..].trim_end(),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_due_edit_normalises_the_token_to_the_emoji_form() {
+        let original = "- [ ] Pay rent [due:: 2026-12-14] ⏫\n";
+        let task = &parse(original)[0];
+        assert_eq!(
+            task.set_due(original, Some(Date::constant(2026, 12, 20)))
+                .as_deref(),
+            Some(
+                "- [ ] Pay rent [due:: 2026-12-14] ⏫\n"
+                    .replace("[due:: 2026-12-14]", "📅 2026-12-20")
+                    .as_str()
+            ),
+        );
+        assert_eq!(
+            task.set_due(original, None).as_deref(),
+            Some("- [ ] Pay rent ⏫\n")
+        );
+        // Saving without a date edit never touches the token.
+        assert_eq!(
+            task.set_due(original, Some(Date::constant(2026, 12, 14)))
+                .as_deref(),
+            Some(original)
+        );
+        let plain = "- [ ] Pay rent due:2026-12-14\n";
+        assert_eq!(
+            parse(plain)[0]
+                .set_due(plain, Some(Date::constant(2026, 12, 15)))
+                .as_deref(),
+            Some("- [ ] Pay rent 📅 2026-12-15\n")
+        );
+    }
+
+    #[test]
+    fn priority_symbols_round_trip() {
+        for priority in [
+            Priority::Highest,
+            Priority::High,
+            Priority::Medium,
+            Priority::Low,
+            Priority::Lowest,
+        ] {
+            let line = format!("- [ ] task {}\n", priority.symbol().expect("symbol"));
+            assert_eq!(
+                parse(&line)[0]
+                    .metadata
+                    .priority
+                    .as_ref()
+                    .map(|field| field.value),
+                Some(priority)
+            );
+        }
+        assert_eq!(Priority::Normal.symbol(), None);
     }
 
     #[test]

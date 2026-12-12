@@ -24,6 +24,11 @@ impl Render for Shell {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;
                 }
+                // The date picker is modal: it takes every key.
+                if this.date_picker.is_some() {
+                    this.date_picker_key(&event.keystroke.key, window, cx);
+                    return;
+                }
                 if this.open_menu.is_some() {
                     if event.keystroke.key == "escape" {
                         this.open_menu = None;
@@ -177,6 +182,7 @@ impl Render for Shell {
                 root.child(self.top_menu_panel(menu, cx))
             })
             .child(self.palette(cx))
+            .children(self.date_picker_overlay(cx))
     }
 }
 

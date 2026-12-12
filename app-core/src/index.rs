@@ -109,6 +109,12 @@ ALTER TABLE tasks DROP COLUMN repo;
 ALTER TABLE tasks DROP COLUMN follow_up;
 ";
 
+/// M15-005: the task parser now reads `due:` and `[due:: ...]`. Forget every note's
+/// hash and stat so the next scan re-reads each note and picks those dates up.
+const TASKS_REREAD: &str = "
+UPDATE notes SET hash = '', mtime_ns = -1, size = -1;
+";
+
 const SYNC_STATE_SCHEMA: &str = "
 CREATE TABLE sync_state (
     path TEXT PRIMARY KEY,
@@ -140,6 +146,7 @@ fn migrations() -> Migrations<'static> {
         M::up(TASKS_SCHEMA),
         M::up(SYNC_STATE_SCHEMA),
         M::up(TASKS_DROP_METADATA),
+        M::up(TASKS_REREAD),
     ])
 }
 
@@ -1345,6 +1352,64 @@ mod tests {
     }
 
     #[test]
+    fn migration_makes_the_next_rescan_re_read_every_note() {
+        use rusqlite_migration::{M, Migrations};
+
+        let directory = tempdir().expect("temp dir");
+        let vault_root = directory.path().join("vault");
+        fs::create_dir(&vault_root).expect("vault dir");
+        fs::write(vault_root.join("a.md"), "- [ ] pay due:2026-12-14\n").expect("note");
+        let vault = Vault::open(&vault_root).expect("vault");
+        let path = directory.path().join("index.sqlite3");
+
+        // An index written before the migration holds the note without its due date.
+        {
+            let mut connection = Connection::open(&path).expect("connection");
+            Migrations::new(vec![
+                M::up(SCHEMA),
+                M::up(TASKS_SCHEMA),
+                M::up(SYNC_STATE_SCHEMA),
+                M::up(TASKS_DROP_METADATA),
+            ])
+            .to_latest(&mut connection)
+            .expect("old schema");
+        }
+        {
+            let mut index = Index::open(&path).expect("open before reread");
+            index.rescan(&vault).expect("first scan");
+            index
+                .connection
+                .execute("UPDATE tasks SET due = NULL", [])
+                .expect("simulate the old parser");
+        }
+        {
+            // Reopening at the current version changes nothing; a plain rescan
+            // still sees the note as unchanged.
+            let mut index = Index::open(&path).expect("reopen");
+            index.rescan(&vault).expect("rescan");
+            let due: Option<String> = index
+                .connection
+                .query_row("SELECT due FROM tasks", [], |row| row.get(0))
+                .expect("task");
+            assert_eq!(due, None);
+        }
+        {
+            let connection = Connection::open(&path).expect("connection");
+            connection
+                .execute_batch(TASKS_REREAD)
+                .expect("run the migration body");
+            drop(connection);
+            let mut index = Index::open(&path).expect("reopen");
+            index.rescan(&vault).expect("rescan after migration");
+            let due: Option<String> = index
+                .connection
+                .query_row("SELECT due FROM tasks", [], |row| row.get(0))
+                .expect("task");
+            assert_eq!(due.as_deref(), Some("2026-12-14"));
+        }
+    }
+
+    #[test]
     fn index_waits_for_a_concurrent_writer() {
         let index = Index::open_in_memory().expect("index");
         let timeout: i64 = index
@@ -1411,11 +1476,11 @@ mod tests {
 
         {
             let index = Index::open(&path).expect("create index");
-            assert_eq!(version(&index), 4);
+            assert_eq!(version(&index), 5);
         }
         {
             let index = Index::open(&path).expect("reopen index");
-            assert_eq!(version(&index), 4);
+            assert_eq!(version(&index), 5);
         }
     }
 

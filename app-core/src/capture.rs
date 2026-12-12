@@ -1,0 +1,676 @@
+//! Natural-language task capture (D-0047).
+//!
+//! `parse` reads one line of typed text and splits it into a title plus the dates,
+//! times and priority written at its end. The grammar is small on purpose:
+//!
+//! - dates: `today`, `tomorrow`, weekday names (the next one strictly after today),
+//!   `in 3d`, `in 2w`, zero-padded `MM-DD` (next occurrence) and `YYYY-MM-DD`;
+//! - priority: `!high`, `!med`, `!low`;
+//! - times: `14:00`, `2pm`, `2:30pm` and ranges `14:00-16:00`, `2-4pm`. A bare number is
+//!   never a time. A time with no date means today.
+//!
+//! **Trailing-token rule.** Tokens are read from the end of the line, one at a time and
+//! in any order, and reading stops at the first word that is not a token. At most one
+//! date, one time and one priority are taken; a repeat stays in the title. A token is
+//! only taken while at least one word of title remains, so `Fri night party` and a
+//! lone `fri` stay titles. A leading `\` turns the whole parse off.
+//!
+//! Input that already carries Obsidian Tasks marks (`… ⏫ 📅 2026-12-18`) reads back
+//! the same way, so pasting a finished task line keeps its dates.
+
+use jiff::ToSpan;
+use jiff::civil::{Date, Time, Weekday};
+
+use crate::task::Priority;
+
+/// A time of day or a range, as typed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CaptureTime {
+    pub start: Time,
+    /// The end of a range such as `14:00-16:00`; None for a lone time.
+    pub end: Option<Time>,
+    /// The words as the user typed them.
+    pub text: String,
+}
+
+/// One parsed capture line.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Capture {
+    /// The words left once the trailing tokens are taken off, single-spaced.
+    pub title: String,
+    pub due: Option<Date>,
+    pub priority: Option<Priority>,
+    /// Recognised here but not used for tasks: the task keeps it in its title and
+    /// the event path (M15-010) consumes it.
+    pub time: Option<CaptureTime>,
+}
+
+impl Capture {
+    /// The text after the checkbox for a task: title, then the priority and due marks
+    /// in Obsidian Tasks form. A time stays in the title.
+    pub fn task_text(&self) -> String {
+        let mut text = self.title.clone();
+        if let Some(time) = &self.time {
+            text.push(' ');
+            text.push_str(&time.text);
+        }
+        if let Some(priority) = self.priority.and_then(Priority::symbol) {
+            text.push(' ');
+            text.push_str(priority);
+        }
+        if let Some(date) = self.due {
+            text.push_str(&format!(" 📅 {date}"));
+        }
+        text
+    }
+
+    /// Whether the line named anything besides its title.
+    pub fn has_tokens(&self) -> bool {
+        self.due.is_some() || self.priority.is_some() || self.time.is_some()
+    }
+}
+
+enum Token {
+    Date(Date),
+    Priority(Priority),
+    Time(CaptureTime),
+}
+
+/// Parse one capture line relative to `today`.
+pub fn parse(input: &str, today: Date) -> Capture {
+    let input = input.trim();
+    if let Some(literal) = input.strip_prefix('\\') {
+        return Capture {
+            title: words(literal).join(" "),
+            ..Capture::default()
+        };
+    }
+    let words = words(input);
+    let mut capture = Capture::default();
+    let mut end = words.len();
+    while end > 1 {
+        let word = words[end - 1];
+        let before = words.get(end.wrapping_sub(2)).copied();
+        // `in 3d` and `📅 2026-12-18` span two words; both need a title word before them.
+        if end >= 3 {
+            let date = match before {
+                Some(lead) if lead.eq_ignore_ascii_case("in") => relative_date(word, today),
+                Some("📅") => iso_date(word),
+                _ => None,
+            };
+            if let Some(date) = date {
+                if capture.due.is_some() {
+                    break;
+                }
+                capture.due = Some(date);
+                end -= 2;
+                continue;
+            }
+        }
+        // `⏳ 2026-12-18` is a scheduled date, not a due date: leave it in the title.
+        if before == Some("⏳") && iso_date(word).is_some() {
+            break;
+        }
+        let Some(token) = token(word, today) else {
+            break;
+        };
+        match token {
+            Token::Date(date) if capture.due.is_none() => capture.due = Some(date),
+            Token::Priority(priority) if capture.priority.is_none() => {
+                capture.priority = Some(priority);
+            }
+            Token::Time(time) if capture.time.is_none() => capture.time = Some(time),
+            _ => break,
+        }
+        end -= 1;
+    }
+    capture.title = words[..end].join(" ");
+    if capture.time.is_some() && capture.due.is_none() {
+        capture.due = Some(today);
+    }
+    capture
+}
+
+fn words(text: &str) -> Vec<&str> {
+    text.split_whitespace().collect()
+}
+
+fn token(word: &str, today: Date) -> Option<Token> {
+    if let Some(priority) = priority(word) {
+        return Some(Token::Priority(priority));
+    }
+    if let Some(date) = iso_date(word)
+        .or_else(|| word.strip_prefix("due:").and_then(iso_date))
+        .or_else(|| keyword_date(word, today))
+        .or_else(|| month_day(word, today))
+    {
+        return Some(Token::Date(date));
+    }
+    time(word).map(Token::Time)
+}
+
+fn priority(word: &str) -> Option<Priority> {
+    match word.to_ascii_lowercase().as_str() {
+        "!high" | "⏫" => Some(Priority::High),
+        "!med" | "🔼" => Some(Priority::Medium),
+        "!low" | "🔽" => Some(Priority::Low),
+        "🔺" => Some(Priority::Highest),
+        "⏬" => Some(Priority::Lowest),
+        _ => None,
+    }
+}
+
+fn iso_date(word: &str) -> Option<Date> {
+    let bytes = word.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if !word
+        .bytes()
+        .all(|byte| byte == b'-' || byte.is_ascii_digit())
+    {
+        return None;
+    }
+    word.parse().ok()
+}
+
+fn keyword_date(word: &str, today: Date) -> Option<Date> {
+    let word = word.to_ascii_lowercase();
+    match word.as_str() {
+        "today" => Some(today),
+        "tomorrow" => today.checked_add(1.day()).ok(),
+        _ => {
+            let weekday = weekday(&word)?;
+            // Strictly after today: a weekday that names today means next week.
+            let ahead = (i64::from(weekday.to_monday_zero_offset())
+                - i64::from(today.weekday().to_monday_zero_offset()))
+            .rem_euclid(7);
+            today
+                .checked_add(if ahead == 0 { 7 } else { ahead }.days())
+                .ok()
+        }
+    }
+}
+
+fn weekday(word: &str) -> Option<Weekday> {
+    Some(match word {
+        "mon" | "monday" => Weekday::Monday,
+        "tue" | "tues" | "tuesday" => Weekday::Tuesday,
+        "wed" | "wednesday" => Weekday::Wednesday,
+        "thu" | "thur" | "thurs" | "thursday" => Weekday::Thursday,
+        "fri" | "friday" => Weekday::Friday,
+        "sat" | "saturday" => Weekday::Saturday,
+        "sun" | "sunday" => Weekday::Sunday,
+        _ => return None,
+    })
+}
+
+/// The `3d` or `2w` of `in 3d`.
+fn relative_date(word: &str, today: Date) -> Option<Date> {
+    let word = word.to_ascii_lowercase();
+    let unit = word.chars().last()?;
+    let digits = word.strip_suffix(unit)?;
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let count: i64 = digits.parse().ok().filter(|count| *count >= 1)?;
+    match unit {
+        'd' => today.checked_add(count.days()).ok(),
+        'w' => today.checked_add(count.weeks()).ok(),
+        _ => None,
+    }
+}
+
+/// Zero-padded `MM-DD`: the next such day, today included, rolling into later years.
+fn month_day(word: &str, today: Date) -> Option<Date> {
+    let bytes = word.as_bytes();
+    if bytes.len() != 5 || bytes[2] != b'-' {
+        return None;
+    }
+    let month: i8 = word.get(..2)?.parse().ok()?;
+    let day: i8 = word.get(3..)?.parse().ok()?;
+    if !word
+        .bytes()
+        .all(|byte| byte == b'-' || byte.is_ascii_digit())
+    {
+        return None;
+    }
+    // Feb 29 is only valid some years, so look a few years ahead.
+    (today.year()..today.year().saturating_add(9))
+        .filter_map(|year| Date::new(year, month, day).ok())
+        .find(|date| *date >= today)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meridiem {
+    Am,
+    Pm,
+}
+
+struct Clock {
+    hour: i8,
+    minute: i8,
+    meridiem: Option<Meridiem>,
+    /// Typed as a bare hour: `2` in `2-4pm`.
+    bare: bool,
+}
+
+fn time(word: &str) -> Option<CaptureTime> {
+    let lower = word.to_ascii_lowercase();
+    let (start, end) = match lower.split_once('-') {
+        Some((first, second)) => {
+            let second = clock(second, false)?;
+            let first = clock(first, true)?;
+            let (start, end) = range(first, second)?;
+            (start, Some(end))
+        }
+        None => (to_time(&clock(&lower, false)?, None)?, None),
+    };
+    if end.is_some_and(|end| end <= start) {
+        return None;
+    }
+    Some(CaptureTime {
+        start,
+        end,
+        text: word.to_owned(),
+    })
+}
+
+/// Resolve both ends of a range, letting `2-4pm` lend its `pm` to the bare `2`.
+fn range(first: Clock, second: Clock) -> Option<(Time, Time)> {
+    let end_time = to_time(&second, None)?;
+    if first.meridiem.is_none()
+        && (first.bare || (1..=12).contains(&first.hour))
+        && let Some(lent) = second.meridiem
+    {
+        let flipped = match lent {
+            Meridiem::Am => Meridiem::Pm,
+            Meridiem::Pm => Meridiem::Am,
+        };
+        // `11-1pm` means 11am-1pm: fall back to the other half when the end would
+        // come first.
+        for meridiem in [lent, flipped] {
+            if let Some(start) = to_time(&first, Some(meridiem))
+                && start < end_time
+            {
+                return Some((start, end_time));
+            }
+        }
+        return None;
+    }
+    Some((to_time(&first, None)?, end_time))
+}
+
+/// One clock face: `14:00`, `2pm`, `2:30pm`; a bare hour only when `allow_bare`.
+fn clock(text: &str, allow_bare: bool) -> Option<Clock> {
+    let (body, meridiem) = if let Some(body) = text.strip_suffix("am") {
+        (body, Some(Meridiem::Am))
+    } else if let Some(body) = text.strip_suffix("pm") {
+        (body, Some(Meridiem::Pm))
+    } else {
+        (text, None)
+    };
+    let (hour, minute, bare) = match body.split_once(':') {
+        Some((hour, minute)) => {
+            if minute.len() != 2 {
+                return None;
+            }
+            (hour, minute, false)
+        }
+        None => (body, "00", true),
+    };
+    if bare && meridiem.is_none() && !allow_bare {
+        return None;
+    }
+    let digits = |text: &str, max: usize| -> Option<i8> {
+        if text.is_empty() || text.len() > max || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        text.parse().ok()
+    };
+    Some(Clock {
+        hour: digits(hour, 2)?,
+        minute: digits(minute, 2)?,
+        meridiem,
+        bare: bare && meridiem.is_none(),
+    })
+}
+
+fn to_time(clock: &Clock, lent: Option<Meridiem>) -> Option<Time> {
+    if clock.minute > 59 {
+        return None;
+    }
+    let hour = match clock.meridiem.or(lent) {
+        Some(meridiem) => {
+            if !(1..=12).contains(&clock.hour) {
+                return None;
+            }
+            clock.hour % 12 + if meridiem == Meridiem::Pm { 12 } else { 0 }
+        }
+        None if clock.bare => return None,
+        None => {
+            if clock.hour > 23 {
+                return None;
+            }
+            clock.hour
+        }
+    };
+    Time::new(hour, clock.minute, 0, 0).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// A Friday, so weekday arithmetic is checked against a fixed calendar.
+    const TODAY: Date = Date::constant(2026, 12, 11);
+
+    fn parsed(input: &str) -> Capture {
+        parse(input, TODAY)
+    }
+
+    fn at(hour: i8, minute: i8) -> Time {
+        Time::new(hour, minute, 0, 0).expect("time")
+    }
+
+    #[test]
+    fn a_trailing_weekday_is_the_next_one_after_today() {
+        let capture = parsed("Call mom fri");
+        assert_eq!(capture.title, "Call mom");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+        assert_eq!(
+            parsed("Call mom sat").due,
+            Some(Date::constant(2026, 12, 12))
+        );
+        assert_eq!(
+            parsed("Call mom Mon").due,
+            Some(Date::constant(2026, 12, 14))
+        );
+        assert_eq!(parsed("Call mom today").due, Some(TODAY));
+        assert_eq!(
+            parsed("Call mom TOMORROW").due,
+            Some(Date::constant(2026, 12, 12))
+        );
+    }
+
+    #[test]
+    fn relative_and_calendar_dates_parse() {
+        assert_eq!(parsed("x in 3d").due, Some(Date::constant(2026, 12, 14)));
+        assert_eq!(parsed("x in 2w").due, Some(Date::constant(2026, 12, 25)));
+        assert_eq!(parsed("x in 2w").title, "x");
+        assert_eq!(parsed("x 2027-01-05").due, Some(Date::constant(2027, 1, 5)));
+        assert_eq!(
+            parsed("x due:2027-01-05").due,
+            Some(Date::constant(2027, 1, 5))
+        );
+        // A day that has passed rolls into next year; today stays today.
+        assert_eq!(parsed("x 12-05").due, Some(Date::constant(2027, 12, 5)));
+        assert_eq!(parsed("x 12-11").due, Some(TODAY));
+        assert_eq!(parsed("x 02-29").due, Some(Date::constant(2028, 2, 29)));
+    }
+
+    #[test]
+    fn priority_and_date_read_in_either_order() {
+        for input in ["Call mom fri !high", "Call mom !high fri"] {
+            let capture = parsed(input);
+            assert_eq!(capture.title, "Call mom", "{input}");
+            assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)), "{input}");
+            assert_eq!(capture.priority, Some(Priority::High), "{input}");
+        }
+        assert_eq!(parsed("x !med").priority, Some(Priority::Medium));
+        assert_eq!(parsed("x !LOW").priority, Some(Priority::Low));
+        assert_eq!(
+            parsed("Call mom fri !high").task_text(),
+            "Call mom ⏫ 📅 2026-12-18"
+        );
+    }
+
+    #[test]
+    fn only_trailing_tokens_count() {
+        let capture = parsed("Fri night party");
+        assert_eq!(capture.title, "Fri night party");
+        assert!(!capture.has_tokens());
+        assert_eq!(parsed("fri").title, "fri");
+        assert_eq!(parsed("fri").due, None);
+        assert_eq!(parsed("Read ch.4").title, "Read ch.4");
+        assert_eq!(parsed("Read 12-5").title, "Read 12-5");
+        assert_eq!(parsed("Read 12-5").due, None);
+        assert_eq!(parsed("Buy 2 milk").title, "Buy 2 milk");
+        // The first non-token word ends the read.
+        let capture = parsed("fri party sat");
+        assert_eq!(capture.title, "fri party");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 12)));
+        // A token keeps at least one title word.
+        let capture = parsed("fri !high");
+        assert_eq!(capture.title, "fri");
+        assert_eq!(capture.priority, Some(Priority::High));
+        assert_eq!(capture.due, None);
+    }
+
+    #[test]
+    fn a_repeated_kind_stays_in_the_title() {
+        let capture = parsed("Plan sat fri");
+        assert_eq!(capture.title, "Plan sat");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+        let capture = parsed("x !low !high");
+        assert_eq!(capture.title, "x !low");
+        assert_eq!(capture.priority, Some(Priority::High));
+    }
+
+    #[test]
+    fn a_leading_backslash_turns_the_parse_off() {
+        let capture = parsed("\\Call mom fri !high");
+        assert_eq!(capture.title, "Call mom fri !high");
+        assert!(!capture.has_tokens());
+        assert_eq!(capture.task_text(), "Call mom fri !high");
+        assert_eq!(parsed("\\").title, "");
+    }
+
+    #[test]
+    fn times_and_ranges_parse_but_stay_in_the_task_title() {
+        let capture = parsed("Exam fri 14:00-16:00");
+        assert_eq!(capture.title, "Exam");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+        let time = capture.time.expect("time");
+        assert_eq!((time.start, time.end), (at(14, 0), Some(at(16, 0))));
+        assert_eq!(
+            parsed("Exam fri 14:00-16:00").task_text(),
+            "Exam 14:00-16:00 📅 2026-12-18"
+        );
+
+        let cases = [
+            ("Lab 2pm", at(14, 0), None),
+            ("Lab 2:30pm", at(14, 30), None),
+            ("Lab 9:05", at(9, 5), None),
+            ("Lab 12am", at(0, 0), None),
+            ("Lab 12pm", at(12, 0), None),
+            ("Lab 2-4pm", at(14, 0), Some(at(16, 0))),
+            ("Lab 11-1pm", at(11, 0), Some(at(13, 0))),
+            ("Lab 9am-5pm", at(9, 0), Some(at(17, 0))),
+        ];
+        for (input, start, end) in cases {
+            let time = parsed(input).time.unwrap_or_else(|| panic!("{input}"));
+            assert_eq!((time.start, time.end), (start, end), "{input}");
+        }
+        // A time with no date is today.
+        assert_eq!(parsed("Lab 2pm").due, Some(TODAY));
+    }
+
+    #[test]
+    fn a_bare_number_is_never_a_time() {
+        for input in [
+            "Lab 2",
+            "Lab 2-4",
+            "Lab 14",
+            "Lab 25:00",
+            "Lab 13pm",
+            "Lab 9:5",
+            "Lab 16:00-14:00",
+        ] {
+            let capture = parsed(input);
+            assert!(capture.time.is_none(), "{input}: {capture:?}");
+            assert_eq!(capture.title, input);
+        }
+    }
+
+    #[test]
+    fn finished_task_marks_read_back() {
+        let capture = parsed("captured task 📅 2026-12-02");
+        assert_eq!(capture.title, "captured task");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 2)));
+        assert_eq!(capture.task_text(), "captured task 📅 2026-12-02");
+        // A scheduled date is not a due date.
+        let capture = parsed("x ⏳ 2026-12-02");
+        assert_eq!(capture.title, "x ⏳ 2026-12-02");
+        assert_eq!(capture.due, None);
+        assert_eq!(parsed("x ⏫ 📅 2026-12-02").priority, Some(Priority::High));
+    }
+
+    #[test]
+    fn invalid_dates_stay_in_the_title() {
+        for input in [
+            "x 2026-02-30",
+            "x 13-01",
+            "x 00-10",
+            "x in 0d",
+            "x in 1000d",
+            "x in 3m",
+        ] {
+            let capture = parsed(input);
+            assert_eq!(capture.due, None, "{input}");
+            assert_eq!(capture.title, input);
+        }
+    }
+
+    fn title_word() -> impl Strategy<Value = String> {
+        // Long lowercase words cannot collide with a token word.
+        "[a-z]{9,12}"
+    }
+
+    fn arbitrary_line() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                Just("fri".to_owned()),
+                Just("tomorrow".to_owned()),
+                Just("in".to_owned()),
+                Just("3d".to_owned()),
+                Just("!high".to_owned()),
+                Just("14:00-16:00".to_owned()),
+                Just("2pm".to_owned()),
+                Just("12-05".to_owned()),
+                Just("2026-12-18".to_owned()),
+                Just("📅".to_owned()),
+                Just("\\".to_owned()),
+                "\\PC{0,8}",
+            ],
+            0..8,
+        )
+        .prop_map(|words| words.join(" "))
+    }
+
+    proptest! {
+        #[test]
+        fn parsing_never_panics_and_keeps_a_prefix_of_the_words(
+            input in prop_oneof![arbitrary_line(), "\\PC{0,40}"],
+        ) {
+            let capture = parsed(&input);
+            let original: Vec<&str> = input.split_whitespace().collect();
+            let kept: Vec<&str> = capture.title.split_whitespace().collect();
+            if input.trim().starts_with('\\') {
+                prop_assert!(!capture.has_tokens());
+            } else {
+                prop_assert_eq!(&original[..kept.len()], &kept[..]);
+                // A parse never empties a line that had words.
+                prop_assert_eq!(original.is_empty(), kept.is_empty());
+            }
+        }
+
+        #[test]
+        fn parsing_is_deterministic_and_the_task_text_reads_back_the_same(
+            input in arbitrary_line(),
+        ) {
+            let capture = parsed(&input);
+            prop_assert_eq!(&capture, &parsed(&input));
+            if !input.trim().starts_with('\\') && !capture.title.is_empty() {
+                let again = parsed(&capture.task_text());
+                prop_assert_eq!(again.title, capture.title);
+                prop_assert_eq!(again.priority, capture.priority);
+                prop_assert_eq!(again.due, capture.due);
+            }
+        }
+
+        #[test]
+        fn an_escaped_line_is_its_own_title(rest in "\\PC{0,40}") {
+            let capture = parsed(&format!("\\{rest}"));
+            prop_assert!(!capture.has_tokens());
+            let expected = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+            prop_assert_eq!(capture.title, expected);
+        }
+
+        #[test]
+        fn a_written_date_and_priority_come_off_the_title(
+            title in proptest::collection::vec(title_word(), 1..4),
+            days in 0i64..4000,
+            high in any::<bool>(),
+        ) {
+            let date = TODAY.checked_add(days.days()).expect("date");
+            let title = title.join(" ");
+            let input = if high {
+                format!("{title} {date} !high")
+            } else {
+                format!("{title} {date}")
+            };
+            let capture = parsed(&input);
+            prop_assert_eq!(&capture.title, &title);
+            prop_assert_eq!(capture.due, Some(date));
+            prop_assert_eq!(capture.priority, high.then_some(Priority::High));
+        }
+
+        #[test]
+        fn weekday_and_month_day_dates_are_never_in_the_past(
+            title in title_word(),
+            offset in 0i64..800,
+            month in 1i8..=12,
+            day in 1i8..=31,
+        ) {
+            let today = TODAY.checked_add(offset.days()).expect("today");
+            let names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+            for name in names {
+                let capture = parse(&format!("{title} {name}"), today);
+                let due = capture.due.expect("weekday");
+                let ahead = (due - today).get_days();
+                prop_assert!((1..=7).contains(&ahead), "{name} gave {ahead} days ahead");
+                prop_assert_eq!(&capture.title, &title);
+            }
+            let capture = parse(&format!("{title} {month:02}-{day:02}"), today);
+            if let Some(due) = capture.due {
+                prop_assert!(due >= today);
+                prop_assert_eq!((due.month(), due.day()), (month, day));
+            } else {
+                // Only an impossible calendar day stays in the title.
+                prop_assert!(Date::new(2028, month, day).is_err());
+            }
+        }
+
+        #[test]
+        fn clock_times_round_trip_through_the_parser(
+            hour in 0i8..24,
+            minute in 0i8..60,
+        ) {
+            let capture = parsed(&format!("Lab {hour:02}:{minute:02}"));
+            let time = capture.time.expect("24-hour time");
+            prop_assert_eq!(time.start, at(hour, minute));
+            prop_assert_eq!(capture.title, "Lab");
+            prop_assert_eq!(capture.due, Some(TODAY));
+        }
+
+        #[test]
+        fn twelve_hour_times_land_in_the_right_half(hour in 1i8..=12, pm in any::<bool>()) {
+            let suffix = if pm { "pm" } else { "am" };
+            let capture = parsed(&format!("Lab {hour}{suffix}"));
+            let start = capture.time.expect("12-hour time").start;
+            prop_assert_eq!(start, at(hour % 12 + if pm { 12 } else { 0 }, 0));
+        }
+    }
+}

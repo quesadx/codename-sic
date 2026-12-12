@@ -10,11 +10,12 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The picker and the palette are never open together.
+        self.date_picker = None;
         // A search still in flight for the palette this replaces must not land here.
         self.search_load_id = self.search_load_id.wrapping_add(1);
         match mode {
             PaletteMode::Capture => self.capture_message = None,
-            PaletteMode::DueDate => self.due_message = None,
             PaletteMode::NewNote
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
@@ -46,6 +47,7 @@ impl Shell {
             status: None,
             return_to_editor,
             target: None,
+            hint: None,
         });
         cx.notify();
     }
@@ -211,13 +213,6 @@ impl Shell {
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let palette = self.palette.take();
-        if palette
-            .as_ref()
-            .is_some_and(|palette| palette.mode == PaletteMode::DueDate)
-        {
-            self.due_prompt = None;
-            self.due_message = None;
-        }
         let return_to_editor = palette.is_some_and(|palette| palette.return_to_editor);
         if return_to_editor {
             self.focus_active_note(window, cx);
@@ -448,10 +443,6 @@ impl Shell {
                 let title = state.read(cx).query(cx).to_string();
                 self.capture_task(&title, target.as_deref(), window, cx);
             }
-            PaletteMode::DueDate => {
-                let date = state.read(cx).query(cx).to_string();
-                self.confirm_due(&date, window, cx);
-            }
             PaletteMode::ImportIcs => {
                 let path = state.read(cx).query(cx).to_string();
                 self.import_ics(&path, window, cx);
@@ -625,32 +616,16 @@ impl Shell {
                 prompt_command(&palette.state, placeholder, "Rename")
             }
             PaletteMode::Capture => {
-                let target = palette.target.as_deref().unwrap_or(&self.inbox);
-                if target == self.inbox {
-                    prompt_command(
-                        &palette.state,
-                        format!("Capture a task in {target}"),
-                        format!("Add to {target}"),
-                    )
-                } else {
-                    prompt_command(
-                        &palette.state,
-                        format!("Capture task in {target}"),
-                        format!("Add to {target}"),
-                    )
-                }
-            }
-            PaletteMode::DueDate => {
-                let title = self
-                    .due_prompt
-                    .as_ref()
-                    .map(|prompt| prompt.title.clone())
-                    .unwrap_or_else(|| "the selected task".to_owned());
+                let name = note_name(palette.target.as_deref().unwrap_or(&self.inbox));
+                // The preview under the prompt follows every keystroke.
                 prompt_command(
                     &palette.state,
-                    format!("Due date for \"{title}\""),
-                    "Set due date",
+                    format!("Add a task to {name}"),
+                    format!("Add to {name}"),
                 )
+                .on_query(move |_, _, cx| {
+                    let _ = on_query.update(cx, |_, cx| cx.notify());
+                })
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,
@@ -681,14 +656,19 @@ impl Shell {
                 .entry_message
                 .clone()
                 .map(|message| ("new-note-message", message, NoticeTone::Danger)),
-            PaletteMode::Capture => self
-                .capture_message
-                .clone()
-                .map(|message| ("capture-message", message, NoticeTone::Danger)),
-            PaletteMode::DueDate => self
-                .due_message
-                .clone()
-                .map(|message| ("due-message", message, NoticeTone::Danger)),
+            PaletteMode::Capture => match self.capture_message.clone() {
+                Some(message) => Some(("capture-message", message, NoticeTone::Danger)),
+                None => {
+                    let input = palette.state.read(cx).query(cx).to_string();
+                    let preview = capture_preview(&input, jiff::ZonedDateTime::now().date());
+                    let line = [preview, palette.hint.clone()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" - ");
+                    (!line.is_empty()).then_some(("capture-preview", line, NoticeTone::Info))
+                }
+            },
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()

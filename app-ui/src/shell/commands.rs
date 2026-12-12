@@ -16,13 +16,14 @@ impl Shell {
         self.open_capture_prompt(window, cx);
     }
 
-    /// Open capture with the same target rule as ctrl-n: project inbox, active
-    /// note's project inbox, or the vault Inbox.
+    /// Open capture with the same target rule as ctrl-n: the note you are in, else
+    /// the vault inbox.
     pub(super) fn open_capture_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let target = self.capture_target();
+        let route = self.capture_route();
         self.open_palette(PaletteMode::Capture, window, cx);
         if let Some(palette) = &mut self.palette {
-            palette.target = Some(target);
+            palette.target = Some(route.target);
+            palette.hint = route.hint;
         }
     }
 

@@ -971,7 +971,6 @@ impl Shell {
         let folder = project.folder.clone();
         let note_target = (!folder.is_empty()).then(|| folder.clone());
         let event_folder = folder.clone();
-        let inbox = join_path(Some(&folder), PROJECT_INBOX);
         let hover = theme.list_hover;
 
         let actions = div()
@@ -1005,13 +1004,7 @@ impl Shell {
                     .icon(Icon::new(IconName::Plus))
                     .label("New task")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(
-                            PaletteMode::Capture,
-                            Some(inbox.clone()),
-                            None,
-                            window,
-                            cx,
-                        );
+                        this.open_capture_prompt(window, cx);
                     })),
             )
             .child(

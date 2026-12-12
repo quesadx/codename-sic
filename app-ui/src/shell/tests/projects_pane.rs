@@ -366,14 +366,11 @@ fn project_page_title_opens_the_marker_and_tasks_act(cx: &mut TestAppContext) {
         window.press("enter", cx);
         window.render_frame(cx);
         window.press("d", cx);
-        shell.update(cx, |shell, cx| {
-            if let Some(palette) = &shell.palette {
-                palette
-                    .state
-                    .update(cx, |state, cx| state.set_query("2026-12-15", window, cx));
-            }
-        });
-        window.press("enter", cx);
+        window.render_frame(cx);
+        // Pick a day from the month grid, which opens on the task's 2026-12-01.
+        window.click("date-pick", cx);
+        window.render_frame(cx);
+        window.click("date-day-2026-12-15", cx);
     })
     .expect("set the page task due");
     cx.run_until_parked();
@@ -481,41 +478,6 @@ fn project_new_note_creates_at_the_folder_root(cx: &mut TestAppContext) {
         assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("the new note opens");
-}
-
-#[gpui_kit::test]
-fn project_new_task_captures_into_the_project_inbox(cx: &mut TestAppContext) {
-    let temp = project_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_project_pane(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
-        window.click("project-new-task", cx);
-        window.render_frame(cx);
-        window.input("ship parser", cx);
-        window.press("enter", cx);
-    })
-    .expect("capture a project task");
-    cx.run_until_parked();
-
-    assert_eq!(
-        fs::read_to_string(temp.path().join("Projects/Sic/Inbox.md")).expect("inbox"),
-        "- [ ] ship parser\n"
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("project-dashboard").is_some());
-        // Only the vault inbox hides its name; a per-folder Inbox.md is an ordinary note.
-        assert_eq!(
-            window.find("task-1").label(),
-            Some("[ ] ship parser - Inbox")
-        );
-    })
-    .expect("the task appears on the page");
 }
 
 #[gpui_kit::test]

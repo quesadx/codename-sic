@@ -1034,7 +1034,7 @@ fn an_unreadable_vault_file_warns_and_is_left_alone(cx: &mut TestAppContext) {
         "{}",
         notice.message
     );
-    assert_eq!(cx.update(|cx| shell.read(cx).capture_target()), "Inbox.md");
+    assert_eq!(cx.update(|cx| shell.read(cx).inbox.clone()), "Inbox.md");
     assert_eq!(
         fs::read_to_string(vault.path().join(".ksic/settings.json")).expect("settings"),
         broken
