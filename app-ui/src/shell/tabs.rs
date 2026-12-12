@@ -474,7 +474,7 @@ impl Shell {
     }
 
     /// The tab that stands for the open calendar or project surface.
-    fn view_tab_label(&self) -> Option<(String, ViewTab)> {
+    pub(super) fn view_tab_label(&self) -> Option<(String, ViewTab)> {
         if self.calendar.is_some() {
             return Some(("Calendar".to_owned(), ViewTab::Calendar));
         }
@@ -485,13 +485,15 @@ impl Shell {
         let title = self
             .open_project_ref()
             .map(|project| project.title.clone())
-            .or_else(|| {
-                Path::new(path)
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(str::to_owned)
-            })
-            .unwrap_or_else(|| path.to_owned());
+            .unwrap_or_else(|| {
+                let vault_name = self
+                    .vault
+                    .as_ref()
+                    .and_then(|view| view.vault.root().file_name())
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("Vault");
+                project_tab_title(path, vault_name)
+            });
         Some((title, ViewTab::Project))
     }
 

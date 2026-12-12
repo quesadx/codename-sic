@@ -381,7 +381,7 @@ note, and the status line carries name, references and last edit. Reuses the ind
 
 ## M15 — Overhaul
 
-Gate: not met. The sidebar navigates and the main area shows: everything in the main area
+Gate: not met (M15-001 done). The sidebar navigates and the main area shows: everything in the main area
 is a tab (D-0045). A project is a registry entry or a `.git` folder with a hub, and ksic
 writes no marker in project folders (D-0046). Tasks and events share one input, date
 picker and row (D-0047). Everything ksic remembers lives in `.ksic/`, and capture routes

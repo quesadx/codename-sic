@@ -62,6 +62,25 @@ pub(super) fn tab_labels(paths: &[&str]) -> Vec<String> {
     labels
 }
 
+/// The tab title for a project page whose project is not loaded (yet).
+///
+/// A project is named after its folder, never after the marker note that stands for
+/// it, so `Compilers/_project.md` reads `Compilers` and a root marker reads as the
+/// vault.
+pub(super) fn project_tab_title(path: &str, vault_name: &str) -> String {
+    let Some(folder) = app_projects::marker_folder(path) else {
+        return Path::new(path)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or(path)
+            .to_owned();
+    };
+    match folder.rsplit('/').next().filter(|name| !name.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => vault_name.to_owned(),
+    }
+}
+
 /// Return the vault file name for a note, with a lowercase `.md` suffix.
 ///
 /// The vault lists only lowercase `.md` files, so canonicalise any other case

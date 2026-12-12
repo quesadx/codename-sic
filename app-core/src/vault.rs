@@ -25,6 +25,13 @@ pub struct VaultEntries {
     pub folders: Vec<String>,
 }
 
+/// The root folder that holds calendar events as `.ics` files.
+const PLUMBING_CALENDAR: &str = "calendar";
+
+/// The root folder that holds ksic's own state. The dotfile rule already skips it;
+/// naming it keeps it hidden if that rule ever changes.
+const PLUMBING_STATE: &str = ".ksic";
+
 /// Where [`Vault::trash`] moves removed entries, matching Obsidian's vault-local bin.
 const TRASH_DIR: &str = ".trash";
 
@@ -80,7 +87,8 @@ impl Vault {
 
     /// List notes and folders in one walk, each as sorted, `/`-separated paths.
     ///
-    /// `.git`, `.obsidian` and `target` are skipped, as are `.gitignore` matches.
+    /// `.git`, `.obsidian` and `target` are skipped, as are `.gitignore` matches. So
+    /// are ksic's own root `calendar/` and `.ksic/` folders, which are plumbing.
     /// Dotfiles elsewhere are skipped too, matching Obsidian's file browser, and
     /// symlinked entries are not followed or listed. An empty folder is listed so
     /// the sidebar can show it before it holds a note.
@@ -135,11 +143,17 @@ impl Vault {
             // hide notes, because sync treats unlisted notes as local deletions.
             .parents(false)
             .filter_entry(|entry| {
-                entry.depth() == 0
-                    || !matches!(
-                        entry.file_name().to_str(),
-                        Some(".git" | ".obsidian" | "target")
-                    )
+                if entry.depth() == 0 {
+                    return true;
+                }
+                let name = entry.file_name().to_str();
+                if matches!(name, Some(".git" | ".obsidian" | "target")) {
+                    return false;
+                }
+                // ksic plumbing: events live in the root `calendar/` and app state in
+                // `.ksic/`. Neither is a note or a folder the user browses. Only the
+                // root one: a `calendar` folder deeper down is the user's own.
+                !(entry.depth() == 1 && matches!(name, Some(PLUMBING_CALENDAR | PLUMBING_STATE)))
             });
         builder
     }

@@ -10644,3 +10644,187 @@ fn reloading_tasks_keeps_the_pane_rows(cx: &mut TestAppContext) {
     })
     .expect("reloaded tasks");
 }
+
+/// A vault with three notes plus the plumbing ksic keeps in it: the event store and
+/// its own state folder, both holding a Markdown file that must never surface.
+fn plumbing_fixture() -> TempDir {
+    let temp = fixture_vault();
+    write(
+        &temp.path().join("calendar/event.ics"),
+        "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n",
+    );
+    write(
+        &temp.path().join("calendar/stray.md"),
+        "# Stray\n\nplumbingneedle\n",
+    );
+    write(&temp.path().join(".ksic/state.md"), "plumbingneedle\n");
+    write(&temp.path().join(".ksic/workspace.json"), "{}");
+    temp
+}
+
+#[gpui_kit::test]
+fn the_tree_hides_calendar_and_ksic(cx: &mut TestAppContext) {
+    let temp = plumbing_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let view = shell.read(cx).vault.as_ref().expect("vault");
+        assert_eq!(view.notes, ["alpha.md", "folder/beta.md", "zeta.md"]);
+        assert_eq!(view.folders, ["folder"]);
+        assert!(window.try_find("note-3").is_none());
+        assert!(window.try_find("folder-calendar").is_none());
+        assert!(window.try_find("folder-.ksic").is_none());
+        assert!(window.try_find("folder-folder").is_some());
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.starts_with("3 notes"), "status was {status:?}");
+    })
+    .expect("render the tree");
+    assert!(temp.path().join("calendar/event.ics").is_file());
+}
+
+#[gpui_kit::test]
+fn the_quick_switcher_skips_calendar_and_ksic(cx: &mut TestAppContext) {
+    let temp = plumbing_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_palette(PaletteMode::Notes, window, cx)
+        });
+    })
+    .expect("open the quick switcher");
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.rank_notes("stray", cx)));
+    let ranked = cx.update(|cx| {
+        shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .expect("palette")
+            .ranked
+            .clone()
+    });
+    assert!(
+        ranked.iter().all(|path| !path.contains("stray")),
+        "{ranked:?}"
+    );
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.rank_notes("state", cx)));
+    let ranked = cx.update(|cx| {
+        shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .expect("palette")
+            .ranked
+            .clone()
+    });
+    assert!(
+        ranked.iter().all(|path| !path.starts_with(".ksic")),
+        "{ranked:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn search_never_finds_calendar_or_ksic_notes(cx: &mut TestAppContext) {
+    let temp = plumbing_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-f", cx);
+    })
+    .expect("open search");
+    settle_search(cx);
+    cx.update_window(handle, |_, window, cx| window.input("plumbingneedle", cx))
+        .expect("type query");
+    settle_search(cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(command_rows(window).is_empty());
+        assert_eq!(
+            window.find("search-empty").label(),
+            Some("No results found.")
+        );
+    })
+    .expect("no hits from plumbing");
+}
+
+#[test]
+fn the_garden_has_no_plumbing_plants() {
+    let temp = plumbing_fixture();
+    let vault = Vault::open(temp.path()).expect("vault");
+    let index = panes::pane_index(&vault, None).expect("index");
+    let notes = index.note_summaries().expect("summaries");
+    let edges = index.link_edges().expect("edges");
+    let garden = garden::Garden::build(notes, edges);
+
+    let mut paths: Vec<&str> = garden
+        .plants
+        .iter()
+        .map(|plant| plant.path.as_str())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["alpha.md", "folder/beta.md", "zeta.md"]);
+}
+
+#[test]
+fn a_stale_index_row_for_plumbing_is_dropped_on_rescan() {
+    // An index built before this filter holds `calendar/stray.md`; the next rescan
+    // reconciles it away, so the Garden and search stop showing it.
+    let temp = plumbing_fixture();
+    let vault = Vault::open(temp.path()).expect("vault");
+    let path = temp.path().join("index.sqlite3");
+    let index = panes::pane_index(&vault, Some(&path)).expect("index");
+    let paths = index.note_paths().expect("paths");
+    assert!(
+        paths.iter().all(|path| !path.starts_with("calendar/")),
+        "{paths:?}"
+    );
+    assert!(
+        paths.iter().all(|path| !path.starts_with(".ksic/")),
+        "{paths:?}"
+    );
+}
+
+#[test]
+fn a_project_tab_is_named_by_its_folder_never_its_marker() {
+    assert_eq!(
+        project_tab_title("Compilers/_project.md", "vault"),
+        "Compilers"
+    );
+    assert_eq!(project_tab_title("Uni/CS101/_project.md", "vault"), "CS101");
+    assert_eq!(project_tab_title("_project.md", "vault"), "vault");
+}
+
+#[gpui_kit::test]
+fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    // Before the project list loads, the title falls back to the folder name.
+    cx.update(|cx| {
+        shell.update(cx, |shell, _| {
+            shell.project_open = Some("Projects/Sic/_project.md".to_owned());
+        });
+    });
+    let label = cx.update(|cx| shell.read(cx).view_tab_label());
+    assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
+
+    // Once loaded, the same tab carries the project title.
+    open_project_pane(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open the project page");
+    cx.run_until_parked();
+    let label = cx.update(|cx| shell.read(cx).view_tab_label());
+    assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
+}

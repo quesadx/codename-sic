@@ -78,6 +78,39 @@ fn lists_markdown_notes_and_respects_ignore_rules() {
 }
 
 #[test]
+fn ksic_plumbing_is_never_listed() {
+    let (_temp, vault) = fixture();
+    let root = vault.root().to_path_buf();
+    write_file(&root.join("calendar/event.ics"), "BEGIN:VCALENDAR");
+    write_file(&root.join("calendar/stray.md"), "a stray note");
+    write_file(&root.join(".ksic/workspace.json"), "{}");
+    write_file(&root.join(".ksic/notes.md"), "state");
+
+    let entries = vault.list_entries().unwrap();
+    assert_eq!(entries.notes, EXPECTED);
+    assert_eq!(entries.folders, ["folder"]);
+    for hidden in ["calendar", ".ksic"] {
+        assert!(
+            !entries.folders.iter().any(|path| path == hidden),
+            "{hidden} listed as a folder"
+        );
+    }
+}
+
+#[test]
+fn only_the_root_calendar_folder_is_plumbing() {
+    let (_temp, vault) = fixture();
+    let root = vault.root().to_path_buf();
+    write_file(&root.join("calendar/stray.md"), "plumbing");
+    write_file(&root.join("Uni/calendar/plan.md"), "the user's own folder");
+
+    let entries = vault.list_entries().unwrap();
+    assert!(entries.notes.contains(&"Uni/calendar/plan.md".to_owned()));
+    assert!(entries.folders.contains(&"Uni/calendar".to_owned()));
+    assert!(!entries.notes.contains(&"calendar/stray.md".to_owned()));
+}
+
+#[test]
 fn a_parent_ignore_file_does_not_hide_vault_notes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("notes");
