@@ -531,15 +531,24 @@ impl Shell {
                             .aria_label(format!("{title} · {path} · {snippet}"))
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().child(title.clone()))
+                            .w_full()
+                            .min_w_0()
+                            // Each line stays on the palette's measure; a long
+                            // title or snippet ends with the same ellipsis as
+                            // every other row instead of clipping at the edge.
+                            .child(div().min_w_0().truncate().text_sm().child(title.clone()))
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(path.clone()),
                             )
                             .child(
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
                                     .child(snippet.clone()),

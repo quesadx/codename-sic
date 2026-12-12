@@ -1258,41 +1258,28 @@ impl Shell {
 
     /// The body shown before the first event exists. Saving the first event
     /// creates the vdir folder, so the empty state offers that step directly.
+    /// It shares the content-empty pattern with the note and garden states.
     pub(super) fn calendar_empty_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let foreground = theme.foreground;
-        div()
-            .id("calendar-empty")
-            .test_support()
-            .aria_label("No events yet".to_owned())
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .p_4()
-            .child(div().text_sm().text_color(foreground).child("No events yet"))
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(format!(
-                        "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
-                    )),
-            )
-            .child(
-                Button::new("calendar-empty-new")
-                    .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .label("New event")
-                    .accessibility_label("New event")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.new_calendar_event(window, cx);
-                    })),
-            )
-            .into_any_element()
+        let actions = vec![
+            Button::new("calendar-empty-new")
+                .label("New event")
+                .small()
+                .ghost()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    this.new_calendar_event(window, cx);
+                }))
+                .into_any_element(),
+        ];
+        centered_hint_message(
+            "calendar-empty",
+            "No events yet".to_owned(),
+            format!(
+                "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
+            ),
+            cx,
+            actions,
+        )
+        .into_any_element()
     }
 
     pub(super) fn calendar_month(
