@@ -1,4 +1,4 @@
-//! Vault-local workspace state: open tabs, the active note and folded folders.
+//! Vault-local workspace state: open tabs, the selected tab and folded folders.
 //!
 //! Stored in `<vault>/.ksic/workspace.json` so it travels with the vault and can be
 //! versioned. The note walk skips dot-directories, so the file never counts as a
@@ -19,15 +19,47 @@ pub enum TaskGrouping {
     Due,
 }
 
+/// One saved tab. A bare string is a note path, the only form older workspaces wrote,
+/// so they keep loading.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum TabEntry {
+    /// A note tab, by vault-relative path.
+    Note(String),
+    /// A view tab: `{"view": "calendar"}`.
+    View(ViewEntry),
+}
+
+impl TabEntry {
+    pub fn note(path: impl Into<String>) -> Self {
+        Self::Note(path.into())
+    }
+}
+
+/// A saved view tab. A kind this build does not know reads as `Unknown` and is
+/// skipped on restore, so a newer file never blanks the whole workspace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "view", rename_all = "snake_case")]
+pub enum ViewEntry {
+    Calendar,
+    Garden,
+    /// A project page, by its vault-relative folder ("" for the vault root).
+    Project {
+        folder: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
 /// One vault's saved workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
-    /// Note tabs in strip order, vault-relative paths.
+    /// Tabs in strip order.
     #[serde(default)]
-    pub tabs: Vec<String>,
-    /// The active tab's path; None when no tab was open.
+    pub tabs: Vec<TabEntry>,
+    /// The selected tab; None when no tab was open.
     #[serde(default)]
-    pub active: Option<String>,
+    pub active: Option<TabEntry>,
     /// Folded folders, vault-relative paths.
     #[serde(default)]
     pub collapsed: BTreeSet<String>,
@@ -98,8 +130,16 @@ mod tests {
         assert_eq!(Workspace::load(root), Workspace::default());
 
         let workspace = Workspace {
-            tabs: vec!["a.md".to_owned(), "folder/b.md".to_owned()],
-            active: Some("folder/b.md".to_owned()),
+            tabs: vec![
+                TabEntry::note("a.md"),
+                TabEntry::View(ViewEntry::Calendar),
+                TabEntry::note("folder/b.md"),
+                TabEntry::View(ViewEntry::Project {
+                    folder: "Projects/Sic".to_owned(),
+                }),
+                TabEntry::View(ViewEntry::Garden),
+            ],
+            active: Some(TabEntry::View(ViewEntry::Calendar)),
             collapsed: BTreeSet::from(["folder".to_owned()]),
             task_grouping: TaskGrouping::Due,
         };
@@ -123,7 +163,31 @@ mod tests {
 
         let workspace = Workspace::load(root);
         assert_eq!(workspace.task_grouping, TaskGrouping::Project);
-        assert_eq!(workspace.tabs, ["a.md"]);
+        assert_eq!(workspace.tabs, [TabEntry::note("a.md")]);
+        assert_eq!(workspace.active, Some(TabEntry::note("a.md")));
+    }
+
+    #[test]
+    fn an_unknown_view_kind_is_kept_apart_not_fatal() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let root = temp.path();
+        fs::create_dir_all(root.join(".ksic")).expect("state dir");
+        fs::write(
+            Workspace::path(root),
+            r#"{"tabs":["a.md",{"view":"holograms"},{"view":"calendar"}],"active":{"view":"calendar"}}"#,
+        )
+        .expect("write newer workspace");
+
+        let workspace = Workspace::load(root);
+        assert_eq!(
+            workspace.tabs,
+            [
+                TabEntry::note("a.md"),
+                TabEntry::View(ViewEntry::Unknown),
+                TabEntry::View(ViewEntry::Calendar),
+            ]
+        );
+        assert_eq!(workspace.active, Some(TabEntry::View(ViewEntry::Calendar)));
     }
 
     #[test]
