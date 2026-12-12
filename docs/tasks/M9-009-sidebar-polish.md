@@ -2,7 +2,7 @@
 id: M9-009
 title: Narrow sidebar row and calendar header polish
 phase: M9
-status: doing
+status: done
 depends_on: [M9-008]
 branch: task/M9-009-sidebar-polish
 ---
