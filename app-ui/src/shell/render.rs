@@ -164,9 +164,9 @@ impl Render for Shell {
             .child(self.top_bar(cx))
             .child({
                 let body = div().flex_1().min_h_0().flex();
-                // A first run with nothing to browse gives the window to the empty
-                // state; a vault-open error keeps the sidebar so its message stays.
-                // The rail outlives the sidebar, so its toggle can bring it back.
+                // Without a vault the window is the empty state alone; a
+                // vault-open error keeps the sidebar so its message stays. The
+                // rail outlives the sidebar, so its toggle can bring it back.
                 let chrome = self.vault.is_some() || self.error.is_some();
                 if !chrome {
                     body.child(self.content(window, cx))

@@ -13,6 +13,12 @@ result-*
 # Generated knowledge graph (rebuildable with /graphify . --update)
 graphify-out/
 
+# Branding exports: keep the vector marks and the icon set, not every raster size
+resources/branding/ksic/*/png/
+resources/branding/ksic/*/other/
+resources/branding/ksic/*/vector/*.eps
+resources/branding/ksic/*/vector/*.pdf
+
 # Local state
 *.db
 *.db-shm

@@ -972,123 +972,19 @@ fn shell_renders_its_regions_and_empty_state(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
 
-        // Nothing to browse: the first-run surface owns the window; the rail and
+        // Nothing to browse: the no-vault state owns the window; the rail and
         // sidebar wait for a vault.
         assert!(window.try_find("sidebar").is_none());
         assert!(window.try_find("sidebar-rail").is_none());
         assert!(window.try_find("sidebar-empty").is_none());
         assert_eq!(window.find("content").label(), Some("No vault open"));
         assert_eq!(window.find("status-vault").label(), Some("No vault open"));
-        // Both ways in are on the surface, and the old single picker is gone.
-        assert!(window.try_find("onboarding-name").is_some());
-        assert!(window.try_find("onboarding-create-button").is_some());
-        assert!(window.try_find("onboarding-open-button").is_some());
-        assert!(window.try_find("content-choose-vault").is_none());
+        // First-run setup owns its own window; a shell without a vault still
+        // keeps the File menu's way in.
+        assert!(window.try_find("onboarding-name").is_none());
+        assert!(window.try_find("content-choose-vault").is_some());
     })
     .expect("render shell");
-}
-
-#[gpui_kit::test]
-fn onboarding_creates_a_vault_folder_and_opens_it(cx: &mut TestAppContext) {
-    let parent = tempfile::tempdir().expect("parent");
-    let (handle, shell) = open_shell(None, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        shell.update(cx, |shell, _| {
-            shell.onboarding.parent = Some(parent.path().to_path_buf());
-        });
-        // The name field holds focus on a first run.
-        window.input("Notes", cx);
-        assert_eq!(
-            shell.read(cx).onboarding.name.read(cx).value().to_string(),
-            "Notes"
-        );
-        window.press("enter", cx);
-    })
-    .expect("create a vault");
-    cx.run_until_parked();
-
-    let created = parent.path().join("Notes");
-    assert!(created.is_dir(), "the vault folder was not created");
-    let root = cx.update(|cx| {
-        shell
-            .read(cx)
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().to_path_buf())
-    });
-    assert_eq!(
-        root,
-        Some(fs::canonicalize(&created).expect("canonical vault"))
-    );
-    assert!(cx.update(|cx| shell.read(cx).onboarding.message.is_none()));
-    assert!(cx.update(|cx| shell.read(cx).error.is_none()));
-}
-
-#[gpui_kit::test]
-fn onboarding_refuses_a_name_that_exists_or_has_a_separator(cx: &mut TestAppContext) {
-    let parent = tempfile::tempdir().expect("parent");
-    fs::create_dir(parent.path().join("Taken")).expect("existing folder");
-    let (handle, shell) = open_shell(None, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        shell.update(cx, |shell, _| {
-            shell.onboarding.parent = Some(parent.path().to_path_buf());
-        });
-        window.input("Taken", cx);
-        window.press("enter", cx);
-    })
-    .expect("refuse an existing folder");
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).onboarding.message.clone()),
-        Some("Taken already exists; open it as a folder instead.".to_owned())
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.press("ctrl-a", cx);
-        window.input("a/b", cx);
-        window.press("enter", cx);
-    })
-    .expect("refuse a nested name");
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).onboarding.message.clone()),
-        Some("A vault name cannot contain a path separator.".to_owned())
-    );
-    assert!(!parent.path().join("a").exists());
-}
-
-#[gpui_kit::test]
-fn onboarding_location_picker_updates_the_parent(cx: &mut TestAppContext) {
-    let first = tempfile::tempdir().expect("first parent");
-    let second = tempfile::tempdir().expect("second parent");
-    let (handle, shell) = open_shell(None, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        shell.update(cx, |shell, _| {
-            shell.onboarding.parent = Some(first.path().to_path_buf());
-        });
-        window.click("onboarding-change-parent", cx);
-    })
-    .expect("choose a parent");
-    assert!(cx.did_prompt_for_paths());
-    cx.simulate_path_prompt_response({
-        let chosen = second.path().to_path_buf();
-        move |options| {
-            assert!(options.directories);
-            assert!(!options.files);
-            assert!(!options.multiple);
-            Some(vec![chosen])
-        }
-    });
-    cx.run_until_parked();
-
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).onboarding.parent.clone()),
-        Some(second.path().to_path_buf())
-    );
 }
 
 #[gpui_kit::test]
@@ -3483,7 +3379,7 @@ fn view_menu_toggles_the_theme_and_saves_it(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
-    // A vault keeps the sidebar real: without one the first-run surface owns the
+    // A vault keeps the sidebar real: without one the no-vault state owns the
     // window whatever the stored layout says.
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

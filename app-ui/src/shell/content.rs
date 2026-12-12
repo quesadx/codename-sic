@@ -36,7 +36,28 @@ impl Shell {
             }
         } else {
             match (&self.vault, self.active_tab()) {
-                (None, _) => self.onboarding_surface(cx),
+                // The first run lives in its own window; a shell without a vault
+                // is only an error or test path, but it must keep a way in.
+                (None, _) => {
+                    let actions = vec![
+                        Button::new("content-choose-vault")
+                            .label("Open folder…")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.choose_vault(window, cx);
+                            }))
+                            .into_any_element(),
+                    ];
+                    centered_hint_message(
+                        "content",
+                        "No vault open".to_owned(),
+                        "Open a folder of Markdown notes from the File menu.".to_owned(),
+                        cx,
+                        actions,
+                    )
+                    .into_any_element()
+                }
                 (Some(_), None) => {
                     let actions = vec![
                         Button::new("content-new-note")

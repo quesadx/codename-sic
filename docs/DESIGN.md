@@ -63,8 +63,8 @@ appearance.
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
-  the seam runs unbroken from edge to edge. There is no `ksic` wordmark; the window title
-  carries the app name.
+  the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
+  working chrome; the window title carries the app name.
 - A 34px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): the six pane options (Notes,
   Tasks, Calendar, Projects, Links, Garden) as 34px square cells at the top, then a
@@ -171,14 +171,18 @@ appearance.
 - Empty content states carry their next step: no note offers New note and Go to note, an
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no
-  vault and no vault-open error gives the window to vault setup at the centre: the
-  title, one sentence on what a vault is, a **Create a vault** form (name, location at
-  the home directory, Change… to pick another, primary Create vault) and an **Open an
-  existing folder** action over the platform picker. The rail and sidebar stay hidden
-  until a vault opens; the config folder stays one quiet link at the foot. A vault-open
-  error keeps the sidebar so its message stays visible.
-- The window has a 640×480 minimum; calendar and project headers wrap to a second row
-  instead of clipping when the content pane is narrow.
+  vault and no vault-open error opens a separate 720×600 setup window instead of the
+  shell: the 36px pixel mark and lowercase `ksic` at the top of the column, the title,
+  one sentence on what a vault is, a **Create a vault** form (name, location at the
+  home directory, Change… to pick another, primary Create vault) and an **Open an
+  existing folder** action over the platform picker. The column stays 32rem wide and
+  centred; the config folder is one quiet link at the foot. Choosing or creating a
+  folder saves it to settings, opens the 1200×800 workspace window and closes setup,
+  so the shell is built only once there is something to show. A vault-open error from
+  settings keeps the shell and its sidebar message.
+- The workspace window has a 640×480 minimum; the setup window's is 560×520. Calendar
+  and project headers wrap to a second row instead of clipping when the content pane
+  is narrow.
 
 ## Motion
 

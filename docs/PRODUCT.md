@@ -113,15 +113,15 @@ only from the OS keyring with an environment fallback.
 
 ## Brand Commitments
 
-- Name `ksic`, written lowercase; icon at `resources/ksic.svg` and desktop entry at
-  `resources/ksic.desktop`.
+- Name `ksic`, written lowercase; icon from `resources/branding/ksic/` and desktop
+  entry at `resources/ksic.desktop`.
 - Zed-like keyboard-first editing is a binding UX reference, with quiet chrome: a dense,
   neutral interface whose content is the hierarchy, and one accent colour.
 
 ## Evidence on Hand
 
 - Real vault notes and task records throughout `docs/`; decisions in `docs/decisions/`.
-- `resources/ksic.svg` and `resources/ksic.desktop` for packaging.
+- `resources/branding/ksic/` and `resources/ksic.desktop` for packaging.
 - GPUI smoke evidence in `docs/spikes/gpui-smoke.md`.
 - No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;
   do not fabricate them. The licence is TBD.

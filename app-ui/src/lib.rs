@@ -3,6 +3,7 @@
 //! This is the only crate allowed to depend on GPUI. See D-0003 and M0-002.
 
 mod calendar_view;
+mod onboarding;
 mod reminders;
 mod shell;
 mod theme;
@@ -11,9 +12,10 @@ use std::path::PathBuf;
 
 use std::borrow::Cow;
 
+use app_runtime::AppPaths;
 use gpui_kit::{
-    App, AppContext, Bounds, Global, SharedString, TitlebarOptions, WindowBounds, WindowOptions,
-    px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Global, SharedString, TitlebarOptions, WindowBounds,
+    WindowOptions, px, size,
 };
 
 /// The kit's component icon subset plus the Lucide icons ksic's own panes use.
@@ -47,6 +49,13 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/sprout.svg"
             ))));
         }
+        if path == "icons/ksic-mark.svg" {
+            // The brand mark from resources/branding/ksic/mark_white, with
+            // `currentColor` so one file serves both themes.
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/ksic-mark.svg"
+            ))));
+        }
         gpui_kit::assets::Assets.load(path)
     }
 
@@ -76,70 +85,137 @@ pub fn run() {
     };
 
     let config = app_runtime::Config::load(&runtime.paths);
+    let paths = runtime.paths.clone();
     let vault = startup_vault(
         std::env::args_os().nth(1).map(PathBuf::from),
         &config.settings,
     );
-    let index_path = vault.as_ref().map(|path| runtime.paths.index_path(path));
-    let zoom_path = Some(runtime.paths.state_dir().join("zoom"));
-    let sidebar_width_path = Some(runtime.paths.state_dir().join("sidebar-width"));
-    let app_paths = runtime.paths.clone();
-    reminders::set_vault(vault.clone());
+    let keymap = config.keymap;
+    let theme = config.settings.theme;
     gpui_kit::application()
         .with_assets(AppAssets)
         .run(move |cx: &mut App| {
             cx.set_global(AppRuntime { _runtime: runtime });
             gpui_kit::init(cx);
-            shell::init(cx, &config.keymap);
-            theme::init(cx, config.settings.theme);
+            shell::init(cx, &keymap);
+            theme::init(cx, theme);
 
-            let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
-            let opened = gpui_kit::open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    // Below this the calendar and project headers wrap and the
-                    // sidebar can no longer show a readable list.
-                    window_min_size: Some(size(px(640.), px(480.))),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("ksic".into()),
-                        ..Default::default()
-                    }),
-                    app_id: Some("ksic".into()),
-                    ..Default::default()
-                },
-                cx,
-                |window, cx| {
-                    let shell = cx.new(|cx| {
-                        shell::Shell::new(
-                            vault,
-                            shell::ShellPaths {
-                                index: index_path,
-                                zoom: zoom_path,
-                                sidebar_width: sidebar_width_path,
-                                app: Some(app_paths),
-                            },
-                            window,
-                            cx,
-                        )
-                    });
-                    let weak = shell.downgrade();
-                    window.on_window_should_close(cx, move |window, cx| {
-                        weak.update(cx, |shell, cx| shell.can_quit(window, cx))
-                            .unwrap_or(true)
-                    });
-                    shell
-                },
-            );
-            cx.spawn(async move |cx| {
-                if let Err(error) = opened.await {
-                    eprintln!("ksic: failed to open the window: {error}");
-                    cx.update(|cx| cx.quit());
-                }
-            })
-            .detach();
-
+            // A first run never builds the shell: the vault form owns its own
+            // small window, then hands over to the workspace window.
+            match vault {
+                Some(vault) => open_workspace(vault, paths.clone(), None, cx),
+                None => open_onboarding(paths, cx),
+            }
             cx.activate(true);
         });
+}
+
+/// The first-run window: one form, with the workspace waiting behind it.
+fn open_onboarding(paths: AppPaths, cx: &mut App) {
+    let opened = gpui_kit::open_window(onboarding_options(cx), cx, move |window, cx| {
+        window.set_rem_size(px(16.));
+        let workspace_paths = paths.clone();
+        cx.new(|cx| {
+            onboarding::Onboarding::new(
+                paths,
+                move |vault, window, cx| {
+                    open_workspace(
+                        vault,
+                        workspace_paths.clone(),
+                        Some(window.window_handle()),
+                        cx,
+                    );
+                },
+                window,
+                cx,
+            )
+        })
+    });
+    cx.spawn(async move |cx| {
+        if let Err(error) = opened.await {
+            eprintln!("ksic: failed to open the setup window: {error}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+/// Open the full shell for `vault`, closing the setup window once it is up.
+fn open_workspace(
+    vault: PathBuf,
+    paths: AppPaths,
+    onboarding: Option<AnyWindowHandle>,
+    cx: &mut App,
+) {
+    crate::reminders::set_vault(Some(vault.clone()));
+    let index_path = Some(paths.index_path(&vault));
+    let zoom_path = Some(paths.state_dir().join("zoom"));
+    let sidebar_width_path = Some(paths.state_dir().join("sidebar-width"));
+    let opened = gpui_kit::open_window(workspace_options(cx), cx, move |window, cx| {
+        let shell = cx.new(|cx| {
+            shell::Shell::new(
+                Some(vault),
+                shell::ShellPaths {
+                    index: index_path,
+                    zoom: zoom_path,
+                    sidebar_width: sidebar_width_path,
+                    app: Some(paths),
+                },
+                window,
+                cx,
+            )
+        });
+        let weak = shell.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |shell, cx| shell.can_quit(window, cx))
+                .unwrap_or(true)
+        });
+        shell
+    });
+    cx.spawn(async move |cx| match opened.await {
+        Ok(_) => {
+            // Close the setup window only after the workspace is visible, so the
+            // app never loses its last window mid-transition.
+            if let Some(onboarding) = onboarding {
+                let _ = onboarding.update(cx, |_, window, _| window.remove_window());
+            }
+        }
+        Err(error) => {
+            eprintln!("ksic: failed to open the window: {error}");
+            cx.update(|cx| cx.quit());
+        }
+    })
+    .detach();
+}
+
+fn workspace_options(cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(1200.), px(800.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // Below this the calendar and project headers wrap and the
+        // sidebar can no longer show a readable list.
+        window_min_size: Some(size(px(640.), px(480.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("ksic".into()),
+            ..Default::default()
+        }),
+        app_id: Some("ksic".into()),
+        ..Default::default()
+    }
+}
+
+fn onboarding_options(cx: &mut App) -> WindowOptions {
+    let bounds = Bounds::centered(None, size(px(720.), px(600.)), cx);
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(560.), px(520.))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("ksic".into()),
+            ..Default::default()
+        }),
+        app_id: Some("ksic".into()),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

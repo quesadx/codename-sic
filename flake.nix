@@ -75,7 +75,7 @@
             postInstall = ''
               mv $out/bin/app-ui $out/bin/ksic
               install -Dm644 resources/ksic.desktop $out/share/applications/ksic.desktop
-              install -Dm644 resources/ksic.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
+              install -Dm644 resources/branding/ksic/original/vector/ksic_original.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
 
               wrapProgram $out/bin/ksic \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)} \

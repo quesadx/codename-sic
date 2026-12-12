@@ -91,7 +91,7 @@ pub(super) fn tab_label(path: &str) -> String {
 /// Hex digits for percent-encoding a path byte.
 const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
-pub(super) fn file_url(path: &Path) -> String {
+pub(crate) fn file_url(path: &Path) -> String {
     let path = path.to_string_lossy().replace('\\', "/");
     let mut url = if path.starts_with('/') {
         "file://".to_owned()
