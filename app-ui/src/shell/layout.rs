@@ -236,7 +236,7 @@ impl Shell {
     /// must bring the active caret back into view.
     pub(super) fn toggle_readable_width(&mut self, cx: &mut Context<Self>) {
         self.layout.readable_width = !self.layout.readable_width;
-        for tab in &mut self.tabs {
+        for tab in self.notes_mut() {
             tab.reveal_caret = true;
         }
         self.layout.save(self.layout_path.as_deref());

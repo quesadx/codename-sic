@@ -353,22 +353,18 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.calendar = None;
-        self.project_open = None;
         self.pane = SidebarPane::Garden;
-        self.showing_view = true;
-        self.garden.get_or_insert_with(GardenView::default);
+        self.open_garden_tab();
         self.load_garden(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     pub(super) fn close_garden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.garden.take().is_none() {
+        let Some(index) = self.garden_index() else {
             return;
-        }
-        self.showing_view = false;
-        self.show_notes(window, cx);
+        };
+        self.close_view_tab(index, window, cx);
     }
 
     /// Query notes, links and their resolved edges off the UI thread.
@@ -380,7 +376,7 @@ impl Shell {
             .as_ref()
             .map(|view| (view.vault.clone(), self.index_path.clone()))
         else {
-            if let Some(view) = &mut self.garden {
+            if let Some(view) = self.garden_view_mut() {
                 view.state = GardenLoad::Loaded(Rc::new(Garden {
                     plants: Vec::new(),
                     beds: Vec::new(),
@@ -390,7 +386,7 @@ impl Shell {
             cx.notify();
             return;
         };
-        if let Some(view) = &mut self.garden
+        if let Some(view) = self.garden_view_mut()
             && !matches!(view.state, GardenLoad::Loaded(_))
         {
             view.state = GardenLoad::Loading;
@@ -408,7 +404,7 @@ impl Shell {
                 if shell.garden_load_id != load_id {
                     return;
                 }
-                if let Some(view) = &mut shell.garden {
+                if let Some(view) = shell.garden_view_mut() {
                     view.state = match result {
                         Ok(garden) => GardenLoad::Loaded(Rc::new(garden)),
                         Err(error) => GardenLoad::Error(error),
@@ -424,7 +420,7 @@ impl Shell {
 
     /// The Garden surface: bed labels and a canvas that paints the rest.
     pub(super) fn garden_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Some(view) = &self.garden else {
+        let Some(view) = self.garden_view() else {
             return div().into_any_element();
         };
         let theme = cx.theme();
@@ -489,7 +485,7 @@ impl Shell {
                     .overflow_hidden()
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !*hovered
-                            && let Some(view) = &mut this.garden
+                            && let Some(view) = this.garden_view_mut()
                             && view.hover.take().is_some()
                         {
                             cx.notify();
@@ -497,7 +493,7 @@ impl Shell {
                     }))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                         let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
-                        if let Some(view) = &mut this.garden
+                        if let Some(view) = this.garden_view_mut()
                             && view.hover != hit
                         {
                             view.hover = hit;
@@ -512,7 +508,7 @@ impl Shell {
                             else {
                                 return;
                             };
-                            let path = this.garden.as_mut().and_then(|view| {
+                            let path = this.garden_view_mut().and_then(|view| {
                                 view.focus = Some(hit);
                                 match &view.state {
                                     GardenLoad::Loaded(garden) => {
@@ -603,8 +599,7 @@ impl Shell {
     /// Keyboard focus stays in the garden while a plant is selected.
     pub(super) fn garden_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((state, focus)) = self
-            .garden
-            .as_ref()
+            .garden_view()
             .map(|view| (view.state.clone(), view.focus))
         else {
             return;
@@ -629,12 +624,11 @@ impl Shell {
             }
             "left" | "right" | "up" | "down" => {
                 let next = self
-                    .garden
-                    .as_ref()
+                    .garden_view()
                     .and_then(|view| view.layout.borrow().step(focus, key, count))
                     .filter(|index| *index < count);
                 if let Some(next) = next {
-                    if let Some(view) = &mut self.garden {
+                    if let Some(view) = self.garden_view_mut() {
                         // A resting mouse must not keep highlighting a plant the
                         // keyboard has already left.
                         view.hover = None;
@@ -650,7 +644,7 @@ impl Shell {
 
     /// Scroll a keyboard-selected plant into view, with a margin.
     fn reveal_garden_plant(&self, index: usize, window: &Window) {
-        let Some(view) = &self.garden else {
+        let Some(view) = self.garden_view() else {
             return;
         };
         let spot = {
@@ -685,10 +679,10 @@ impl Shell {
 
     /// Name, reference count and last edit for the hovered or focused plant.
     pub(super) fn garden_status(&self) -> Option<Vec<String>> {
-        if !self.showing_view {
+        if !self.garden_selected() {
             return None;
         }
-        let view = self.garden.as_ref()?;
+        let view = self.garden_view()?;
         let GardenLoad::Loaded(garden) = &view.state else {
             return Some(vec!["Garden".to_owned()]);
         };

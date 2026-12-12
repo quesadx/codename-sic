@@ -18,14 +18,12 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
 
-        let body = if self.is_dashboard_open() {
-            if self.calendar.is_some() {
-                self.calendar_content(cx)
-            } else if self.garden.is_some() {
-                self.garden_content(window, cx)
-            } else {
-                self.project_content(cx)
-            }
+        let body = if self.calendar_selected() {
+            self.calendar_content(cx)
+        } else if self.garden_selected() {
+            self.garden_content(window, cx)
+        } else if self.selected_project().is_some() {
+            self.project_content(cx)
         } else {
             match (&self.vault, self.active_tab()) {
                 // The first run lives in its own window; a shell without a vault

@@ -15,7 +15,7 @@ impl Shell {
                 CalendarLoad::Loaded(data) => cells.push(count_label(data.items.len(), "event")),
                 _ => cells.push("Calendar".to_owned()),
             }
-            if let Some(view) = &self.calendar {
+            if let Some(view) = self.calendar_view() {
                 cells.push(calendar_view::day_label(view.anchor, today));
             }
             cells
@@ -43,7 +43,7 @@ impl Shell {
                     }],
                     SidebarPane::Calendar => Vec::new(),
                     SidebarPane::Garden => Vec::new(),
-                    SidebarPane::Projects if self.project_open.is_some() => {
+                    SidebarPane::Projects if self.project_marker().is_some() => {
                         match self.open_project_ref() {
                             Some(_) => {
                                 let mut facts = vec![count_label(
@@ -73,7 +73,7 @@ impl Shell {
         };
         // `refresh_word_counts` settles each tab's `dirty` at frame start, so
         // this scan does not repeat a rope compare per dirty tab.
-        let dirty_tabs = self.tabs.iter().filter(|tab| tab.dirty).count();
+        let dirty_tabs = self.notes().filter(|tab| tab.dirty).count();
         if dirty_tabs == 1 {
             cells.push("unsaved".to_owned());
         } else if dirty_tabs > 1 {
@@ -188,7 +188,7 @@ impl Shell {
 
     /// One-based line and column at the active editor's caret, when visible.
     fn caret_position(&self, cx: &App) -> Option<(usize, usize)> {
-        if self.is_dashboard_open() {
+        if self.view_selected() {
             return None;
         }
         let note = self.active_tab()?;

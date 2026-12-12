@@ -162,8 +162,7 @@ impl Shell {
                 self.close_palette(window, cx);
                 self.reload_tree();
                 self.project_message = None;
-                self.project_open = Some(marker);
-                self.showing_view = true;
+                self.open_project_tab(&marker);
                 self.pane = SidebarPane::Projects;
                 self.load_projects(window, cx);
                 self.load_calendar(window, cx);
@@ -218,8 +217,7 @@ impl Shell {
                 self.close_palette(window, cx);
                 self.reload_tree();
                 self.project_message = None;
-                self.project_open = Some(marker);
-                self.showing_view = true;
+                self.open_project_tab(&marker);
                 self.pane = SidebarPane::Projects;
                 self.load_projects(window, cx);
                 self.load_calendar(window, cx);
@@ -456,11 +454,12 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        if self.showing_view && self.project_open.is_some() {
-            self.project_open = None;
-            self.showing_view = false;
+        if let Some(index) = self
+            .selected_project()
+            .and_then(|marker| self.project_index(marker))
+        {
             self.repo_message = None;
-            self.show_notes(window, cx);
+            self.close_view_tab(index, window, cx);
         } else {
             self.show_projects(window, cx);
         }
@@ -481,7 +480,7 @@ impl Shell {
     }
 
     pub(super) fn open_project_ref(&self) -> Option<&FolderProject> {
-        let path = self.project_open.as_deref()?;
+        let path = self.project_marker()?;
         match &self.projects {
             ProjectState::Loaded(projects) => projects.by_path(path),
             _ => None,
@@ -516,9 +515,14 @@ impl Shell {
 
     /// Drop a page whose folder is gone; the list stays usable.
     fn close_missing_project(&mut self) {
-        let was_showing = self.showing_view;
-        if self.project_open.take().is_some() {
-            self.showing_view = false;
+        // A page whose project is gone: close it, and say so when it was on screen.
+        let Some(marker) = self.project_marker().map(str::to_owned) else {
+            return;
+        };
+        let Some(index) = self.project_index(&marker) else {
+            return;
+        };
+        if let Some(was_showing) = self.drop_view_tab(index) {
             self.repo_message = None;
             if was_showing {
                 self.project_message = Some("Project not found".to_owned());
@@ -613,12 +617,9 @@ impl Shell {
         };
         let path = project.path.clone();
         self.project_selected = index;
-        self.project_open = Some(path);
+        self.open_project_tab(&path);
         self.project_message = None;
         self.repo_message = None;
-        self.calendar = None;
-        self.garden = None;
-        self.showing_view = true;
         self.clamp_task_selection();
         self.load_calendar(window, cx);
         window.focus(&self.focus, cx);
@@ -666,12 +667,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let marker = join_path(Some(folder), app_projects::MARKER);
-        self.project_open = Some(marker);
+        self.open_project_tab(&marker);
         self.project_message = None;
         self.repo_message = None;
-        self.calendar = None;
-        self.garden = None;
-        self.showing_view = true;
         self.pane = SidebarPane::Projects;
         self.load_projects(window, cx);
         self.load_calendar(window, cx);
@@ -706,10 +704,13 @@ impl Shell {
 
     /// `‹ Projects`: back to the project list and close the view tab.
     pub(super) fn leave_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project_open.take().is_none() {
+        let Some(index) = self
+            .selected_project()
+            .and_then(|marker| self.project_index(marker))
+        else {
             return;
-        }
-        self.showing_view = false;
+        };
+        self.drop_view_tab(index);
         self.repo_message = None;
         self.pane = SidebarPane::Projects;
         window.focus(&self.focus, cx);
@@ -718,12 +719,14 @@ impl Shell {
 
     /// Escape or the tab close control: return to the previous note tab.
     pub(super) fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project_open.take().is_none() {
+        let Some(index) = self
+            .selected_project()
+            .and_then(|marker| self.project_index(marker))
+        else {
             return;
-        }
-        self.showing_view = false;
+        };
         self.repo_message = None;
-        self.show_notes(window, cx);
+        self.close_view_tab(index, window, cx);
     }
 
     pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {

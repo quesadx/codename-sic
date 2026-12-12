@@ -102,7 +102,7 @@ impl Shell {
                 }
                 _ => None,
             },
-            SidebarPane::Projects if self.showing_view && self.project_open.is_some() => self
+            SidebarPane::Projects if self.selected_project().is_some() => self
                 .project_task_indices()
                 .contains(&self.task_selected)
                 .then_some(self.task_selected),
@@ -273,10 +273,7 @@ impl Shell {
         if !matches!(self.tasks, TaskList::Loaded(_)) {
             return;
         }
-        let visible = if self.pane == SidebarPane::Projects
-            && self.showing_view
-            && self.project_open.is_some()
-        {
+        let visible = if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
             self.project_task_indices()
         } else {
             self.visible_task_indices()
@@ -374,7 +371,7 @@ impl Shell {
     /// Where ctrl-n captures: the open project, the active note's project, or the
     /// vault Inbox. The prompt names this path.
     pub(super) fn capture_target(&self) -> String {
-        if let Some(path) = self.project_open.as_deref() {
+        if let Some(path) = self.project_marker() {
             return project_capture_path(path);
         }
         if let Some(path) = self.active_tab().map(|tab| tab.path.clone())

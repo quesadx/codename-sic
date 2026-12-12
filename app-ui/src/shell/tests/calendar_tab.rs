@@ -10,12 +10,12 @@ fn the_calendar_is_a_tab_that_survives_note_switches(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("calendar-title").is_some());
-        assert!(window.try_find("tab-close:view").is_some());
+        assert!(window.try_find("tab-close:view:calendar").is_some());
         // The note tab hides the calendar; its own tab stays in the strip.
         window.click(0usize, cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar-title").is_none());
-        assert!(window.try_find("tab-close:view").is_some());
+        assert!(window.try_find("tab-close:view:calendar").is_some());
         // Clicking the calendar tab brings it back.
         window.click(1usize, cx);
         window.render_frame(cx);
@@ -49,7 +49,7 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
                 "{pane:?} hid the calendar"
             );
             assert!(
-                window.try_find("tab-close:view").is_some(),
+                window.try_find("tab-close:view:calendar").is_some(),
                 "{pane:?} dropped the view tab"
             );
             assert_eq!(window.find(pane.tab_id()).selected(), Some(true));
@@ -336,7 +336,7 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).pane, SidebarPane::Tasks);
         assert!(window.try_find("calendar").is_some());
-        assert!(window.try_find("tab-close:view").is_some());
+        assert!(window.try_find("tab-close:view:calendar").is_some());
         window.press("ctrl-shift-c", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar").is_none());
@@ -1293,7 +1293,10 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
         cx.update(|cx| shell.read(cx).project_tab()),
         Some("Uni/2026-fall/CS101/_project.md".to_owned())
     );
-    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_none()));
+    // The page opens as its own tab; the calendar it was opened from stays in the
+    // strip instead of being replaced (D-0045: one tab per view, no shared slot).
+    assert!(cx.update(|cx| shell.read(cx).view_active()));
+    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_some()));
 }
 
 #[gpui_kit::test]
@@ -1973,13 +1976,13 @@ fn closing_the_view_tab_index_closes_the_dashboard(cx: &mut TestAppContext) {
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("tab-close:view").is_some());
+        assert!(window.try_find("tab-close:view:calendar").is_some());
         let view_index = shell.read(cx).view_tab_index().expect("the view tab");
         shell.update(cx, |shell, cx| shell.close_tab(view_index, window, cx));
         window.render_frame(cx);
         assert!(shell.read(cx).calendar_tab().is_none());
         assert!(!shell.read(cx).view_active());
-        assert!(window.try_find("tab-close:view").is_none());
+        assert!(window.try_find("tab-close:view:calendar").is_none());
         assert!(window.try_find("note-editor").is_some());
     })
     .expect("close the view tab");

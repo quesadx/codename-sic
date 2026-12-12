@@ -1,11 +1,262 @@
-//! Note tabs: lifecycle, save prompts and the tab strip.
+//! Tabs: the `Tab` enum's accessors and selection rules, note lifecycle, save
+//! prompts and the tab strip.
 
 use super::*;
 
+impl Tab {
+    /// The workspace entry that reopens this tab.
+    pub(super) fn entry(&self) -> Option<TabEntry> {
+        Some(match self {
+            Self::Note(note) => TabEntry::Note(note.path.clone()),
+            Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
+            Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
+            Self::Project(page) => TabEntry::View(ViewEntry::Project {
+                folder: app_projects::marker_folder(&page.marker)?.to_owned(),
+            }),
+        })
+    }
+
+    pub(super) fn as_note(&self) -> Option<&NoteView> {
+        match self {
+            Self::Note(note) => Some(note),
+            _ => None,
+        }
+    }
+
+    pub(super) fn as_note_mut(&mut self) -> Option<&mut NoteView> {
+        match self {
+            Self::Note(note) => Some(note),
+            _ => None,
+        }
+    }
+}
+
+/// Which tabs a lookup may name: a view kind is a singleton, a project page is one
+/// per marker, a note one per path.
 impl Shell {
+    pub(super) fn note(&self, index: usize) -> Option<&NoteView> {
+        self.tabs.get(index)?.as_note()
+    }
+
+    pub(super) fn note_mut(&mut self, index: usize) -> Option<&mut NoteView> {
+        self.tabs.get_mut(index)?.as_note_mut()
+    }
+
+    pub(super) fn notes(&self) -> impl Iterator<Item = &NoteView> {
+        self.tabs.iter().filter_map(Tab::as_note)
+    }
+
+    pub(super) fn notes_mut(&mut self) -> impl Iterator<Item = &mut NoteView> {
+        self.tabs.iter_mut().filter_map(Tab::as_note_mut)
+    }
+
+    /// Note tabs with their strip index.
+    pub(super) fn note_entries(&self) -> impl DoubleEndedIterator<Item = (usize, &NoteView)> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, tab)| Some((index, tab.as_note()?)))
+    }
+
+    /// The note tab for `path`.
+    pub(super) fn tab_index(&self, path: &str) -> Option<usize> {
+        self.note_entries()
+            .find(|(_, note)| note.path == path)
+            .map(|(index, _)| index)
+    }
+
+    /// A view or project page, not a note, is on the content surface.
+    pub(super) fn view_selected(&self) -> bool {
+        self.selected
+            .and_then(|index| self.tabs.get(index))
+            .is_some_and(|tab| tab.as_note().is_none())
+    }
+
+    pub(super) fn calendar_index(&self) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::Calendar(_)))
+    }
+
+    /// The Calendar tab's state, selected or not.
+    pub(super) fn calendar_view(&self) -> Option<&CalendarView> {
+        self.tabs.iter().find_map(|tab| match tab {
+            Tab::Calendar(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    pub(super) fn calendar_view_mut(&mut self) -> Option<&mut CalendarView> {
+        self.tabs.iter_mut().find_map(|tab| match tab {
+            Tab::Calendar(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    /// The Calendar is the tab on the content surface.
+    pub(super) fn calendar_selected(&self) -> bool {
+        self.selected
+            .is_some_and(|index| self.calendar_index() == Some(index))
+    }
+
+    pub(super) fn garden_index(&self) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::Garden(_)))
+    }
+
+    pub(super) fn garden_view(&self) -> Option<&GardenView> {
+        self.tabs.iter().find_map(|tab| match tab {
+            Tab::Garden(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    pub(super) fn garden_view_mut(&mut self) -> Option<&mut GardenView> {
+        self.tabs.iter_mut().find_map(|tab| match tab {
+            Tab::Garden(view) => Some(view),
+            _ => None,
+        })
+    }
+
+    pub(super) fn garden_selected(&self) -> bool {
+        self.selected
+            .is_some_and(|index| self.garden_index() == Some(index))
+    }
+
+    pub(super) fn project_index(&self, marker: &str) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::Project(page) if page.marker == marker))
+    }
+
+    /// The marker of the project page on the content surface.
+    pub(super) fn selected_project(&self) -> Option<&str> {
+        match self.tabs.get(self.selected?)? {
+            Tab::Project(page) => Some(&page.marker),
+            _ => None,
+        }
+    }
+
+    /// The marker of the project the page code acts on: the selected page, else the
+    /// last page opened. Pane keys, capture and the sidebar keep reading a page that
+    /// a note tab is hiding.
+    pub(super) fn project_marker(&self) -> Option<&str> {
+        self.selected_project().or_else(|| {
+            self.tabs.iter().rev().find_map(|tab| match tab {
+                Tab::Project(page) => Some(page.marker.as_str()),
+                _ => None,
+            })
+        })
+    }
+
+    /// Select a tab without loading anything; the caller owns pane, loads and focus.
+    pub(super) fn select_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        self.selected = Some(index);
+        if matches!(self.tabs[index], Tab::Note(_)) {
+            self.active = Some(index);
+        }
+        self.tab_scroll.scroll_to_item(index);
+        self.save_workspace();
+    }
+
+    /// Find or open the Calendar tab and select it, loading its data on first open.
+    pub(super) fn open_calendar_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = match self.calendar_index() {
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Calendar(CalendarView::new(
+                    jiff::ZonedDateTime::now().date(),
+                )));
+                self.load_calendar(window, cx);
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(index);
+    }
+
+    /// Find or open the Garden tab and select it.
+    pub(super) fn open_garden_tab(&mut self) {
+        let index = match self.garden_index() {
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Garden(GardenView::default()));
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(index);
+    }
+
+    /// Find or open the page tab for a project marker and select it.
+    pub(super) fn open_project_tab(&mut self, marker: &str) {
+        let index = match self.project_index(marker) {
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Project(ProjectTab {
+                    marker: marker.to_owned(),
+                }));
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(index);
+    }
+
+    /// Enter the selected tab's surface when it is a view: pane, loads and focus,
+    /// the same path a click on its tab takes. A note needs nothing.
+    pub(super) fn enter_selected_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view_selected()
+            && let Some(index) = self.selected
+        {
+            // A restored Calendar has never read its events, and one reached by
+            // closing its neighbour may be stale; entering it reads them again.
+            if self.calendar_selected() {
+                self.load_calendar(window, cx);
+            }
+            self.activate_tab(index, window, cx);
+        }
+    }
+
+    /// Take a tab out of the strip and keep both pointers on the tabs they named.
+    /// `selected` and `active` only ever become `None` here; the caller picks what
+    /// replaces them.
+    fn take_tab(&mut self, index: usize) -> Option<Tab> {
+        if index >= self.tabs.len() {
+            return None;
+        }
+        let tab = self.tabs.remove(index);
+        let shift = |pointer: &mut Option<usize>| {
+            *pointer = match *pointer {
+                Some(at) if at == index => None,
+                Some(at) if at > index => Some(at - 1),
+                other => other,
+            };
+        };
+        shift(&mut self.selected);
+        shift(&mut self.active);
+        Some(tab)
+    }
+
+    /// The note nearest `index`: the first to its right, else the last to its left.
+    fn nearest_note(&self, index: usize) -> Option<usize> {
+        self.tabs
+            .iter()
+            .enumerate()
+            .skip(index)
+            .find(|(_, tab)| tab.as_note().is_some())
+            .map(|(at, _)| at)
+            .or_else(|| {
+                self.tabs[..index.min(self.tabs.len())]
+                    .iter()
+                    .rposition(|tab| tab.as_note().is_some())
+            })
+    }
+
     /// Read a tab's file without blocking the UI thread; a stale result is ignored.
     pub(super) fn start_load(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+        let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
             return;
         };
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -13,7 +264,9 @@ impl Shell {
         };
         self.load_seq = self.load_seq.wrapping_add(1);
         let load_id = self.load_seq;
-        let tab = &mut self.tabs[index];
+        let Some(tab) = self.note_mut(index) else {
+            return;
+        };
         tab.load_id = load_id;
         tab.body = NoteBody::Loading;
         tab.conflict = false;
@@ -24,14 +277,14 @@ impl Shell {
                 .background_spawn(async move { vault.read_note(&read_path) })
                 .await;
             let _ = this.update_in(cx, |shell, window, cx| {
-                let Some(tab) = shell.tabs.get_mut(index) else {
+                let Some(tab) = shell.note_mut(index) else {
                     return;
                 };
                 if tab.load_id != load_id || tab.path != path {
                     return;
                 }
                 tab.set_loaded(result, window, cx);
-                if shell.active == Some(index) {
+                if shell.selected == Some(index) {
                     shell.focus_active_note(window, cx);
                 }
                 shell.apply_pending_caret(window, cx);
@@ -86,7 +339,8 @@ impl Shell {
         true
     }
 
-    /// Activate a tab and leave the calendar or project dashboard.
+    /// Select a tab of any kind. A note takes the Notes pane; a view takes its own
+    /// pane and reloads, like entering it from the rail.
     pub(super) fn activate_tab(
         &mut self,
         index: usize,
@@ -97,21 +351,31 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        if self.tabs.get(index).is_none() {
-            return;
+        match self.tabs.get(index) {
+            None => {}
+            Some(Tab::Note(_)) => self.activate_note_tab(index, window, cx),
+            Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
+            Some(Tab::Garden(_)) => self.show_garden(window, cx),
+            Some(Tab::Project(page)) => {
+                let marker = page.marker.clone();
+                self.show_project_view(&marker, window, cx);
+            }
         }
-        self.active = Some(index);
+    }
+
+    fn activate_note_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
         self.pending_replace = None;
-        self.save_workspace();
+        self.select_tab(index);
         let stale_caret = self
             .pending_caret
             .as_ref()
-            .is_some_and(|(pending, _)| pending != &self.tabs[index].path);
+            .is_some_and(|(pending, _)| pending != &path);
         if stale_caret {
             self.pending_caret = None;
         }
-        self.tab_scroll.scroll_to_item(index);
-        self.showing_view = false;
         self.pane = SidebarPane::Notes;
         self.sync_selection();
         self.focus_active_note(window, cx);
@@ -147,14 +411,15 @@ impl Shell {
             self.activate_tab(index, window, cx);
             return true;
         }
-        self.showing_view = false;
+        // The surface returns to the note you are in; a view tab stays in the strip.
+        self.selected = self.active;
         self.pane = SidebarPane::Notes;
         let mut replace_now = false;
         let index = match mode {
             OpenMode::Replace => match self.active {
-                Some(index) if self.tabs.get(index).is_some_and(|tab| tab.is_dirty(cx)) => {
-                    let from = self.tabs[index].path.clone();
-                    if let Some(tab) = self.tabs.get_mut(index) {
+                Some(index) if self.note(index).is_some_and(|tab| tab.is_dirty(cx)) => {
+                    let from = self.note(index).map(|tab| tab.path.clone()).unwrap_or_default();
+                    if let Some(tab) = self.note_mut(index) {
                         tab.message = None;
                     }
                     let question = format!("Save changes to {from} before opening {path}?");
@@ -166,26 +431,24 @@ impl Shell {
                     return false;
                 }
                 Some(index) => {
-                    if let Some(tab) = self.tabs.get_mut(index) {
+                    if let Some(tab) = self.note_mut(index) {
                         tab.path = path;
                     }
                     replace_now = true;
                     index
                 }
                 None => {
-                    self.tabs.push(NoteView::loading(path, cx));
+                    self.tabs.push(Tab::Note(NoteView::loading(path, cx)));
                     self.tabs.len() - 1
                 }
             },
             OpenMode::NewTab => {
-                self.tabs.push(NoteView::loading(path, cx));
+                self.tabs.push(Tab::Note(NoteView::loading(path, cx)));
                 self.tabs.len() - 1
             }
         };
-        self.active = Some(index);
-        self.tab_scroll.scroll_to_item(index);
+        self.select_tab(index);
         self.sync_selection();
-        self.save_workspace();
         if replace_now {
             self.load_replace(index, window, cx);
         } else {
@@ -202,23 +465,23 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+        let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
             return;
         };
         self.load_seq = self.load_seq.wrapping_add(1);
         let load_id = self.load_seq;
-        if let Some(tab) = self.tabs.get_mut(index) {
+        if let Some(tab) = self.note_mut(index) {
             // A read still in flight for this tab must not land after this one.
             tab.load_id = load_id;
         }
         let result = vault.read_note(&path);
-        if let Some(tab) = self.tabs.get_mut(index) {
+        if let Some(tab) = self.note_mut(index) {
             // A replace swaps the note under the same tab; start at the top
             // instead of the previous note's offset.
             tab.scroll.set_offset(point(px(0.), px(0.)));
             tab.set_loaded(result, window, cx);
         }
-        if self.active == Some(index) {
+        if self.selected == Some(index) {
             self.focus_active_note(window, cx);
         }
         self.apply_pending_caret(window, cx);
@@ -226,29 +489,19 @@ impl Shell {
         cx.notify();
     }
 
-    /// ctrl-w: close the selected tab, or the calendar/project view tab.
+    /// ctrl-w: close the selected tab.
     pub(super) fn close_active_tab(
         &mut self,
         _: &CloseTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_dashboard_open() {
-            if self.calendar.is_some() {
-                self.close_calendar(window, cx);
-            } else if self.garden.is_some() {
-                self.close_garden(window, cx);
-            } else if self.project_open.is_some() {
-                self.close_project(window, cx);
-            }
-            return;
-        }
-        if let Some(index) = self.active {
+        if let Some(index) = self.selected {
             self.close_tab(index, window, cx);
         }
     }
 
-    /// ctrl-tab / ctrl-shift-tab: activate the next or previous note tab.
+    /// ctrl-tab / ctrl-shift-tab: select the next or previous tab in strip order.
     pub(super) fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
         self.cycle_tab(true, window, cx);
     }
@@ -266,7 +519,7 @@ impl Shell {
         if self.palette.is_some() || self.calendar_editor.is_some() || self.tabs.len() < 2 {
             return;
         }
-        let Some(active) = self.active else {
+        let Some(active) = self.selected else {
             return;
         };
         let next = if forward {
@@ -283,18 +536,11 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        // The strip's last index is the calendar, garden or project view tab.
-        if index == self.tabs.len() {
-            if self.calendar.is_some() {
-                self.close_calendar(window, cx);
-            } else if self.garden.is_some() {
-                self.close_garden(window, cx);
-            } else if self.project_open.is_some() {
-                self.close_project(window, cx);
-            }
-            return;
-        }
         let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let Tab::Note(tab) = tab else {
+            self.close_view_tab(index, window, cx);
             return;
         };
         let path = tab.path.clone();
@@ -345,12 +591,14 @@ impl Shell {
         }
     }
 
-    /// Remove a tab, activating its right neighbour, else the left, else nothing.
+    /// Remove a note tab, activating its right neighbour note, else the left. With
+    /// no note left, a selected tab gives way to the nearest view.
     fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(tab) = self.note(index) else {
             return;
         };
         let path = tab.path.clone();
+        let closed_selected = self.selected == Some(index);
         let closed_active = self.active == Some(index);
         self.pending_replace = None;
         if self
@@ -360,27 +608,74 @@ impl Shell {
         {
             self.pending_caret = None;
         }
-        self.tabs.remove(index);
-        if let Some(active) = self.active {
-            self.active = if index < active {
-                Some(active - 1)
-            } else if index == active {
-                (index < self.tabs.len())
-                    .then_some(index)
-                    .or_else(|| index.checked_sub(1))
-            } else {
-                Some(active)
-            };
+        self.take_tab(index);
+        if closed_active {
+            self.active = self.nearest_note(index);
         }
-        if let Some(active) = self.active {
-            self.tab_scroll.scroll_to_item(active);
+        if closed_selected {
+            self.selected = self
+                .active
+                .or_else(|| (index < self.tabs.len()).then_some(index))
+                .or_else(|| index.checked_sub(1));
+        }
+        if let Some(selected) = self.selected {
+            self.tab_scroll.scroll_to_item(selected);
         }
         self.sync_selection();
         self.save_workspace();
-        if closed_active {
+        if closed_selected && self.view_selected() {
+            self.enter_selected_view(window, cx);
+        } else if closed_active || closed_selected {
+            // Closing the note you are in refocuses the shell or its successor,
+            // even while a view hides it.
             self.focus_active_note(window, cx);
         }
         cx.notify();
+    }
+
+    /// Close a view or project page tab. When it was selected the surface returns
+    /// to the note you are in, else to the nearest tab.
+    pub(super) fn close_view_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        let Some(closed_selected) = self.drop_view_tab(index) else {
+            return;
+        };
+        if !closed_selected {
+            cx.notify();
+            return;
+        }
+        if self.view_selected() {
+            self.enter_selected_view(window, cx);
+        } else {
+            self.show_notes(window, cx);
+        }
+    }
+
+    /// Take a view tab out of the strip and move the surface off it when it was
+    /// selected, touching neither pane nor focus. Returns whether it was selected,
+    /// or `None` when `index` is not a view tab.
+    pub(super) fn drop_view_tab(&mut self, index: usize) -> Option<bool> {
+        if index >= self.tabs.len() || self.note(index).is_some() {
+            return None;
+        }
+        let closed_selected = self.selected == Some(index);
+        self.take_tab(index);
+        if closed_selected {
+            self.selected = self
+                .active
+                .or_else(|| (index < self.tabs.len()).then_some(index))
+                .or_else(|| index.checked_sub(1));
+        }
+        self.save_workspace();
+        Some(closed_selected)
     }
 
     /// Sync a tab with bytes written outside its editor, without dirtying it.
@@ -393,7 +688,7 @@ impl Shell {
     ) {
         let text = content.text;
         let hash = content.hash;
-        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.path == path) else {
+        let Some(tab) = self.notes_mut().find(|tab| tab.path == path) else {
             return;
         };
         if let NoteBody::Loaded {
@@ -425,16 +720,16 @@ impl Shell {
 
     /// Index of a tab with unsaved text for `path`, active or not.
     pub(super) fn dirty_tab(&self, path: &str, cx: &App) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|tab| tab.path == path && tab.is_dirty(cx))
+        self.note_entries()
+            .find(|(_, tab)| tab.path == path && tab.is_dirty(cx))
+            .map(|(index, _)| index)
     }
 
     pub(super) fn save_dirty_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_replace.take() else {
             return;
         };
-        self.active = Some(pending.tab);
+        self.select_tab(pending.tab);
         if !self.try_save_active(cx) {
             // The target never opened, so a search caret for it is stale.
             self.pending_caret = None;
@@ -442,7 +737,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+        if let Some(tab) = self.note_mut(pending.tab) {
             tab.path = pending.target;
         }
         self.sync_selection();
@@ -456,8 +751,8 @@ impl Shell {
         let Some(pending) = self.pending_replace.take() else {
             return;
         };
-        self.active = Some(pending.tab);
-        if let Some(tab) = self.tabs.get_mut(pending.tab) {
+        self.select_tab(pending.tab);
+        if let Some(tab) = self.note_mut(pending.tab) {
             tab.path = pending.target;
         }
         self.sync_selection();
@@ -473,37 +768,47 @@ impl Shell {
         cx.notify();
     }
 
-    /// The tab that stands for the open calendar or project surface.
-    pub(super) fn view_tab_label(&self) -> Option<(String, ViewTab)> {
-        if self.calendar.is_some() {
-            return Some(("Calendar".to_owned(), ViewTab::Calendar));
+    /// A view tab's title and the stable key its element ids hang on.
+    fn view_tab_identity(&self, tab: &Tab) -> Option<(String, String)> {
+        match tab {
+            Tab::Note(_) => None,
+            Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
+            Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
+            Tab::Project(page) => Some((
+                self.project_title(&page.marker),
+                format!("view:project:{}", page.marker),
+            )),
         }
-        if self.garden.is_some() {
-            return Some(("Garden".to_owned(), ViewTab::Garden));
-        }
-        let path = self.project_open.as_deref()?;
-        let title = self
-            .open_project_ref()
-            .map(|project| project.title.clone())
-            .unwrap_or_else(|| {
-                let vault_name = self
-                    .vault
-                    .as_ref()
-                    .and_then(|view| view.vault.root().file_name())
-                    .and_then(|name| name.to_str())
-                    .unwrap_or("Vault");
-                project_tab_title(path, vault_name)
-            });
-        Some((title, ViewTab::Project))
     }
 
-    /// Bring the open project dashboard back to the content surface.
-    pub(super) fn show_project_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.project_open.is_none() || self.calendar_editor.is_some() {
+    /// A project page's title: the loaded project's, else its folder name.
+    pub(super) fn project_title(&self, marker: &str) -> String {
+        if let ProjectState::Loaded(projects) = &self.projects
+            && let Some(project) = projects.by_path(marker)
+        {
+            return project.title.clone();
+        }
+        let vault_name = self
+            .vault
+            .as_ref()
+            .and_then(|view| view.vault.root().file_name())
+            .and_then(|name| name.to_str())
+            .unwrap_or("Vault");
+        project_tab_title(marker, vault_name)
+    }
+
+    /// Bring a project page back to the content surface.
+    pub(super) fn show_project_view(
+        &mut self,
+        marker: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project_index(marker).is_none() || self.calendar_editor.is_some() {
             return;
         }
         self.pane = SidebarPane::Projects;
-        self.showing_view = true;
+        self.open_project_tab(marker);
         // The page may have been hidden while a note changed its tasks; refresh the
         // combined project/task pass like any pane entry.
         self.load_projects(window, cx);
@@ -519,22 +824,55 @@ impl Shell {
         let foreground = theme.foreground;
         let muted = theme.muted_foreground;
         let border = theme.border;
-        let paths: Vec<&str> = self.tabs.iter().map(|tab| tab.path.as_str()).collect();
+        let paths: Vec<&str> = self.notes().map(|tab| tab.path.as_str()).collect();
         let labels = tab_labels(&paths);
-        let view = self.view_tab_label();
-        let selected = if self.is_dashboard_open() {
-            Some(self.tabs.len())
-        } else {
-            self.active
-        };
-        let mut tabs: Vec<Tab> = Vec::with_capacity(self.tabs.len() + 1);
+        let selected = self.selected;
+        let mut note_ordinal = 0;
+        let mut tabs: Vec<TabItem> = Vec::with_capacity(self.tabs.len());
         for (index, tab) in self.tabs.iter().enumerate() {
+            let Tab::Note(tab) = tab else {
+                let Some((label, key)) = self.view_tab_identity(&self.tabs[index]) else {
+                    continue;
+                };
+                let group = format!("tab-hover:{key}");
+                let close_label = format!("Close {label}");
+                let item = TabItem::new()
+                    .label(label.clone())
+                    .group(group.clone())
+                    .aria_label(label)
+                    .selected(selected == Some(index))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.activate_tab(index, window, cx);
+                    }))
+                    .suffix(
+                        div()
+                            .opacity(0.)
+                            .mr(rems(scale::MARK))
+                            .group_hover(group, |this| this.opacity(1.))
+                            .child(
+                                Button::new(format!("tab-close:{key}"))
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(IconName::Close))
+                                    .accessibility_label(close_label)
+                                    .on_click(cx.listener(
+                                        move |this, _: &ClickEvent, window, cx| {
+                                            cx.stop_propagation();
+                                            this.close_tab(index, window, cx);
+                                        },
+                                    )),
+                            ),
+                    );
+                tabs.push(item);
+                continue;
+            };
             // `refresh_word_counts` settles `dirty` at frame start; calling
             // `is_dirty` here would repeat its rope compare for every dirty tab.
             let dirty = tab.dirty;
-            let label = labels[index].clone();
+            let label = labels[note_ordinal].clone();
+            note_ordinal += 1;
             let group = format!("tab-hover:{}", tab.path);
-            let mut item = Tab::new()
+            let mut item = TabItem::new()
                 .label(label)
                 .group(group.clone())
                 .aria_label(format!(
@@ -587,48 +925,9 @@ impl Shell {
             );
             tabs.push(closing);
         }
-        if let Some((label, kind)) = &view {
-            let kind = *kind;
-            let view_index = self.tabs.len();
-            let mut item = Tab::new()
-                .label(label.clone())
-                .group("tab-hover:view")
-                .aria_label(label.clone())
-                .selected(selected == Some(view_index))
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, window, cx| match kind {
-                        ViewTab::Calendar => this.show_calendar(window, cx),
-                        ViewTab::Project => this.show_project_view(window, cx),
-                        ViewTab::Garden => this.show_garden(window, cx),
-                    }),
-                );
-            let close_label = format!("Close {label}");
-            item = item.suffix(
-                div()
-                    .opacity(0.)
-                    .mr(rems(scale::MARK))
-                    .group_hover("tab-hover:view", |this| this.opacity(1.))
-                    .child(
-                        Button::new("tab-close:view")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::Close))
-                            .accessibility_label(close_label)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                match kind {
-                                    ViewTab::Calendar => this.close_calendar(window, cx),
-                                    ViewTab::Project => this.close_project(window, cx),
-                                    ViewTab::Garden => this.close_garden(window, cx),
-                                }
-                            })),
-                    ),
-            );
-            tabs.push(item);
-        }
         let mode = self
             .active_tab()
-            .filter(|_| !self.is_dashboard_open())
+            .filter(|_| !self.view_selected())
             .map(|tab| {
                 let mode = if tab.preview {
                     PREVIEW_MODE
@@ -679,9 +978,9 @@ impl Shell {
             bar = bar.suffix(div().flex().items_center().child(mode));
         }
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
-        // Save and Preview act on a note, so they are meaningless while the
-        // calendar/project view tab is the selected one.
-        let view_selected = selected == Some(self.tabs.len()) && view.is_some();
+        // Save and Preview act on a note, so they are meaningless while a view tab
+        // is the selected one.
+        let view_selected = self.view_selected();
         // shortcut: one menu for the strip, acting on the active tab; the kit
         // TabBar only accepts Tab children, upgrade when per-tab menus matter.
         div()

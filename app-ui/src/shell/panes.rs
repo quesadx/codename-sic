@@ -44,8 +44,8 @@ impl Shell {
         let index_path = self.index_path.clone();
         // Keep rows already on screen while the reload runs; swapping in the
         // loading row would blank a dashboard or the Tasks pane mid-refresh.
-        let keep_rows = (self.showing_view
-            && (self.project_open.is_some() || self.pane == SidebarPane::Calendar))
+        let keep_rows = self.selected_project().is_some()
+            || (self.view_selected() && self.pane == SidebarPane::Calendar)
             || matches!(self.tasks, TaskList::Loaded(_));
         if !keep_rows {
             self.tasks = TaskList::Loading;
@@ -129,7 +129,7 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // A page that is already on screen keeps its rows while the reload runs.
-        let page_open = self.showing_view && self.project_open.is_some();
+        let page_open = self.selected_project().is_some();
         if !page_open {
             self.projects = ProjectState::Loading;
             self.tasks = TaskList::Loading;
@@ -211,7 +211,7 @@ impl Shell {
             return;
         }
         self.pane = SidebarPane::Notes;
-        if self.is_dashboard_open() {
+        if self.view_selected() {
             window.focus(&self.focus, cx);
         } else {
             self.focus_editor(window, cx);
@@ -239,14 +239,8 @@ impl Shell {
 
     /// Show the calendar in the content pane without moving the sidebar pane.
     pub(super) fn show_calendar_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar.is_none() {
-            self.calendar = Some(CalendarView::new(jiff::ZonedDateTime::now().date()));
-            self.load_calendar(window, cx);
-        }
-        self.project_open = None;
-        self.garden = None;
+        self.open_calendar_tab(window, cx);
         self.repo_message = None;
-        self.showing_view = true;
     }
 
     pub(super) fn show_notes_action(

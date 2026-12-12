@@ -1201,8 +1201,8 @@ fn tab_changes_are_saved_to_the_workspace(cx: &mut TestAppContext) {
     let workspace = Workspace::load(temp.path());
     assert_eq!(
         workspace.tabs,
-        vec!["alpha.md".to_owned(), "zeta.md".to_owned()]
+        vec![TabEntry::note("alpha.md"), TabEntry::note("zeta.md")]
     );
-    assert_eq!(workspace.active.as_deref(), Some("alpha.md"));
+    assert_eq!(workspace.active, Some(TabEntry::note("alpha.md")));
     assert_eq!(workspace.collapsed, BTreeSet::from(["folder".to_owned()]));
 }

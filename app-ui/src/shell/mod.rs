@@ -19,7 +19,7 @@ use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
-use app_runtime::workspace::{TaskGrouping, Workspace};
+use app_runtime::workspace::{TabEntry, TaskGrouping, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
@@ -32,7 +32,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableGroup, SearchableVec};
 use gpui_kit::component::select::{Select, SelectState};
-use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tab::{Tab as TabItem, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt as _, status_bar::StatusBar,
@@ -435,8 +435,14 @@ pub struct Shell {
     open_menu: Option<TopMenu>,
     /// The top-bar menu strip is revealed; false leaves only its trigger.
     menu_bar_open: bool,
-    /// Open note tabs in strip order; each keeps its own editor and mode.
-    tabs: Vec<NoteView>,
+    /// Every open tab in strip order: notes, views and project pages (D-0045).
+    tabs: Vec<Tab>,
+    /// The tab on the content surface; any kind.
+    selected: Option<usize>,
+    /// The note tab you are in. It stays put while a view is selected, because
+    /// capture, links and the File menu keep acting on it; when a note is selected
+    /// it is that note. D-0045 narrows this to the selected tab with the Tasks and
+    /// Home views (M15-005, M15-009).
     active: Option<usize>,
     /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
     pending_replace: Option<PendingReplace>,
@@ -473,15 +479,9 @@ pub struct Shell {
     entry_message: Option<String>,
     /// Import/export prompt error, shown under the prompt until the next attempt.
     ics_message: Option<String>,
-    /// Calendar replaces the note content while open; the note view stays loaded.
-    calendar: Option<CalendarView>,
-    /// Garden dashboard; it shares the one view tab with the calendar and project.
-    garden: Option<GardenView>,
     garden_load_id: u64,
     /// One calendar read shared by the Calendar and the open project page.
     calendar_data: CalendarLoad,
-    /// The open calendar or project holds the content surface instead of the note.
-    showing_view: bool,
     /// Like `load_id`, but for the calendar reload.
     calendar_load_id: u64,
     /// Event form over the calendar; None when closed.
@@ -534,8 +534,6 @@ pub struct Shell {
     project_selected: usize,
     /// Muted line in the project list after the open project vanished.
     project_message: Option<String>,
-    /// Path of the project marker whose page is open.
-    project_open: Option<String>,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
     /// Inline repository refusal or write error on the open page.
@@ -814,12 +812,21 @@ enum OpenMode {
     NewTab,
 }
 
-/// The one non-note view tab's kind.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ViewTab {
-    Calendar,
-    Project,
-    Garden,
+/// One tab in the strip (D-0045). A view kind is a singleton, a project page is one
+/// tab per project folder and a note is one tab per file; opening what is already
+/// open selects its tab.
+enum Tab {
+    Note(NoteView),
+    Calendar(CalendarView),
+    Project(ProjectTab),
+    Garden(GardenView),
+}
+
+/// A project page tab. The marker path stays the identity until the registry
+/// replaces it (M15-007).
+struct ProjectTab {
+    /// Vault-relative path of the project marker note.
+    marker: String,
 }
 
 impl NoteView {
@@ -1055,27 +1062,35 @@ impl Shell {
                 .collect()
         });
         let task_grouping = workspace.task_grouping;
-        let (mut tabs, mut active) = vault.as_ref().map_or_else(
-            || (Vec::new(), None),
-            |view| restore_tabs(view, &workspace, window, cx),
-        );
+        let mut restored = vault.as_ref().map_or_else(Restored::default, |view| {
+            restore_tabs(view, &workspace, window, cx)
+        });
         // A vault with no saved workspace opens its first note, as before.
-        if tabs.is_empty()
+        if restored.tabs.is_empty()
             && let Some(view) = vault.as_ref()
             && let Some(first) = view.notes.first()
         {
-            tabs.push(NoteView::new(
+            restored.tabs.push(Tab::Note(NoteView::new(
                 first.clone(),
                 view.vault.read_note(first),
                 window,
                 cx,
-            ));
-            active = Some(0);
+            )));
+            restored.selected = Some(0);
+            restored.active = Some(0);
         }
+        let Restored {
+            tabs,
+            selected,
+            active,
+        } = restored;
         if let Some(view) = vault.as_mut() {
             view.selected = active
-                .and_then(|index| tabs.get(index))
-                .and_then(|tab| view.notes.binary_search(&tab.path).ok());
+                .and_then(|index| match tabs.get(index) {
+                    Some(Tab::Note(note)) => Some(note),
+                    _ => None,
+                })
+                .and_then(|note| view.notes.binary_search(&note.path).ok());
         }
         let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
             TreeRows::build(view, &collapsed, tree_row_height(zoom))
@@ -1091,6 +1106,7 @@ impl Shell {
             open_menu: None,
             menu_bar_open: false,
             tabs,
+            selected,
             active,
             pending_replace: None,
             close_prompt: None,
@@ -1112,11 +1128,8 @@ impl Shell {
             notice_seq: 0,
             entry_message: None,
             ics_message: None,
-            calendar: None,
-            garden: None,
             garden_load_id: 0,
             calendar_data: CalendarLoad::Loading,
-            showing_view: false,
             calendar_load_id: 0,
             calendar_editor: None,
             index_path,
@@ -1144,7 +1157,6 @@ impl Shell {
             projects: ProjectState::Loading,
             project_selected: 0,
             project_message: None,
-            project_open: None,
             project_load_id: 0,
             repo_message: None,
         };
@@ -1152,6 +1164,8 @@ impl Shell {
         if let Some(notice) = config_notice {
             shell.show_notice(notice, cx);
         }
+        // A restored view tab loads its data like any other entry into it.
+        shell.enter_selected_view(window, cx);
         shell
     }
 
@@ -1182,19 +1196,23 @@ impl Shell {
         self.vault.as_ref().map(|view| view.vault.root())
     }
 
+    /// The note you are in: the selected note, or the one kept behind a selected view.
     fn active_tab(&self) -> Option<&NoteView> {
-        self.tabs.get(self.active?)
+        self.note(self.active?)
     }
 
-    /// Persist open tabs, the active note and folded folders in the vault's
+    /// Persist open tabs, the selected tab and folded folders in the vault's
     /// `.ksic/workspace.json`. A failed save is logged: it costs state, not notes.
     fn save_workspace(&self) {
         let Some(view) = self.vault.as_ref() else {
             return;
         };
         let workspace = Workspace {
-            tabs: self.tabs.iter().map(|tab| tab.path.clone()).collect(),
-            active: self.active_tab().map(|tab| tab.path.clone()),
+            tabs: self.tabs.iter().filter_map(Tab::entry).collect(),
+            active: self
+                .selected
+                .and_then(|index| self.tabs.get(index))
+                .and_then(Tab::entry),
             collapsed: self.collapsed.clone(),
             task_grouping: self.task_grouping,
         };
@@ -1204,15 +1222,12 @@ impl Shell {
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut NoteView> {
-        self.tabs.get_mut(self.active?)
-    }
-
-    fn tab_index(&self, path: &str) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab.path == path)
+        let index = self.active?;
+        self.note_mut(index)
     }
 
     fn tab_for_editor(&mut self, editor: &Entity<EditorState>) -> Option<&mut NoteView> {
-        self.tabs.iter_mut().find(|tab| {
+        self.notes_mut().find(|tab| {
             matches!(
                 &tab.body,
                 NoteBody::Loaded { editor: tab_editor, .. }
@@ -1246,7 +1261,7 @@ impl Shell {
     /// shortcut: the active note's counts rescan the buffer on every painted frame;
     /// upgrade if 400 KB typing frames measure over the spike gate.
     fn refresh_word_counts(&mut self, cx: &App) {
-        let Some(note) = self.active.and_then(|index| self.tabs.get_mut(index)) else {
+        let Some(note) = self.active_tab_mut() else {
             return;
         };
         let NoteBody::Loaded { saved, editor, .. } = &note.body else {
@@ -1255,12 +1270,6 @@ impl Shell {
         let text = editor.read(cx).text();
         note.dirty = text != saved.as_str();
         note.words = WordCount::new(text);
-    }
-
-    /// A dashboard replaces the note content while a tab stays active.
-    fn is_dashboard_open(&self) -> bool {
-        self.showing_view
-            && (self.calendar.is_some() || self.project_open.is_some() || self.garden.is_some())
     }
 
     /// Point the sidebar highlight at the active tab, when its note is listed.
@@ -1294,32 +1303,77 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
     })
 }
 
-/// Reopen the saved note tabs, skipping notes that are gone; no saved tabs means
-/// none, which lets a vault switch start clean.
+/// The tabs a saved workspace reopens, with the selected tab and the note you are in.
+#[derive(Default)]
+struct Restored {
+    tabs: Vec<Tab>,
+    selected: Option<usize>,
+    active: Option<usize>,
+}
+
+/// Reopen the saved tabs in order, skipping notes that are gone, repeated entries
+/// and view kinds this build does not know; no saved tabs means none, which lets a
+/// vault switch start clean.
 fn restore_tabs(
     view: &VaultView,
     workspace: &Workspace,
     window: &mut Window,
     cx: &mut Context<Shell>,
-) -> (Vec<NoteView>, Option<usize>) {
-    let mut paths: Vec<String> = Vec::new();
-    for path in &workspace.tabs {
-        if !paths.contains(path) && view.notes.binary_search(path).is_ok() {
-            paths.push(path.clone());
+) -> Restored {
+    let mut entries: Vec<&TabEntry> = Vec::new();
+    for entry in &workspace.tabs {
+        let keep = match entry {
+            TabEntry::Note(path) => view.notes.binary_search(path).is_ok(),
+            TabEntry::View(ViewEntry::Unknown) => false,
+            TabEntry::View(_) => true,
+        };
+        if keep && !entries.contains(&entry) {
+            entries.push(entry);
         }
     }
-    let active = workspace
+    let selected = workspace
         .active
         .as_ref()
-        .and_then(|active| paths.iter().position(|path| path == active))
-        .or_else(|| (!paths.is_empty()).then_some(0));
+        .and_then(|active| entries.iter().position(|entry| *entry == active))
+        .or_else(|| (!entries.is_empty()).then_some(0));
     // shortcut: restored tabs read on the UI thread like the startup note; upgrade
     // if a large workspace of big notes makes startup visible.
-    let tabs = paths
-        .iter()
-        .map(|path| NoteView::new(path.clone(), view.vault.read_note(path), window, cx))
+    let tabs: Vec<Tab> = entries
+        .into_iter()
+        .filter_map(|entry| match entry {
+            TabEntry::Note(path) => Some(Tab::Note(NoteView::new(
+                path.clone(),
+                view.vault.read_note(path),
+                window,
+                cx,
+            ))),
+            TabEntry::View(ViewEntry::Calendar) => Some(Tab::Calendar(CalendarView::new(
+                jiff::ZonedDateTime::now().date(),
+            ))),
+            TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
+            TabEntry::View(ViewEntry::Project { folder }) => Some(Tab::Project(ProjectTab {
+                marker: join_path(Some(folder), app_projects::MARKER),
+            })),
+            // Filtered above; kept total so a new kind cannot panic here.
+            TabEntry::View(ViewEntry::Unknown) => None,
+        })
         .collect();
-    (tabs, active)
+    // The note you are in is the selected note, else the last note before it, else
+    // the first note: a restored view has no remembered note to sit on.
+    let active = selected
+        .filter(|&index| matches!(tabs[index], Tab::Note(_)))
+        .or_else(|| {
+            let from = selected.unwrap_or(0);
+            tabs[..from]
+                .iter()
+                .rposition(|tab| matches!(tab, Tab::Note(_)))
+                .or_else(|| tabs.iter().position(|tab| matches!(tab, Tab::Note(_))))
+        });
+    Restored {
+        tabs,
+        selected,
+        active,
+    }
 }
 
 /// A freshly read vault: the handle plus the two lists the tree renders.

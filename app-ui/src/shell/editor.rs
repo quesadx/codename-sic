@@ -66,7 +66,7 @@ impl Shell {
             cx.notify();
             return false;
         }
-        if self.tabs.iter().any(|tab| tab.is_dirty(cx)) {
+        if self.notes().any(|tab| tab.is_dirty(cx)) {
             self.open_quit_prompt(window, cx);
             return false;
         }
@@ -79,8 +79,7 @@ impl Shell {
             return;
         }
         let dirty: Vec<String> = self
-            .tabs
-            .iter()
+            .notes()
             .filter(|tab| tab.is_dirty(cx))
             .map(|tab| tab.path.clone())
             .collect();
@@ -124,9 +123,7 @@ impl Shell {
     /// Write every dirty tab; a failed save activates that tab and stops.
     fn save_all_dirty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dirty: Vec<usize> = self
-            .tabs
-            .iter()
-            .enumerate()
+            .note_entries()
             .filter(|(_, tab)| tab.is_dirty(cx))
             .map(|(index, _)| index)
             .collect();
@@ -161,7 +158,7 @@ impl Shell {
 
     /// Hand keyboard focus to the active tab's editor when its buffer is visible.
     pub(super) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
             return;
         }
         if let Some(note) = self.active_tab()
@@ -178,7 +175,7 @@ impl Shell {
         if self.palette.is_some() || self.calendar_editor.is_some() {
             return;
         }
-        let editor_visible = !self.is_dashboard_open()
+        let editor_visible = !self.view_selected()
             && self
                 .active_tab()
                 .is_some_and(|tab| !tab.preview && matches!(&tab.body, NoteBody::Loaded { .. }));
@@ -200,13 +197,13 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
             return;
         }
         let Some(index) = self.active else {
             return;
         };
-        let Some(tab) = self.tabs.get_mut(index) else {
+        let Some(tab) = self.note_mut(index) else {
             return;
         };
         let entering = !tab.preview;
@@ -244,7 +241,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette.is_some() || self.calendar_editor.is_some() || self.is_dashboard_open() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
             return;
         }
         let Some(note) = self.active_tab_mut() else {
@@ -344,7 +341,7 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return false;
         };
-        let Some(note) = self.tabs.get_mut(index) else {
+        let Some(note) = self.note_mut(index) else {
             return false;
         };
         // A detected conflict stays until the user reloads or overwrites.
@@ -405,12 +402,12 @@ impl Shell {
         let Some(index) = self.active else {
             return;
         };
-        let Some(path) = self.tabs.get(index).map(|tab| tab.path.clone()) else {
+        let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
             return;
         };
         match vault.read_note(&path) {
             Ok(content) => {
-                if let Some(note) = self.tabs.get_mut(index) {
+                if let Some(note) = self.note_mut(index) {
                     note.set_loaded(Ok(content), window, cx);
                 }
                 // Reload replaces the editor entity, taking the focused buffer with
@@ -418,7 +415,7 @@ impl Shell {
                 self.focus_active_note(window, cx);
             }
             Err(error) => {
-                if let Some(note) = self.tabs.get_mut(index) {
+                if let Some(note) = self.note_mut(index) {
                     note.message = Some(error.to_string());
                 }
             }
@@ -441,7 +438,7 @@ impl Shell {
         let Some(index) = self.active else {
             return;
         };
-        let Some(note) = self.tabs.get_mut(index) else {
+        let Some(note) = self.note_mut(index) else {
             return;
         };
         let (editor, text) = match &note.body {
@@ -489,7 +486,7 @@ impl Shell {
                 // Open tabs keep their buffers; the active note may be gone on disk.
                 self.rebuild_tree();
                 self.sync_selection();
-                if self.calendar.is_some() {
+                if self.calendar_view().is_some() {
                     self.load_calendar(window, cx);
                 }
             }

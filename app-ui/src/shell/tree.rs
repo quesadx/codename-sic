@@ -893,8 +893,7 @@ impl Shell {
 
     /// Whether any open tab holds unsaved text for `path` or inside it.
     fn dirty_tree_entry(&self, path: &str, cx: &App) -> bool {
-        self.tabs
-            .iter()
+        self.notes()
             .any(|tab| in_entry(&tab.path, path) && tab.is_dirty(cx))
     }
 
@@ -1166,7 +1165,7 @@ impl Shell {
         }
         self.entry_message = None;
         self.reload_tree();
-        if self.project_open.is_some() || self.pane == SidebarPane::Tasks {
+        if self.project_marker().is_some() || self.pane == SidebarPane::Tasks {
             self.load_projects(window, cx);
         }
         self.reindex_links_if_visible(window, cx);
@@ -1219,7 +1218,7 @@ impl Shell {
 
         // A dirty buffer with an affected link cannot be written and must not be left
         // holding the old target until its next save.
-        for tab in self.tabs.iter().filter(|tab| tab.is_dirty(cx)) {
+        for tab in self.notes().filter(|tab| tab.is_dirty(cx)) {
             let NoteBody::Loaded { editor, .. } = &tab.body else {
                 continue;
             };
@@ -1243,8 +1242,7 @@ impl Shell {
                 continue;
             };
             if self
-                .tabs
-                .iter()
+                .notes()
                 .any(|tab| &tab.path == path && tab.is_dirty(cx))
             {
                 return Err(format!(
@@ -1263,19 +1261,18 @@ impl Shell {
     /// Point tabs, folds and the open project at a renamed or moved path prefix.
     fn remap_entry_paths(&mut self, from: &str, to: &str) {
         for tab in &mut self.tabs {
-            if let Some(rest) = tab.path.strip_prefix(from)
+            let path = match tab {
+                Tab::Note(note) => &mut note.path,
+                Tab::Project(page) => &mut page.marker,
+                _ => continue,
+            };
+            if let Some(rest) = path.strip_prefix(from)
                 && (rest.is_empty() || rest.starts_with('/'))
             {
-                tab.path = format!("{to}{rest}");
+                *path = format!("{to}{rest}");
             }
         }
         self.remap_collapsed(from, to);
-        if let Some(open) = self.project_open.as_deref()
-            && let Some(rest) = open.strip_prefix(from)
-            && (rest.is_empty() || rest.starts_with('/'))
-        {
-            self.project_open = Some(format!("{to}{rest}"));
-        }
         self.save_workspace();
     }
 
@@ -1304,9 +1301,7 @@ impl Shell {
         match result {
             Ok(_) => {
                 let victims: Vec<usize> = self
-                    .tabs
-                    .iter()
-                    .enumerate()
+                    .note_entries()
                     .filter(|(_, tab)| in_entry(&tab.path, path))
                     .map(|(index, _)| index)
                     .rev()
@@ -1314,17 +1309,22 @@ impl Shell {
                 for index in victims {
                     self.close_tab(index, window, cx);
                 }
-                // Capture this before clearing the page: the project list still needs
+                // Capture this before closing the page: the project list still needs
                 // the reload when the trashed entry was the open project.
-                let refresh_projects = self.project_open.is_some()
+                let refresh_projects = self.project_marker().is_some()
                     || matches!(self.pane, SidebarPane::Projects | SidebarPane::Tasks);
-                if self
-                    .project_open
-                    .as_deref()
-                    .is_some_and(|open| in_entry(open, path))
-                {
-                    self.project_open = None;
-                    self.showing_view = false;
+                let gone: Vec<usize> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, tab)| matches!(tab, Tab::Project(page) if in_entry(&page.marker, path)))
+                    .map(|(index, _)| index)
+                    .rev()
+                    .collect();
+                if !gone.is_empty() {
+                    for index in gone {
+                        self.drop_view_tab(index);
+                    }
                     self.repo_message = None;
                     self.project_message = Some("Project not found".to_owned());
                 }

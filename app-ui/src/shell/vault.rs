@@ -7,7 +7,7 @@ use super::*;
 impl Shell {
     /// Open the platform folder picker and switch to the chosen vault.
     pub(super) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tabs.iter().any(|tab| tab.is_dirty(cx)) {
+        if self.notes().any(|tab| tab.is_dirty(cx)) {
             self.pane = SidebarPane::Notes;
             self.show_notice(Notice::danger(UNSAVED_VAULT.to_owned()), cx);
             cx.notify();
@@ -92,12 +92,13 @@ impl Shell {
             })
             .cloned()
             .collect();
-        let (tabs, active) = match self.vault.as_ref() {
+        let restored = match self.vault.as_ref() {
             Some(view) => restore_tabs(view, &workspace, window, cx),
-            None => (Vec::new(), None),
+            None => Restored::default(),
         };
-        self.tabs = tabs;
-        self.active = active;
+        self.tabs = restored.tabs;
+        self.selected = restored.selected;
+        self.active = restored.active;
         self.sync_selection();
         // Drop the old vault's rows; the bumped ids invalidate project, task and
         // calendar loads still in flight for the previous vault.
@@ -111,10 +112,6 @@ impl Shell {
         self.calendar_load_id = self.calendar_load_id.wrapping_add(1);
         self.calendar_data = CalendarLoad::Loading;
         self.repo_message = None;
-        self.showing_view = false;
-        self.project_open = None;
-        self.calendar = None;
-        self.garden = None;
         self.garden_load_id = self.garden_load_id.wrapping_add(1);
         self.calendar_editor = None;
         self.backlinks = BacklinkLoad::Loaded(Vec::new());
@@ -133,6 +130,8 @@ impl Shell {
         // A rescan started for the old vault must not block this one.
         self.index_rescanning = false;
         window.focus(&self.focus, cx);
+        // The new vault's saved view tab loads like any other entry into it.
+        self.enter_selected_view(window, cx);
         self.rescan_index(window, cx);
         cx.notify();
     }

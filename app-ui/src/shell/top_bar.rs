@@ -308,7 +308,7 @@ impl Shell {
     fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // A calendar tab can stay open while another pane shows; only the pane
         // decides which of these destination items is checked.
-        let has_note = self.active_tab().is_some() && !self.is_dashboard_open();
+        let has_note = self.active_tab().is_some() && !self.view_selected();
         let notes = self.pane == SidebarPane::Notes;
         let tasks = self.pane == SidebarPane::Tasks;
         let calendar = self.pane == SidebarPane::Calendar;
@@ -442,7 +442,7 @@ impl Shell {
         });
         // Zorite keeps its palette per editor, so every Live tab takes the new one.
         let style = crate::theme::syntax_style(cx);
-        for tab in &self.tabs {
+        for tab in self.notes() {
             if tab.preview || !tab.live {
                 continue;
             }

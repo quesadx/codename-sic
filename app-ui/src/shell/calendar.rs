@@ -35,7 +35,7 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        if self.is_dashboard_open() && self.calendar.is_some() {
+        if self.calendar_selected() {
             self.close_calendar(window, cx);
             return;
         }
@@ -43,16 +43,10 @@ impl Shell {
     }
 
     pub(super) fn close_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar.is_none() {
+        let Some(index) = self.calendar_index() else {
             return;
-        }
-        if self.calendar_editor.is_some() {
-            self.refuse_editor_switch(cx);
-            return;
-        }
-        self.calendar = None;
-        self.showing_view = false;
-        self.show_notes(window, cx);
+        };
+        self.close_view_tab(index, window, cx);
     }
 
     /// Read every visible `.ics` resource off the UI thread.
@@ -77,7 +71,7 @@ impl Shell {
                 }
                 shell.calendar_data = match result {
                     Ok(data) => {
-                        if let Some(view) = shell.calendar.as_mut() {
+                        if let Some(view) = shell.calendar_view_mut() {
                             view.message = None;
                             if view.category.as_ref().is_some_and(|category| {
                                 !data
@@ -100,14 +94,14 @@ impl Shell {
     }
 
     pub(super) fn select_calendar_day(&mut self, date: jiff::civil::Date, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.anchor = date;
             cx.notify();
         }
     }
 
     pub(super) fn move_calendar_day(&mut self, days: i64, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.anchor = view
                 .anchor
                 .checked_add(jiff::Span::new().days(days))
@@ -117,7 +111,7 @@ impl Shell {
     }
 
     pub(super) fn step_calendar(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             let amount = if forward { 1 } else { -1 };
             let span = match view.span {
                 CalendarSpan::Month => jiff::Span::new().months(amount),
@@ -133,7 +127,7 @@ impl Shell {
     }
 
     pub(super) fn set_calendar_span(&mut self, span: CalendarSpan, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.span = span;
             cx.notify();
         }
@@ -144,7 +138,7 @@ impl Shell {
         category: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.category = category;
             cx.notify();
         }
@@ -172,14 +166,14 @@ impl Shell {
     }
 
     pub(super) fn set_calendar_message(&mut self, message: String, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.message = Some(message);
             cx.notify();
         }
     }
 
     pub(super) fn set_calendar_notice(&mut self, notice: String, cx: &mut Context<Self>) {
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.notice = Some(notice);
             cx.notify();
         }
@@ -240,7 +234,7 @@ impl Shell {
             return;
         }
         self.show_calendar(window, cx);
-        if let Some(view) = &mut self.calendar {
+        if let Some(view) = self.calendar_view_mut() {
             view.notice = None;
         }
         self.open_palette(mode, window, cx);
@@ -369,7 +363,7 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        let Some(anchor) = self.calendar.as_ref().map(|view| view.anchor) else {
+        let Some(anchor) = self.calendar_view().map(|view| view.anchor) else {
             return;
         };
         // A timestamp + pid is unique enough for one local writer; the UID is the name.
@@ -404,7 +398,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = match (&self.calendar, &self.calendar_data) {
+        let target = match (self.calendar_view(), &self.calendar_data) {
             (Some(view), CalendarLoad::Loaded(data)) => data
                 .events_on(view.anchor)
                 .find(|item| item.has_category(view.category.as_deref()))
@@ -549,10 +543,10 @@ impl Shell {
         projects.dedup();
 
         let mut open = Vec::new();
-        if let Some(tab) = self.active.and_then(|index| self.tabs.get(index)) {
+        if let Some(tab) = self.active_tab() {
             open.push(tab.path.clone());
         }
-        for (index, tab) in self.tabs.iter().enumerate() {
+        for (index, tab) in self.note_entries() {
             if Some(index) != self.active && !open.contains(&tab.path) {
                 open.push(tab.path.clone());
             }
@@ -1020,7 +1014,7 @@ impl Shell {
         let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
 
-        let Some(view) = &self.calendar else {
+        let Some(view) = self.calendar_view() else {
             return div().into_any_element();
         };
         let today = jiff::ZonedDateTime::now().date();

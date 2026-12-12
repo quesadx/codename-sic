@@ -11,58 +11,57 @@ use tempfile::TempDir;
 impl Shell {
     /// Open note tabs.
     fn note_count(&self) -> usize {
-        self.tabs.len()
-    }
-
-    fn notes(&self) -> impl Iterator<Item = &NoteView> {
-        self.tabs.iter()
+        self.notes().count()
     }
 
     fn note_at(&self, index: usize) -> &NoteView {
-        &self.tabs[index]
+        self.notes().nth(index).expect("a note tab at that position")
     }
 
     fn note_at_mut(&mut self, index: usize) -> &mut NoteView {
-        &mut self.tabs[index]
+        self.notes_mut()
+            .nth(index)
+            .expect("a note tab at that position")
     }
 
     fn note_at_mut_opt(&mut self, index: usize) -> Option<&mut NoteView> {
-        self.tabs.get_mut(index)
+        self.notes_mut().nth(index)
     }
 
-    /// Path of the active note tab, if a note is the selected tab.
+    /// Path of the note you are in, selected or kept behind a view.
     fn active_note_path(&self) -> Option<String> {
-        self.active
-            .and_then(|index| self.tabs.get(index))
-            .map(|tab| tab.path.clone())
+        self.active_tab().map(|tab| tab.path.clone())
     }
 
     /// A view (calendar, project page or garden) is the selected tab.
     fn view_active(&self) -> bool {
-        self.is_dashboard_open()
+        self.view_selected()
     }
 
     fn calendar_tab(&self) -> Option<&CalendarView> {
-        self.calendar.as_ref()
+        self.calendar_view()
     }
 
     /// Marker path of the open project page, whether or not it is selected.
     fn project_tab(&self) -> Option<String> {
-        self.project_open.clone()
+        self.project_marker().map(str::to_owned)
     }
 
-    /// Strip index of the one view tab.
+    /// Strip index of the first view tab.
     fn view_tab_index(&self) -> Option<usize> {
-        self.view_tab_label().map(|_| self.tabs.len())
+        self.tabs.iter().position(|tab| tab.as_note().is_none())
     }
 
-    fn view_tab_label_for_test(&self) -> Option<(String, ViewTab)> {
-        self.view_tab_label()
+    /// Title of the project page tab.
+    fn project_tab_title_for_test(&self) -> Option<String> {
+        self.project_marker().map(|marker| self.project_title(marker))
     }
 
-    /// Open a project page tab for `marker` without loading its data.
+    /// Open a project page tab for `marker` without selecting it or loading data.
     fn set_project_tab(&mut self, marker: &str) {
-        self.project_open = Some(marker.to_owned());
+        self.tabs.push(Tab::Project(ProjectTab {
+            marker: marker.to_owned(),
+        }));
     }
 }
 

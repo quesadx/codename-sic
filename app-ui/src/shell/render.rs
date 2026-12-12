@@ -43,14 +43,11 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if this.is_dashboard_open()
-                    && this.pane == SidebarPane::Garden
-                    && this.garden.is_some()
-                {
+                if this.garden_selected() && this.pane == SidebarPane::Garden {
                     this.garden_key(&event.keystroke.key, window, cx);
                     return;
                 }
-                if this.is_dashboard_open() && this.pane == SidebarPane::Calendar {
+                if this.calendar_selected() && this.pane == SidebarPane::Calendar {
                     this.calendar_key(&event.keystroke.key, window, cx);
                     // `n` opens the form and focuses its title; the same key must
                     // not also type into that title.
@@ -60,7 +57,7 @@ impl Render for Shell {
                     return;
                 }
                 if this.pane == SidebarPane::Projects {
-                    if this.showing_view && this.project_open.is_some() {
+                    if this.selected_project().is_some() {
                         match event.keystroke.key.as_str() {
                             "escape" => this.close_project(window, cx),
                             "e" => this.open_project_note(window, cx),

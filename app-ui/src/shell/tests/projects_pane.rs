@@ -1349,8 +1349,8 @@ fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
             shell.set_project_tab("Projects/Sic/_project.md");
         });
     });
-    let label = cx.update(|cx| shell.read(cx).view_tab_label_for_test());
-    assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
+    let label = cx.update(|cx| shell.read(cx).project_tab_title_for_test());
+    assert_eq!(label.as_deref(), Some("Sic"));
 
     // Once loaded, the same tab carries the project title.
     open_project_pane(handle, cx);
@@ -1360,6 +1360,6 @@ fn the_project_tab_never_reads_project(cx: &mut TestAppContext) {
     })
     .expect("open the project page");
     cx.run_until_parked();
-    let label = cx.update(|cx| shell.read(cx).view_tab_label_for_test());
-    assert_eq!(label.map(|(title, _)| title).as_deref(), Some("Sic"));
+    let label = cx.update(|cx| shell.read(cx).project_tab_title_for_test());
+    assert_eq!(label.as_deref(), Some("Sic"));
 }

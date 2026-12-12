@@ -100,7 +100,7 @@ impl Shell {
         }
         // A plant's leaves and roots read the same index, so a save or rename
         // while the Garden is the open surface refreshes it in place.
-        if self.garden.is_some() && self.showing_view {
+        if self.garden_selected() {
             self.load_garden(window, cx);
         }
     }
@@ -311,7 +311,7 @@ impl Shell {
 
     /// Open the focused link or the selected row in a new tab.
     pub(super) fn open_context_in_new_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar.is_some() {
+        if self.calendar_view().is_some() {
             return;
         }
         // In the editor, ctrl-shift-enter follows the link under the caret.
@@ -338,7 +338,7 @@ impl Shell {
                 }
                 _ => None,
             },
-            SidebarPane::Projects if self.project_open.is_some() => match &self.tasks {
+            SidebarPane::Projects if self.project_marker().is_some() => match &self.tasks {
                 TaskList::Loaded(tasks) => {
                     tasks.get(self.task_selected).map(|task| task.path.clone())
                 }
@@ -901,7 +901,7 @@ impl Shell {
     pub(super) fn calendar_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let Some(view) = &self.calendar else {
+        let Some(view) = self.calendar_view() else {
             return empty_state("Loading calendar…", muted).into_any_element();
         };
         let today = jiff::ZonedDateTime::now().date();
