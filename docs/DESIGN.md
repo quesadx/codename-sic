@@ -168,12 +168,15 @@ appearance.
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
   and click paths.
-- Empty content states carry their next step: no vault points at settings, no note
-  offers New note and Go to note, an empty calendar offers New event. The state line
-  takes the primary text colour and its hint the muted one, so the state reads before
-  the instruction. A first run with no vault and no vault-open error shows the vault
-  state alone at the window centre: the rail and sidebar stay hidden until a vault
-  opens. A vault-open error keeps the sidebar so its message stays visible.
+- Empty content states carry their next step: no note offers New note and Go to note, an
+  empty calendar offers New event. The state line takes the primary text colour and its
+  hint the muted one, so the state reads before the instruction. A first run with no
+  vault and no vault-open error gives the window to vault setup at the centre: the
+  title, one sentence on what a vault is, a **Create a vault** form (name, location at
+  the home directory, Change… to pick another, primary Create vault) and an **Open an
+  existing folder** action over the platform picker. The rail and sidebar stay hidden
+  until a vault opens; the config folder stays one quiet link at the foot. A vault-open
+  error keeps the sidebar so its message stays visible.
 - The window has a 640×480 minimum; calendar and project headers wrap to a second row
   instead of clipping when the content pane is narrow.
 

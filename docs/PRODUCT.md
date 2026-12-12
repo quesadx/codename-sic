@@ -53,9 +53,10 @@ when the code does not move.
 ## Operating Context
 
 Developers work in existing git repositories of `.md` files, often created in Obsidian
-(`.obsidian/` preserved but ignored). A vault is a folder passed as the first argument
-or set in `settings.json`; config lives in `$XDG_CONFIG_HOME/ksic`
-(`$KSIC_CONFIG_DIR` overrides), and `keymap.json` rebinds actions. The calendar reads a
+(`.obsidian/` preserved but ignored). A vault is a folder created or chosen in the
+first-run setup, passed as the first argument, or set in `settings.json`; config lives
+in `$XDG_CONFIG_HOME/ksic` (`$KSIC_CONFIG_DIR` overrides), and `keymap.json` rebinds
+actions. The calendar reads a
 vault `calendar/` folder as a vdir collection of `.ics` files. Development and primary
 verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu,
 macOS and Windows. GNOME blocks screenshots on the Wayland host, so UI evidence is

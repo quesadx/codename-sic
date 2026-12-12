@@ -3,6 +3,11 @@ use std::path::{Path, PathBuf};
 
 use crate::RuntimeError;
 
+/// The user's home directory, the proposed parent for a first-run vault.
+pub fn home_dir() -> Option<PathBuf> {
+    dirs::home_dir()
+}
+
 /// App-specific directories. Files here are app state, never vault content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AppPaths {

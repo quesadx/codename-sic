@@ -21,8 +21,8 @@ use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
 use app_runtime::workspace::{TaskGrouping, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
-    HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
-    v_virtual_list,
+    Disableable, HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle,
+    resize_handle, v_virtual_list,
 };
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
@@ -532,6 +532,19 @@ pub struct Shell {
     project_load_id: u64,
     /// Inline repository refusal or write error on the open page.
     repo_message: Option<String>,
+    /// First-run vault setup; drawn only while no vault is open.
+    onboarding: Onboarding,
+}
+
+/// The first-run surface's create form. The open action needs no state.
+struct Onboarding {
+    name: Entity<InputState>,
+    /// Parent folder the new vault is created in; the vault is one folder under it.
+    parent: Option<PathBuf>,
+    /// Inline refusal under the form, cleared on the next edit or success.
+    message: Option<String>,
+    /// Kept so replacing the input removes its observers.
+    _events: Vec<Subscription>,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -1073,6 +1086,13 @@ impl Shell {
             TreeRows::build(view, &collapsed, tree_row_height(zoom))
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
+        let onboarding = onboarding::new_onboarding(window, cx);
+        // A first run starts in the name field, so typing and Enter create the vault.
+        if vault.is_none() {
+            onboarding
+                .name
+                .update(cx, |input, cx| input.focus(window, cx));
+        }
         Self {
             focus,
             vault,
@@ -1136,6 +1156,7 @@ impl Shell {
             project_open: None,
             project_load_id: 0,
             repo_message: None,
+            onboarding,
         }
     }
 
@@ -1319,6 +1340,7 @@ mod format;
 mod garden;
 mod layout;
 mod motion;
+mod onboarding;
 mod palette;
 mod panes;
 mod projects;

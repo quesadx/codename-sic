@@ -36,42 +36,7 @@ impl Shell {
             }
         } else {
             match (&self.vault, self.active_tab()) {
-                (None, _) => {
-                    // The button only exists here, so stat the dir only here too.
-                    let can_open_settings =
-                        self.config_dir.as_ref().is_some_and(|dir| dir.is_dir());
-                    let mut actions = vec![
-                        Button::new("content-choose-vault")
-                            .label("Choose vault folder…")
-                            .small()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.choose_vault(window, cx);
-                            }))
-                            .into_any_element(),
-                    ];
-                    if can_open_settings {
-                        actions.push(
-                            Button::new("content-config-folder")
-                                .label("Open config folder")
-                                .small()
-                                .ghost()
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    if let Some(dir) = &this.config_dir {
-                                        cx.open_url(&file_url(dir));
-                                    }
-                                }))
-                                .into_any_element(),
-                        );
-                    }
-                    centered_hint_message(
-                        "content",
-                        "No vault open".to_owned(),
-                        "Choose a folder to use as your vault.".to_owned(),
-                        cx,
-                        actions,
-                    )
-                    .into_any_element()
-                }
+                (None, _) => self.onboarding_surface(cx),
                 (Some(_), None) => {
                     let actions = vec![
                         Button::new("content-new-note")

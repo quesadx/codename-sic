@@ -16,7 +16,7 @@ use app_core::index::{Index, IndexError, SyncStats};
 use app_core::vault::Vault;
 
 pub use config::{Config, Keymap, SaveSettingsError, Settings, Theme};
-pub use paths::AppPaths;
+pub use paths::{AppPaths, home_dir};
 pub use watch::{VaultWatcher, WatchError};
 
 /// Reconcile a vault's index with its files, without a watcher.
