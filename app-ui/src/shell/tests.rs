@@ -5393,6 +5393,57 @@ fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn calendar_day_task_menu_toggles_without_leaving_the_calendar(cx: &mut TestAppContext) {
+    let (temp, _) = calendar_task_fixture();
+    let tasks = temp.path().join("tasks.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click("calendar-day-task-0", cx);
+    })
+    .expect("day task menu");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // The same task offers the same actions in the Day list as in Tasks.
+        assert_eq!(
+            menu_rows(window),
+            [
+                "Open note",
+                "Toggle task",
+                "Set due date…",
+                "Clear due date"
+            ]
+        );
+        let mut menu = window.within("calendar-day-task-0");
+        let toggle = menu
+            .find_all_by_role(Role::MenuItem)
+            .into_iter()
+            .find(|row| row.label() == Some("Toggle task"))
+            .and_then(|row| row.path().last().cloned())
+            .expect("Toggle task item");
+        menu.click(toggle, cx);
+    })
+    .expect("toggle from the row menu");
+    cx.run_until_parked();
+
+    assert!(
+        fs::read_to_string(&tasks)
+            .expect("tasks")
+            .contains("- [x] today task"),
+        "the row menu toggles the source note"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("calendar").is_some());
+    })
+    .expect("stay on the calendar");
+    assert_eq!(cx.update(|cx| shell.read(cx).pane), SidebarPane::Calendar);
+}
+
+#[gpui_kit::test]
 fn narrow_calendar_day_list_gives_the_title_the_row(cx: &mut TestAppContext) {
     let (temp, today) = calendar_task_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

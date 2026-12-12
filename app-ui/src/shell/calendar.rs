@@ -1702,6 +1702,7 @@ pub(super) fn calendar_pill(
 ) -> AnyElement {
     let theme = cx.theme();
     let accent = crate::theme::accent(theme);
+    let muted = theme.muted_foreground;
     // Timed and all-day events share one colour: the accent marks state, and
     // the leading time already says which kind of event this is. A continuation
     // day is muted so the start day stays the anchor.
@@ -1715,6 +1716,16 @@ pub(super) fn calendar_pill(
     let menu_name = item.name.clone();
     let menu_uid = item.uid.clone();
     let text = item.text_on(date);
+    // The time is metadata and the summary is the title, as in the Day list;
+    // the grid keeps one line by truncating the summary, not the whole row.
+    let time = (date == item.start).then(|| item.time.clone()).flatten();
+    let summary = match &time {
+        Some(time) => {
+            let prefix = format!("{time} ");
+            text.strip_prefix(&prefix).unwrap_or(&text).to_owned()
+        }
+        None => text.clone(),
+    };
     div()
         .id(id)
         .test_support()
@@ -1744,6 +1755,17 @@ pub(super) fn calendar_pill(
                 )
             }
         })
-        .child(text)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .w_full()
+                .min_w_0()
+                .when_some(time, |row, time| {
+                    row.child(div().flex_none().text_color(muted).child(time))
+                })
+                .child(div().flex_1().min_w_0().truncate().child(summary)),
+        )
         .into_any_element()
 }

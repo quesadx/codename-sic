@@ -47,44 +47,7 @@ pub(super) fn task_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
-        .context_menu({
-            let shell = cx.entity().downgrade();
-            move |menu, _, _| {
-                let open = shell.clone();
-                let toggle = shell.clone();
-                let due = shell.clone();
-                let clear = shell.clone();
-                let menu = menu
-                    .item(
-                        PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
-                            let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
-                        }),
-                    )
-                    .item(
-                        PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
-                            let _ =
-                                toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
-                        }),
-                    )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new("Set due date…").on_click(move |_, window, cx| {
-                            let _ =
-                                due.update(cx, |this, cx| this.open_due_prompt(index, window, cx));
-                        }),
-                    );
-                if has_due {
-                    menu.item(PopupMenuItem::new("Clear due date").on_click(
-                        move |_, window, cx| {
-                            let _ =
-                                clear.update(cx, |this, cx| this.clear_task_due(index, window, cx));
-                        },
-                    ))
-                } else {
-                    menu
-                }
-            }
-        })
+        .context_menu(task_context_menu(index, has_due, cx.entity().downgrade()))
         // The marker is state, not title text: 12px muted, as in the Day list.
         // It toggles in place like the Day list's marker; a row click opens the
         // note.
@@ -117,6 +80,47 @@ pub(super) fn task_row(
                     .child(details),
             )
         })
+}
+
+/// The task actions shared by the Tasks pane and the calendar Day list, so the
+/// same task offers the same menu wherever it is a row.
+fn task_context_menu(
+    index: usize,
+    has_due: bool,
+    shell: WeakEntity<Shell>,
+) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
+    move |menu, _, _| {
+        let open = shell.clone();
+        let toggle = shell.clone();
+        let due = shell.clone();
+        let clear = shell.clone();
+        let menu = menu
+            .item(
+                PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
+                    let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
+                }),
+            )
+            .item(
+                PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
+                    let _ = toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
+                }),
+            )
+            .separator()
+            .item(
+                PopupMenuItem::new("Set due date…").on_click(move |_, window, cx| {
+                    let _ = due.update(cx, |this, cx| this.open_due_prompt(index, window, cx));
+                }),
+            );
+        if has_due {
+            menu.item(
+                PopupMenuItem::new("Clear due date").on_click(move |_, window, cx| {
+                    let _ = clear.update(cx, |this, cx| this.clear_task_due(index, window, cx));
+                }),
+            )
+        } else {
+            menu
+        }
+    }
 }
 
 pub(super) fn task_marker(status: &str) -> &'static str {
@@ -303,6 +307,11 @@ pub(super) fn calendar_task_row(
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.open_task(index, window, cx);
         }))
+        .context_menu(task_context_menu(
+            index,
+            task.due.is_some(),
+            cx.entity().downgrade(),
+        ))
         .child(
             div()
                 .id(format!("calendar-day-task-toggle-{index}"))
