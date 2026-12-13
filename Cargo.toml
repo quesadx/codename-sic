@@ -6,6 +6,8 @@ members = ["app-core", "app-cli", "app-runtime", "app-ui", "app-calendar", "app-
 # vendor/zorite-editor/PATCH.md; drop this when upstream exposes a toggle.
 [patch.crates-io]
 zorite-editor = { path = "vendor/zorite-editor" }
+# ksic patch: Vulkan-only wgpu instance unless Vulkan is missing. See vendor/gpui-pre-wgpu/PATCH.md.
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 
 [workspace.package]
 version = "0.0.0"
