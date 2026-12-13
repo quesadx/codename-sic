@@ -2,9 +2,9 @@
 id: M15-007
 title: Projects registry, view and hub
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-003, M15-005, M15-006]
-branch:
+branch: task/M15-007-projects-registry-hub
 ---
 
 ## Goal
