@@ -337,8 +337,6 @@ impl Shell {
             .on_drag_move(cx.listener(Self::resize_sidebar))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             // Hugging the outer edge keeps the whole grab band inside the panel.
-            // shortcut: pointer-only resize, add arrow keys on a focused
-            // splitter when keyboard resizing is required.
             .child(
                 resize_handle("sidebar-resize", Axis::Horizontal)
                     .inside(match self.layout.sidebar_side {
@@ -347,6 +345,20 @@ impl Shell {
                     })
                     .role(Role::Splitter)
                     .aria_label("Resize sidebar")
+                    .track_focus(&self.sidebar_split)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                        // The arrow points where the edge moves, so on the right
+                        // side Left widens the sidebar.
+                        let toward_right = match event.keystroke.key.as_str() {
+                            "right" => true,
+                            "left" => false,
+                            _ => return,
+                        };
+                        let widen = toward_right == (this.layout.sidebar_side == SidebarSide::Left);
+                        let step = if widen { 1.0 } else { -1.0 };
+                        this.set_sidebar_width(this.sidebar_width + step, cx);
+                        cx.stop_propagation();
+                    }))
                     .on_double_click(cx.listener(|this, _, _, cx| {
                         this.set_sidebar_width(SIDEBAR_WIDTH, cx);
                     }))

@@ -259,6 +259,33 @@ fn sidebar_width_is_clamped_and_read_from_disk() {
 }
 
 #[gpui_kit::test]
+fn the_sidebar_splitter_resizes_by_arrow_key_and_clamps(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let width = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.sidebar_width);
+
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let split = shell.read(cx).sidebar_split.clone();
+        window.focus(&split, cx);
+        window.press("right", cx);
+    });
+    assert_eq!(width(cx), SIDEBAR_WIDTH + 1.0);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.press("left", cx);
+        window.press("left", cx);
+    });
+    assert_eq!(width(cx), SIDEBAR_WIDTH - 1.0);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        for _ in 0..40 {
+            window.press("left", cx);
+        }
+    });
+    assert_eq!(width(cx), SIDEBAR_MIN_WIDTH);
+}
+
+#[gpui_kit::test]
 fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

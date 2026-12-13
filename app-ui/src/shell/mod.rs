@@ -442,6 +442,8 @@ fn is_known_key(key: &str) -> bool {
 
 pub struct Shell {
     focus: FocusHandle,
+    /// The sidebar splitter, so Tab reaches it and the arrows resize.
+    sidebar_split: FocusHandle,
     vault: Option<VaultView>,
     error: Option<String>,
     /// App directories for a vault switch; None in unit tests that do not switch.
@@ -1146,6 +1148,7 @@ impl Shell {
             config_dir,
             zoom,
             zoom_path,
+            sidebar_split: cx.focus_handle().tab_stop(true),
             sidebar_width,
             sidebar_width_path,
             layout,
