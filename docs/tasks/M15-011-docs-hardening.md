@@ -2,9 +2,9 @@
 id: M15-011
 title: Docs and hardening
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-008, M15-009, M15-010]
-branch:
+branch: task/M15-011-docs-hardening
 ---
 
 ## Goal
