@@ -1,6 +1,6 @@
 # Plan: make ksic win for a university student
 
-Status: proposed (2026-12-13). Source: architecture and flow review against the persona
+Status: executed 2026-12-13 except M18-003 (drag, cut), M21-003 (image paste, filed `todo`), M18-004/005 (follow-ups). D-0051 and D-0052 record the decisions. Originally proposed 2026-12-13. Source: architecture and flow review against the persona
 below. Nothing here changes the stack; the one decision it asks for is marked **ADR**.
 
 ## Persona and bar

@@ -139,3 +139,21 @@ heaptrack_print -f /tmp/ht.zst -l 1 -n 400 -s 12 -m 0
 # resident split
 grep -E 'RssAnon|RssFile' /proc/$(pgrep -x app-ui)/status
 ```
+
+## Dormant remote code behind features (M22-001)
+
+Clean release build of `app-ui` and `app-cli` (fat LTO), same host, one run each, before
+(`main`) and after the `caldav` and `remote` features default off:
+
+| | Before | After |
+|---|---|---|
+| Clean build time | 770 s | 746 s (-3%) |
+| `app-ui` binary | 60,142,136 B | 60,146,880 B (+4.7 KB) |
+| `ksic` binary | 12,610,816 B | 12,610,712 B |
+
+The linker already dropped the unreferenced CalDAV and OpenDAL code, so the gate does not
+shrink the binary and saves little build time. What it does: the default dependency graph
+no longer contains libdav, hyper, opendal or reqwest, and nothing dormant can be reached
+by accident. The 94 MB idle resident figure was not re-measured for M18 or M22 (no
+display session this run); the binary did not change, so only M18's expanded items can
+move it.

@@ -7,12 +7,14 @@
 //! collection. This crate owns the `calcard`/`chrono` boundary; its public API uses
 //! `jiff` types only.
 
+#[cfg(feature = "caldav")]
 mod caldav;
 mod event;
 mod store;
 mod todo;
 mod transfer;
 
+#[cfg(feature = "caldav")]
 pub use caldav::{CalDavConfig, CalendarCollection, SyncError, SyncReport, discover, sync};
 pub use event::EventFields;
 pub use store::{CalendarStore, StoreError, StoredCalendar};

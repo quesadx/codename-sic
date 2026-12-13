@@ -11,9 +11,10 @@ desktop (native; Rust/GPUI, Linux-first, CI on macOS and Windows)
 
 ## Users
 
-Developers who already keep notes in Markdown and work in git repositories. They want
-Obsidian-compatible files without a web app, plus tasks, calendar and project context
-that stay close to the notes.
+Students who code, and developers, who keep notes in Markdown and work in git
+repositories: a semester of courses with a weekly timetable, deadlines and a dozen repos
+outside the notes folder. They want Obsidian-compatible files without a web app, plus
+tasks, calendar and project context that stay close to the notes.
 
 ## Product Purpose
 
@@ -79,17 +80,21 @@ captured under X11.
   Tasks tab with Today / Upcoming / Overdue / No date / Done filters and a project chip;
   hand-typed `due:` dates are read. Capture is one prompt: `Call mom fri !high` writes a
   task to the note you are in, else the vault inbox; `Exam fri 14:00-16:00` writes a
-  linked event instead. VTODO mapping.
+  linked event instead, and `Algorithms mon,wed 10:00-11:30 until 2027-05-30` a weekly
+  one (in `New project` it also creates the course). VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (events and open tasks due that day), multi-day events,
   reminders while the app runs, ICS import/export. An event may link to one project
   folder, folder or note through a grouped picker. Events carry free-text categories,
   and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
-  deferred (D-0034).
+  deferred (D-0034) and not compiled by default (`caldav` feature).
 - **Projects:** a folder listed in `.ksic/projects.json` or holding a `.git`; ksic writes
   nothing inside it. Each has a hub tab: description, README, progress, open tasks,
   events, recent notes and read-only repository state. A semester is a plain folder
   containing course project folders.
+- **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
+  folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events.
+  `repos_root` lists the repositories under one folder when linking a project.
 - **Command palette:** every command reachable by keyboard.
 
 ### Data rules

@@ -10,10 +10,11 @@ echo "==> clippy"
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 echo "==> tests"
-cargo nextest run --workspace
+# All features: dormant code (D-0034) is off by default but stays compiled and tested.
+cargo nextest run --workspace --all-features
 
 echo "==> doctests"
-cargo test --doc --workspace
+cargo test --doc --workspace --all-features
 
 echo "==> unused dependencies"
 cargo machete
@@ -31,7 +32,7 @@ echo "==> dependency policy"
 for crate in openssl-sys aws-lc-sys; do
     # A crate can sit in Cargo.lock as a disabled optional dependency; `cargo tree
     # -i` then exits 0 with "nothing to print", so match the actual tree output.
-    if cargo tree -i "$crate" 2>/dev/null | grep -q "$crate"; then
+    if cargo tree --workspace --all-features -i "$crate" 2>/dev/null | grep -q "$crate"; then
         echo "error: $crate is in the dependency tree" >&2
         exit 1
     fi

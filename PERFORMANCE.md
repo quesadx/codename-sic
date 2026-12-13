@@ -25,15 +25,16 @@ current code, and never deletes an entry.
 
 1. **Startup** — `app_ui::run` → `app_runtime::init` → `Shell::new`: one vault walk
    (`Vault::list_entries`), the first note read, tree flatten and the first frame.
-2. **Render loop** — `Shell::render`: top bar, sidebar pane (Notes tree, Tasks,
-   Agenda, Calendar, Projects, Links), content (editor, reading preview, dashboard),
-   status bar and palette. Any `cx.notify()` rebuilds the visible surface.
+2. **Render loop** — `Shell::render`: top bar, rail, the Notes tree sidebar, content
+   (a note's editor or reading preview, or a view tab: Home, Tasks, Calendar, Projects,
+   Garden, a project hub), the right panel (Backlinks, Outline, Events), status bar and
+   palette. Any `cx.notify()` rebuilds the visible surface.
 3. **Typing and saving** — `EditorState` edit batches update the tab's word count and
    dirty flag; the status bar and tab strip read those caches each frame; save re-reads
    the file, writes atomically, and refreshes any open task/link index.
 4. **Opening notes** — background `Vault::read_note`, a Markdown `EditorState`, and a
    `TextView` preview only when the tab is in reading mode.
-5. **Pane data** — Tasks/Agenda/Projects query the SQLite index in the background;
+5. **View data** — Tasks/Projects/Home query the SQLite index in the background;
    search and backlinks use the same persistent index; calendar loads `.ics` files.
 6. **Index maintenance** — `Index::rebuild` (parse + two FTS5 tables),
    `Index::rescan` (stat + changed only) and `Index::sync_paths` (watcher events).
