@@ -1,6 +1,6 @@
 # D-0053: `image` as a direct, exact-pinned `app-ui` dependency
 
-- Status: proposed (awaiting the user)
+- Status: accepted (2026-12-13)
 - Date: 2026-12-13
 - Task: M21-003
 

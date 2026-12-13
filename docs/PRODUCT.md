@@ -136,7 +136,7 @@ only from the OS keyring with an environment fallback.
 - `resources/branding/ksic/` and `resources/ksic.desktop` for packaging.
 - GPUI smoke evidence in `docs/spikes/gpui-smoke.md`.
 - No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;
-  do not fabricate them. The licence is TBD.
+  do not fabricate them. The licence is MIT.
 
 ## Product Principles
 

@@ -1,6 +1,6 @@
 # D-0045: One navigation model: the sidebar navigates, the main area shows
 
-- Status: proposed
+- Status: accepted (2026-12-13, shipped code depends on it)
 - Date: 2026-12-12
 - Task: M15-003
 - Amends: D-0039 (surface rule), DESIGN "Structure"

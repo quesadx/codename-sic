@@ -15,11 +15,12 @@ save-then-quit/close/replace prompt flows still save synchronously; `project_mar
 (tree rebuild) stays on the UI thread; the sleeping-fs gate and a Xephyr walk per M24 item
 were not built or run.
 
-Waiting on the user: 0.3 (QUALITY.md), 0.4 (D-0045/47/48), 0.5 (licence), 0.6 (worktree
-prune; none touched), and **D-0053** (proposed: `image` as a direct `app-ui` dependency),
-which gates M21-003.
+User items, settled 2026-12-13 ("assume the best"): 0.3 QUALITY.md header refreshed (kept,
+not deleted: the quality round still reads it); 0.4 D-0045/47/48 accepted; 0.5 MIT, `LICENSE`
+added; 0.6 `.delta/` (70 GB of clones of old `main`, all in `main`) and four clean stale
+worktrees removed, their three unmerged branches kept; D-0053 accepted.
 
-Left: **M21-003**, and one doc-aware `/graphify . --update` (`graphify update .` only
+Left: **M21-003** (now unblocked), and one doc-aware `/graphify . --update` (`graphify update .` only
 rebuilds code; not run this round).
 
 ## Fix list
@@ -32,7 +33,7 @@ Only gaps with a known, contained fix. Everything else is under "Not fixing".
 |---|---|---|
 | 0.1 | M22-006 is `done` but uncommitted on `main`. Move it to `task/M22-006-retry-and-state-standard`, run `check.sh`, merge ff-only. | agent |
 | 0.2 | PLAN.md: rewrite the status line, add M17 to M22 tables (one row per task, from `scripts/status.sh`). | agent |
-| 0.3 | QUALITY.md: every area is `unaudited` since 2026-12-10. Reset the ledger to the real state, or delete it if no audit round is planned. | user picks |
+| 0.3 | QUALITY.md: header was stale (round 1 narrative, old commit). Refreshed; areas stay `unaudited`. | done |
 | 0.4 | Accept or reject D-0045, D-0047, D-0048. Shipped code already depends on them. | user |
 | 0.5 | Add `LICENSE` and fill in the PRODUCT "licence TBD" line. All dependencies are permissive, so any permissive licence works. | user picks |
 | 0.6 | Prune 3 stale OpenCode worktrees, `../sic-m9-001` and `.delta/` (70 GB, ignored). List each, check it is merged or abandoned, delete only after the user confirms. | user confirms |

@@ -161,4 +161,4 @@ folder or note, and that project's hub lists it. A project is a folder in
 
 ## Licence
 
-TBD.
+MIT, see [LICENSE](LICENSE).

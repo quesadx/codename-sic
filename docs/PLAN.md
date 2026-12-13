@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 except M21-003 (image paste, todo; M18-004/005 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) in progress; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 except M21-003 (image paste, todo; M18-004/005 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) in progress; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -384,8 +384,7 @@ Gate: **met on 2026-12-12 (M15-001…M15-011 done).** The sidebar navigates and 
 is a tab (D-0045). A project is a registry entry or a `.git` folder with a hub, and ksic
 writes no marker in project folders (D-0046). Tasks and events share one input, date
 picker and row (D-0047). Everything ksic remembers lives in `.ksic/`, and capture routes
-to the active note, then the inbox (D-0048). D-0046 is `accepted` (with the M15-007 request);
-D-0045, D-0047 and D-0048 are `proposed`. Evidence per task: its log and X11 screenshots; the
+to the active note, then the inbox (D-0048). D-0045 to D-0048 are `accepted` (D-0045, D-0047 and D-0048 on 2026-12-13). Evidence per task: its log and X11 screenshots; the
 gate walkthrough is in [plans/overhaul.md](plans/overhaul.md) and M15-011.
 
 | Task | Title |

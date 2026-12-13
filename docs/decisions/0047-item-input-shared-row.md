@@ -1,6 +1,6 @@
 # D-0047: Items: one input, one date picker, one row
 
-- Status: proposed
+- Status: accepted (2026-12-13, shipped code depends on it)
 - Date: 2026-12-12
 - Task: M15-004
 - Amends: D-0014, D-0039

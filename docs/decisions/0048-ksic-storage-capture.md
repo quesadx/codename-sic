@@ -1,6 +1,6 @@
 # D-0048: Everything ksic remembers lives in `.ksic/`; capture routes to a note
 
-- Status: proposed
+- Status: accepted (2026-12-13, shipped code depends on it)
 - Date: 2026-12-12
 - Task: M15-002
 - Amends: D-0013, D-0016, D-0038, DESIGN ".ksic/ is disposable"
