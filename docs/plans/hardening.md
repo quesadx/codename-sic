@@ -1,29 +1,26 @@
 # Plan: close the fixable gaps from the 2026-12-13 status review
 
-Status: partly executed 2026-12-13 (see Progress). Proposed 2026-12-13. Nothing here changes the stack. Task files are cut one
+Status: executed 2026-12-13 except the items waiting on the user (see Progress). Proposed 2026-12-13. Nothing here changes the stack. Task files are cut one
 phase ahead, per PLAN.md; this file only fixes scope and order.
 
 ## Progress
 
-Done 2026-12-13: **0.1** (M22-006 merged), **0.2** (PLAN status line and M16-M22 table),
-**M18-004**, **M18-005**, **M24-001**, **M24-002**.
+Done 2026-12-13: **0.1**, **0.2**, **M18-004**, **M18-005**, **M24-001**, **M24-002**,
+**M24-003**, **M23-001 to M23-004**, and the word-count measurement (**M23-005**: 0.52 ms p95
+at 400 KB, no fix needed).
+
+Deviations, with reasons (each in its task file): the tab replace read stays synchronous
+(a no-flash swap needs it; its `shortcut:` stands); ctrl-s is async but the
+save-then-quit/close/replace prompt flows still save synchronously; `project_marks`
+(tree rebuild) stays on the UI thread; the sleeping-fs gate and a Xephyr walk per M24 item
+were not built or run.
 
 Waiting on the user: 0.3 (QUALITY.md), 0.4 (D-0045/47/48), 0.5 (licence), 0.6 (worktree
-prune; none touched).
+prune; none touched), and **D-0053** (proposed: `image` as a direct `app-ui` dependency),
+which gates M21-003.
 
-Not started: **M21-003** (needs the `image` decision below), **M23-001 to M23-004**,
-**M24-003**, the word-count measurement.
-
-M21-003 finding: `image 0.25.10` (with `png 0.18.1`) is already in the tree through
-`gpui-base`, and the editor's provider must return a decoded `Arc<RenderImage>`, so the
-provider needs `image` as a direct, exact-pinned `app-ui` dependency. That is an ADR and a
-licence check (MIT/Apache) before code.
-
-Resume here: **M23-001**, then M24-003 and M23-002 to M23-004. M21-003 waits
-on the `image` ADR. Task files for M23 and M24-003 do not exist yet; cut them one
-phase ahead per PLAN.md (M24-002 is the template). Run the full doc-aware
-`/graphify . --update` once; `graphify update .` only rebuilds code. Branch-per-task and
-`check.sh` before each ff-only merge, as in AGENTS.md.
+Left: **M21-003**, and one doc-aware `/graphify . --update` (`graphify update .` only
+rebuilds code; not run this round).
 
 ## Fix list
 
