@@ -108,6 +108,12 @@ fn ensure_ksic_dir(root: &Path) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Write a durable state file in `<vault>/.ksic/` atomically, creating the directory
+/// (and its `.gitignore`) on first use.
+pub fn write_ksic_file(root: &Path, name: &str, bytes: &[u8]) -> std::io::Result<()> {
+    crate::config::write_atomic(&ensure_ksic_dir(root)?.join(name), bytes)
+}
+
 impl Workspace {
     pub fn path(root: &Path) -> PathBuf {
         ksic_dir(root).join("workspace.json")

@@ -111,6 +111,22 @@ fn only_the_root_calendar_folder_is_plumbing() {
 }
 
 #[test]
+fn repos_are_listed_but_the_walk_still_descends_into_them() {
+    let (_temp, vault) = fixture();
+    let root = vault.root().to_path_buf();
+    // A `.git` file (worktree or submodule) counts like a directory; the root never does.
+    write_file(&root.join(".git/HEAD"), "ref: refs/heads/main");
+    write_file(&root.join("code/app/.git/HEAD"), "ref: refs/heads/main");
+    write_file(&root.join("code/app/docs/design.md"), "# Design");
+    write_file(&root.join("wt/.git"), "gitdir: ../elsewhere");
+
+    let entries = vault.list_entries().unwrap();
+    assert_eq!(entries.repos, ["code/app", "wt"]);
+    assert!(entries.notes.contains(&"code/app/docs/design.md".to_owned()));
+    assert!(!entries.folders.iter().any(|path| path.contains(".git")));
+}
+
+#[test]
 fn a_parent_ignore_file_does_not_hide_vault_notes() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("notes");

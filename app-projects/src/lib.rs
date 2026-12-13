@@ -1,250 +1,189 @@
-//! Project folders: a folder containing `_project.md`.
+//! Projects: a vault folder listed in `.ksic/projects.json` or holding a `.git`.
 //!
-//! The folder is the identity of a project: the marker note is a normal note with an
-//! optional `repo:` key, and every Markdown note under the folder belongs to it. The
-//! files stay the source of truth; this crate only reads and creates them.
+//! The registry is the only thing ksic writes about a project, and never inside the
+//! project's folder, so a repository stays `git status` clean (D-0046). Notes and the
+//! folder stay the source of truth; this crate reads the registry and the vault walk.
 
 use std::path::{Path, PathBuf};
 
-use app_core::frontmatter::FrontmatterError;
 use app_core::index::{Index, IndexError};
-use app_core::note;
 use app_core::vault::{Vault, VaultError};
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
 
-/// The note that makes a folder a project. The exact filename is the marker.
-pub const MARKER: &str = "_project.md";
+const REGISTRY_FILE: &str = "projects.json";
 
-/// A project identified by its folder.
+/// A project: a registry entry, a detected repository, or both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FolderProject {
-    /// Vault-relative folder path; empty for the vault root.
+    /// Vault-relative folder path: the identity. Never empty; the vault root is not a
+    /// project, so a vault that is itself a repository does not swallow every note.
     pub folder: String,
-    /// Vault-relative path of the marker note.
-    pub path: String,
-    /// The folder name; the vault directory name for the root.
+    /// The entry's `name`, else the folder name.
     pub title: String,
-    /// The optional `repo:` string, verbatim.
+    pub description: Option<String>,
+    /// The entry's `repo` verbatim, else the folder itself when it holds a `.git`.
     pub repo: Option<String>,
-    /// Every indexed `.md` under the folder, including the marker, sorted.
+    /// The folder holds a `.git`. Such a project never gets a task file from ksic.
+    pub is_repo: bool,
+    /// A registry entry whose folder is gone; kept until the user removes it.
+    pub missing: bool,
+    /// Every indexed `.md` under the folder, sorted.
     pub notes: Vec<String>,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ProjectError {
-    #[error(transparent)]
-    Frontmatter(#[from] FrontmatterError),
-    #[error("frontmatter field `{field}` must be a string")]
-    FieldType { field: &'static str },
-}
-
-/// Projects found in a vault plus the files that failed to load.
-#[derive(Debug, Default)]
-pub struct ProjectList {
-    /// Folder projects, sorted by title (case-insensitive) then path.
-    pub folders: Vec<FolderProject>,
-    pub errors: Vec<ProjectFileError>,
-}
-
-#[derive(Debug)]
-pub struct ProjectFileError {
+/// One `projects.json` entry; only `path` is required.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
     pub path: String,
-    pub error: ProjectLoadError,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo: Option<String>,
+    /// Suppresses a detected repository from the Projects view.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The `.ksic/projects.json` registry.
+// shortcut: keys ksic does not know are dropped on the next save, upgrade to a
+// preserving merge if people hand-add their own keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registry {
+    #[serde(default)]
+    pub projects: Vec<Entry>,
 }
 
 #[derive(Debug, thiserror::Error)]
-pub enum ProjectLoadError {
-    #[error(transparent)]
-    Vault(#[from] VaultError),
-    #[error(transparent)]
-    Project(#[from] ProjectError),
-    #[error("nested project marker ignored; belongs to project {ancestor}")]
-    Nested { ancestor: String },
+pub enum RegistryError {
+    #[error("could not read .ksic/projects.json: {0}")]
+    Read(#[from] std::io::Error),
+    #[error(
+        "could not parse .ksic/projects.json: {0}; fix or delete it, ksic will not overwrite it"
+    )]
+    Parse(String),
 }
 
-/// Why a project folder could not be created.
+impl Registry {
+    /// A missing file is an empty registry. An unreadable one is an error and must
+    /// not be saved over: the caller keeps the user's file as it is.
+    pub fn load(root: &Path) -> Result<Self, RegistryError> {
+        let path = app_runtime::workspace::ksic_dir(root).join(REGISTRY_FILE);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json_lenient::from_str(&text)
+                .map_err(|error| RegistryError::Parse(error.to_string())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn save(&self, root: &Path) -> std::io::Result<()> {
+        let text = serde_json_lenient::to_string_pretty(self)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        app_runtime::workspace::write_ksic_file(root, REGISTRY_FILE, text.as_bytes())
+    }
+
+    fn entry_mut(&mut self, folder: &str) -> &mut Entry {
+        if let Some(index) = self.projects.iter().position(|entry| entry.path == folder) {
+            return &mut self.projects[index];
+        }
+        self.projects.push(Entry {
+            path: folder.to_owned(),
+            ..Entry::default()
+        });
+        self.projects.last_mut().expect("just pushed")
+    }
+
+    /// Point every entry at or under `from` at `to`; true when any changed.
+    fn retarget(&mut self, from: &str, to: &str) -> bool {
+        let mut changed = false;
+        for entry in &mut self.projects {
+            if let Some(rest) = entry.path.strip_prefix(from)
+                && (rest.is_empty() || rest.starts_with('/'))
+            {
+                entry.path = format!("{to}{rest}");
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
+/// Run `change` on the stored registry and save it when it reports a change.
+fn update(root: &Path, change: impl FnOnce(&mut Registry) -> bool) -> Result<bool, RegistryError> {
+    let mut registry = Registry::load(root)?;
+    let changed = change(&mut registry);
+    if changed {
+        registry.save(root)?;
+    }
+    Ok(changed)
+}
+
+/// Follow a folder rename or move in the registry; the link-rewrite pass calls this.
+pub fn retarget(root: &Path, from: &str, to: &str) -> Result<bool, RegistryError> {
+    update(root, |registry| registry.retarget(from, to))
+}
+
+/// Set or clear a project's `description`, adding an entry for a detected repository.
+pub fn set_description(
+    root: &Path,
+    folder: &str,
+    description: Option<&str>,
+) -> Result<(), RegistryError> {
+    let description = description.map(str::trim).filter(|text| !text.is_empty());
+    update(root, |registry| {
+        registry.entry_mut(folder).description = description.map(str::to_owned);
+        true
+    })
+    .map(drop)
+}
+
+/// Set or clear a project's linked `repo`.
+pub fn set_repo(root: &Path, folder: &str, repo: Option<&str>) -> Result<(), RegistryError> {
+    update(root, |registry| {
+        registry.entry_mut(folder).repo = repo.map(str::to_owned);
+        true
+    })
+    .map(drop)
+}
+
+/// "Remove project": the entry goes, the folder never does. A repository would be
+/// detected again, so it is hidden instead.
+pub fn remove(root: &Path, folder: &str) -> Result<(), RegistryError> {
+    update(root, |registry| {
+        if root.join(folder).join(".git").exists() {
+            registry.entry_mut(folder).hidden = true;
+        } else {
+            registry.projects.retain(|entry| entry.path != folder);
+        }
+        true
+    })
+    .map(drop)
+}
+
+/// Why a project could not be added.
 #[derive(Debug, thiserror::Error)]
 pub enum CreateError {
     #[error(transparent)]
     Vault(#[from] VaultError),
-    #[error("a project marker already exists in this folder")]
-    Exists,
-    #[error("folders do not nest: {folder} is inside project {ancestor}")]
-    Nested { folder: String, ancestor: String },
-    #[error("folders do not nest: {folder} already contains project {nested}")]
-    Contains { folder: String, nested: String },
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+    #[error("{0} is already a project")]
+    Exists(String),
+    #[error("{0} is not a folder in the vault")]
+    NotFound(String),
     #[error("use a folder name without empty or dot-prefixed segments")]
     InvalidName,
 }
 
-/// Load the folder projects in a vault.
-pub fn load(vault: &Vault, index: &Index) -> Result<ProjectList, IndexError> {
-    let paths = index.note_paths()?;
-    Ok(load_indexed(vault, &paths))
-}
-
-fn load_indexed(vault: &Vault, paths: &[String]) -> ProjectList {
-    let mut list = ProjectList::default();
-    let mut markers: Vec<(&str, &str)> = paths
-        .iter()
-        .filter_map(|path| marker_folder(path).map(|folder| (folder, path.as_str())))
-        .collect();
-    // Shallow folders first, so a parent is known before its nested markers.
-    markers.sort_by_key(|(folder, path)| (folder.matches('/').count(), *path));
-
-    for (folder, path) in markers {
-        if let Some(ancestor) = list
-            .folders
-            .iter()
-            .find(|project| is_under(folder, &project.folder))
-        {
-            list.errors.push(ProjectFileError {
-                path: path.to_owned(),
-                error: ProjectLoadError::Nested {
-                    ancestor: folder_label(&ancestor.folder).to_owned(),
-                },
-            });
-            continue;
-        }
-        let loaded = vault
-            .read_note(path)
-            .map_err(ProjectLoadError::from)
-            .and_then(|content| parse_marker(&content.text).map_err(ProjectLoadError::from));
-        match loaded {
-            Ok(repo) => list.folders.push(FolderProject {
-                folder: folder.to_owned(),
-                path: path.to_owned(),
-                title: folder_title(vault, folder),
-                repo,
-                notes: notes_under(paths, folder),
-            }),
-            Err(error) => list.errors.push(ProjectFileError {
-                path: path.to_owned(),
-                error,
-            }),
-        }
-    }
-    list.folders.sort_by(|a, b| {
-        a.title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
-            .then_with(|| a.folder.cmp(&b.folder))
-    });
-    list
-}
-
-/// The folder a marker path marks, or `None` for another note.
-pub fn marker_folder(path: &str) -> Option<&str> {
-    if path == MARKER {
-        return Some("");
-    }
-    path.strip_suffix(MARKER)?.strip_suffix('/')
-}
-
-/// The `repo:` a marker note declares, read from the vault.
-///
-/// A missing or malformed marker reads as no repository; the project list reports
-/// the error, while a caller that only draws the folder treats it as unlinked.
-pub fn declared_repo(vault: &Vault, marker: &str) -> Option<String> {
-    let content = vault.read_note(marker).ok()?;
-    parse_marker(&content.text).ok().flatten()
-}
-
-/// Read the marker's only reserved key; every other key is ignored.
-fn parse_marker(text: &str) -> Result<Option<String>, ProjectError> {
-    let parsed = note::parse(text)?;
-    let Some(frontmatter) = &parsed.frontmatter else {
-        return Ok(None);
-    };
-    match frontmatter.extra.get("repo") {
-        None | Some(Value::Null) => Ok(None),
-        Some(Value::String(repo)) => {
-            let repo = repo.trim();
-            Ok((!repo.is_empty()).then(|| repo.to_owned()))
-        }
-        Some(_) => Err(ProjectError::FieldType { field: "repo" }),
-    }
-}
-
-/// A folder path as shown in an error; the root has no name to print.
-fn folder_label(folder: &str) -> &str {
-    if folder.is_empty() {
-        "(vault root)"
-    } else {
-        folder
-    }
-}
-
-/// True when `path` is strictly below `folder`; the root folder holds every note.
-fn is_under(path: &str, folder: &str) -> bool {
-    if path == folder {
-        return false;
-    }
-    if folder.is_empty() {
-        return true;
-    }
-    path.strip_prefix(folder)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
-fn notes_under(paths: &[String], folder: &str) -> Vec<String> {
-    paths
-        .iter()
-        .filter(|path| is_under(path, folder))
-        .cloned()
-        .collect()
-}
-
-fn folder_title(vault: &Vault, folder: &str) -> String {
-    if let Some(name) = folder.rsplit('/').next().filter(|name| !name.is_empty()) {
-        return name.to_owned();
-    }
-    vault
-        .root()
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("Vault")
-        .to_owned()
-}
-
-/// Create `folder/_project.md`, and the folder chain when it is missing.
-///
-/// Existing notes are never moved. An existing marker, a folder below another project
-/// and an invalid name are refused before any note is written.
+/// "New project": create the folder chain and register it. No file goes in the folder.
 pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     let folder = normalize_folder(folder)?;
-    if vault.root().join(MARKER).is_file() {
-        return Err(CreateError::Nested {
-            folder,
-            ancestor: folder_label("").to_owned(),
-        });
-    }
-    let ancestors = ancestor_folders(&folder);
-    for ancestor in &ancestors {
-        if vault.root().join(ancestor).join(MARKER).is_file() {
-            return Err(CreateError::Nested {
-                folder,
-                ancestor: folder_label(ancestor).to_owned(),
-            });
-        }
-    }
-    // A marker below this folder would become nested and be ignored; refuse before
-    // writing so marking a parent cannot demote an existing project.
-    // shortcut: one vault walk per creation; pass the index in when creating projects
-    // in very large vaults becomes noticeable.
-    let entries = vault.list_entries()?;
-    let nested = entries
-        .notes
-        .iter()
-        .filter_map(|path| marker_folder(path))
-        .find(|marked| is_under(marked, &folder));
-    if let Some(nested) = nested {
-        return Err(CreateError::Contains {
-            folder,
-            nested: folder_label(nested).to_owned(),
-        });
-    }
-
     let mut prefix = String::new();
     for part in folder.split('/') {
         if !prefix.is_empty() {
@@ -256,14 +195,36 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
             Err(error) => return Err(error.into()),
         }
     }
+    register(vault, &folder)?;
+    Ok(folder)
+}
 
-    let marker = format!("{folder}/{MARKER}");
-    let title = folder.rsplit('/').next().unwrap_or(&folder);
-    let body = format!("# {title}\n");
-    match vault.create_note(&marker, &body) {
-        Ok(_) => Ok(marker),
-        Err(VaultError::AlreadyExists(_)) => Err(CreateError::Exists),
-        Err(error) => Err(error.into()),
+/// "Use folder as project": register an existing folder. A repository or a listed
+/// folder is already a project; a hidden one comes back.
+pub fn register(vault: &Vault, folder: &str) -> Result<String, CreateError> {
+    let folder = normalize_folder(folder)?;
+    let root = vault.root();
+    if !root.join(&folder).is_dir() {
+        return Err(CreateError::NotFound(folder));
+    }
+    let is_repo = root.join(&folder).join(".git").exists();
+    let added = update(root, |registry| {
+        match registry
+            .projects
+            .iter_mut()
+            .find(|entry| entry.path == folder)
+        {
+            Some(entry) if entry.hidden => entry.hidden = false,
+            Some(_) => return false,
+            None if is_repo => return false,
+            None => registry.entry_mut(&folder).hidden = false,
+        }
+        true
+    })?;
+    if added {
+        Ok(folder)
+    } else {
+        Err(CreateError::Exists(folder))
     }
 }
 
@@ -280,18 +241,132 @@ fn normalize_folder(folder: &str) -> Result<String, CreateError> {
     Ok(folder.to_owned())
 }
 
-fn ancestor_folders(folder: &str) -> Vec<String> {
-    let parts: Vec<&str> = folder.split('/').collect();
-    let mut ancestors = Vec::with_capacity(parts.len().saturating_sub(1));
-    let mut prefix = String::new();
-    for part in &parts[..parts.len().saturating_sub(1)] {
-        if !prefix.is_empty() {
-            prefix.push('/');
+/// Projects found in a vault, plus the registry warning when it could not be read.
+#[derive(Debug, Default)]
+pub struct ProjectList {
+    /// Sorted by title (case-insensitive) then folder.
+    pub folders: Vec<FolderProject>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error(transparent)]
+    Index(#[from] IndexError),
+    #[error(transparent)]
+    Vault(#[from] VaultError),
+}
+
+/// Load the projects: registry entries plus every repository, a repository's own
+/// nested `.git` folders excluded. An unreadable registry still lists the repositories
+/// and carries a warning.
+pub fn load(vault: &Vault, index: &Index) -> Result<ProjectList, LoadError> {
+    let paths = index.note_paths()?;
+    let repos = vault.list_entries()?.repos;
+    let (registry, warning) = match Registry::load(vault.root()) {
+        Ok(registry) => (registry, None),
+        Err(error) => (Registry::default(), Some(error.to_string())),
+    };
+    let mut list = project_list(vault, &registry, &repos, &paths);
+    list.warning = warning;
+    Ok(list)
+}
+
+fn project_list(
+    vault: &Vault,
+    registry: &Registry,
+    repos: &[String],
+    paths: &[String],
+) -> ProjectList {
+    let hidden = |folder: &str| {
+        registry
+            .projects
+            .iter()
+            .any(|entry| entry.hidden && entry.path == folder)
+    };
+    let mut folders: Vec<FolderProject> = Vec::new();
+    let mut detected: Vec<&str> = Vec::new();
+    // Shallow first, so a repository inside another repository is not a project.
+    let mut sorted: Vec<&String> = repos.iter().collect();
+    sorted.sort_by_key(|repo| repo.matches('/').count());
+    for repo in sorted {
+        if detected.iter().any(|outer| is_under(repo, outer)) {
+            continue;
         }
-        prefix.push_str(part);
-        ancestors.push(prefix.clone());
+        detected.push(repo);
     }
-    ancestors
+    for folder in &detected {
+        if !hidden(folder) && !registry.projects.iter().any(|entry| entry.path == *folder) {
+            folders.push(project(
+                vault,
+                &Entry {
+                    path: (*folder).to_owned(),
+                    ..Entry::default()
+                },
+                true,
+                paths,
+            ));
+        }
+    }
+    for entry in registry.projects.iter().filter(|entry| !entry.hidden) {
+        let is_repo = vault.root().join(&entry.path).join(".git").exists();
+        folders.push(project(vault, entry, is_repo, paths));
+    }
+    folders.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.folder.cmp(&b.folder))
+    });
+    folders.dedup_by(|a, b| a.folder == b.folder);
+    ProjectList {
+        folders,
+        warning: None,
+    }
+}
+
+fn project(vault: &Vault, entry: &Entry, is_repo: bool, paths: &[String]) -> FolderProject {
+    let name = entry
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    FolderProject {
+        folder: entry.path.clone(),
+        title: name.map_or_else(
+            || {
+                entry
+                    .path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&entry.path)
+                    .to_owned()
+            },
+            str::to_owned,
+        ),
+        description: entry.description.clone(),
+        repo: entry
+            .repo
+            .clone()
+            .or_else(|| is_repo.then(|| entry.path.clone())),
+        is_repo,
+        missing: !vault.root().join(&entry.path).is_dir(),
+        notes: notes_under(paths, &entry.path),
+    }
+}
+
+/// True when `path` is strictly below `folder`.
+fn is_under(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn notes_under(paths: &[String], folder: &str) -> Vec<String> {
+    paths
+        .iter()
+        .filter(|path| is_under(path, folder))
+        .cloned()
+        .collect()
 }
 
 /// The form a picked repository path is stored in.
@@ -360,161 +435,165 @@ mod tests {
         (directory, vault, index)
     }
 
-    #[test]
-    fn folder_projects_list_their_notes_and_repo() {
-        let (_directory, vault, index) = indexed(&[
-            (
-                "Projects/sic/_project.md",
-                "---\nrepo: ../sic\n---\n# Sic\n",
-            ),
-            ("Projects/sic/Inbox.md", "- [ ] parser\n"),
-            ("Projects/sic/parser.md", "# Parser\n"),
-            ("Projects/sic/sub/_project.md", "# Nested\n"),
-            ("Projects/alpha/_project.md", "# Alpha\n"),
-        ]);
-        let list = load(&vault, &index).expect("projects");
+    fn folders(list: &ProjectList) -> Vec<&str> {
+        list.folders.iter().map(|p| p.folder.as_str()).collect()
+    }
 
-        assert_eq!(
-            list.folders
-                .iter()
-                .map(|project| (project.folder.as_str(), project.title.as_str()))
-                .collect::<Vec<_>>(),
-            [("Projects/alpha", "alpha"), ("Projects/sic", "sic")]
-        );
-        let sic = &list.folders[1];
-        assert_eq!(sic.path, "Projects/sic/_project.md");
-        assert_eq!(sic.repo.as_deref(), Some("../sic"));
-        assert_eq!(
-            sic.notes,
-            [
-                "Projects/sic/Inbox.md",
-                "Projects/sic/_project.md",
-                "Projects/sic/parser.md",
-                "Projects/sic/sub/_project.md",
+    #[test]
+    fn registry_round_trips_and_a_missing_file_is_empty() {
+        let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
+        let root = directory.path();
+        assert_eq!(Registry::load(root).expect("empty"), Registry::default());
+
+        let registry = Registry {
+            projects: vec![
+                Entry {
+                    path: "Projects/thesis".to_owned(),
+                    description: Some("Final-year thesis".to_owned()),
+                    ..Entry::default()
+                },
+                Entry {
+                    path: "Archive/old".to_owned(),
+                    hidden: true,
+                    ..Entry::default()
+                },
             ],
-            "the marker counts, and a nested marker stays with its ancestor"
-        );
-        assert_eq!(list.errors.len(), 1);
-        assert_eq!(list.errors[0].path, "Projects/sic/sub/_project.md");
-        assert!(
-            list.errors[0].error.to_string().contains("nested"),
-            "{}",
-            list.errors[0].error
+        };
+        registry.save(root).expect("save");
+        assert_eq!(Registry::load(root).expect("load"), registry);
+        let text = fs::read_to_string(root.join(".ksic/projects.json")).expect("file");
+        assert!(!text.contains("name"), "unset keys are not written: {text}");
+        assert_eq!(
+            fs::read_to_string(root.join(".ksic/.gitignore")).expect("ignore"),
+            "workspace.json\n",
+            "the registry is durable and must not be ignored"
         );
     }
 
     #[test]
-    fn a_root_project_blocks_another_folder_project() {
-        let (_directory, vault, index) = indexed(&[
-            ("_project.md", "# Root\n"),
-            ("sub/_project.md", "# Nested\n"),
-        ]);
-        let list = load(&vault, &index).expect("projects");
-        assert_eq!(list.folders.len(), 1);
-        assert_eq!(list.errors.len(), 1);
-        assert!(
-            list.errors[0].error.to_string().contains("vault root"),
-            "{}",
-            list.errors[0].error
-        );
-
-        assert!(matches!(
-            create(&vault, "notes"),
-            Err(CreateError::Nested { ancestor, .. }) if ancestor.contains("vault root")
-        ));
-    }
-
-    #[test]
-    fn create_refuses_a_folder_that_already_contains_a_project() {
-        let (directory, vault, _index) = indexed(&[(
-            "Projects/alpha/_project.md",
-            "---\nrepo: ../sic\n---\n# Alpha\n",
-        )]);
-
-        let error = create(&vault, "Projects").expect_err("nested marker");
-        assert!(matches!(error, CreateError::Contains { .. }), "{error}");
-        assert!(!directory.path().join("Projects/_project.md").exists());
-    }
-
-    #[test]
-    fn a_root_marker_lists_every_note() {
+    fn an_unreadable_registry_is_never_overwritten() {
         let (directory, vault, index) =
-            indexed(&[("_project.md", "# Root\n"), ("note.md", "# Note\n")]);
-        let list = load(&vault, &index).expect("projects");
+            indexed(&[("repo/.git/HEAD", "ref\n"), ("repo/n.md", "# N\n")]);
+        let root = directory.path();
+        fs::create_dir_all(root.join(".ksic")).expect("dir");
+        fs::write(root.join(".ksic/projects.json"), "{ projects: [oops").expect("write");
 
-        assert_eq!(list.folders.len(), 1);
-        assert_eq!(list.folders[0].folder, "");
-        let vault_name = directory
-            .path()
-            .file_name()
-            .and_then(|name| name.to_str())
-            .expect("vault folder name");
-        assert_eq!(list.folders[0].title, vault_name);
-        assert_eq!(list.folders[0].notes, ["_project.md", "note.md"]);
+        let list = load(&vault, &index).expect("load");
+        assert_eq!(folders(&list), ["repo"], "repositories still list");
+        assert!(list.warning.expect("warning").contains("projects.json"));
+
+        assert!(set_description(root, "repo", Some("x")).is_err());
+        assert!(retarget(root, "repo", "other").is_err());
+        assert_eq!(
+            fs::read_to_string(root.join(".ksic/projects.json")).expect("kept"),
+            "{ projects: [oops"
+        );
     }
 
     #[test]
-    fn marker_reads_only_repo_and_reports_a_bad_value() {
+    fn hand_edited_registry_with_comments_and_trailing_commas_loads() {
+        let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
+        fs::create_dir_all(directory.path().join(".ksic")).expect("dir");
+        fs::write(
+            directory.path().join(".ksic/projects.json"),
+            "{ // mine\n \"projects\": [ { \"path\": \"a\", }, ], }",
+        )
+        .expect("write");
+        assert_eq!(
+            Registry::load(directory.path())
+                .expect("load")
+                .projects
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_folder_is_a_project_when_listed_or_a_repo_and_discovery_stops_at_a_repo() {
         let (_directory, vault, index) = indexed(&[
-            ("plain/_project.md", "# Plain\n"),
-            ("empty/_project.md", "---\nrepo: \"  \"\n---\n"),
-            ("bad/_project.md", "---\nrepo: [../sic]\n---\n"),
-            ("broken/_project.md", "---\nrepo: [broken\n---\n"),
+            ("Projects/thesis/ch1.md", "# Ch1\n"),
+            ("Projects/plain/a.md", "# A\n"),
+            ("code/app/.git/HEAD", "ref\n"),
+            ("code/app/docs/design.md", "# Design\n"),
+            ("code/app/vendor/lib/.git/HEAD", "ref\n"),
+            ("hidden/.git/HEAD", "ref\n"),
         ]);
-        let list = load(&vault, &index).expect("projects");
+        let registry = Registry {
+            projects: vec![
+                Entry {
+                    path: "Projects/thesis".to_owned(),
+                    name: Some("Thesis".to_owned()),
+                    ..Entry::default()
+                },
+                Entry {
+                    path: "hidden".to_owned(),
+                    hidden: true,
+                    ..Entry::default()
+                },
+            ],
+        };
+        let repos = vec![
+            "code/app".to_owned(),
+            "code/app/vendor/lib".to_owned(),
+            "hidden".to_owned(),
+        ];
+        let paths = index.note_paths().expect("paths");
+        let list = project_list(&vault, &registry, &repos, &paths);
 
-        assert_eq!(list.folders.len(), 2);
-        assert!(list.folders.iter().all(|project| project.repo.is_none()));
-        assert_eq!(list.errors.len(), 2);
-        assert!(list.errors.iter().any(
-            |error| error.path == "bad/_project.md" && error.error.to_string().contains("repo")
-        ));
-        assert!(
-            list.errors
-                .iter()
-                .any(|error| error.path == "broken/_project.md"
-                    && error.error.to_string().contains("YAML"))
+        assert_eq!(folders(&list), ["code/app", "Projects/thesis"]);
+        let app = &list.folders[0];
+        assert!(app.is_repo && !app.missing);
+        assert_eq!(
+            app.repo.as_deref(),
+            Some("code/app"),
+            "a repo is its own repo"
         );
+        assert_eq!(
+            app.notes,
+            ["code/app/docs/design.md"],
+            "the note walk descends"
+        );
+        assert_eq!(list.folders[1].title, "Thesis");
+        assert!(!list.folders[1].is_repo);
     }
 
     #[test]
-    fn folder_projects_sort_by_title_then_path() {
-        let (_directory, vault, index) =
-            indexed(&[("z/_project.md", "# z\n"), ("A/_project.md", "# A\n")]);
-        let list = load(&vault, &index).expect("projects");
-        assert_eq!(
-            list.folders
-                .iter()
-                .map(|project| project.folder.as_str())
-                .collect::<Vec<_>>(),
-            ["A", "z"]
-        );
+    fn the_vault_root_is_never_a_project_and_a_marker_note_means_nothing() {
+        let (directory, vault, index) = indexed(&[
+            (".git/HEAD", "ref\n"),
+            ("_project.md", "# Root\n"),
+            ("Old/_project.md", "---\nrepo: ../x\n---\n"),
+        ]);
+        let list = load(&vault, &index).expect("load");
+        assert!(list.folders.is_empty(), "{:?}", list.folders);
+        assert!(directory.path().join("Old/_project.md").is_file());
     }
 
     #[test]
-    fn create_makes_the_folder_chain_and_keeps_existing_notes() {
-        let (directory, vault, _index) = indexed(&[("notes/existing.md", "# Existing\n")]);
+    fn create_and_register_write_only_the_registry() {
+        let (directory, vault, _index) = indexed(&[("notes/existing.md", "# E\n")]);
+        let root = directory.path();
 
-        let marker = create(&vault, "Projects/alpha").expect("create");
-        assert_eq!(marker, "Projects/alpha/_project.md");
         assert_eq!(
-            fs::read_to_string(directory.path().join(&marker)).expect("marker"),
-            "# alpha\n"
+            create(&vault, "Projects/alpha").expect("create"),
+            "Projects/alpha"
         );
-
-        create(&vault, "notes").expect("mark an existing folder");
+        assert!(root.join("Projects/alpha").is_dir());
         assert_eq!(
-            fs::read_to_string(directory.path().join("notes/existing.md")).expect("note"),
-            "# Existing\n",
-            "marking a folder moves no notes"
+            fs::read_dir(root.join("Projects/alpha"))
+                .expect("dir")
+                .count(),
+            0,
+            "no marker or any file in the folder"
         );
+        assert_eq!(register(&vault, "notes").expect("register"), "notes");
         assert!(matches!(
-            create(&vault, "Projects/alpha"),
-            Err(CreateError::Exists)
+            register(&vault, "notes"),
+            Err(CreateError::Exists(_))
         ));
         assert!(matches!(
-            create(&vault, "Projects/alpha/sub"),
-            Err(CreateError::Nested { .. })
+            register(&vault, "nope"),
+            Err(CreateError::NotFound(_))
         ));
         for invalid in ["", "/", "a//b", ".hidden", "../escape"] {
             assert!(
@@ -522,48 +601,95 @@ mod tests {
                 "{invalid:?} should be refused"
             );
         }
+        let paths: Vec<_> = Registry::load(root)
+            .expect("load")
+            .projects
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
+        assert_eq!(paths, ["Projects/alpha", "notes"]);
     }
 
     #[test]
-    fn declared_repo_reads_only_the_repo_key() {
-        let (_directory, vault, _index) = indexed(&[
-            (
-                "Projects/sic/_project.md",
-                "---\nrepo: ../sic\n---\n# Sic\n",
-            ),
-            ("Projects/plain/_project.md", "# Plain\n"),
-            ("Projects/bad/_project.md", "---\nrepo: [broken\n---\n"),
+    fn a_repository_is_already_a_project_and_remove_hides_it() {
+        let (directory, vault, _index) = indexed(&[("code/.git/HEAD", "ref\n")]);
+        let root = directory.path();
+        assert!(matches!(
+            register(&vault, "code"),
+            Err(CreateError::Exists(_))
+        ));
+
+        remove(root, "code").expect("remove");
+        let list = load(&vault, &Index::open_in_memory().expect("index")).expect("load");
+        assert!(list.folders.is_empty());
+        assert!(root.join("code/.git/HEAD").is_file(), "the folder stays");
+
+        assert_eq!(register(&vault, "code").expect("unhide"), "code");
+        let list = load(&vault, &Index::open_in_memory().expect("index")).expect("load");
+        assert_eq!(folders(&list), ["code"]);
+    }
+
+    #[test]
+    fn remove_drops_the_entry_and_never_the_folder() {
+        let (directory, vault, _index) = indexed(&[("p/a.md", "# A\n")]);
+        let root = directory.path();
+        register(&vault, "p").expect("register");
+        remove(root, "p").expect("remove");
+        assert!(Registry::load(root).expect("load").projects.is_empty());
+        assert!(root.join("p/a.md").is_file());
+    }
+
+    #[test]
+    fn retarget_follows_a_rename_for_the_folder_and_what_is_under_it() {
+        let (directory, vault, _index) = indexed(&[
+            ("Uni/a/n.md", "# N\n"),
+            ("Uni/b/n.md", "# N\n"),
+            ("Unix/n.md", "# N\n"),
         ]);
-
+        let root = directory.path();
+        for folder in ["Uni/a", "Uni/b", "Unix"] {
+            register(&vault, folder).expect("register");
+        }
+        assert!(retarget(root, "Uni", "School").expect("retarget"));
+        let paths: Vec<_> = Registry::load(root)
+            .expect("load")
+            .projects
+            .into_iter()
+            .map(|e| e.path)
+            .collect();
         assert_eq!(
-            declared_repo(&vault, "Projects/sic/_project.md").as_deref(),
-            Some("../sic")
+            paths,
+            ["School/a", "School/b", "Unix"],
+            "a sibling prefix is not a child"
         );
-        assert_eq!(declared_repo(&vault, "Projects/plain/_project.md"), None);
-        assert_eq!(declared_repo(&vault, "Projects/bad/_project.md"), None);
+        assert!(!retarget(root, "Nothing", "Else").expect("no change"));
     }
 
     #[test]
-    fn a_type_project_note_is_just_a_note() {
-        let (_directory, vault, index) = indexed(&[
-            ("Projects/Sic/_project.md", "# Sic\n"),
-            ("Old/alpha.md", "---\ntype: project\nrepos: [../sic]\n---\n"),
-        ]);
-        let list = load(&vault, &index).expect("projects");
-
-        assert_eq!(list.folders.len(), 1);
-        assert!(list.errors.is_empty());
+    fn a_gone_folder_is_missing_not_pruned() {
+        let (directory, vault, index) = indexed(&[("p/a.md", "# A\n")]);
+        register(&vault, "p").expect("register");
+        fs::remove_dir_all(directory.path().join("p")).expect("remove folder");
+        let list = load(&vault, &index).expect("load");
+        assert_eq!(folders(&list), ["p"]);
+        assert!(list.folders[0].missing);
     }
 
     #[test]
-    fn marker_folders_come_from_note_paths() {
-        assert_eq!(marker_folder("_project.md"), Some(""));
-        assert_eq!(
-            marker_folder("Projects/sic/_project.md"),
-            Some("Projects/sic")
-        );
-        assert_eq!(marker_folder("Projects/sic/notes.md"), None);
-        assert_eq!(marker_folder("_project.md.bak"), None);
+    fn description_and_repo_edit_the_registry_and_clear_cleanly() {
+        let (directory, vault, _index) = indexed(&[("code/.git/HEAD", "ref\n")]);
+        let root = directory.path();
+        set_description(root, "code", Some("  Compiler  ")).expect("describe");
+        set_repo(root, "code", Some("../elsewhere")).expect("repo");
+        let entry = Registry::load(root).expect("load").projects.remove(0);
+        assert_eq!(entry.description.as_deref(), Some("Compiler"));
+        assert_eq!(entry.repo.as_deref(), Some("../elsewhere"));
+
+        set_description(root, "code", Some("  ")).expect("clear");
+        set_repo(root, "code", None).expect("clear");
+        let entry = Registry::load(root).expect("load").projects.remove(0);
+        assert_eq!((entry.description, entry.repo), (None, None));
+        assert!(vault.root().join("code/.git/HEAD").is_file());
     }
 
     #[test]
@@ -587,8 +713,17 @@ mod tests {
 
     proptest! {
         #[test]
-        fn arbitrary_marker_text_never_panics(text in any::<String>()) {
-            let _ = parse_marker(&text);
+        fn arbitrary_registry_text_never_panics(text in any::<String>()) {
+            let _ = serde_json_lenient::from_str::<Registry>(&text);
+        }
+
+        #[test]
+        fn retarget_keeps_every_entry(from in "[a-c/]{1,6}", to in "[a-c/]{1,6}", paths in proptest::collection::vec("[a-c/]{1,8}", 0..6)) {
+            let mut registry = Registry {
+                projects: paths.iter().map(|path| Entry { path: path.clone(), ..Entry::default() }).collect(),
+            };
+            registry.retarget(&from, &to);
+            prop_assert_eq!(registry.projects.len(), paths.len());
         }
     }
 }

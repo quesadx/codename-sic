@@ -23,6 +23,9 @@ pub struct NoteContent {
 pub struct VaultEntries {
     pub notes: Vec<String>,
     pub folders: Vec<String>,
+    /// Folders that hold a `.git`, sorted. The vault root is never listed, and the
+    /// walk still descends into them: a repository's notes belong to the vault.
+    pub repos: Vec<String>,
 }
 
 /// The root folder that holds calendar events as `.ics` files.
@@ -111,6 +114,9 @@ impl Vault {
             if kind.is_dir() {
                 // Depth zero is the root itself.
                 if entry.depth() > 0 {
+                    if entry.path().join(".git").exists() {
+                        entries.repos.push(relative.clone());
+                    }
                     entries.folders.push(relative);
                 }
             } else if kind.is_file() && entry.path().extension() == Some(OsStr::new("md")) {
@@ -119,6 +125,7 @@ impl Vault {
         }
         entries.notes.sort();
         entries.folders.sort();
+        entries.repos.sort();
         Ok(entries)
     }
 
