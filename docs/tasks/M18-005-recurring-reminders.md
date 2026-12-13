@@ -2,9 +2,9 @@
 id: M18-005
 title: Reminders for every occurrence
 phase: M18
-status: todo
+status: doing
 depends_on: [M18-001]
-branch:
+branch: task/M18-005-recurring-reminders
 ---
 
 ## Goal
