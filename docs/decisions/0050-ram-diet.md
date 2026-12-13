@@ -1,6 +1,6 @@
 # D-0050: RAM diet: Vulkan-only graphics, LTO release profile, a vendored wgpu patch
 
-- Status: proposed (needs the user's acceptance: it adds a second vendored crate)
+- Status: accepted (requested by the user, 2026-12-13)
 - Date: 2026-12-13
 - Task: M16-006
 
