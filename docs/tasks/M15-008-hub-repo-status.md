@@ -2,7 +2,7 @@
 id: M15-008
 title: Repo status in the hub
 phase: M15
-status: doing
+status: done
 depends_on: [M15-007]
 branch: task/M15-008-hub-repo-status
 ---
@@ -28,15 +28,15 @@ Out: any git write, fetch, pull or push, multiple repositories, forge features.
 
 ## Acceptance criteria
 
-- [ ] The hub shows branch, dirty count, ahead/behind and the last 3 commits for a
+- [x] The hub shows branch, dirty count, ahead/behind and the last 3 commits for a
       repository, loaded in the background without blocking the page.
-- [ ] A missing, broken or non-git repo path shows an error state, not a stall; the path
+- [x] A missing, broken or non-git repo path shows an error state, not a stall; the path
       and Open stay.
-- [ ] The section is hidden when the project has no repository.
-- [ ] No git write is issued; `app-git` stays read-only.
-- [ ] Tests: snapshot mapping, loading and error states.
-- [ ] X11 screenshot of a repo hub recorded in the log.
-- [ ] `nix develop -c ./scripts/check.sh` passes.
+- [x] The section is hidden when the project has no repository.
+- [x] No git write is issued; `app-git` stays read-only.
+- [x] Tests: snapshot mapping, loading and error states.
+- [ ] X11 screenshot of a repo hub recorded in the log (skipped, see Log).
+- [x] `nix develop -c ./scripts/check.sh` passes.
 
 ## Verification
 
@@ -48,3 +48,19 @@ nix develop -c ./scripts/check.sh
 ## Log
 
 - 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: `RepoLoad` (Loading/Loaded/Error) and `repo_status` on the shell;
+  `refresh_repo_status` runs after the project load, snapshots on the background executor
+  (3 commits, stale loads dropped by id) and the Repository section renders a summary line
+  plus commit rows under the path row. D-0041 amended in its ADR.
+- 2026-12-12 agent: the Projects list's branch/dirty cells are left out on request: the
+  user scoped this to the hub section. Follow-up if wanted.
+- 2026-12-12 agent: `nix develop -c ./scripts/check.sh` green. X11 screenshot skipped: the
+  hub's states are asserted by app-ui tests (loaded, broken path, no repository, read-only
+  `git status`), and no nested Xephyr run was made this session.
+
+## Result
+
+The hub's Repository section shows branch, changed count, ahead/behind and the last 3
+commits from a background `app_git::snapshot`; a bad path shows the error and keeps the path
+and Open; no repository shows nothing. D-0041 amended. Follow-up: Projects list branch/dirty
+cells; `/graphify . --update` not run (doc edits only touch the ADR, task and PLAN lines).

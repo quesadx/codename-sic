@@ -185,6 +185,109 @@ fn a_hub_is_one_tab_with_its_sections(cx: &mut TestAppContext) {
     );
 }
 
+#[test]
+fn repo_summary_names_branch_changes_and_drift() {
+    let mut snapshot = app_git::RepoSnapshot {
+        branch: Some("main".to_owned()),
+        head: None,
+        staged: 1,
+        unstaged: 1,
+        untracked: 1,
+        conflicted: 0,
+        ahead: 2,
+        behind: 0,
+        commits: Vec::new(),
+    };
+    assert_eq!(
+        super::super::projects::repo_summary(&snapshot),
+        "main - 3 changed - 2 ahead"
+    );
+    snapshot.staged = 0;
+    snapshot.unstaged = 0;
+    snapshot.untracked = 0;
+    snapshot.ahead = 0;
+    snapshot.behind = 1;
+    snapshot.branch = None;
+    assert_eq!(
+        super::super::projects::repo_summary(&snapshot),
+        "detached - clean - 1 behind"
+    );
+}
+
+#[gpui_kit::test]
+fn a_hub_loads_repository_state_in_the_background(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    write(&temp.path().join("repo/dirty.txt"), "x\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_hub(handle, &shell, "Projects/Sic", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("project-repo-state").label(),
+            Some("main - 1 changed")
+        );
+        assert_eq!(
+            window
+                .find("project-repo-commit-0")
+                .label()
+                .map(|l| l.ends_with(" initial")),
+            Some(true)
+        );
+        assert!(window.try_find("project-repo-commit-1").is_none());
+    })
+    .expect("repository state");
+    assert_eq!(
+        dirty(&temp.path().join("repo")),
+        "?? dirty.txt\n",
+        "read-only"
+    );
+}
+
+#[gpui_kit::test]
+fn a_broken_repository_path_shows_an_error_and_keeps_open(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Projects/Sic", "repo": "nowhere" } ] }"#,
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_hub(handle, &shell, "Projects/Sic", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let error = window.find("project-repo-state");
+        assert!(
+            error.label().is_some_and(|l| l.contains("nowhere")),
+            "{:?}",
+            error.label()
+        );
+        assert_eq!(window.find("project-repo-path").label(), Some("nowhere"));
+        assert!(window.try_find("project-open-repo").is_some());
+    })
+    .expect("error state");
+}
+
+#[gpui_kit::test]
+fn a_project_without_a_repository_has_no_repository_state(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Projects/Sic" } ] }"#,
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_hub(handle, &shell, "Projects/Sic", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("project-repo-state").is_none());
+    })
+    .expect("no repository");
+}
+
 #[gpui_kit::test]
 fn a_repository_hub_hides_tasks_and_progress(cx: &mut TestAppContext) {
     let temp = project_fixture();

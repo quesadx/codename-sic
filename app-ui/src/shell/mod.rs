@@ -539,6 +539,9 @@ pub struct Shell {
     project_load_id: u64,
     /// Inline repository refusal or write error on the open page.
     repo_message: Option<String>,
+    /// Git state of the project folder it is keyed by; one hub's worth, not a cache.
+    repo_status: Option<(String, RepoLoad)>,
+    repo_load_id: u64,
     /// The open hub's README, rendered read-only in its Overview.
     hub_readme: Option<(String, Entity<TextViewState>)>,
 }
@@ -614,6 +617,14 @@ enum CalendarSpan {
 enum CalendarLoad {
     Loading,
     Loaded(CalendarData),
+    Error(String),
+}
+
+/// The open hub's read-only git state (D-0046), loaded off the UI thread.
+#[derive(Debug)]
+enum RepoLoad {
+    Loading,
+    Loaded(app_git::RepoSnapshot),
     Error(String),
 }
 
@@ -1171,6 +1182,8 @@ impl Shell {
             project_message: None,
             project_load_id: 0,
             repo_message: None,
+            repo_status: None,
+            repo_load_id: 0,
             hub_readme: None,
         };
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.

@@ -4,6 +4,7 @@
 - Date: 2026-12-10
 - Task: M12-002
 - Amends: D-0038
+- Amended by: D-0046 (M15-008)
 
 ## Context
 
@@ -30,3 +31,13 @@ The project page is a link surface; repository state lives in the user's git cli
 background snapshot load and its `RepoLoad` state disappear, and `app-git` remains a
 read-only validation helper rather than a page feature. No file or frontmatter format
 changes, so existing markers keep working.
+
+## Amendment (M15-008, 2026-12-12)
+
+D-0046 returns repository state to the hub, read-only: branch, dirty count, ahead/behind
+and the last 3 commits from `app_git::snapshot`, loaded on a background task whenever the
+hub loads. The path and **Open** row stay. A failed snapshot shows its error under the row
+and never stalls the page; a project with no repository shows nothing. `git2` still only
+reads; fetch, pull, push and every write stay with the user's `git` CLI (D-0028). The
+"reads no branch" and "`RepoLoad` disappears" lines above no longer hold; `app_git::snapshot`
+is no longer validation-only. The Projects list's branch/dirty cells are not built.

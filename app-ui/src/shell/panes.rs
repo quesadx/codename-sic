@@ -219,7 +219,7 @@ impl Shell {
                     (projects, tasks)
                 })
                 .await;
-            let _ = this.update_in(cx, |shell, _window, cx| {
+            let _ = this.update_in(cx, |shell, window, cx| {
                 if shell.project_load_id == project_id {
                     shell.projects = match projects {
                         Ok(projects) => ProjectState::Loaded(Projects::new(projects)),
@@ -227,6 +227,7 @@ impl Shell {
                     };
                     shell.clamp_project_state();
                     shell.refresh_hub_readme(cx);
+                    shell.refresh_repo_status(window, cx);
                 }
                 if shell.task_load_id == task_id {
                     shell.tasks = match tasks {

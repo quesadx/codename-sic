@@ -738,6 +738,47 @@ impl Shell {
         }
     }
 
+    /// Read the open hub's repository state off the UI thread (read-only, D-0046). A
+    /// reload of the same hub keeps the old state on screen until the new one lands.
+    pub(super) fn refresh_repo_status(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = self.open_project_ref().and_then(|project| {
+            let declared = project.repo.as_deref()?;
+            let root = self.vault.as_ref()?.vault.root();
+            Some((
+                project.folder.clone(),
+                app_projects::repo_path(root, declared)?,
+            ))
+        });
+        let Some((folder, path)) = target else {
+            self.repo_status = None;
+            return;
+        };
+        if !matches!(&self.repo_status, Some((open, _)) if *open == folder) {
+            self.repo_status = Some((folder.clone(), RepoLoad::Loading));
+        }
+        self.repo_load_id = self.repo_load_id.wrapping_add(1);
+        let load_id = self.repo_load_id;
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    app_git::snapshot(&path, REPO_COMMITS).map_err(|error| error.to_string())
+                })
+                .await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if shell.repo_load_id != load_id {
+                    return;
+                }
+                let state = match result {
+                    Ok(snapshot) => RepoLoad::Loaded(snapshot),
+                    Err(error) => RepoLoad::Error(error),
+                };
+                shell.repo_status = Some((folder, state));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The Projects tab: a search box over one row per project.
     pub(super) fn projects_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
@@ -1645,6 +1686,40 @@ impl Shell {
             None
         };
         section = section.children(row);
+        let state = self
+            .repo_status
+            .as_ref()
+            .filter(|(folder, _)| *folder == project.folder)
+            .map(|(_, state)| state);
+        match state {
+            Some(RepoLoad::Loading) => {
+                section = section.child(line(
+                    "project-repo-state",
+                    "Reading repository…".to_owned(),
+                    muted,
+                ));
+            }
+            Some(RepoLoad::Error(error)) => {
+                section = section.child(line("project-repo-state", error.clone(), danger));
+            }
+            Some(RepoLoad::Loaded(snapshot)) => {
+                section = section.child(line("project-repo-state", repo_summary(snapshot), muted));
+                for (index, commit) in snapshot.commits.iter().enumerate() {
+                    let text = format!("{} {}", commit.id, commit.summary);
+                    section = section.child(
+                        div()
+                            .id(format!("project-repo-commit-{index}"))
+                            .test_support()
+                            .aria_label(text.clone())
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(text),
+                    );
+                }
+            }
+            None => {}
+        }
         if let Some(message) = &self.repo_message {
             section = section.child(
                 div()
@@ -1748,6 +1823,32 @@ fn section_heading(
         )
         .children(trailing)
         .into_any_element()
+}
+
+/// Commits the hub lists under the repository row.
+const REPO_COMMITS: usize = 3;
+
+/// `main - 3 changed - 1 ahead - 2 behind`; clean and level parts are omitted.
+pub(super) fn repo_summary(snapshot: &app_git::RepoSnapshot) -> String {
+    let dirty = snapshot.staged + snapshot.unstaged + snapshot.untracked + snapshot.conflicted;
+    let mut parts = vec![
+        snapshot
+            .branch
+            .clone()
+            .unwrap_or_else(|| "detached".to_owned()),
+    ];
+    parts.push(if dirty == 0 {
+        "clean".to_owned()
+    } else {
+        format!("{dirty} changed")
+    });
+    if snapshot.ahead > 0 {
+        parts.push(format!("{} ahead", snapshot.ahead));
+    }
+    if snapshot.behind > 0 {
+        parts.push(format!("{} behind", snapshot.behind));
+    }
+    parts.join(" - ")
 }
 
 fn line(id: &'static str, label: String, color: Hsla) -> AnyElement {
