@@ -959,8 +959,9 @@ impl Shell {
                     parts.push(format!("next {}", short_date(&next)));
                 }
             }
+            // Labelled, or `next 12 Dec - 13 Dec` reads as a date range.
             if let Some(when) = project.last_activity.and_then(activity_label) {
-                parts.push(when);
+                parts.push(format!("edited {when}"));
             }
             if project.repo.is_some() {
                 parts.push("repository".to_owned());

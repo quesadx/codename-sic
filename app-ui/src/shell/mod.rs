@@ -107,7 +107,9 @@ const COMMANDS: [(&str, CommandId); 24] = [
     ("New folder", CommandId::NewFolder),
     ("New project", CommandId::NewProject),
     ("Use folder as project", CommandId::UseFolder),
-    ("Capture task", CommandId::CaptureTask),
+    // The one capture prompt takes tasks and events; the Tasks header says
+    // `Capture`, so the palette must not claim tasks only.
+    ("Capture task or event", CommandId::CaptureTask),
     ("Open inbox", CommandId::OpenInbox),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),

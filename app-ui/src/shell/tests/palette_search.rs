@@ -265,7 +265,7 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New folder",
                 "New project",
                 "Use folder as project",
-                "Capture task",
+                "Capture task or event",
                 "Open inbox",
                 "New calendar event",
                 // The palette shows the rows that fit; grouping commands follow.

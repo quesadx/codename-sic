@@ -795,6 +795,8 @@ impl Shell {
         let date_button = Button::new("calendar-editor-date-pick")
             .outline()
             .w_full()
+            // Left-aligned like the Time input beside it and the Link select below.
+            .justify_start()
             .label(date_text.clone())
             .accessibility_label(format!("Event date, {date_text}"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

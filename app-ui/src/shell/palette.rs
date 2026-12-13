@@ -508,11 +508,13 @@ impl Shell {
                 .placeholder("Go to a note")
                 .items(palette.ranked.iter().map(|path| {
                     let path = path.clone();
-                    let name = path.rsplit('/').next().unwrap_or(&path).to_owned();
+                    let leaf = path.rsplit('/').next().unwrap_or(&path);
                     let dir = path
-                        .strip_suffix(&name)
+                        .strip_suffix(leaf)
                         .filter(|dir| !dir.is_empty())
                         .map(str::to_owned);
+                    // The tree, tabs and Home hide the Markdown suffix; so does this list.
+                    let name = super::tree::display_name(leaf).to_owned();
                     CommandItem::new().label(path).child(move |_, cx| {
                         let mut row = div()
                             .flex_1()
@@ -552,6 +554,7 @@ impl Shell {
                 .items(palette.hits.iter().enumerate().map(|(row, hit)| {
                     let title = hit.title.clone();
                     let path = hit.path.clone();
+                    let shown_path = path.strip_suffix(".md").unwrap_or(&path).to_owned();
                     let snippet = hit.snippet.clone();
                     let id = format!("search-hit-{row}");
                     CommandItem::new().label(title.clone()).child(move |_, cx| {
@@ -573,7 +576,7 @@ impl Shell {
                                     .truncate()
                                     .text_xs()
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(path.clone()),
+                                    .child(shown_path.clone()),
                             )
                             .child(
                                 div()
