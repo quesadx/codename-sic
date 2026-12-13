@@ -794,6 +794,63 @@ fn a_note_menu_opens_the_note_it_was_opened_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn right_clicking_a_tree_note_moves_the_cursor_to_it(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.selected),
+            Some(0)
+        );
+        window.right_click("note-2", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.selected),
+            Some(2),
+            "the menu acts on zeta, so the tree cursor moves there"
+        );
+        assert_eq!(window.find("note-2").selected(), Some(true));
+        assert_eq!(window.find("note-0").selected(), Some(false));
+    })
+    .expect("right-click a tree note");
+}
+
+#[gpui_kit::test]
+fn right_clicking_a_tree_folder_clears_the_note_highlight(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click("folder-folder", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .and_then(|vault| vault.selected),
+            None,
+            "the folder menu must not leave a note highlighted"
+        );
+        assert_eq!(window.find("note-0").selected(), Some(false));
+    })
+    .expect("right-click a tree folder");
+}
+
+#[gpui_kit::test]
 fn a_tree_refresh_keeps_the_cursor_on_its_note(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

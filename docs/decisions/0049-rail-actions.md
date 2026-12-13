@@ -15,7 +15,7 @@ second job.
 
 ## Decision
 
-- The rail is two groups. Top: five view cells, Notes, Home, Tasks, Calendar, Projects.
+- The rail is two groups. Top: five view cells, Home, Notes, Tasks, Calendar, Projects.
   Bottom, pinned behind hairlines: **Hide/Show sidebar**, **New note**, **New folder**.
 - One action per cell. Notes reveals the tree and focuses it (it never hides it); the
   bottom toggle hides and shows the sidebar. Only the five view cells report a selected

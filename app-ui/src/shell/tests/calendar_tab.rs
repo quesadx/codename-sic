@@ -897,6 +897,10 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
             save.right() >= trailing - px(1.) && save.right() <= trailing + px(1.),
             "the primary result ends at the form's padding edge"
         );
+        assert!(
+            window.try_find("calendar-editor-date-icon").is_some(),
+            "the date field shows that it opens a picker"
+        );
         let title = window.find("calendar-editor-title").bounds();
         let date = window.find("calendar-editor-date").bounds();
         let time = window.find("calendar-editor-time").bounds();

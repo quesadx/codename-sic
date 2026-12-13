@@ -435,7 +435,8 @@ impl Shell {
             "menu-view-zoom-reset",
             "Reset zoom",
             can_reset_zoom,
-            self.zoom == 1.0,
+            // An action, not a toggle: at 100% it is disabled, not checked.
+            false,
             cx,
             |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
         ));

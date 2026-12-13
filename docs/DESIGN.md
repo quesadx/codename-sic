@@ -83,9 +83,9 @@ so zoom scales the whole app.
   working chrome; the window title carries the app name.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): five 32px square view cells at
-  the top (Notes reveals and focuses the tree; Home, Tasks, Calendar and Projects open
-  their tabs), then, pinned to the bottom behind hairlines, Hide/Show sidebar, New note
-  and New folder (D-0049). A view cell is filled while its view is in front and reports
+  the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar and
+  Projects (which open their tabs), then, pinned to the bottom behind hairlines,
+  Hide/Show sidebar, New note and New folder (D-0049). A view cell is filled while its view is in front and reports
   a selected state; the bottom three are actions and never do. Every cell has a tooltip
   in the form `Name - description`. Garden is reachable from the palette and Home only. The rail shares the sidebar fill and is cut from the
   content by a hairline. The sidebar navigates, the main area shows, and everything in
@@ -103,7 +103,9 @@ so zoom scales the whole app.
   folder (a registry entry or a `.git` folder) carries one muted 14px mark after its
   name: the GitHub or GitLab brand for a repository hosted there, a git branch for
   another or remote-less repository, and a folder otherwise. `calendar/` and `.ksic/` are
-  not tree rows, Garden plants, search hits or tab titles. Right-click a note for Open /
+  not tree rows, Garden plants, search hits or tab titles. Right-clicking a note moves
+  the tree cursor to that row before its menu opens; a folder clears the note cursor,
+  so the highlight always names the row the menu acts on. Right-click a note for Open /
   Open in new tab / Rename / Reveal / Move to trash, a folder for Open project (when it
   is one) / New note / New folder / Use folder as project / Rename / Reveal / Move to
   trash, and the empty list for the two create actions; the File menu repeats them for

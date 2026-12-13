@@ -335,8 +335,8 @@ fn the_rail_is_five_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Te
         let rail = window.find("sidebar-rail").bounds();
         assert_eq!(rail.size.width, px(32.));
         let ids = [
-            "tab-notes",
             "tab-home",
+            "tab-notes",
             "tab-tasks",
             "tab-calendar",
             "tab-projects",
@@ -509,6 +509,8 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("menu-view", cx);
         window.render_frame(cx);
+        // Reset is an action: disabled at 100%, never a checked option.
+        assert_eq!(window.find("menu-view-zoom-reset").selected(), Some(false));
         assert_eq!(
             menu_rows(window),
             [

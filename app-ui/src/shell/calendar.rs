@@ -795,8 +795,32 @@ impl Shell {
         let date_button = Button::new("calendar-editor-date-pick")
             .outline()
             .w_full()
-            // Left-aligned like the Time input beside it and the Link select below.
-            .child(div().w_full().text_left().child(date_text.clone()))
+            // Left-aligned like the Time input beside it; the calendar mark says
+            // the field opens a picker, as the Link select's caret does.
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_left()
+                            .child(date_text.clone()),
+                    )
+                    .child(
+                        div().id("calendar-editor-date-icon").test_support().child(
+                            Icon::default()
+                                .path("icons/calendar.svg")
+                                .size(rems(scale::ICON))
+                                .text_color(muted),
+                        ),
+                    ),
+            )
             .accessibility_label(format!("Event date, {date_text}"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_event_date_picker(window, cx);

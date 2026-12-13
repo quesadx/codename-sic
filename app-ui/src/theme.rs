@@ -194,3 +194,27 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
         theme.tokens.secondary_active = theme.colors.list_active.into();
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui_kit::test]
+    fn one_bundled_font_and_the_editor_match_the_ui_size(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx, app_runtime::Theme::Dark);
+            let theme = cx.theme();
+            assert_eq!(theme.font_family.as_ref(), "Lilex");
+            assert_eq!(theme.mono_font_family.as_ref(), "Lilex");
+            // The rem base is 16; the UI roles step down to 14 and 12 through
+            // `text_sm` / `text_xs`, and the editor reads at the same 14.
+            assert_eq!(theme.font_size, px(crate::scale::BASE_PX));
+            assert_eq!(theme.mono_font_size, px(crate::scale::BASE_MONO_PX));
+            assert_eq!(
+                crate::scale::BASE_MONO_PX,
+                crate::scale::BASE_PX * crate::scale::NOTE_TEXT
+            );
+        });
+    }
+}

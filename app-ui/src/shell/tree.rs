@@ -3,6 +3,7 @@
 
 use super::motion::{ENTER, row_enter};
 use super::*;
+use gpui_kit::{MouseButton, MouseDownEvent};
 
 /// The badge a project folder row carries after its name.
 ///
@@ -439,6 +440,17 @@ impl Shell {
                     .text_sm()
                     .text_color(foreground)
                     .hover(move |row| row.bg(hover_background))
+                    // The menu acts on the folder; a note highlight would name
+                    // a different row.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            if let Some(vault) = &mut this.vault {
+                                vault.selected = None;
+                            }
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.toggle_folder(&target, cx);
                     }))
@@ -507,6 +519,17 @@ impl Shell {
                     .when(selected != Some(index), |row| {
                         row.hover(move |row| row.bg(hover_background))
                     })
+                    // Right-click moves the tree cursor first, so the highlight
+                    // names the row the menu acts on.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            if let Some(vault) = &mut this.vault {
+                                vault.selected = Some(index);
+                            }
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         // A refresh can renumber the vault under the frame the
                         // pointer sees, so a row acts on its own path, never its

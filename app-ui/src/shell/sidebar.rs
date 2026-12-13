@@ -397,6 +397,15 @@ impl Shell {
         // toggle and the two create actions (D-0049).
         let cells = vec![
             rail_cell(
+                "tab-home",
+                "Home",
+                Icon::default().path("icons/house.svg"),
+                "Home - Today, the inbox and what you were doing".to_owned(),
+                Some(self.home_selected()),
+                cx,
+                |this, window, cx| this.show_home(window, cx),
+            ),
+            rail_cell(
                 "tab-notes",
                 "Notes",
                 Icon::default().path("icons/file-text.svg"),
@@ -409,15 +418,6 @@ impl Shell {
                     }
                     this.show_notes(window, cx);
                 },
-            ),
-            rail_cell(
-                "tab-home",
-                "Home",
-                Icon::default().path("icons/house.svg"),
-                "Home - Today, the inbox and what you were doing".to_owned(),
-                Some(self.home_selected()),
-                cx,
-                |this, window, cx| this.show_home(window, cx),
             ),
             rail_cell(
                 "tab-tasks",
