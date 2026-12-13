@@ -1151,6 +1151,30 @@ fn reload_keeps_open_dirty_tabs_and_a_deleted_file_is_a_conflict(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn external_change_adds_new_files_and_keeps_a_dirty_buffer(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, " kept", cx);
+    fs::write(temp.path().join("pulled.md"), "# Pulled\n").expect("outside note");
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.external_change(window, cx));
+    })
+    .expect("external change");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let shell = shell.read(cx);
+        let notes = &shell.vault.as_ref().expect("vault").notes;
+        assert!(notes.iter().any(|note| note == "pulled.md"));
+        assert!(editor_value(shell, cx).ends_with(" kept"));
+    })
+    .expect("new file listed, buffer kept");
+}
+
+#[gpui_kit::test]
 fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     write(

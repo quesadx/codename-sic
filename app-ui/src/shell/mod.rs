@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
@@ -197,6 +199,8 @@ const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(150);
 /// A confirmation toast leaves after this long; its time bar drains over the
 /// same span. Refusals stay until the next action, so they get no bar.
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
+/// How often the shell checks whether the watcher saw files change outside the app.
+const WATCH_POLL: Duration = Duration::from_millis(250);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     // The editor's own editing keys, scoped to its key context so the app's
@@ -493,6 +497,8 @@ pub struct Shell {
     index_ready: bool,
     /// A rescan is in flight; another request is ignored.
     index_rescanning: bool,
+    /// Keeps the vault watcher alive; the flag is set when files changed outside.
+    watch: Option<(app_runtime::VaultWatcher, Arc<AtomicBool>)>,
     /// Incremented per search query so a stale result cannot win.
     search_load_id: u64,
     /// Note path and query whose first match should get the caret after loading.
@@ -1102,6 +1108,7 @@ impl Shell {
             index_path,
             index_ready: false,
             index_rescanning: false,
+            watch: None,
             search_load_id: 0,
             pending_caret: None,
             backlinks: BacklinkLoad::Loaded(Vec::new()),
@@ -1149,7 +1156,48 @@ impl Shell {
         }
         // A restored view tab loads its data like any other entry into it.
         shell.enter_selected_view(window, cx);
+        shell.start_watch(window, cx);
         shell
+    }
+
+    /// Watch the open vault and reload when files change outside the app. Replacing
+    /// `self.watch` drops the old watcher and ends its poll loop.
+    // shortcut: a 250 ms poll of one flag instead of a channel wake-up, upgrade when
+    // the idle wake-ups show in a power profile.
+    fn start_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.watch = None;
+        let (Some(view), Some(index_path)) = (&self.vault, &self.index_path) else {
+            return;
+        };
+        let changed = Arc::new(AtomicBool::new(false));
+        let flag = changed.clone();
+        let started = app_runtime::VaultWatcher::start_notify(&view.vault, index_path, move || {
+            flag.store(true, Ordering::Release);
+        });
+        let watcher = match started {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                tracing::warn!(%error, "not watching the vault; use reload to refresh");
+                return;
+            }
+        };
+        let weak = Arc::downgrade(&changed);
+        self.watch = Some((watcher, changed));
+        cx.spawn_in(window, async move |this, cx| {
+            // The weak flag dies with the watcher, which ends the loop.
+            while let Some(flag) = weak.upgrade() {
+                cx.background_executor().timer(WATCH_POLL).await;
+                if flag.swap(false, Ordering::Acquire) {
+                    let ok = this.update_in(cx, |shell, window, cx| {
+                        shell.external_change(window, cx);
+                    });
+                    if ok.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     /// Show an action result as the window's one toast. A confirmation schedules

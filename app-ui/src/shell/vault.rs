@@ -141,6 +141,7 @@ impl Shell {
         // The new vault's saved view tab loads like any other entry into it.
         self.enter_selected_view(window, cx);
         self.rescan_index(window, cx);
+        self.start_watch(window, cx);
         cx.notify();
     }
 

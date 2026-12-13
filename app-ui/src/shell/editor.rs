@@ -465,6 +465,30 @@ impl Shell {
     }
 
     pub(super) fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reload_view(window, cx);
+        self.rescan_index(window, cx);
+    }
+
+    /// Apply a watcher batch. The watcher already updated the index, so this only
+    /// refreshes views, and only reloads the tree when the file listing moved: our
+    /// own saves also fire the watcher and must not reset the tree selection.
+    // shortcut: a changed task inside an existing note refreshes Tasks only while it is
+    // visible, and the calendar reloads only with a listing change, upgrade when
+    // calendar files change under the app without a note moving.
+    pub(super) fn external_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = &self.vault else {
+            return;
+        };
+        let moved = open_vault(view.vault.root())
+            .is_ok_and(|opened| opened.notes != view.notes || opened.folders != view.folders);
+        if moved {
+            self.reload_view(window, cx);
+        } else {
+            self.refresh_tasks_if_visible(window, cx);
+        }
+    }
+
+    fn reload_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self
             .vault
             .as_ref()
@@ -494,7 +518,6 @@ impl Shell {
         }
         cx.notify();
         self.refresh_tasks_if_visible(window, cx);
-        self.rescan_index(window, cx);
     }
 
     pub(super) fn reload_notes(

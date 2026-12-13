@@ -31,15 +31,26 @@ pub struct VaultWatcher {
 impl VaultWatcher {
     /// Watch a vault and keep its index current. Returns once watching is armed.
     pub fn start(vault: &Vault, index_path: &Path) -> Result<Self, WatchError> {
-        Self::start_with(vault, index_path, DEBOUNCE)
+        Self::start_with(vault, index_path, DEBOUNCE, || {})
+    }
+
+    /// Like [`start`](Self::start), and call `on_change` on the worker thread after
+    /// each batch that touched the vault, once the index reflects it.
+    pub fn start_notify(
+        vault: &Vault,
+        index_path: &Path,
+        on_change: impl Fn() + Send + 'static,
+    ) -> Result<Self, WatchError> {
+        Self::start_with(vault, index_path, DEBOUNCE, on_change)
     }
 
     fn start_with(
         vault: &Vault,
         index_path: &Path,
         debounce: Duration,
+        on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, WatchError> {
-        Self::start_inner(vault, index_path, debounce).inspect_err(|error| {
+        Self::start_inner(vault, index_path, debounce, on_change).inspect_err(|error| {
             tracing::error!(
                 error = %error,
                 "vault watcher failed to start; use rescan to refresh the index"
@@ -51,6 +62,7 @@ impl VaultWatcher {
         vault: &Vault,
         index_path: &Path,
         debounce: Duration,
+        on_change: impl Fn() + Send + 'static,
     ) -> Result<Self, WatchError> {
         let index = Index::open(index_path)?;
         let (sender, receiver) = mpsc::channel();
@@ -66,7 +78,7 @@ impl VaultWatcher {
         let root = watched.root().to_path_buf();
         let worker = thread::Builder::new()
             .name("ksic-index-watch".to_owned())
-            .spawn(move || run_worker(receiver, watched, index))?;
+            .spawn(move || run_worker(receiver, watched, index, on_change))?;
         tracing::info!(vault = %root.display(), "watching vault for changes");
         Ok(Self {
             debouncer: Some(debouncer),
@@ -86,7 +98,12 @@ impl Drop for VaultWatcher {
     }
 }
 
-fn run_worker(receiver: Receiver<DebounceEventResult>, vault: Vault, mut index: Index) {
+fn run_worker(
+    receiver: Receiver<DebounceEventResult>,
+    vault: Vault,
+    mut index: Index,
+    on_change: impl Fn(),
+) {
     // Close the gap between the last run and this watch before processing events.
     match index.rescan(&vault) {
         Ok(stats) => tracing::debug!(?stats, "watcher caught up the index on start"),
@@ -115,7 +132,10 @@ fn run_worker(receiver: Receiver<DebounceEventResult>, vault: Vault, mut index: 
             index.sync_paths(&vault, &notes.into_iter().collect::<Vec<_>>())
         };
         match result {
-            Ok(stats) => tracing::debug!(?stats, "watcher updated the index"),
+            Ok(stats) => {
+                tracing::debug!(?stats, "watcher updated the index");
+                on_change();
+            }
             Err(error) => tracing::error!(
                 error = %error,
                 "watcher could not update the index; use rescan to retry"
@@ -389,8 +409,9 @@ mod tests {
         index.rebuild(&vault).expect("rebuild");
         drop(index);
 
-        let watcher = VaultWatcher::start_with(&vault, &index_path, Duration::from_millis(150))
-            .expect("watcher");
+        let watcher =
+            VaultWatcher::start_with(&vault, &index_path, Duration::from_millis(150), || {})
+                .expect("watcher");
 
         fs::write(root.join("note.md"), "# Note\n\nsecond\n").expect("edit");
         assert!(
