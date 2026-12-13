@@ -3,8 +3,8 @@
 //! The vdir files stay the source of truth: a background thread re-reads
 //! `<vault>/calendar` every 30 s and turns `VALARM` entries into desktop notifications.
 //! A reminder is delivered only if it came due in the last minute, so starting the app
-//! never replays old alarms. Recurring events, all-day relative alarms and end-relative
-//! alarms are not expanded yet (D-0023).
+//! never replays old alarms. Recurring events fire per occurrence; all-day relative alarms
+//! and end-relative alarms are not expanded yet (D-0023).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -129,23 +129,46 @@ fn scan(root: &Path, now: Timestamp) -> Vec<DueReminder> {
                 continue;
             }
         };
+        let occurrences = stored.calendar.occurrences();
         for event in stored.calendar.events() {
             let Ok(event) = event else {
                 tracing::warn!(resource = %name, "skipping a malformed event for reminders");
                 continue;
             };
-            collect(&name, &event, now, &mut due);
+            if !event.recurring {
+                collect(&name, &event, &event.start, now, &mut due);
+                continue;
+            }
+            // Each expanded occurrence keeps the stored start's kind and zone.
+            for occurrence in occurrences.iter().filter(|o| o.uid == event.uid) {
+                let start = match &event.start {
+                    EventTime::Date(_) => EventTime::Date(occurrence.start.date()),
+                    EventTime::DateTime { zone, .. } => EventTime::DateTime {
+                        local: occurrence.start,
+                        zone: zone.clone(),
+                    },
+                };
+                collect(&name, &event, &start, now, &mut due);
+            }
         }
     }
     due.sort_by(|a, b| a.summary.cmp(&b.summary).then_with(|| a.key.cmp(&b.key)));
     due
 }
 
-fn collect(name: &str, event: &CalendarEvent, now: Timestamp, due: &mut Vec<DueReminder>) {
-    if event.status == Some(EventStatus::Cancelled) || event.recurring {
+/// Alarms of one occurrence (`start`; the stored start for a plain event). A relative
+/// alarm's deadline differs per occurrence, so the key's deadline already separates them.
+fn collect(
+    name: &str,
+    event: &CalendarEvent,
+    occurrence: &EventTime,
+    now: Timestamp,
+    due: &mut Vec<DueReminder>,
+) {
+    if event.status == Some(EventStatus::Cancelled) {
         return;
     }
-    let start = start_instant(event);
+    let start = instant(occurrence);
     for alarm in &event.alarms {
         let Some(deadline) = deadline(alarm, start) else {
             continue;
@@ -163,7 +186,7 @@ fn collect(name: &str, event: &CalendarEvent, now: Timestamp, due: &mut Vec<DueR
             body: alarm
                 .description
                 .clone()
-                .unwrap_or_else(|| format!("Starts at {}", start_label(&event.start))),
+                .unwrap_or_else(|| format!("Starts at {}", start_label(occurrence))),
         });
     }
 }
@@ -177,10 +200,6 @@ fn deadline(alarm: &Alarm, start: Option<Timestamp>) -> Option<Timestamp> {
 }
 
 /// Resolve an event start; all-day dates and unknown zones have no instant.
-fn start_instant(event: &CalendarEvent) -> Option<Timestamp> {
-    instant(&event.start)
-}
-
 fn instant(time: &EventTime) -> Option<Timestamp> {
     let zoned = match time {
         EventTime::Date(_) => return None,
@@ -301,11 +320,6 @@ mod tests {
     fn absolute_triggers_fire_and_unsupported_events_are_skipped() {
         let temp = tempfile::tempdir().expect("temp");
         let root = temp.path().join("calendar");
-        let recurring = timed(
-            "Recurring",
-            "20261125T100000Z",
-            &format!("RRULE:FREQ=WEEKLY\r\n{}", display("-PT15M", "Weekly")),
-        );
         let all_day = format!(
             "BEGIN:VEVENT\r\nUID:AllDay\r\nDTSTAMP:20261120T120000Z\r\n\
              DTSTART;VALUE=DATE:20261125\r\nSUMMARY:AllDay\r\n\
@@ -323,11 +337,7 @@ mod tests {
              BEGIN:VALARM\r\nACTION:DISPLAY\r\n\
              TRIGGER;VALUE=DATE-TIME:20261125T093000Z\r\n\
              DESCRIPTION:Absolute alarm\r\nEND:VALARM\r\nEND:VEVENT\r\n";
-        write_event(
-            &root,
-            "all.ics",
-            &format!("{recurring}{all_day}{cancelled}{absolute}"),
-        );
+        write_event(&root, "all.ics", &format!("{all_day}{cancelled}{absolute}"));
 
         let due = scan(&root, at("2026-11-25T09:30:00Z"));
 
@@ -335,6 +345,43 @@ mod tests {
         assert_eq!(due[0].summary, "Absolute");
         assert_eq!(due[0].body, "Absolute alarm");
         assert_eq!(due[0].key, "all.ics|Absolute|1795599000");
+    }
+
+    #[test]
+    fn a_weekly_event_fires_each_week_once_and_not_for_a_skipped_one() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_event(
+            &root,
+            "weekly.ics",
+            &timed(
+                "Lecture",
+                "20261125T100000Z",
+                &format!(
+                    "RRULE:FREQ=WEEKLY;COUNT=4\r\nEXDATE:20261209T100000Z\r\n{}",
+                    display("-PT15M", "Lecture soon")
+                ),
+            ),
+        );
+        let mut scheduler = Scheduler::default();
+
+        // week 1, then week 2 an hour of polling later: each fires once
+        for (now, fires) in [
+            ("2026-11-25T09:45:10Z", true),
+            ("2026-11-25T09:45:40Z", false),
+            ("2026-12-02T09:45:10Z", true),
+            ("2026-12-02T09:45:40Z", false),
+            // the skipped week is silent; the one after fires again
+            ("2026-12-09T09:45:10Z", false),
+            ("2026-12-16T09:45:10Z", true),
+        ] {
+            let now = at(now);
+            let due = scheduler.due(&root, now);
+            assert_eq!(!due.is_empty(), fires, "{now}");
+            for reminder in due {
+                scheduler.mark(reminder.key, now);
+            }
+        }
     }
 
     #[test]
