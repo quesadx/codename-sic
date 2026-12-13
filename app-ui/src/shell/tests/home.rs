@@ -74,6 +74,31 @@ fn home_of_an_empty_vault_offers_a_new_note_until_one_exists(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_task_load_error_on_home_offers_retry(cx: &mut TestAppContext) {
+    let empty = tempfile::tempdir().expect("empty vault");
+    let (handle, shell) = open_home(empty.path(), cx);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, _| {
+            shell.tasks = TaskList::Error("index unavailable".to_owned());
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("home-today-error").label(),
+            Some("index unavailable")
+        );
+        window.click("home-today-error-retry", cx);
+    })
+    .expect("error on an empty Today");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("home-today-error").is_none());
+        assert!(window.try_find("home-today-empty").is_some());
+    })
+    .expect("retried");
+}
+
+#[gpui_kit::test]
 fn restored_tabs_are_not_overridden_by_home(cx: &mut TestAppContext) {
     let (temp, _) = home_fixture();
     write(

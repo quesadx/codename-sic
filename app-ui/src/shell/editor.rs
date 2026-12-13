@@ -424,6 +424,25 @@ impl Shell {
         self.reindex_links_if_visible(window, cx);
     }
 
+    /// Retry a note whose read failed; a second failure shows its error again.
+    pub(super) fn retry_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
+            return;
+        };
+        let result = vault.read_note(&path);
+        if let Some(note) = self.note_mut(index) {
+            note.set_loaded(result, window, cx);
+        }
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
     /// Explicitly write the buffer over a newer on-disk version.
     pub(super) fn overwrite_note(
         &mut self,

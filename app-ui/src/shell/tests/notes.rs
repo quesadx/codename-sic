@@ -237,6 +237,41 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_failed_note_read_offers_retry_until_the_file_is_back(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let original = fs::read_to_string(temp.path().join("alpha.md")).expect("read note");
+    fs::remove_file(temp.path().join("alpha.md")).expect("delete note");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-close:alpha.md", cx);
+        window.render_frame(cx);
+        window.click("note-0", cx);
+    })
+    .expect("open the missing note");
+    cx.run_until_parked();
+
+    // Still missing: Retry shows the error again, it does not do nothing.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-error-retry", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-error").is_some());
+    })
+    .expect("retry while missing");
+
+    fs::write(temp.path().join("alpha.md"), original).expect("restore note");
+    cx.update_window(handle, |_, window, cx| {
+        window.click("note-error-retry", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("note-error").is_none());
+        assert!(window.try_find("note-editor").is_some());
+    })
+    .expect("retry after restore");
+}
+
+#[gpui_kit::test]
 fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

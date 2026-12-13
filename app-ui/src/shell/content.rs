@@ -90,7 +90,9 @@ impl Shell {
                                 .into_any_element()
                         }
                         NoteBody::Error(error) => {
-                            centered_message("note-error", error.clone(), danger).into_any_element()
+                            view_error("note-error", error.clone(), cx, |this, window, cx| {
+                                this.retry_note(window, cx);
+                            })
                         }
                         NoteBody::Loaded { .. } if note.preview => div()
                             .id("note-preview")

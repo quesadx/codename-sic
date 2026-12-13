@@ -319,16 +319,17 @@ impl Shell {
                 cx,
             ));
         }
-        if rows.is_empty() {
+        if let (true, TaskList::Error(error)) = (rows.is_empty(), &self.tasks) {
+            rows.push(sidebar_error(
+                "home-today-error",
+                error.clone(),
+                cx,
+                |this, window, cx| this.load_tasks(window, cx),
+            ));
+        } else if rows.is_empty() {
             let label = match &self.tasks {
                 TaskList::Loading => "Loading tasks…".to_owned(),
-                TaskList::Error(error) => error.clone(),
-                TaskList::Loaded(_) => "Nothing due today".to_owned(),
-            };
-            let color = if matches!(self.tasks, TaskList::Error(_)) {
-                danger
-            } else {
-                muted
+                _ => "Nothing due today".to_owned(),
             };
             rows.push(
                 div()
@@ -338,7 +339,7 @@ impl Shell {
                     .px_3()
                     .py_1()
                     .text_sm()
-                    .text_color(color)
+                    .text_color(muted)
                     .child(label)
                     .into_any_element(),
             );
