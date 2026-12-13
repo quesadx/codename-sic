@@ -79,7 +79,7 @@ nix develop -c ./scripts/check.sh
   the helpers set `START_ON_FIRST_NOTE` (test-only, thread-local) and `open_home_shell`
   starts as the app does. Rewrote the Links, rail and Garden-cell tests for the panel, the
   five cells and the palette; added `tests/home.rs` (8 tests) and unit tests for `outline`,
-  `recent_notes` and the layout key. `cargo test -p app-ui`: 352 passed.
+  `recent_notes` and the layout key. `cargo test -p app-ui`: 351 passed.
 - 2026-12-12 agent: X11 (Xephyr :177, 1440x900, isolated XDG dirs) screenshots, in
   `/tmp/claude-1000/-home-quesadx-github-codename-sic/f18db265-dfd5-424d-b0c2-570d6c36af7a/scratchpad/`:
   `home.png`/`home2.png` (Home on first launch, five-cell rail, Today, Inbox, projects,
