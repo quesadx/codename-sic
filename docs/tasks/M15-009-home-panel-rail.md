@@ -2,9 +2,9 @@
 id: M15-009
 title: Home tab, right panel and five-cell rail
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-007]
-branch:
+branch: task/M15-009-home-panel-rail
 ---
 
 ## Goal
