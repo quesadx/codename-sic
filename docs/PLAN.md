@@ -438,6 +438,7 @@ Gate: **met 2026-12-13 except M21-003.** Plan and rationale in
 | [M22-004](tasks/M22-004-page-consistency-pass.md) | Page consistency pass and event end time |
 | [M22-005](tasks/M22-005-hub-and-home-polish.md) | Hub section labels and Home first step |
 | [M22-006](tasks/M22-006-retry-and-state-standard.md) | Retry on every load error and a documented state standard |
+| [M24-002](tasks/M24-002-splitter-keys.md) | Sidebar splitter by keyboard |
 
 ## M9 — Live Preview (post-release, spike-gated)
 
