@@ -172,8 +172,8 @@ so zoom scales the whole app.
   never writes inside a repo; its New task goes to the vault inbox and says so. A folder
   that no longer exists shows as missing with a Remove project action. The Projects tab
   lists one row per project (open tasks, next due, last activity, repository mark),
-  newest first, with a search box and an empty state offering New project and Use folder
-  as project. Escape returns to the previous note.
+  newest first, with a search box; its header offers New project and Use folder as project, and an empty
+  list says what makes a folder a project. Escape returns to the previous note.
 - Every view header (Tasks, Calendar, Projects, a project hub) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the

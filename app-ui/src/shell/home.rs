@@ -483,11 +483,14 @@ impl Shell {
                 .role(Role::Button)
                 .test_support()
                 .aria_label("Open garden")
+                .h(rems(scale::ROW))
+                .flex()
+                .items_center()
                 .px_3()
                 .text_xs()
                 .text_color(muted)
                 .cursor_pointer()
-                .hover(move |link| link.underline())
+                .hover(move |link| link.bg(hover))
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.show_garden(window, cx);
                 }))
