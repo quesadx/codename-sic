@@ -397,6 +397,7 @@ impl Shell {
                     }
                     CommandId::CaptureTask => self.open_capture_prompt(window, cx),
                     CommandId::OpenInbox => self.open_inbox(window, cx),
+                    CommandId::OpenDailyNote => self.open_daily_note(window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);

@@ -11,6 +11,7 @@ use crate::AppPaths;
 
 /// The vault note capture appends to when no other target applies.
 pub const DEFAULT_INBOX: &str = "Inbox.md";
+pub const DEFAULT_DAILY_FOLDER: &str = "Daily";
 
 /// Startup settings: `<vault>/.ksic/settings.json`, else the config directory's file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +21,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Vault-relative path of the capture inbox note.
     pub inbox: String,
+    /// Vault-relative folder of daily notes, one `YYYY-MM-DD.md` per day.
+    pub daily_folder: String,
     /// Folder whose direct children that hold `.git` are offered as course repositories.
     pub repos_root: Option<PathBuf>,
 }
@@ -30,6 +33,7 @@ impl Default for Settings {
             vault: None,
             theme: Theme::default(),
             inbox: DEFAULT_INBOX.to_owned(),
+            daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
             repos_root: None,
         }
     }
@@ -251,7 +255,12 @@ impl Config {
         };
         let unknown: Vec<_> = settings
             .keys()
-            .filter(|key| !matches!(key.as_str(), "vault" | "theme" | "inbox" | "repos_root"))
+            .filter(|key| {
+                !matches!(
+                    key.as_str(),
+                    "vault" | "theme" | "inbox" | "daily_folder" | "repos_root"
+                )
+            })
             .map(String::as_str)
             .collect();
         if !unknown.is_empty() {
@@ -274,6 +283,19 @@ impl Config {
                 valid.then_some(value)
             })
             .unwrap_or_else(|| DEFAULT_INBOX.to_owned());
+        let daily_folder = optional_field::<String>(&settings, "daily_folder", &settings_path)
+            .and_then(|value| {
+                let valid = valid_folder(&value);
+                if !valid {
+                    warn(
+                        &mut warnings,
+                        &settings_path,
+                        format!("ignoring daily_folder {value:?}: use a vault-relative folder"),
+                    );
+                }
+                valid.then_some(value)
+            })
+            .unwrap_or_else(|| DEFAULT_DAILY_FOLDER.to_owned());
         let repos_root = optional_field::<String>(&settings, "repos_root", &settings_path)
             .and_then(|value| {
                 let path = expand_home(&value);
@@ -296,6 +318,7 @@ impl Config {
                 theme: optional_field::<Theme>(&settings, "theme", &settings_path)
                     .unwrap_or_default(),
                 inbox,
+                daily_folder,
                 repos_root,
             },
             keymap: Keymap {
@@ -323,8 +346,13 @@ fn expand_home(value: &str) -> Option<PathBuf> {
 
 /// An inbox is one visible vault note: relative, no `..`, no dot or plumbing folder.
 fn valid_inbox(value: &str) -> bool {
+    Path::new(value).extension().is_some_and(|ext| ext == "md") && valid_folder(value)
+}
+
+/// A visible vault path: relative, no `..`, no dot segments, not the calendar folder.
+fn valid_folder(value: &str) -> bool {
     let path = Path::new(value);
-    path.extension().is_some_and(|ext| ext == "md")
+    path.components().next().is_some()
         && path.components().enumerate().all(|(index, part)| {
             matches!(part, std::path::Component::Normal(name)
                 if !name.to_string_lossy().starts_with('.')
@@ -504,6 +532,7 @@ mod tests {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
                 inbox: DEFAULT_INBOX.to_owned(),
+                daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
                 repos_root: None,
             }
         );
@@ -823,6 +852,32 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(global["theme"], "light");
+    }
+
+    #[test]
+    fn daily_folder_defaults_and_refuses_unsafe_paths() {
+        let config = fixture();
+        let paths = paths(config.path());
+        let load = |text: &str| {
+            let vault = vault_with(&[("settings.json", text)]);
+            Config::load_for(&paths, Some(vault.path()))
+        };
+
+        assert_eq!(load("{}").settings.daily_folder, DEFAULT_DAILY_FOLDER);
+        assert_eq!(
+            load(r#"{"daily_folder":"Journal/2027"}"#)
+                .settings
+                .daily_folder,
+            "Journal/2027"
+        );
+        for bad in ["", "/tmp", "../x", ".ksic", "calendar"] {
+            let loaded = load(&format!(r#"{{"daily_folder":{bad:?}}}"#));
+            assert_eq!(
+                loaded.settings.daily_folder, DEFAULT_DAILY_FOLDER,
+                "{bad:?}"
+            );
+            assert_eq!(loaded.warnings.len(), 1, "{bad:?}");
+        }
     }
 
     #[test]

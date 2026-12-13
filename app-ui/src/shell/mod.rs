@@ -63,6 +63,7 @@ gpui_kit::actions!(
         ToggleSource,
         OpenLink,
         OpenInNewTab,
+        OpenDailyNote,
         CloseTab,
         NextTab,
         PreviousTab
@@ -101,7 +102,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 25] = [
+const COMMANDS: [(&str, CommandId); 26] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -127,6 +128,7 @@ const COMMANDS: [(&str, CommandId); 25] = [
     ("Reload notes", CommandId::ReloadNotes),
     ("Import ICS", CommandId::ImportIcs),
     ("Export ICS", CommandId::ExportIcs),
+    ("Open daily note", CommandId::OpenDailyNote),
     ("Set repositories folder", CommandId::SetReposRoot),
     ("Quit", CommandId::Quit),
 ];
@@ -158,6 +160,7 @@ enum CommandId {
     RemoveRepository,
     CaptureTask,
     OpenInbox,
+    OpenDailyNote,
     SetDueDate,
     ClearDueDate,
     NewEvent,
@@ -169,7 +172,7 @@ enum CommandId {
     Quit,
 }
 
-const CONFIGURABLE_ACTIONS: [&str; 13] = [
+const CONFIGURABLE_ACTIONS: [&str; 14] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
@@ -177,6 +180,7 @@ const CONFIGURABLE_ACTIONS: [&str; 13] = [
     "note::SaveNote",
     "note::OpenInNewTab",
     "note::ToggleSource",
+    "note::OpenDailyNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
@@ -274,6 +278,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::ToggleSource",
         "ctrl-shift-m",
         ToggleSource,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::OpenDailyNote",
+        "ctrl-alt-d",
+        OpenDailyNote,
     ));
     bindings.extend(bind_action(
         cx,
@@ -478,6 +489,8 @@ pub struct Shell {
     capture_message: Option<String>,
     /// The vault's capture note, the `inbox` setting; vault-relative.
     inbox: String,
+    /// The `daily_folder` setting; vault-relative.
+    daily_folder: String,
     /// The `repos_root` setting: where the repository picker looks first.
     repos_root: Option<PathBuf>,
     /// Notes-pane and vault results or refusals shown as a bottom-right toast.
@@ -1104,6 +1117,7 @@ impl Shell {
             date_picker: None,
             capture_message: None,
             inbox: config.settings.inbox,
+            daily_folder: config.settings.daily_folder,
             repos_root: config.settings.repos_root,
             notes_notice: None,
             notice_seq: 0,

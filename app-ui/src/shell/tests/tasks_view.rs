@@ -1777,6 +1777,40 @@ fn open_inbox_creates_and_opens_the_configured_note(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_daily_note_is_created_once_and_opened_by_its_key(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    write(&vault.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(vault.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let today = jiff::ZonedDateTime::now().date();
+    let daily = vault.path().join(format!("Daily/{today}.md"));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-alt-d", cx);
+    })
+    .expect("open the daily note");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(&daily).expect("daily"),
+        format!("# {today}\n")
+    );
+    let active = cx.update(|cx| shell.read(cx).active_tab().map(|tab| tab.path.clone()));
+    assert_eq!(
+        active.as_deref(),
+        Some(format!("Daily/{today}.md").as_str())
+    );
+
+    // A second press opens it without replacing what was written.
+    write(&daily, "# kept\n");
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-alt-d", cx))
+        .expect("press again");
+    cx.run_until_parked();
+    assert_eq!(fs::read_to_string(&daily).expect("daily"), "# kept\n");
+}
+
+#[gpui_kit::test]
 fn open_inbox_is_a_palette_command(cx: &mut TestAppContext) {
     assert!(
         COMMANDS

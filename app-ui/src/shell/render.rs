@@ -119,6 +119,9 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(Self::open_search))
             .on_action(cx.listener(Self::reload_notes))
+            .on_action(
+                cx.listener(|this, _: &OpenDailyNote, window, cx| this.open_daily_note(window, cx)),
+            )
             .on_action(cx.listener(Self::show_notes_action))
             .on_action(cx.listener(Self::zoom_in))
             .on_action(cx.listener(Self::zoom_out))

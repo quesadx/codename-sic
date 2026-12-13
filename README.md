@@ -88,6 +88,8 @@ back to defaults; the app never creates or rewrites them.
 {
   "vault": "~/notes",
   "theme": "light",
+  "daily_folder": "Daily",        // daily notes: Daily/YYYY-MM-DD.md, ctrl-alt-d
+  "repos_root": "~/code",         // Link repository lists the repos directly under it
 }
 ```
 
@@ -99,6 +101,7 @@ back to defaults; the app never creates or rewrites them.
   "note::NewNote": "ctrl-shift-n",
   "note::SaveNote": "ctrl-s",
   "note::ToggleSource": "ctrl-shift-m",
+  "note::OpenDailyNote": "ctrl-alt-d",
   "tasks::ToggleAgenda": "ctrl-g",
   "tasks::QuickCapture": "ctrl-n",
   "calendar::ToggleCalendar": "ctrl-shift-c",

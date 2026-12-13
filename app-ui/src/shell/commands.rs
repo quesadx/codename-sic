@@ -30,24 +30,62 @@ impl Shell {
     /// Open the vault's inbox note, creating it on first use. The parent folder must
     /// already exist, as for every note create.
     pub(super) fn open_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_palette(window, cx);
         let inbox = self.inbox.clone();
+        self.open_or_create_note(inbox, "", window, cx);
+    }
+
+    /// Today's note in the daily folder: created with a heading the first time, then only
+    /// opened, so a second press never touches what was written.
+    pub(super) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let today = jiff::ZonedDateTime::now().date();
+        let path = format!("{}/{today}.md", self.daily_folder);
+        // `create_note` needs its folder; make each level of the setting, as needed.
+        if let Some(view) = &self.vault {
+            let mut folder = String::new();
+            for part in self.daily_folder.split('/') {
+                folder = if folder.is_empty() {
+                    part.to_owned()
+                } else {
+                    format!("{folder}/{part}")
+                };
+                if let Err(error) = view.vault.create_folder(&folder)
+                    && !matches!(error, VaultError::AlreadyExists(_))
+                {
+                    self.show_notice(
+                        Notice::danger(format!("Could not create {folder}: {error}")),
+                        cx,
+                    );
+                    return;
+                }
+            }
+        }
+        self.open_or_create_note(path, &format!("# {today}\n"), window, cx);
+    }
+
+    fn open_or_create_note(
+        &mut self,
+        path: String,
+        initial: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_palette(window, cx);
         let Some(view) = self.vault.as_ref() else {
             return;
         };
-        match view.vault.create_note(&inbox, "") {
+        match view.vault.create_note(&path, initial) {
             Ok(_) => self.reload_tree(),
             Err(VaultError::AlreadyExists(_)) => {}
             Err(error) => {
                 self.show_notice(
-                    Notice::danger(format!("Could not create {inbox}: {error}")),
+                    Notice::danger(format!("Could not create {path}: {error}")),
                     cx,
                 );
                 return;
             }
         }
-        self.expand_to(&inbox);
-        self.open_note(inbox, OpenMode::Replace, window, cx);
+        self.expand_to(&path);
+        self.open_note(path, OpenMode::Replace, window, cx);
     }
 
     pub(super) fn new_note_prompt(
