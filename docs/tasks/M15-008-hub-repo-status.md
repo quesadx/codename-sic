@@ -2,9 +2,9 @@
 id: M15-008
 title: Repo status in the hub
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-007]
-branch:
+branch: task/M15-008-hub-repo-status
 ---
 
 ## Goal
