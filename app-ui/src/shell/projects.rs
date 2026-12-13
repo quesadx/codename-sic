@@ -1306,14 +1306,12 @@ impl Shell {
             ],
             CalendarLoad::Loaded(data) => {
                 let items: Vec<_> = data
-                    .items
-                    .iter()
-                    .filter(|item| item.last >= today)
-                    .filter(|item| {
+                    .next_per_event(today, |item| {
                         item.link
                             .as_deref()
                             .is_some_and(|link| in_entry(link, &project.folder))
                     })
+                    .into_iter()
                     .take(5)
                     .collect();
                 if items.is_empty() {

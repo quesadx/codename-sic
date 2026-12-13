@@ -270,3 +270,64 @@ fn the_outline_lists_headings_and_jumps_to_one(cx: &mut TestAppContext) {
     let caret = cx.update(|cx| active_editor(shell.read(cx)).read(cx).cursor());
     assert_eq!(caret, text.find("## Two").expect("heading"));
 }
+
+#[gpui_kit::test]
+fn the_events_tab_lists_events_linked_to_the_note_or_its_folder_once_each(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Course/Week 3.md"), "# Week 3\n");
+    let event = |uid: &str, start: &str, link: &str, extra: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261120T120000Z\r\nDTSTART:{start}\r\n\
+             SUMMARY:{uid}\r\nX-SIC-LINK:{link}\r\n{extra}END:VEVENT\r\n"
+        )
+    };
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n{}{}{}END:VCALENDAR\r\n",
+            event(
+                "Lecture",
+                "20990104T100000",
+                "Course",
+                "RRULE:FREQ=WEEKLY;COUNT=3\r\n"
+            ),
+            event("Exam", "20990630T140000", "Course/Week 3.md", ""),
+            event("Elsewhere", "20990105T100000", "Other", ""),
+        ),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_note("Course/Week 3.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the note");
+    cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("panel-tab-events", cx);
+    })
+    .expect("open the Events tab");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let first = window
+            .find("panel-event-0")
+            .label()
+            .expect("first")
+            .to_owned();
+        let second = window
+            .find("panel-event-1")
+            .label()
+            .expect("second")
+            .to_owned();
+        assert!(first.ends_with("10:00 - Lecture"), "{first}");
+        assert!(second.ends_with("14:00 - Exam"), "{second}");
+        assert!(window.try_find("panel-event-2").is_none());
+    })
+    .expect("one row per event, soonest first");
+}

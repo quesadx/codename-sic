@@ -1,4 +1,4 @@
-//! The right panel: Backlinks and Outline for the note you are in (D-0045).
+//! The right panel: Backlinks, Outline and Events for the note you are in (D-0045).
 //!
 //! It shows only while a note tab is selected. On a view tab it is hidden, not
 //! closed: `layout.right_panel` keeps the choice, so it returns when you do.
@@ -63,6 +63,9 @@ impl Shell {
         if tab == PanelTab::Backlinks {
             self.load_panel_backlinks(window, cx);
         }
+        if tab == PanelTab::Events {
+            self.load_calendar(window, cx);
+        }
         cx.notify();
     }
 
@@ -83,6 +86,85 @@ impl Shell {
             self.backlinks = BacklinkLoad::Loading;
             self.rescan_index(window, cx);
         }
+    }
+
+    /// Upcoming events linked to the note or a folder above it, one row each.
+    fn events_panel_body(
+        &self,
+        cx: &mut Context<Self>,
+        note_empty: impl Fn(&'static str, &'static str) -> AnyElement,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let hover = theme.list_hover;
+        let note = self
+            .active_tab()
+            .map(|note| note.path.clone())
+            .unwrap_or_default();
+        let today = jiff::ZonedDateTime::now().date();
+        let data = match &self.calendar_data {
+            CalendarLoad::Loading => {
+                return centered_message("panel-loading", "Loading events…".to_owned(), muted)
+                    .into_any_element();
+            }
+            CalendarLoad::Error(error) => {
+                return sidebar_error("panel-error", error.clone(), cx, |this, window, cx| {
+                    this.load_calendar(window, cx);
+                });
+            }
+            CalendarLoad::Loaded(data) => data,
+        };
+        // A link covers the note when it is the note itself or a folder above it.
+        let items = data.next_per_event(today, |item| {
+            item.link.as_deref().is_some_and(|link| {
+                let link = link.trim_end_matches('/');
+                note == link
+                    || note
+                        .strip_prefix(link)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        });
+        if items.is_empty() {
+            return note_empty(
+                "No events",
+                "Link an event to this note or its folder in the calendar.",
+            );
+        }
+        div()
+            .id("event-list")
+            .test_support()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .children(items.into_iter().enumerate().map(|(index, item)| {
+                let label = format!(
+                    "{} - {} - {}",
+                    crate::calendar_view::day_date(item.start),
+                    item.time.as_deref().unwrap_or("all-day"),
+                    item.summary
+                );
+                let (name, uid, date) = (item.name.clone(), item.uid.clone(), item.start);
+                div()
+                    .id(format!("panel-event-{index}"))
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .test_support()
+                    .flex_shrink_0()
+                    .h(rems(scale::ROW))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_project_event(name.clone(), uid.clone(), date, window, cx);
+                    }))
+                    .child(div().min_w_0().truncate().child(label))
+            }))
+            .into_any_element()
     }
 
     /// Put the caret on a heading of the active note and hand it the keys.
@@ -155,6 +237,7 @@ impl Shell {
                         .into_any_element()
                 }
             },
+            PanelTab::Events => self.events_panel_body(cx, note_empty),
             PanelTab::Outline => {
                 let entries = match self.active_tab().map(|note| &note.body) {
                     Some(NoteBody::Loaded { editor, .. }) => outline(editor.read(cx).text()),
@@ -221,6 +304,13 @@ impl Shell {
                 self.panel == PanelTab::Outline,
                 cx,
                 |this, window, cx| this.set_panel_tab(PanelTab::Outline, window, cx),
+            ))
+            .child(text_button(
+                "panel-tab-events",
+                "Events",
+                self.panel == PanelTab::Events,
+                cx,
+                |this, window, cx| this.set_panel_tab(PanelTab::Events, window, cx),
             ));
 
         Some(

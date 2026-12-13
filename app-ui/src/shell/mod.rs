@@ -652,6 +652,7 @@ enum TopMenu {
 enum PanelTab {
     Backlinks,
     Outline,
+    Events,
 }
 
 /// Drag payload for the sidebar edge; only carried, never painted.

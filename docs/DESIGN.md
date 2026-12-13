@@ -112,7 +112,7 @@ so zoom scales the whole app.
   keyboard users. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
-- Right panel: Backlinks and Outline for the active note, toggled from the View menu or
+- Right panel: Backlinks, Outline and Events for the active note, toggled from the View menu or
   the palette. It exists only while a note tab is active, and keeps its open or closed
   state while a view tab is selected.
 - Home answers "what now?": Today (tasks due or overdue and today's events), the Inbox

@@ -99,6 +99,21 @@ impl CalendarData {
             .filter(move |item| item.start <= date && date <= item.last)
     }
 
+    /// The next occurrence of each event that has not ended by `today` and passes `keep`,
+    /// soonest first. A weekly lecture is one row, not one per week.
+    pub(crate) fn next_per_event(
+        &self,
+        today: Date,
+        keep: impl Fn(&CalendarItem) -> bool,
+    ) -> Vec<&CalendarItem> {
+        let mut seen = BTreeSet::new();
+        self.items
+            .iter()
+            .filter(|item| item.last >= today && keep(item))
+            .filter(|item| seen.insert((&item.name, &item.uid)))
+            .collect()
+    }
+
     /// Stored events, not occurrences: a series counts once.
     pub(crate) fn event_count(&self) -> usize {
         self.items
