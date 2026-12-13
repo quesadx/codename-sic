@@ -328,6 +328,15 @@ fn a_time_or_range_makes_the_preview_an_event() {
     );
 }
 
+#[test]
+fn a_timetable_line_previews_its_weekdays_and_end() {
+    let today = jiff::civil::Date::constant(2026, 12, 11);
+    assert_eq!(
+        capture_preview("Algorithms mon,wed 10:00-11:30 until 2027-05-30", today).as_deref(),
+        Some("Event - Fri 11 Dec 10:00–11:30 - weekly Mon, Wed until Sun 30 May 2027")
+    );
+}
+
 /// The one `.ics` the capture wrote under `calendar/`.
 fn written_event(root: &Path) -> String {
     let mut files = fs::read_dir(root.join("calendar"))
@@ -357,6 +366,26 @@ fn a_range_in_a_course_note_makes_a_linked_event_not_a_task(cx: &mut TestAppCont
         "# Week 3\n",
         "no task is written"
     );
+}
+
+#[gpui_kit::test]
+fn a_timetable_line_writes_one_weekly_event(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("vault");
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    capture(
+        handle,
+        "Algorithms mon,wed 10:00-11:30 until 2099-05-30",
+        cx,
+    );
+
+    let ics = written_event(temp.path());
+    assert!(ics.contains("SUMMARY:Algorithms"), "{ics}");
+    for part in ["FREQ=WEEKLY", "BYDAY=MO,WE", "UNTIL=20990530T235959"] {
+        assert!(ics.contains(part), "{part} in {ics}");
+    }
+    assert!(ics.contains("T100000") && ics.contains("T113000"), "{ics}");
 }
 
 #[gpui_kit::test]

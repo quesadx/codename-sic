@@ -7,7 +7,9 @@
 //!   `in 3d`, `in 2w`, zero-padded `MM-DD` (next occurrence) and `YYYY-MM-DD`;
 //! - priority: `!high`, `!med`, `!low`;
 //! - times: `14:00`, `2pm`, `2:30pm` and ranges `14:00-16:00`, `2-4pm`. A bare number is
-//!   never a time. A time with no date means today.
+//!   never a time. A time with no date means today;
+//! - repeat (needs a time): a weekday list `mon,wed` and/or `until 2027-05-30` make a
+//!   weekly series; `until` with one day (`mon 10:00 until ...`) repeats on that day.
 //!
 //! **Trailing-token rule.** Tokens are read from the end of the line, one at a time and
 //! in any order, and reading stops at the first word that is not a token. At most one
@@ -55,6 +57,15 @@ pub struct Capture {
     pub priority: Option<Priority>,
     /// Makes the line an event; a task would keep it in its title.
     pub time: Option<CaptureTime>,
+    /// A weekly series; only ever set together with `time`.
+    pub repeat: Option<Repeat>,
+}
+
+/// Weekly repetition: Monday-first, deduplicated weekdays and an optional last day.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repeat {
+    pub days: Vec<Weekday>,
+    pub until: Option<Date>,
 }
 
 impl Capture {
@@ -83,6 +94,7 @@ impl Capture {
 }
 
 enum Token {
+    Days(Vec<Weekday>),
     Date(Date),
     Priority(Priority),
     Time(CaptureTime),
@@ -90,6 +102,16 @@ enum Token {
 
 /// Parse one capture line relative to `today`.
 pub fn parse(input: &str, today: Date) -> Capture {
+    let capture = parse_with(input, today, true);
+    // A repeat without a time is no event: read the line again with repeats off so its
+    // words stay in the title of a task.
+    if capture.time.is_none() && capture.repeat.is_some() {
+        return parse_with(input, today, false);
+    }
+    capture
+}
+
+fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
     let input = input.trim();
     if let Some(literal) = input.strip_prefix('\\') {
         return Capture {
@@ -99,12 +121,23 @@ pub fn parse(input: &str, today: Date) -> Capture {
     }
     let words = words(input);
     let mut capture = Capture::default();
+    let mut days = Vec::new();
+    let mut until = None;
     let mut end = words.len();
     while end > 1 {
         let word = words[end - 1];
         let before = words.get(end.wrapping_sub(2)).copied();
         // `in 3d` and `📅 2026-12-18` span two words; both need a title word before them.
         if end >= 3 {
+            if repeats
+                && until.is_none()
+                && before.is_some_and(|lead| lead.eq_ignore_ascii_case("until"))
+                && let Some(date) = iso_date(word)
+            {
+                until = Some(date);
+                end -= 2;
+                continue;
+            }
             let date = match before {
                 Some(lead) if lead.eq_ignore_ascii_case("in") => relative_date(word, today),
                 Some("📅") => iso_date(word),
@@ -123,10 +156,11 @@ pub fn parse(input: &str, today: Date) -> Capture {
         if before == Some("⏳") && iso_date(word).is_some() {
             break;
         }
-        let Some(token) = token(word, today) else {
+        let Some(token) = token(word, today, repeats) else {
             break;
         };
         match token {
+            Token::Days(list) if days.is_empty() => days = list,
             Token::Date(date) if capture.due.is_none() => capture.due = Some(date),
             Token::Priority(priority) if capture.priority.is_none() => {
                 capture.priority = Some(priority);
@@ -140,6 +174,12 @@ pub fn parse(input: &str, today: Date) -> Capture {
     if capture.time.is_some() && capture.due.is_none() {
         capture.due = Some(today);
     }
+    if !days.is_empty() || until.is_some() {
+        if days.is_empty() {
+            days.extend(capture.due.map(|due| due.weekday()));
+        }
+        capture.repeat = Some(Repeat { days, until });
+    }
     capture
 }
 
@@ -147,7 +187,10 @@ fn words(text: &str) -> Vec<&str> {
     text.split_whitespace().collect()
 }
 
-fn token(word: &str, today: Date) -> Option<Token> {
+fn token(word: &str, today: Date, repeats: bool) -> Option<Token> {
+    if repeats && let Some(days) = day_list(word) {
+        return Some(Token::Days(days));
+    }
     if let Some(priority) = priority(word) {
         return Some(Token::Priority(priority));
     }
@@ -159,6 +202,21 @@ fn token(word: &str, today: Date) -> Option<Token> {
         return Some(Token::Date(date));
     }
     time(word).map(Token::Time)
+}
+
+/// `mon,wed`: two or more weekday names, deduplicated and Monday-first.
+fn day_list(word: &str) -> Option<Vec<Weekday>> {
+    let mut days = word
+        .to_ascii_lowercase()
+        .split(',')
+        .map(weekday)
+        .collect::<Option<Vec<_>>>()?;
+    if days.len() < 2 {
+        return None;
+    }
+    days.sort_by_key(|day| day.to_monday_zero_offset());
+    days.dedup();
+    Some(days)
 }
 
 fn priority(word: &str) -> Option<Priority> {
@@ -384,6 +442,37 @@ mod tests {
 
     fn at(hour: i8, minute: i8) -> Time {
         Time::new(hour, minute, 0, 0).expect("time")
+    }
+
+    #[test]
+    fn a_weekday_list_and_until_make_a_weekly_series() {
+        let capture = parsed("Algorithms wed,mon 10:00-11:30 until 2027-05-30");
+        assert_eq!(capture.title, "Algorithms");
+        assert_eq!(
+            capture.repeat,
+            Some(Repeat {
+                days: vec![Weekday::Monday, Weekday::Wednesday],
+                until: Some(Date::constant(2027, 5, 30)),
+            })
+        );
+        assert_eq!(capture.time.map(|time| time.start), Some(at(10, 0)));
+        // One day plus `until` repeats on that day; no `until` is open-ended.
+        let one = parsed("Lab thu 14:00 until 2027-01-31")
+            .repeat
+            .expect("repeat");
+        assert_eq!(one.days, [Weekday::Thursday]);
+        assert_eq!(
+            parsed("Lab tue,thu 14:00").repeat.expect("repeat").until,
+            None
+        );
+    }
+
+    #[test]
+    fn a_repeat_without_a_time_stays_in_a_task_title() {
+        let capture = parsed("Read mon,wed");
+        assert_eq!(capture.title, "Read mon,wed");
+        assert_eq!(capture.repeat, None);
+        assert_eq!(capture.due, None);
     }
 
     #[test]

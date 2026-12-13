@@ -549,7 +549,16 @@ impl Shell {
             link: anchor.and_then(|anchor| self.event_link(&anchor).ok().flatten()),
             categories: Vec::new(),
         };
-        match self.create_event(&calendar::new_event_uid(), &fields) {
+        let uid = calendar::new_event_uid();
+        let written = match &capture.repeat {
+            Some(repeat) => {
+                CalendarFile::from_weekly_event(&uid, &fields, &repeat.days, repeat.until)
+                    .map_err(|error| error.to_string())
+                    .and_then(|file| self.store_new_event(&uid, &file))
+            }
+            None => self.create_event(&uid, &fields),
+        };
+        match written {
             Ok(()) => {
                 self.capture_message = None;
                 self.close_palette(window, cx);
@@ -622,6 +631,21 @@ pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<S
             }
         }
         parts.push(date);
+    }
+    if let Some(repeat) = &capture.repeat {
+        let days: Vec<String> = repeat
+            .days
+            .iter()
+            .map(|day| format!("{day:?}").chars().take(3).collect())
+            .collect();
+        let mut text = format!("weekly {}", days.join(", "));
+        if let Some(until) = repeat.until {
+            text.push_str(&format!(
+                " until {}",
+                date_picker::picker_date(until, today)
+            ));
+        }
+        parts.push(text);
     }
     if let Some(priority) = capture.priority {
         parts.push(priority.as_str().to_owned());

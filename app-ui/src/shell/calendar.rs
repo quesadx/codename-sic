@@ -674,10 +674,14 @@ impl Shell {
     /// Write a new one-event `.ics`; the form's Save and the capture prompt both end here.
     pub(super) fn create_event(&self, uid: &str, fields: &EventFields) -> Result<(), String> {
         let calendar = CalendarFile::from_event(uid, fields).map_err(|error| error.to_string())?;
+        self.store_new_event(uid, &calendar)
+    }
+
+    pub(super) fn store_new_event(&self, uid: &str, calendar: &CalendarFile) -> Result<(), String> {
         let store =
             CalendarStore::create(self.calendar_root()?).map_err(|error| error.to_string())?;
         store
-            .create_calendar(&format!("{uid}.ics"), &calendar)
+            .create_calendar(&format!("{uid}.ics"), calendar)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }

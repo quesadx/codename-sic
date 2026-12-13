@@ -8,8 +8,8 @@ use calcard::icalendar::{
     ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
     ICalendarParameterName, ICalendarProperty, ICalendarValue, ICalendarValueType,
 };
-use jiff::Timestamp;
-use jiff::civil::{Date, Time};
+use jiff::civil::{Date, Time, Weekday};
+use jiff::{Span, Timestamp};
 
 use crate::{
     CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, LINK_PROPERTY,
@@ -68,6 +68,48 @@ impl CalendarFile {
                 components: vec![root, event],
             },
         })
+    }
+
+    /// Like [`from_event`](Self::from_event), repeating weekly on `days` until the end of
+    /// `until` (forever when None). DTSTART moves to the first listed weekday on or after
+    /// `fields.date`, so the series never starts on a day it does not occur.
+    pub fn from_weekly_event(
+        uid: &str,
+        fields: &EventFields,
+        days: &[Weekday],
+        until: Option<Date>,
+    ) -> Result<Self, Error> {
+        if days.is_empty() {
+            return Err(Error::InvalidEvent("no weekday to repeat on".to_string()));
+        }
+        let mut first = fields.clone();
+        for ahead in 0..7 {
+            let date = fields
+                .date
+                .checked_add(Span::new().days(ahead))
+                .map_err(|error| Error::InvalidEvent(error.to_string()))?;
+            if days.contains(&date.weekday()) {
+                first.date = date;
+                break;
+            }
+        }
+        let by_day: Vec<&str> = days.iter().map(|day| weekday_code(*day)).collect();
+        let mut rule = format!("FREQ=WEEKLY;BYDAY={}", by_day.join(","));
+        // Floating DTSTART takes a floating UNTIL (RFC 5545); an all-day one a date.
+        if let Some(until) = until {
+            let stamp = until.strftime("%Y%m%d");
+            if first.time.is_some() {
+                rule.push_str(&format!(";UNTIL={stamp}T235959"));
+            } else {
+                rule.push_str(&format!(";UNTIL={stamp}"));
+            }
+        }
+        let text = Self::from_event(uid, &first)?.to_ical().replacen(
+            "END:VEVENT",
+            &format!("RRULE:{rule}\r\nEND:VEVENT"),
+            1,
+        );
+        Self::parse(&text)
     }
 
     /// Replace SUMMARY and DTSTART of the VEVENT with `uid`.
@@ -312,6 +354,18 @@ fn datetime_partial(local: jiff::civil::DateTime) -> calcard::common::PartialDat
     }
 }
 
+fn weekday_code(day: Weekday) -> &'static str {
+    match day {
+        Weekday::Monday => "MO",
+        Weekday::Tuesday => "TU",
+        Weekday::Wednesday => "WE",
+        Weekday::Thursday => "TH",
+        Weekday::Friday => "FR",
+        Weekday::Saturday => "SA",
+        Weekday::Sunday => "SU",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,6 +400,39 @@ mod tests {
             .next()
             .expect("event")
             .expect("valid")
+    }
+
+    #[test]
+    fn a_weekly_event_starts_on_its_first_weekday_and_ends_at_until() {
+        let fields = fields("Algorithms", date(2026, 12, 11), Some(time(10, 0, 0, 0)));
+        let file = CalendarFile::from_weekly_event(
+            "algo",
+            &fields,
+            &[Weekday::Monday, Weekday::Wednesday],
+            Some(date(2026, 12, 23)),
+        )
+        .expect("weekly");
+
+        let ical = file.to_ical();
+        // calcard reorders the rule parts when it serializes.
+        for part in ["FREQ=WEEKLY", "BYDAY=MO,WE", "UNTIL=20261223T235959"] {
+            assert!(ical.contains(part), "{part} in {ical}");
+        }
+        let starts: Vec<String> = file
+            .occurrences()
+            .iter()
+            .map(|o| o.start.to_string())
+            .collect();
+        // Friday the 11th moves to Monday the 14th; the 23rd is included.
+        assert_eq!(
+            starts,
+            [
+                "2026-12-14T10:00:00",
+                "2026-12-16T10:00:00",
+                "2026-12-21T10:00:00",
+                "2026-12-23T10:00:00"
+            ]
+        );
     }
 
     #[test]
