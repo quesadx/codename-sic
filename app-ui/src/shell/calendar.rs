@@ -1004,12 +1004,12 @@ impl Shell {
                                                 .id("calendar-editor-series")
                                                 .test_support()
                                                 .aria_label(
-                                                    "Series - only the stored occurrence is shown",
+                                                    "Series - edits apply to every occurrence",
                                                 )
                                                 .text_xs()
                                                 .text_color(muted)
                                                 .child(
-                                                    "Series - only the stored occurrence is shown",
+                                                    "Series - edits apply to every occurrence",
                                                 ),
                                         )
                                                 })

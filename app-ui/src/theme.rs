@@ -10,12 +10,12 @@ use std::borrow::Cow;
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
 use gpui_kit::{App, Hsla, font, px, rgb};
 
-/// The bundled Lilex faces, so the app does not depend on system fonts.
+/// The bundled IBM Plex Sans faces, so the app does not depend on system fonts.
 const FONTS: &[&[u8]] = &[
-    include_bytes!("../assets/fonts/Lilex-Regular.ttf"),
-    include_bytes!("../assets/fonts/Lilex-Bold.ttf"),
-    include_bytes!("../assets/fonts/Lilex-Italic.ttf"),
-    include_bytes!("../assets/fonts/Lilex-BoldItalic.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
+    include_bytes!("../assets/fonts/IBMPlexSans-BoldItalic.ttf"),
 ];
 
 /// The single accent colour in the dark theme (PRODUCT: one accent).
@@ -72,7 +72,7 @@ pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
 pub fn init(cx: &mut App, preference: app_runtime::Theme) {
     let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        tracing::warn!(%error, "could not load the bundled Lilex fonts");
+        tracing::warn!(%error, "could not load the bundled IBM Plex Sans fonts");
     }
     apply(cx, preference);
 }
@@ -85,9 +85,9 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        // One family everywhere; bundle version 2.700 (OFL-1.1, see app-ui/assets/fonts).
-        theme.font_family = "Lilex".into();
-        theme.mono_font_family = "Lilex".into();
+        // One family everywhere; bundle version 1.3.6 (OFL-1.1, see app-ui/assets/fonts).
+        theme.font_family = "IBM Plex Sans".into();
+        theme.mono_font_family = "IBM Plex Sans".into();
         // Matches shell::BASE_MONO_SIZE; the shell rescales both sizes for zoom.
         theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
         // Sharp corners everywhere; a rounded control would break the world.
@@ -205,8 +205,8 @@ mod tests {
             gpui_kit::init(cx);
             init(cx, app_runtime::Theme::Dark);
             let theme = cx.theme();
-            assert_eq!(theme.font_family.as_ref(), "Lilex");
-            assert_eq!(theme.mono_font_family.as_ref(), "Lilex");
+            assert_eq!(theme.font_family.as_ref(), "IBM Plex Sans");
+            assert_eq!(theme.mono_font_family.as_ref(), "IBM Plex Sans");
             // The rem base is 16; the UI roles step down to 14 and 12 through
             // `text_sm` / `text_xs`, and the editor reads at the same 14.
             assert_eq!(theme.font_size, px(crate::scale::BASE_PX));

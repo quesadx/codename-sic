@@ -44,7 +44,7 @@ impl Shell {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
             match &self.calendar_data {
-                CalendarLoad::Loaded(data) => cells.push(count_label(data.items.len(), "event")),
+                CalendarLoad::Loaded(data) => cells.push(count_label(data.event_count(), "event")),
                 _ => cells.push("Calendar".to_owned()),
             }
             if let Some(view) = self.calendar_view() {

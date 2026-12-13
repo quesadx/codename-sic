@@ -41,8 +41,8 @@ surface instead of a second copy of the tree.
 - Multi-day events render on every day they cover. All-day `DTEND` stays exclusive, a
   timed end at midnight does not cover the next day, and a duration resolves from the
   start.
-- Recurrence is marked with `↻`, not expanded: only the stored occurrence is shown. The
-  event editor says so when it edits a series.
+- Recurring events show on every occurrence, marked with `↻`; EXDATE days and moved
+  instances are honoured. Editing opens the whole series and the editor says so.
 
 ## Projects
 

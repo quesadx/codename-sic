@@ -84,7 +84,7 @@ captured under X11.
   Day panel beside them (events and open tasks due that day), multi-day events,
   reminders while the app runs, ICS import/export. An event may link to one project
   folder, folder or note through a grouped picker. Events carry free-text categories,
-  and the calendar filters by them. Recurrence is marked, not expanded. CalDAV sync is
+  and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
   deferred (D-0034).
 - **Projects:** a folder listed in `.ksic/projects.json` or holding a `.git`; ksic writes
   nothing inside it. Each has a hub tab: description, README, progress, open tasks,

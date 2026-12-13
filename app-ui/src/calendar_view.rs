@@ -6,7 +6,9 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use app_calendar::{CalendarEvent, CalendarStore, EventEnd, EventStatus, EventTime, StoreError};
+use app_calendar::{
+    CalendarEvent, CalendarStore, EventEnd, EventStatus, EventTime, Occurrence, StoreError,
+};
 use jiff::Span;
 use jiff::civil::{Date, Time};
 
@@ -97,6 +99,15 @@ impl CalendarData {
             .filter(move |item| item.start <= date && date <= item.last)
     }
 
+    /// Stored events, not occurrences: a series counts once.
+    pub(crate) fn event_count(&self) -> usize {
+        self.items
+            .iter()
+            .map(|item| (&item.name, &item.uid))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
     /// Categories present in the loaded events, case-insensitively unique and sorted.
     pub(crate) fn categories(&self) -> Vec<String> {
         let mut categories = BTreeSet::new();
@@ -150,9 +161,10 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     for name in names {
         match store.read_calendar(&name) {
             Ok(stored) => {
+                let occurrences = stored.calendar.occurrences();
                 for event in stored.calendar.events() {
                     match event {
-                        Ok(event) => collect(&name, &event, &mut data),
+                        Ok(event) => collect(&name, &event, &occurrences, &mut data),
                         Err(error) => data.warnings.push(format!("{name}: {error}")),
                     }
                 }
@@ -169,7 +181,9 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     Ok(data)
 }
 
-fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
+/// A recurring event becomes one item per occurrence, each keeping the stored span.
+/// If expansion yields none (a rule `calcard` rejects), the stored occurrence shows.
+fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: &mut CalendarData) {
     if event.status == Some(EventStatus::Cancelled) {
         return;
     }
@@ -184,17 +198,42 @@ fn collect(name: &str, event: &CalendarEvent, data: &mut CalendarData) {
     } else {
         event.summary.clone()
     };
-    data.items.push(CalendarItem {
+    let last = last_day(&event.start, event.end.as_ref());
+    let item = CalendarItem {
         name: name.to_owned(),
         uid: event.uid.clone(),
         start,
-        last: last_day(&event.start, event.end.as_ref()),
+        last,
         time,
         summary,
         recurring: event.recurring,
         link: event.link.clone(),
         categories: event.categories.clone(),
-    });
+    };
+    let span = last - start;
+    let mut expanded = false;
+    for occurrence in occurrences
+        .iter()
+        .filter(|o| event.recurring && o.uid == event.uid)
+    {
+        let first = occurrence.start.date();
+        let Ok(last) = first.checked_add(span) else {
+            continue;
+        };
+        expanded = true;
+        data.items.push(CalendarItem {
+            start: first,
+            last,
+            time: item
+                .time
+                .as_ref()
+                .map(|_| occurrence.start.strftime("%H:%M").to_string()),
+            ..item.clone()
+        });
+    }
+    if !expanded {
+        data.items.push(item);
+    }
 }
 
 /// The last civil day an event covers.
@@ -364,7 +403,7 @@ mod tests {
                     "recurring",
                     "20261126T100000",
                     "Weekly",
-                    "RRULE:FREQ=WEEKLY\r\n"
+                    "RRULE:FREQ=WEEKLY;COUNT=1\r\n"
                 ),
             )),
         );
@@ -642,7 +681,7 @@ mod tests {
     }
 
     #[test]
-    fn a_recurring_multi_day_event_keeps_its_stored_span() {
+    fn a_recurring_multi_day_event_repeats_with_its_stored_span() {
         let temp = tempfile::tempdir().expect("temp");
         let root = temp.path().join("calendar");
         write_calendar(
@@ -663,7 +702,9 @@ mod tests {
         assert_eq!(item.last, date(2026, 11, 26));
         assert_eq!(data.events_on(date(2026, 11, 25)).count(), 1);
         assert_eq!(data.events_on(date(2026, 11, 26)).count(), 1);
-        assert_eq!(data.events_on(date(2026, 12, 2)).count(), 0, "not expanded");
+        assert_eq!(data.events_on(date(2026, 12, 2)).count(), 1);
+        assert_eq!(data.events_on(date(2026, 12, 3)).count(), 1);
+        assert_eq!(data.events_on(date(2026, 12, 4)).count(), 0);
         assert_eq!(item.text_on(date(2026, 11, 25)), "↻ Series");
         assert_eq!(item.text_on(date(2026, 11, 26)), "↳ Series");
     }

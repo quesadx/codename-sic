@@ -182,7 +182,8 @@ fn calendar_month_shows_events_and_navigates(cx: &mut TestAppContext) {
         assert_eq!(window.find_all_by_label("Release day").len(), 2);
         // The grid cell and the Day panel both list the timed event.
         assert_eq!(window.find_all_by_label("09:00 Standup").len(), 2);
-        assert_eq!(window.find_all_by_label("12:00 ↻ Weekly").len(), 1);
+        // The series repeats on every matching day the grid shows; how many depends on today.
+        assert!(window.find_all_by_label("12:00 ↻ Weekly").len() > 1);
         assert!(window.try_find_by_label("Hidden").is_none());
 
         // Selected day follows the arrow keys; pagedown moves a month and t returns.
@@ -1503,7 +1504,7 @@ fn the_event_editor_marks_a_series(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("calendar-editor-series").label(),
-            Some("Series - only the stored occurrence is shown")
+            Some("Series - edits apply to every occurrence")
         );
     })
     .expect("series line");

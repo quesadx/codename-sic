@@ -37,8 +37,8 @@ appearance.
 
 ## Type
 
-- One font: Lilex (OFL-1.1) for the UI and the editor, bundled so the app does not
-  depend on system fonts. Editor 14px.
+- One font: IBM Plex Sans (OFL-1.1) for the UI and the editor, bundled so the app does
+  not depend on system fonts. Editor 14px.
 - UI text has two sizes: 14px controls and body, 12px metadata and status. Every
   button label uses the 14px control size; metadata, section labels and the status bar
   are the only roles that step down. No display sizes and no bold in the UI chrome;
@@ -192,7 +192,7 @@ so zoom scales the whole app.
   backdrop. The command palette lists notes, search, `Capture task or event`, every view (Garden included), Open inbox, Tasks by due,
   both task groupings, New calendar event, ICS and quit. The event form has categories
   and a grouped Link select; both show their values as one line. A recurring event's
-  editor shows a muted "Series - only the stored occurrence is shown" line; a short
+  editor shows a muted "Series - edits apply to every occurrence" line; a short
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
   and click paths.
