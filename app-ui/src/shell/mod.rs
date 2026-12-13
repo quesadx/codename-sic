@@ -616,6 +616,9 @@ struct CalendarView {
     message: Option<String>,
     /// Last import/export result, kept across the reload that follows it.
     notice: Option<String>,
+    /// Keyboard row in the Day panel, for the day it was set on; None keeps the keys
+    /// on the grid.
+    day_row: Option<(jiff::civil::Date, usize)>,
 }
 
 /// Projects, open notes and the rest of the vault, grouped for the event Link picker.
@@ -648,6 +651,7 @@ impl CalendarView {
             category: None,
             message: None,
             notice: None,
+            day_row: None,
         }
     }
 }

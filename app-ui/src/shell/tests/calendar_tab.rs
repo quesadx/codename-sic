@@ -2253,3 +2253,59 @@ fn the_event_form_takes_its_date_from_the_shared_picker(cx: &mut TestAppContext)
         "{saved}"
     );
 }
+
+#[gpui_kit::test]
+fn the_calendar_day_panel_works_by_keyboard(cx: &mut TestAppContext) {
+    let (temp, _) = calendar_task_fixture();
+    let tasks = temp.path().join("tasks.md");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    let row = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.day_cursor());
+
+    // L enters the list on its first row; Down walks tasks, then events; Up stops at 0.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("l", cx);
+    })
+    .expect("enter the Day panel");
+    assert_eq!(row(cx), Some(0));
+    cx.update_window(handle, |_, window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("up", cx);
+    })
+    .expect("walk the rows");
+    // Two tasks, two events: rows 0..=3, clamped at the last.
+    assert_eq!(row(cx), Some(2));
+
+    // Back to the first row, Space toggles the task there without leaving the calendar.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("up", cx);
+        window.press("up", cx);
+        window.press("space", cx);
+    })
+    .expect("toggle the first task");
+    cx.run_until_parked();
+    assert!(
+        fs::read_to_string(&tasks)
+            .expect("tasks")
+            .contains("- [x] today task"),
+        "Space toggled the source note"
+    );
+
+    // Escape from the list returns to the grid first instead of closing the calendar.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+    })
+    .expect("leave the list");
+    assert_eq!(row(cx), None);
+    assert!(
+        cx.update(|cx| shell.read(cx).view_active()),
+        "still on the calendar"
+    );
+}

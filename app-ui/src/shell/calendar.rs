@@ -145,6 +145,10 @@ impl Shell {
     }
 
     pub(super) fn calendar_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.day_cursor().is_some() || key == "l" {
+            self.day_list_key(key, window, cx);
+            return;
+        }
         match key {
             "escape" => self.close_calendar(window, cx),
             "left" => self.move_calendar_day(-1, cx),
@@ -163,6 +167,79 @@ impl Shell {
             "e" => self.open_ics_prompt(PaletteMode::ExportIcs, window, cx),
             _ => {}
         }
+    }
+
+    /// The Day panel's keyboard row, if it is on the selected day and still exists.
+    pub(super) fn day_cursor(&self) -> Option<usize> {
+        let view = self.calendar_view()?;
+        let (day, row) = view.day_row?;
+        (day == view.anchor && row < self.day_targets().len()).then_some(row)
+    }
+
+    /// Open tasks due the selected day, in vault-index order.
+    fn due_task_indices(&self, day: jiff::civil::Date) -> Vec<usize> {
+        let day_text = day.to_string();
+        match &self.tasks {
+            TaskList::Loaded(tasks) => tasks
+                .iter()
+                .enumerate()
+                .filter(|(_, task)| {
+                    task.status == TaskStatus::Todo.as_str()
+                        && task.due.as_deref() == Some(day_text.as_str())
+                })
+                .map(|(index, _)| index)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The Day panel's rows in paint order: due tasks, then all-day, then timed events.
+    fn day_targets(&self) -> Vec<DayTarget> {
+        let Some(view) = self.calendar_view() else {
+            return Vec::new();
+        };
+        let mut targets: Vec<DayTarget> = self
+            .due_task_indices(view.anchor)
+            .into_iter()
+            .map(DayTarget::Task)
+            .collect();
+        if let CalendarLoad::Loaded(data) = &self.calendar_data {
+            targets.extend(
+                day_events(data, view.anchor, view.category.as_deref())
+                    .into_iter()
+                    .map(|item| DayTarget::Event(item.name.clone(), item.uid.clone())),
+            );
+        }
+        targets
+    }
+
+    /// Keys while the Day panel owns the keyboard. L moves in from the grid and back;
+    /// Up and Down walk the rows, Enter opens one, Space toggles a task.
+    fn day_list_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let targets = self.day_targets();
+        let cursor = self.day_cursor();
+        let next = match key {
+            "l" | "escape" if cursor.is_some() => None,
+            "l" if !targets.is_empty() => Some(0),
+            "down" => cursor.map(|row| (row + 1).min(targets.len() - 1)),
+            "up" => cursor.map(|row| row.saturating_sub(1)),
+            "enter" | "space" => {
+                match (cursor.and_then(|row| targets.get(row)), key) {
+                    (Some(DayTarget::Task(index)), "enter") => self.open_task(*index, window, cx),
+                    (Some(DayTarget::Task(index)), _) => self.toggle_task(*index, window, cx),
+                    (Some(DayTarget::Event(name, uid)), "enter") => {
+                        self.edit_calendar_event(name, uid.clone(), window, cx);
+                    }
+                    _ => {}
+                }
+                cursor
+            }
+            _ => cursor,
+        };
+        if let Some(view) = self.calendar_view_mut() {
+            view.day_row = next.map(|row| (view.anchor, row));
+        }
+        cx.notify();
     }
 
     pub(super) fn set_calendar_message(&mut self, message: String, cx: &mut Context<Self>) {
@@ -1367,8 +1444,6 @@ impl Shell {
 
     /// The Day panel: open tasks due the selected day, then all-day events, then timed
     /// events, all as shared item rows. Task and event loads fail independently.
-    // shortcut: the panel is pointer-first, add a focus model when it becomes a primary
-    // task surface.
     fn calendar_day_panel(&self, width: f32, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1381,21 +1456,10 @@ impl Shell {
         let day = view.anchor;
         let category = view.category.as_deref();
         let label = calendar_view::day_label(day, today);
-        let day_text = day.to_string();
 
         let mut body: Vec<AnyElement> = Vec::new();
-        let due_tasks: Vec<usize> = match &self.tasks {
-            TaskList::Loaded(tasks) => tasks
-                .iter()
-                .enumerate()
-                .filter(|(_, task)| {
-                    task.status == TaskStatus::Todo.as_str()
-                        && task.due.as_deref() == Some(day_text.as_str())
-                })
-                .map(|(index, _)| index)
-                .collect(),
-            _ => Vec::new(),
-        };
+        let due_tasks = self.due_task_indices(day);
+        let cursor = self.day_cursor();
         let task_count = due_tasks.len();
         match &self.tasks {
             TaskList::Loading => body.push(
@@ -1419,7 +1483,13 @@ impl Shell {
             )),
             TaskList::Loaded(_) => {
                 for (position, index) in due_tasks.into_iter().enumerate() {
-                    body.push(self.day_task_row(position, index, width, cx));
+                    body.push(self.day_task_row(
+                        position,
+                        index,
+                        width,
+                        cursor == Some(position),
+                        cx,
+                    ));
                 }
             }
         }
@@ -1437,15 +1507,7 @@ impl Shell {
                 ));
             }
             CalendarLoad::Loaded(data) => {
-                let all_day = data
-                    .events_on(day)
-                    .filter(|item| item.has_category(category))
-                    .filter(|item| item.time.is_none());
-                let timed = data
-                    .events_on(day)
-                    .filter(|item| item.has_category(category))
-                    .filter(|item| item.time.is_some());
-                let events: Vec<_> = all_day.chain(timed).collect();
+                let events = day_events(data, day, category);
                 event_count = events.len();
                 // Tasks are part of "this day is empty", so wait for their load:
                 // a "Nothing on this day" under "Loading tasks…" would be a lie.
@@ -1466,7 +1528,14 @@ impl Shell {
                     );
                 }
                 for (position, item) in events.into_iter().enumerate() {
-                    body.push(self.day_event_row(position, item, day, width, cx));
+                    body.push(self.day_event_row(
+                        position,
+                        item,
+                        day,
+                        width,
+                        cursor == Some(task_count + position),
+                        cx,
+                    ));
                 }
             }
         }
@@ -1544,6 +1613,7 @@ impl Shell {
         position: usize,
         index: usize,
         width: f32,
+        selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let TaskList::Loaded(tasks) = &self.tasks else {
@@ -1565,7 +1635,7 @@ impl Shell {
             context,
             date,
             closed: false,
-            selected: false,
+            selected,
             stacked: item_row::item_row_stacked(&task.title, &meta, width),
         };
         let actions = ItemRowActions {
@@ -1588,6 +1658,7 @@ impl Shell {
         item: &crate::calendar_view::CalendarItem,
         day: jiff::civil::Date,
         width: f32,
+        selected: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text = item.day_text_on(day);
@@ -1649,7 +1720,7 @@ impl Shell {
             context,
             date: String::new(),
             closed: false,
-            selected: false,
+            selected,
         };
         let actions = ItemRowActions {
             open: cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -2235,4 +2306,27 @@ pub(super) fn new_event_uid() -> String {
         jiff::Timestamp::now().as_nanosecond(),
         std::process::id()
     )
+}
+
+/// One row of the Day panel, for the keyboard.
+enum DayTarget {
+    Task(usize),
+    /// Event name and uid, as `edit_calendar_event` takes them.
+    Event(String, String),
+}
+
+/// The day's events as the panel lists them: all-day first, then timed.
+fn day_events<'a>(
+    data: &'a CalendarData,
+    day: jiff::civil::Date,
+    category: Option<&str>,
+) -> Vec<&'a crate::calendar_view::CalendarItem> {
+    let on_day = || {
+        data.events_on(day)
+            .filter(move |item| item.has_category(category))
+    };
+    on_day()
+        .filter(|item| item.time.is_none())
+        .chain(on_day().filter(|item| item.time.is_some()))
+        .collect()
 }
