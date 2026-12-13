@@ -133,13 +133,17 @@ so zoom scales the whole app.
   the Day panel is its right column (under the grid when narrow). A month cell lists up
   to three items, events then due tasks, then `+n`; today stays accent. The Day panel
   lists open tasks due that day, then all-day events, then timed events, as shared item
-  rows; a task marker toggles in place, an event row opens the editor. The empty
-  calendar says No events yet and offers New event; saving creates `calendar/`.
+  rows; a task marker toggles in place, an event row opens the editor. An empty
+  calendar is still a calendar: the grid, the header (with New event) and the Day panel
+  always draw, the Day panel reads Nothing on this day, and saving the first event
+  creates `calendar/`. Week columns list due tasks beside events, as month cells do,
+  and the grid holds its place while events load.
 - Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
-  directory and file name, or the full path when those collide. There is no second
+  directory and file name, or the full path when those collide. Note tabs hide the
+  Markdown suffix, like the tree, Home and search. There is no second
   header row under the tabs. View tabs (Home, Tasks, Calendar, Projects, Garden, a
   project hub) sit in the same strip, named for the view or the project, and their close
   control closes the view.

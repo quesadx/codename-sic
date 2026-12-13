@@ -341,6 +341,25 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn calendar_week_columns_list_due_tasks_beside_events(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_task_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("calendar-week", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("calendar-week-grid").is_some());
+        assert_eq!(
+            window.find(format!("calendar-task-{today}-0")).label(),
+            Some("[ ] today task")
+        );
+    })
+    .expect("week view lists due tasks");
+}
+
+#[gpui_kit::test]
 fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
     let (temp, today) = calendar_task_fixture();
     let tasks = temp.path().join("tasks.md");
@@ -784,14 +803,10 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        let empty = window
-            .find("calendar-empty")
-            .label()
-            .expect("empty label")
-            .to_owned();
-        assert!(empty.contains("No events yet"), "{empty}");
-        // The empty state offers the first event, not a folder chore.
-        assert!(window.try_find("calendar-empty-new").is_some());
+        // A vault with no event still shows the calendar, with New event in its header.
+        assert!(window.try_find("calendar-month-grid").is_some());
+        assert!(window.try_find("calendar-new").is_some());
+        assert!(window.try_find("calendar-day-empty").is_some());
     })
     .expect("missing calendar folder");
 
@@ -833,10 +848,10 @@ fn calendar_missing_folder_and_bad_resource_are_visible(cx: &mut TestAppContext)
     .expect("warning and good sibling");
 }
 
-/// A vault whose `calendar/` exists but holds no event shows the calendar's
-/// empty state, not a month of blank cells waiting for content.
+/// A vault whose `calendar/` exists but holds no event still shows the grid: an empty
+/// calendar is a calendar, not a separate screen.
 #[gpui_kit::test]
-fn calendar_with_an_empty_folder_shows_the_empty_state(cx: &mut TestAppContext) {
+fn calendar_with_an_empty_folder_still_shows_the_grid(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("note.md"), "# Note\n");
     fs::create_dir_all(temp.path().join("calendar")).expect("calendar folder");
@@ -846,14 +861,9 @@ fn calendar_with_an_empty_folder_shows_the_empty_state(cx: &mut TestAppContext) 
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("calendar-month-grid").is_none());
-        let empty = window
-            .find("calendar-empty")
-            .label()
-            .expect("empty label")
-            .to_owned();
-        assert!(empty.contains("No events yet"), "{empty}");
-        assert!(window.try_find("calendar-empty-new").is_some());
+        assert!(window.try_find("calendar-month-grid").is_some());
+        assert!(window.try_find("calendar-new").is_some());
+        assert!(window.try_find("calendar-day-empty").is_some());
     })
     .expect("empty calendar folder");
 }
@@ -1505,7 +1515,7 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("calendar-empty").is_some());
+        assert!(window.try_find("calendar-month-grid").is_some());
         window.press("n", cx);
         window.render_frame(cx);
 

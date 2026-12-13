@@ -983,8 +983,9 @@ impl Shell {
             let label = labels[note_ordinal].clone();
             note_ordinal += 1;
             let group = format!("tab-hover:{}", tab.path);
+            // The tree, Home and search hide the Markdown suffix; a tab says the same.
             let mut item = TabItem::new()
-                .label(label)
+                .label(display_name(&label).to_owned())
                 .group(group.clone())
                 .aria_label(format!(
                     "{}{}",

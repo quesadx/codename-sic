@@ -1197,16 +1197,18 @@ impl Shell {
             });
 
         let body = match &self.calendar_data {
+            // The grid keeps its place while events load, so the tab never flashes a
+            // blank pane; the Day panel carries the `Loading calendar…` line.
             CalendarLoad::Loading => {
-                centered_message("calendar-loading", "Loading calendar…".to_owned(), muted)
-                    .into_any_element()
+                let none = CalendarData::default();
+                match view.span {
+                    CalendarSpan::Month => self.calendar_month(&none, view, today, cx),
+                    CalendarSpan::Week => self.calendar_week(&none, view, today, cx),
+                }
             }
             CalendarLoad::Error(error) => self.calendar_error_body(error.clone(), cx),
-            // The empty state is the calendar's, not the folder's: a vault whose
-            // `calendar/` exists but holds no event has nothing to show either.
-            CalendarLoad::Loaded(data) if data.missing || data.items.is_empty() => {
-                self.calendar_empty_body(data.missing, cx)
-            }
+            // An empty calendar still draws the grid: due tasks and today live there, and
+            // a blank first visit reads as broken. The Day panel says the day is quiet.
             CalendarLoad::Loaded(data) => match view.span {
                 CalendarSpan::Month => self.calendar_month(data, view, today, cx),
                 CalendarSpan::Week => self.calendar_week(data, view, today, cx),
@@ -1340,30 +1342,19 @@ impl Shell {
                 // a "Nothing on this day" under "Loading tasks…" would be a lie.
                 if event_count == 0 && task_count == 0 && matches!(self.tasks, TaskList::Loaded(_))
                 {
-                    // A missing calendar folder is the calendar's empty state, so it
-                    // takes the shared label + hint; a quiet day is just a line.
-                    if data.missing {
-                        body.push(
-                            empty_state_hint(
-                                "No events yet",
-                                "The calendar folder appears with the first one.",
-                                cx,
-                            )
+                    // A missing `calendar/` folder is not the user's concern; a quiet
+                    // day reads the same whether or not the folder exists yet.
+                    body.push(
+                        div()
+                            .id("calendar-day-empty")
+                            .test_support()
+                            .aria_label("Nothing on this day")
+                            .p_3()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("Nothing on this day")
                             .into_any_element(),
-                        );
-                    } else {
-                        body.push(
-                            div()
-                                .id("calendar-day-empty")
-                                .test_support()
-                                .aria_label("Nothing on this day")
-                                .p_3()
-                                .text_sm()
-                                .text_color(muted)
-                                .child("Nothing on this day")
-                                .into_any_element(),
-                        );
-                    }
+                    );
                 }
                 for (position, item) in events.into_iter().enumerate() {
                     body.push(self.day_event_row(position, item, day, width, cx));
@@ -1591,37 +1582,21 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The body shown while the calendar has no event. Saving the first event
-    /// creates the vdir folder, so the empty state offers that step directly.
-    /// It shares the content-empty pattern with the note and garden states.
-    ///
-    /// `missing` keeps the hint honest: an existing folder has nothing to create.
-    pub(super) fn calendar_empty_body(&self, missing: bool, cx: &mut Context<Self>) -> AnyElement {
-        let hint = if missing {
-            format!(
-                "Events are saved as .ics files in {CALENDAR_DIR}/; the folder appears with the first one."
-            )
-        } else {
-            format!("Events are saved as .ics files in {CALENDAR_DIR}/.")
-        };
-        let actions = vec![
-            Button::new("calendar-empty-new")
-                .label("New event")
-                .small()
-                .ghost()
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.new_calendar_event(window, cx);
-                }))
-                .into_any_element(),
-        ];
-        centered_hint_message(
-            "calendar-empty",
-            "No events yet".to_owned(),
-            hint,
-            cx,
-            actions,
-        )
-        .into_any_element()
+    /// Open tasks by due date, as indices into the loaded list. Month cells and week
+    /// columns both list them beside events, so the grid shows what is due, not only
+    /// what is scheduled.
+    fn open_tasks_by_due(&self) -> BTreeMap<&str, Vec<usize>> {
+        let mut due_tasks: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        if let TaskList::Loaded(tasks) = &self.tasks {
+            for (index, task) in tasks.iter().enumerate() {
+                if task.status == TaskStatus::Todo.as_str()
+                    && let Some(due) = task.due.as_deref()
+                {
+                    due_tasks.entry(due).or_default().push(index);
+                }
+            }
+        }
+        due_tasks
     }
 
     pub(super) fn calendar_month(
@@ -1644,17 +1619,7 @@ impl Shell {
                     .child(label),
             );
         }
-        // Open tasks by due date, as indices into the loaded list.
-        let mut due_tasks: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-        if let TaskList::Loaded(tasks) = &self.tasks {
-            for (index, task) in tasks.iter().enumerate() {
-                if task.status == TaskStatus::Todo.as_str()
-                    && let Some(due) = task.due.as_deref()
-                {
-                    due_tasks.entry(due).or_default().push(index);
-                }
-            }
-        }
+        let due_tasks = self.open_tasks_by_due();
         let days = calendar_view::month_days(view.anchor);
         let mut weeks = Vec::with_capacity(6);
         for week in days.chunks(7) {
@@ -1694,6 +1659,7 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let days = calendar_view::week_days(view.anchor);
         let category = view.category.as_deref();
+        let due_tasks = self.open_tasks_by_due();
         let mut columns = Vec::with_capacity(7);
         for (index, day) in days.iter().enumerate() {
             let date = *day;
@@ -1711,6 +1677,20 @@ impl Shell {
                     date,
                     cx,
                 ));
+            }
+            if let TaskList::Loaded(tasks) = &self.tasks {
+                let due = due_tasks
+                    .get(date.to_string().as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                for (slot, task_index) in due.iter().enumerate() {
+                    if let Some(task) = tasks.get(*task_index) {
+                        children.push(calendar_task_pill(
+                            format!("calendar-task-{date}-{slot}"),
+                            task,
+                            muted,
+                        ));
+                    }
+                }
             }
             columns.push(
                 div()
