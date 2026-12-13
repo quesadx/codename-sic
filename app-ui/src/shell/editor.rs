@@ -318,8 +318,9 @@ impl Shell {
     }
 
     /// ctrl-s: re-read the file, then write only if nobody changed it under us.
-    // shortcut: the guard read and the save run on the UI thread; move them to the
-    // background executor when notes grow large.
+    ///
+    /// The guard read and the atomic write run in the background; the landing marks
+    /// the tab saved as of the text snapshotted here, so keys typed meanwhile stay dirty.
     pub(super) fn save_note(&mut self, _: &SaveNote, window: &mut Window, cx: &mut Context<Self>) {
         // The event form is modal; saving the note behind it would write a file
         // the user cannot see instead of the event they are editing.
@@ -329,10 +330,60 @@ impl Shell {
         if self.active.is_none() {
             return;
         }
-        self.try_save_active(cx);
+        self.start_save_active(window, cx);
+    }
+
+    fn start_save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.active else {
+            return;
+        };
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let Some(note) = self.note_mut(index) else {
+            return;
+        };
+        // A detected conflict stays until the user reloads or overwrites.
+        if note.conflict || note.saving {
+            return;
+        }
+        let (loaded_hash, text) = match &note.body {
+            NoteBody::Loaded { hash, editor, .. } => (*hash, editor.read(cx).text().to_owned()),
+            _ => return,
+        };
+        note.saving = true;
+        let path = note.path.clone();
+        let work_path = path.clone();
+        let snapshot = text.clone();
+        self.spawn_guarded(
+            window,
+            cx,
+            move || match vault.read_note(&work_path) {
+                Ok(disk) if disk.hash == loaded_hash => vault
+                    .write_note(&work_path, &text)
+                    .map_err(|error| SaveError::Write(error.to_string())),
+                _ => Err(SaveError::Conflict),
+            },
+            |_| true,
+            move |shell, result, window, cx| {
+                // The tab may have closed or been renamed while the write ran.
+                if let Some(note) = shell.notes_mut().find(|note| note.path == path) {
+                    note.saving = false;
+                    match result {
+                        Ok(hash) => note.finish_save(snapshot, hash, cx),
+                        Err(SaveError::Conflict) => {
+                            note.conflict = true;
+                            note.message = None;
+                        }
+                        Err(SaveError::Write(message)) => note.message = Some(message),
+                    }
+                }
+                cx.notify();
+                shell.refresh_tasks_if_visible(window, cx);
+                shell.reindex_links_if_visible(window, cx);
+            },
+        );
         cx.notify();
-        self.refresh_tasks_if_visible(window, cx);
-        self.reindex_links_if_visible(window, cx);
     }
 
     /// Save one tab, re-reading the file first; returns whether the buffer is now safe.
@@ -343,8 +394,9 @@ impl Shell {
         let Some(note) = self.note_mut(index) else {
             return false;
         };
-        // A detected conflict stays until the user reloads or overwrites.
-        if note.conflict {
+        // A detected conflict stays until the user reloads or overwrites. A running
+        // background save would make this guard read see its own write as a conflict.
+        if note.conflict || note.saving {
             return false;
         }
         let (loaded_hash, editor, text) = match &note.body {

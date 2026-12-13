@@ -1143,6 +1143,10 @@ fn reload_keeps_open_dirty_tabs_and_a_deleted_file_is_a_conflict(cx: &mut TestAp
         assert!(!beta.exists(), "reload must not recreate a deleted note");
 
         window.press("ctrl-s", cx);
+    })
+    .expect("save the deleted tab");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_some());
     })

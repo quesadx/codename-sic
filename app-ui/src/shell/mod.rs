@@ -760,6 +760,8 @@ struct NoteView {
     dirty: bool,
     /// Set when the on-disk bytes changed under us; save asks the user to choose.
     conflict: bool,
+    /// A background save is writing; a second save waits for it.
+    saving: bool,
     /// Inline save/switch error, cleared on the next successful action.
     message: Option<String>,
     /// Reading mode: the rendered view replaces the editor.
@@ -775,6 +777,13 @@ struct NoteView {
     preview_state: Entity<TextViewState>,
     /// Incremented per read so a stale result cannot populate this tab.
     load_id: u64,
+}
+
+/// Why a background save did not write.
+enum SaveError {
+    /// The file changed on disk since it was loaded.
+    Conflict,
+    Write(String),
 }
 
 /// Word and character counts for one editor buffer, cached once per edit or frame.
@@ -851,6 +860,7 @@ impl NoteView {
             words: WordCount::default(),
             dirty: false,
             conflict: false,
+            saving: false,
             message: None,
             preview: false,
             live: true,
@@ -950,6 +960,23 @@ impl NoteView {
         self.dirty = false;
         self.conflict = false;
         self.message = preview_refused;
+    }
+
+    /// A background save of `snapshot` landed with `hash`. The tab is saved as of that
+    /// text; anything typed since stays dirty.
+    fn finish_save(&mut self, snapshot: String, hash: blake3::Hash, cx: &App) {
+        let NoteBody::Loaded {
+            saved,
+            hash: loaded_hash,
+            editor,
+        } = &mut self.body
+        else {
+            return;
+        };
+        self.dirty = editor.read(cx).text() != snapshot;
+        *saved = snapshot;
+        *loaded_hash = hash;
+        self.message = None;
     }
 
     fn is_dirty(&self, cx: &App) -> bool {

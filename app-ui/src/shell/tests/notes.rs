@@ -875,6 +875,10 @@ fn reload_returns_focus_to_the_rebuilt_editor(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("ctrl-s", cx);
+    })
+    .expect("save over the external change");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("note-conflict").is_some());
         window.click("note-reload", cx);
@@ -996,4 +1000,56 @@ fn an_external_write_refuses_an_over_limit_preview_and_clears_conflict(cx: &mut 
         assert!(message.contains("Preview is limited"), "{message:?}");
     })
     .expect("external write");
+}
+
+#[gpui_kit::test]
+fn typing_during_a_save_stays_dirty(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    // The save snapshots "…two!"; the next key lands before the write completes.
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+        .expect("start the save");
+    append_to_editor(handle, "?", cx);
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("alpha.md")).expect("saved note"),
+        "# Alpha\n\n- one\n- two!"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(editor_value(shell.read(cx), cx).ends_with('?'));
+        assert!(
+            tab_dirty(window, shell.read(cx), cx),
+            "the later key is unsaved"
+        );
+    })
+    .expect("typed text kept");
+}
+
+#[gpui_kit::test]
+fn a_change_during_a_save_conflicts_instead_of_overwriting(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| window.press("ctrl-s", cx))
+        .expect("start the save");
+    // Lands before the background guard read runs.
+    write(&temp.path().join("alpha.md"), "changed elsewhere\n");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("alpha.md")).expect("note"),
+        "changed elsewhere\n"
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("note-conflict").is_some());
+    })
+    .expect("conflict shown");
 }
