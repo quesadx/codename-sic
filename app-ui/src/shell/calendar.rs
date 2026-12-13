@@ -366,17 +366,13 @@ impl Shell {
         let Some(anchor) = self.calendar_view().map(|view| view.anchor) else {
             return;
         };
-        // A timestamp + pid is unique enough for one local writer; the UID is the name.
-        let uid = format!(
-            "{}-{}@ksic",
-            jiff::Timestamp::now().as_nanosecond(),
-            std::process::id()
-        );
+        let uid = new_event_uid();
         let link_select = self.link_select(link.as_deref(), window, cx);
         let fields = EventFields {
             summary: String::new(),
             date: anchor,
             time: None,
+            end: None,
             link,
             categories: Vec::new(),
         };
@@ -473,6 +469,7 @@ impl Shell {
             summary: event.summary.clone(),
             date,
             time,
+            end: None,
             link: event.link.clone(),
             categories: event.categories.clone(),
         };
@@ -640,16 +637,13 @@ impl Shell {
             summary,
             date,
             time,
+            end: None,
             link,
             categories,
         };
-        let root = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().join(CALENDAR_DIR))
-            .ok_or_else(|| "No vault is open.".to_string())?;
         match &mut editor.source {
             Some(source) => {
+                let root = self.calendar_root()?;
                 let store = CalendarStore::open(root).map_err(|error| error.to_string())?;
                 source
                     .calendar
@@ -665,16 +659,27 @@ impl Shell {
                         other => other.to_string(),
                     })?;
             }
-            None => {
-                let calendar = CalendarFile::from_event(&editor.uid, &fields)
-                    .map_err(|error| error.to_string())?;
-                let store = CalendarStore::create(root).map_err(|error| error.to_string())?;
-                store
-                    .create_calendar(&format!("{}.ics", editor.uid), &calendar)
-                    .map_err(|error| error.to_string())?;
-            }
+            None => self.create_event(&editor.uid, &fields)?,
         }
         Ok(())
+    }
+
+    fn calendar_root(&self) -> Result<std::path::PathBuf, String> {
+        self.vault
+            .as_ref()
+            .map(|view| view.vault.root().join(CALENDAR_DIR))
+            .ok_or_else(|| "No vault is open.".to_string())
+    }
+
+    /// Write a new one-event `.ics`; the form's Save and the capture prompt both end here.
+    pub(super) fn create_event(&self, uid: &str, fields: &EventFields) -> Result<(), String> {
+        let calendar = CalendarFile::from_event(uid, fields).map_err(|error| error.to_string())?;
+        let store =
+            CalendarStore::create(self.calendar_root()?).map_err(|error| error.to_string())?;
+        store
+            .create_calendar(&format!("{uid}.ics"), &calendar)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     /// Delete the edited event's resource after the store's hash check.
@@ -2133,4 +2138,13 @@ pub(super) fn calendar_pill(
                 .child(div().flex_1().min_w_0().truncate().child(summary)),
         )
         .into_any_element()
+}
+
+/// A timestamp + pid is unique enough for one local writer; the UID is the file name.
+pub(super) fn new_event_uid() -> String {
+    format!(
+        "{}-{}@ksic",
+        jiff::Timestamp::now().as_nanosecond(),
+        std::process::id()
+    )
 }

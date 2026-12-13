@@ -33,6 +33,19 @@ pub struct CaptureTime {
     pub text: String,
 }
 
+impl CaptureTime {
+    /// The typed end, else one hour after the start (D-0047). None when that would cross
+    /// midnight (shortcut: events stay on one day, upgrade when the form has an end date).
+    pub fn end_or_hour(&self) -> Option<Time> {
+        self.end.or_else(|| {
+            self.start
+                .checked_add(1.hour())
+                .ok()
+                .filter(|end| *end > self.start)
+        })
+    }
+}
+
 /// One parsed capture line.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capture {
@@ -40,8 +53,7 @@ pub struct Capture {
     pub title: String,
     pub due: Option<Date>,
     pub priority: Option<Priority>,
-    /// Recognised here but not used for tasks: the task keeps it in its title and
-    /// the event path (M15-010) consumes it.
+    /// Makes the line an event; a task would keep it in its title.
     pub time: Option<CaptureTime>,
 }
 

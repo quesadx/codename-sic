@@ -385,6 +385,31 @@ fn hub_new_task_writes_the_projects_tasks_note_and_nothing_else(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_timed_capture_on_a_hub_makes_an_event_linked_to_its_folder(cx: &mut TestAppContext) {
+    let temp = project_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_hub(handle, &shell, "Projects/Sic", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("project-new-task", cx);
+        window.render_frame(cx);
+        window.input("Demo fri 10:00-11:00", cx);
+        window.press("enter", cx);
+    })
+    .expect("capture from the hub");
+    cx.run_until_parked();
+
+    let ics = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("ics"))
+        .next()
+        .expect("one event");
+    assert!(ics.contains("X-SIC-LINK:Projects/Sic"), "{ics}");
+    assert!(!temp.path().join("Projects/Sic/Tasks.md").exists());
+}
+
+#[gpui_kit::test]
 fn a_repository_hub_captures_into_the_inbox_and_stays_clean(cx: &mut TestAppContext) {
     let temp = project_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

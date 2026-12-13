@@ -660,15 +660,22 @@ impl Shell {
             }
             PaletteMode::Capture => {
                 let name = note_name(palette.target.as_deref().unwrap_or(&self.inbox));
-                // The preview under the prompt follows every keystroke.
-                prompt_command(
-                    &palette.state,
-                    format!("Add a task to {name}"),
-                    format!("Add to {name}"),
+                // The preview under the prompt follows every keystroke. A timed line is an
+                // event and goes to the calendar, not to the note.
+                let input = palette.state.read(cx).query(cx).to_string();
+                let timed = app_core::capture::parse(&input, jiff::ZonedDateTime::now().date())
+                    .time
+                    .is_some();
+                let action = if timed {
+                    "Add event".to_owned()
+                } else {
+                    format!("Add to {name}")
+                };
+                prompt_command(&palette.state, format!("Add a task to {name}"), action).on_query(
+                    move |_, _, cx| {
+                        let _ = on_query.update(cx, |_, cx| cx.notify());
+                    },
                 )
-                .on_query(move |_, _, cx| {
-                    let _ = on_query.update(cx, |_, cx| cx.notify());
-                })
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,

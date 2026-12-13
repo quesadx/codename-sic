@@ -24,6 +24,9 @@ pub struct EventFields {
     pub summary: String,
     pub date: Date,
     pub time: Option<Time>,
+    /// Same-day end of a timed event. Written on create only; an update keeps the stored
+    /// end (shortcut: the form has no end field, upgrade when it gets one).
+    pub end: Option<Time>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
     /// Free-text categories written as one `CATEGORIES` entry.
@@ -47,6 +50,15 @@ impl CalendarFile {
         event.add_dtstamp(utc_partial(Timestamp::now()));
         event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
         set_start(&mut event, &start(fields, EventZone::Floating));
+        if let (Some(end), true) = (fields.end, fields.time.is_some()) {
+            set_end(
+                &mut event,
+                &EventEnd::DateTime {
+                    local: fields.date.to_datetime(end),
+                    zone: EventZone::Floating,
+                },
+            )?;
+        }
         set_link(&mut event, fields.link.as_deref());
         set_categories(&mut event, &fields.categories);
 
@@ -311,6 +323,7 @@ mod tests {
             summary: summary.to_string(),
             date,
             time,
+            end: None,
             link: None,
             categories: Vec::new(),
         }

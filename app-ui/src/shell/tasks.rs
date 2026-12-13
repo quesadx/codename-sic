@@ -441,6 +441,10 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
+        if capture.time.is_some() {
+            self.capture_event(&capture, window, cx);
+            return;
+        }
         let title = capture.task_text();
         let target = target.map_or_else(|| self.inbox.clone(), str::to_owned);
         let target = target.as_str();
@@ -521,6 +525,44 @@ impl Shell {
         }
     }
 
+    /// A time or range makes an event, anchored to the hub's folder or the active note and
+    /// written through the calendar form's own create path.
+    fn capture_event(
+        &mut self,
+        capture: &app_core::capture::Capture,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(time), Some(date)) = (&capture.time, capture.due) else {
+            return;
+        };
+        let anchor = self.selected_project().map(str::to_owned).or_else(|| {
+            let tab = self.tabs.get(self.selected?)?;
+            Some(tab.as_note()?.path.clone())
+        });
+        let fields = EventFields {
+            summary: capture.title.clone(),
+            date,
+            time: Some(time.start),
+            end: time.end_or_hour(),
+            // An anchor the vault does not list stays unlinked rather than failing.
+            link: anchor.and_then(|anchor| self.event_link(&anchor).ok().flatten()),
+            categories: Vec::new(),
+        };
+        match self.create_event(&calendar::new_event_uid(), &fields) {
+            Ok(()) => {
+                self.capture_message = None;
+                self.close_palette(window, cx);
+                self.load_calendar(window, cx);
+                self.refresh_tasks_if_visible(window, cx);
+            }
+            Err(message) => {
+                self.capture_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.tasks_selected() || self.calendar_selected() || self.home_selected() {
             self.load_tasks(window, cx);
@@ -563,9 +605,23 @@ pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<S
         return None;
     }
     let capture = app_core::capture::parse(input, today);
-    let mut parts = vec!["Task".to_owned()];
+    let mut parts = vec![
+        if capture.time.is_some() {
+            "Event"
+        } else {
+            "Task"
+        }
+        .to_owned(),
+    ];
     if let Some(due) = capture.due {
-        parts.push(date_picker::picker_date(due, today));
+        let mut date = date_picker::picker_date(due, today);
+        if let Some(time) = &capture.time {
+            date.push_str(&format!(" {}", time.start.strftime("%H:%M")));
+            if let Some(end) = time.end_or_hour() {
+                date.push_str(&format!("–{}", end.strftime("%H:%M")));
+            }
+        }
+        parts.push(date);
     }
     if let Some(priority) = capture.priority {
         parts.push(priority.as_str().to_owned());

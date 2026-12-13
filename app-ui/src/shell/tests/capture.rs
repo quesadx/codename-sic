@@ -310,6 +310,86 @@ fn the_preview_names_the_kind_date_and_priority() {
     );
 }
 
+#[test]
+fn a_time_or_range_makes_the_preview_an_event() {
+    let today = jiff::civil::Date::constant(2026, 12, 11);
+    assert_eq!(
+        capture_preview("Exam fri 14:00-16:00", today).as_deref(),
+        Some("Event - Fri 18 Dec 14:00–16:00")
+    );
+    // A lone time is one hour, on today when no date is given.
+    assert_eq!(
+        capture_preview("Lab 2pm", today).as_deref(),
+        Some("Event - Fri 11 Dec 14:00–15:00")
+    );
+    assert_eq!(
+        capture_preview("Read ch.4 fri", today).as_deref(),
+        Some("Task - Fri 18 Dec")
+    );
+}
+
+/// The one `.ics` the capture wrote under `calendar/`.
+fn written_event(root: &Path) -> String {
+    let mut files = fs::read_dir(root.join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| entry.expect("entry").path());
+    let path = files.next().expect("one event");
+    assert!(files.next().is_none(), "exactly one event");
+    fs::read_to_string(path).expect("ics")
+}
+
+#[gpui_kit::test]
+fn a_range_in_a_course_note_makes_a_linked_event_not_a_task(cx: &mut TestAppContext) {
+    let temp = course_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_note(&shell, handle, "Course/Week 3.md", cx);
+
+    capture(handle, "Exam fri 14:00-16:00", cx);
+
+    let ics = written_event(temp.path());
+    assert!(ics.contains("SUMMARY:Exam"), "{ics}");
+    assert!(ics.contains("X-SIC-LINK:Course/Week 3.md"), "{ics}");
+    assert!(ics.contains("T140000"), "{ics}");
+    assert!(ics.contains("DTEND:") && ics.contains("T160000"), "{ics}");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Course/Week 3.md")).expect("note"),
+        "# Week 3\n",
+        "no task is written"
+    );
+}
+
+#[gpui_kit::test]
+fn a_date_only_line_stays_a_task_and_writes_no_event(cx: &mut TestAppContext) {
+    let temp = course_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_note(&shell, handle, "Course/Week 3.md", cx);
+
+    capture(handle, "Read ch.4 fri", cx);
+
+    assert!(
+        fs::read_to_string(temp.path().join("Course/Week 3.md"))
+            .expect("note")
+            .contains("- [ ] Read ch.4")
+    );
+    assert!(!temp.path().join("calendar").exists());
+}
+
+#[gpui_kit::test]
+fn a_lone_time_elsewhere_is_a_one_hour_unlinked_event(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("vault");
+    let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    capture(handle, "Lab 2pm", cx);
+
+    let ics = written_event(temp.path());
+    assert!(ics.contains("SUMMARY:Lab"), "{ics}");
+    assert!(ics.contains("T140000") && ics.contains("T150000"), "{ics}");
+    assert!(!ics.contains("X-SIC-LINK"), "{ics}");
+}
+
 #[gpui_kit::test]
 fn a_backslash_writes_the_line_as_typed(cx: &mut TestAppContext) {
     let temp = course_fixture();
