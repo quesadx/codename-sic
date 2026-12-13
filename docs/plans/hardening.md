@@ -19,6 +19,13 @@ M21-003 finding: `image 0.25.10` (with `png 0.18.1`) is already in the tree thro
 provider needs `image` as a direct, exact-pinned `app-ui` dependency. That is an ADR and a
 licence check (MIT/Apache) before code.
 
+Resume here: **M24-001** (check whether gpui-kit 0.13's popup menu has arrow traversal
+before writing any), then **M23-001**, then M24-003 and M23-002 to M23-004. M21-003 waits
+on the `image` ADR. Task files for M23 and M24-001/003 do not exist yet; cut them one
+phase ahead per PLAN.md (M24-002 is the template). Run the full doc-aware
+`/graphify . --update` once; `graphify update .` only rebuilds code. Branch-per-task and
+`check.sh` before each ff-only merge, as in AGENTS.md.
+
 ## Fix list
 
 Only gaps with a known, contained fix. Everything else is under "Not fixing".
