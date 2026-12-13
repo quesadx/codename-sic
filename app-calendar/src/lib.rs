@@ -80,6 +80,31 @@ impl CalendarFile {
             })
     }
 
+    /// Expanded occurrences of every recurring VEVENT (RRULE, EXDATE and moved
+    /// RECURRENCE-ID instances applied by `calcard`), in each event's own wall time.
+    /// Moved instances come back through [`events`](Self::events) instead.
+    // shortcut: at most `OCCURRENCE_LIMIT` per file counted from DTSTART, so a daily
+    // event stops after ~2.7 years; upgrade to range-bounded expansion when a longer
+    // series is real.
+    pub fn occurrences(&self) -> Vec<Occurrence> {
+        let expanded = self
+            .inner
+            .expand_dates(calcard::common::timezone::Tz::Floating, OCCURRENCE_LIMIT);
+        expanded
+            .events
+            .iter()
+            .filter_map(|occurrence| {
+                let component = self.inner.components.get(occurrence.comp_id as usize)?;
+                entry(component, ICalendarProperty::Rrule)?;
+                Some(Occurrence {
+                    uid: text(component, ICalendarProperty::Uid)?.to_string(),
+                    // chrono prints `YYYY-MM-DD HH:MM:SS`, which jiff parses as is.
+                    start: occurrence.start.naive_local().to_string().parse().ok()?,
+                })
+            })
+            .collect()
+    }
+
     /// Typed views of the VTODO components, indexed among the todos.
     pub fn todos(&self) -> impl Iterator<Item = Result<CalendarTodo, Error>> + '_ {
         self.inner
@@ -140,6 +165,16 @@ pub(crate) fn encode_link(path: &str) -> String {
 /// Decode [`encode_link`]; `%3B` before `%25` so `%253B` decodes to `%3B`.
 pub(crate) fn decode_link(value: &str) -> String {
     value.replace("%3B", ";").replace("%25", "%")
+}
+
+/// Occurrences produced per calendar file by [`CalendarFile::occurrences`].
+const OCCURRENCE_LIMIT: usize = 1000;
+
+/// One expanded instance of a recurring event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    pub uid: String,
+    pub start: DateTime,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -708,6 +743,34 @@ mod tests {
         };
         assert_eq!((span.get_hours(), span.get_minutes()), (1, 30));
         assert_eq!(events[1].end, None);
+    }
+
+    #[test]
+    fn occurrences_expand_weekly_series_without_skipped_or_moved_instances() {
+        let master = vevent(
+            "UID:algo@example.com\r\nDTSTART;TZID=Europe/Berlin:20261125T100000\r\n\
+             DTEND;TZID=Europe/Berlin:20261125T113000\r\n\
+             RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=4\r\n\
+             EXDATE;TZID=Europe/Berlin:20261202T100000\r\nSUMMARY:Algorithms\r\n",
+        );
+        let moved = vevent(
+            "UID:algo@example.com\r\nRECURRENCE-ID;TZID=Europe/Berlin:20261209T100000\r\n\
+             DTSTART;TZID=Europe/Berlin:20261209T140000\r\nSUMMARY:Algorithms\r\n",
+        );
+        let plain = vevent("UID:once@example.com\r\nDTSTART:20261201T090000Z\r\nSUMMARY:Once\r\n");
+        let input = calendar(&format!("{master}{moved}{plain}"));
+        let file = CalendarFile::parse(&input).expect("parse calendar");
+
+        let starts: Vec<String> = file
+            .occurrences()
+            .iter()
+            .map(|occurrence| {
+                assert_eq!(occurrence.uid, "algo@example.com");
+                occurrence.start.to_string()
+            })
+            .collect();
+        // 25 Nov, 16 Dec: 2 Dec is excluded and 9 Dec is the moved instance.
+        assert_eq!(starts, ["2026-11-25T10:00:00", "2026-12-16T10:00:00"]);
     }
 
     #[test]
