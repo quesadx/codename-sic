@@ -294,23 +294,28 @@ pub(super) fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement 
         .child(label)
 }
 
+/// A narrow pane's empty state: the state in the primary colour, its hint muted,
+/// top-left like the rows it stands in for. The sidebar tree and the side panel share
+/// it; a view tab centres its states with `centered_hint_message` instead.
 pub(super) fn empty_state_hint(
-    label: &'static str,
-    hint: &'static str,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    hint: impl Into<SharedString>,
     cx: &App,
 ) -> impl IntoElement {
     let foreground = cx.theme().foreground;
     let muted = cx.theme().muted_foreground;
+    let label: SharedString = label.into();
     div()
-        .id("sidebar-empty")
-        .aria_label(label)
+        .id(id)
+        .aria_label(label.clone())
         .test_support()
         .flex()
         .flex_col()
         .gap_1()
         .p_3()
         .child(div().text_sm().text_color(foreground).child(label))
-        .child(div().text_xs().text_color(muted).child(hint))
+        .child(div().text_xs().text_color(muted).child(hint.into()))
 }
 
 /// A sidebar load error with the one recovery action it supports.
@@ -330,6 +335,40 @@ pub(super) fn sidebar_error(
         .items_start()
         .gap_2()
         .p_3()
+        .child(div().text_sm().text_color(danger).child(message))
+        .child(
+            Button::new(format!("{id}-retry"))
+                .label("Retry")
+                .small()
+                .ghost()
+                .accessibility_label("Retry")
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    retry(this, window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+/// A view tab's load error: centred like its loading and empty states, with the one
+/// recovery action. Every view tab, the calendar included, uses it.
+pub(super) fn view_error(
+    id: &'static str,
+    message: String,
+    cx: &mut Context<Shell>,
+    retry: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    let danger = cx.theme().danger_foreground;
+    div()
+        .id(id)
+        .test_support()
+        .aria_label(message.clone())
+        .flex_1()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .p_4()
         .child(div().text_sm().text_color(danger).child(message))
         .child(
             Button::new(format!("{id}-retry"))

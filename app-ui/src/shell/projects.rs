@@ -867,7 +867,7 @@ impl Shell {
                     .into_any_element()
             }
             ProjectState::Error(error) => {
-                sidebar_error("projects-error", error.clone(), cx, |this, window, cx| {
+                view_error("projects-error", error.clone(), cx, |this, window, cx| {
                     this.load_projects(window, cx);
                 })
             }
@@ -894,11 +894,16 @@ impl Shell {
                 if projects.is_empty() {
                     rows.push(self.projects_empty(cx));
                 } else if visible.is_empty() {
-                    rows.push(line(
-                        "projects-no-match",
-                        "No project matches".to_owned(),
-                        muted,
-                    ));
+                    rows.push(
+                        centered_hint_message(
+                            "projects-no-match",
+                            "No project matches".to_owned(),
+                            "Try another search.".to_owned(),
+                            cx,
+                            Vec::new(),
+                        )
+                        .into_any_element(),
+                    );
                 }
                 for (position, &slot) in visible.iter().enumerate() {
                     rows.push(self.project_row(
@@ -934,17 +939,22 @@ impl Shell {
                     .id("projects-header")
                     .test_support()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap_2()
                     .min_h(rems(scale::BAR))
+                    .py_1()
                     .px_3()
+                    .flex_shrink_0()
                     .bg(background)
                     .border_b_1()
                     .border_color(border)
                     .child(
                         div()
                             .flex_1()
-                            .min_w_0()
+                            // The search wraps above the actions before it gets
+                            // narrower than a usable field.
+                            .min_w(rems(scale::FIELD))
                             .child(Input::new(&self.project_search)),
                     )
                     .child(
@@ -984,17 +994,15 @@ impl Shell {
     }
 
     fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
-        div()
-            .id("projects-empty")
-            .test_support()
-            .aria_label("No projects")
-            .flex_1()
-            .child(empty_state_hint(
-                "No projects",
-                "A folder with a .git is a project; add any other folder with Use folder as project.",
-                cx,
-            ))
-            .into_any_element()
+        centered_hint_message(
+            "projects-empty",
+            "No projects".to_owned(),
+            "A folder with a .git is a project; add any other folder with Use folder as project."
+                .to_owned(),
+            cx,
+            Vec::new(),
+        )
+        .into_any_element()
     }
 
     /// One row of the Projects list: title, open tasks and next due, last activity,
@@ -1607,6 +1615,7 @@ impl Shell {
             .min_h(rems(scale::BAR))
             .py_1()
             .px_3()
+            .flex_shrink_0()
             .bg(background)
             .border_b_1()
             .border_color(border)

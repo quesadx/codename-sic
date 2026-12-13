@@ -317,6 +317,7 @@ impl Shell {
             .flex_col()
             .items_start()
             .child(empty_state_hint(
+                "sidebar-empty",
                 "No notes yet",
                 "Create one to start writing.",
                 cx,

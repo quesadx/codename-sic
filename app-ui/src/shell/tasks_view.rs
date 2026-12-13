@@ -170,7 +170,7 @@ impl Shell {
                     .into_any_element()
             }
             TaskList::Error(error) => {
-                sidebar_error("task-error", error.clone(), cx, |this, window, cx| {
+                view_error("task-error", error.clone(), cx, |this, window, cx| {
                     this.load_tasks(window, cx);
                 })
             }
@@ -185,17 +185,30 @@ impl Shell {
                 } else {
                     (empty_label(self.task_filter), "Try another filter.")
                 };
-                div()
-                    .id("tasks-empty")
-                    .test_support()
-                    .aria_label(label)
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_3()
-                    .child(div().text_sm().child(label))
-                    .child(div().text_xs().text_color(muted).child(hint))
-                    .into_any_element()
+                // A vault with no tasks offers the capture prompt; a filter that happens
+                // to be empty only says so, because the filters are in the header.
+                let actions = if tasks.is_empty() {
+                    vec![
+                        Button::new("tasks-empty-capture")
+                            .label("Capture")
+                            .small()
+                            .ghost()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.quick_capture(&QuickCapture, window, cx);
+                            }))
+                            .into_any_element(),
+                    ]
+                } else {
+                    Vec::new()
+                };
+                centered_hint_message(
+                    "tasks-empty",
+                    label.to_owned(),
+                    hint.to_owned(),
+                    cx,
+                    actions,
+                )
+                .into_any_element()
             }
             TaskList::Loaded(tasks) => {
                 let width = self.main_measure(window);

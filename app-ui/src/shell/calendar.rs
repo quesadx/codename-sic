@@ -1081,6 +1081,7 @@ impl Shell {
         let header = div()
             .flex()
             .flex_col()
+            .flex_shrink_0()
             // The content fill joins the active Calendar tab; the sidebar fill left it floating.
             .bg(background)
             .border_b_1()
@@ -1235,7 +1236,11 @@ impl Shell {
                     CalendarSpan::Week => self.calendar_week(&none, view, today, cx),
                 }
             }
-            CalendarLoad::Error(error) => self.calendar_error_body(error.clone(), cx),
+            CalendarLoad::Error(error) => {
+                view_error("calendar-error", error.clone(), cx, |this, window, cx| {
+                    this.load_calendar(window, cx);
+                })
+            }
             // An empty calendar still draws the grid: due tasks and today live there, and
             // a blank first visit reads as broken. The Day panel says the day is quiet.
             CalendarLoad::Loaded(data) => match view.span {
@@ -1581,34 +1586,6 @@ impl Shell {
             },
         };
         item_row(spec, actions, cx).into_any_element()
-    }
-
-    /// A failed calendar load keeps its message and offers one retry.
-    pub(super) fn calendar_error_body(&self, error: String, cx: &mut Context<Self>) -> AnyElement {
-        let danger = cx.theme().danger_foreground;
-        div()
-            .id("calendar-error")
-            .test_support()
-            .aria_label(error.clone())
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .p_4()
-            .child(div().text_sm().text_color(danger).child(error))
-            .child(
-                Button::new("calendar-retry")
-                    .label("Retry")
-                    .small()
-                    .ghost()
-                    .accessibility_label("Retry")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.load_calendar(window, cx);
-                    })),
-            )
-            .into_any_element()
     }
 
     /// Open tasks by due date, as indices into the loaded list. Month cells and week

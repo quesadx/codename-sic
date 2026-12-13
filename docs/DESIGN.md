@@ -261,7 +261,9 @@ asks for reduced motion.
   weekday helps, `23 Nov - 29 Nov 2026` for a week; the year appears only when it
   disambiguates. Date ranges join with ` - `.
 - Loading is `Loading <noun>…`, an error offers Retry, and an empty state names the state
-  in the primary colour with a muted hint.
+  in the primary colour with a muted hint. A view tab (Tasks, Projects, Garden, a note)
+  centres all three in its body; only the narrow sidebar tree and side panel keep them
+  top-left, above where their rows would be.
 - Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own

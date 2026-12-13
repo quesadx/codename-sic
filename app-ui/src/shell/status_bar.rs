@@ -192,8 +192,8 @@ impl Shell {
         };
         let state = editor.read(cx);
         let text = state.text();
-        let cursor = state.cursor().min(text.len());
-        let before = &text[..cursor];
+        // Render path: a caret mid-character (text replaced under it) must not panic.
+        let before = &text[..text.floor_char_boundary(state.cursor())];
         let line = before.bytes().filter(|byte| *byte == b'\n').count() + 1;
         let column = before
             .rsplit('\n')

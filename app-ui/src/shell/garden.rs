@@ -437,7 +437,7 @@ impl Shell {
                     .into_any_element()
             }
             GardenLoad::Error(error) => {
-                sidebar_error("garden-error", error.clone(), cx, |this, window, cx| {
+                view_error("garden-error", error.clone(), cx, |this, window, cx| {
                     this.load_garden(window, cx);
                 })
             }

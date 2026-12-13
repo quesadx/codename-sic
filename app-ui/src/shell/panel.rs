@@ -92,7 +92,7 @@ impl Shell {
     fn events_panel_body(
         &self,
         cx: &mut Context<Self>,
-        note_empty: impl Fn(&'static str, &'static str) -> AnyElement,
+        note_empty: impl Fn(&'static str, &'static str, &App) -> AnyElement,
     ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -128,6 +128,7 @@ impl Shell {
             return note_empty(
                 "No events",
                 "Link an event to this note or its folder in the calendar.",
+                cx,
             );
         }
         div()
@@ -193,18 +194,8 @@ impl Shell {
         let background = theme.sidebar;
         let hover = theme.list_hover;
 
-        let note_empty = |label: &'static str, hint: &'static str| {
-            div()
-                .id("panel-empty")
-                .test_support()
-                .aria_label(label)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .p_3()
-                .child(div().text_sm().child(label))
-                .child(div().text_xs().text_color(muted).child(hint))
-                .into_any_element()
+        let note_empty = |label: &'static str, hint: &'static str, cx: &App| {
+            empty_state_hint("panel-empty", label, hint, cx).into_any_element()
         };
         let body = match self.panel {
             PanelTab::Backlinks => match &self.backlinks {
@@ -218,7 +209,7 @@ impl Shell {
                     })
                 }
                 BacklinkLoad::Loaded(paths) if paths.is_empty() => {
-                    note_empty("No backlinks", "No other note links here yet.")
+                    note_empty("No backlinks", "No other note links here yet.", cx)
                 }
                 BacklinkLoad::Loaded(paths) => {
                     let mut rows = Vec::with_capacity(paths.len());
@@ -244,7 +235,7 @@ impl Shell {
                     _ => Vec::new(),
                 };
                 if entries.is_empty() {
-                    note_empty("No headings", "Start a line with # to add one.")
+                    note_empty("No headings", "Start a line with # to add one.", cx)
                 } else {
                     div()
                         .id("outline-list")
