@@ -2,9 +2,9 @@
 id: M15-010
 title: Events from the capture prompt
 phase: M15
-status: todo
+status: doing
 depends_on: [M15-005, M15-007]
-branch:
+branch: task/M15-010-capture-events
 ---
 
 ## Goal
