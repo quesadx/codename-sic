@@ -141,6 +141,7 @@ impl Shell {
 
     pub(super) fn toggle_menu(&mut self, menu: TopMenu, cx: &mut Context<Self>) {
         self.open_menu = (self.open_menu != Some(menu)).then_some(menu);
+        self.menu_cursor = None;
         cx.notify();
     }
 
@@ -155,12 +156,12 @@ impl Shell {
     }
 
     /// The open menu's panel, painted after the content so it stays on top.
-    // shortcut: pointer-first menus with no arrow traversal, upgrade when the
-    // menus grow submenus or a keyboard-only menu path is needed.
+    // shortcut: no submenus or type-ahead, upgrade when a menu needs either.
     pub(super) fn top_menu_panel(&self, menu: TopMenu, cx: &mut Context<Self>) -> AnyElement {
         let popover = cx.theme().popover;
         let foreground = cx.theme().popover_foreground;
         let border = cx.theme().border;
+        self.menu_actions.borrow_mut().clear();
         let rows = match menu {
             TopMenu::File => self.file_menu(cx),
             TopMenu::View => self.view_menu(cx),
@@ -207,7 +208,7 @@ impl Shell {
         let has_vault = self.vault.is_some();
         let note = self.active_tab().map(|tab| tab.path.clone());
         let has_note = note.is_some();
-        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+        let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-file-new-note",
             "New note…",
             has_vault,
@@ -215,7 +216,7 @@ impl Shell {
             cx,
             |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
         )];
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-new-folder",
             "New folder…",
             has_vault,
@@ -225,7 +226,7 @@ impl Shell {
                 this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
             },
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-new-project",
             "New project…",
             has_vault,
@@ -235,7 +236,7 @@ impl Shell {
                 this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
             },
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-save",
             "Save",
             has_note,
@@ -244,7 +245,7 @@ impl Shell {
             |this, window, cx| this.save_note(&SaveNote, window, cx),
         ));
         let rename_target = note.clone();
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-rename",
             "Rename note…",
             has_note,
@@ -256,7 +257,7 @@ impl Shell {
                 }
             },
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-trash",
             "Move note to trash",
             has_note,
@@ -269,7 +270,7 @@ impl Shell {
             },
         ));
         rows.push(top_menu_separator(cx));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-open",
             "Go to note",
             has_vault,
@@ -277,7 +278,7 @@ impl Shell {
             cx,
             |this, window, cx| this.open_palette(PaletteMode::Notes, window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-search",
             "Search notes",
             has_vault,
@@ -285,7 +286,7 @@ impl Shell {
             cx,
             |this, window, cx| this.open_search(&OpenSearch, window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-reload",
             "Reload notes",
             has_vault,
@@ -294,7 +295,7 @@ impl Shell {
             |this, window, cx| this.reload(window, cx),
         ));
         rows.push(top_menu_separator(cx));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-file-quit",
             "Quit",
             true,
@@ -316,7 +317,7 @@ impl Shell {
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
         let can_reset_zoom = self.zoom != 1.0;
-        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+        let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-view-notes",
             "Notes",
             true,
@@ -324,7 +325,7 @@ impl Shell {
             cx,
             |this, window, cx| this.show_notes(window, cx),
         )];
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-home",
             "Home",
             self.vault.is_some(),
@@ -332,7 +333,7 @@ impl Shell {
             cx,
             |this, window, cx| this.show_home(window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-tasks",
             "Tasks",
             true,
@@ -340,7 +341,7 @@ impl Shell {
             cx,
             |this, window, cx| this.show_tasks(window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-calendar",
             "Calendar",
             self.vault.is_some(),
@@ -348,7 +349,7 @@ impl Shell {
             cx,
             |this, window, cx| this.show_calendar(window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-projects",
             "Projects",
             true,
@@ -357,7 +358,7 @@ impl Shell {
             |this, window, cx| this.show_projects(window, cx),
         ));
         rows.push(top_menu_separator(cx));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-preview",
             "Toggle preview",
             has_note,
@@ -365,7 +366,7 @@ impl Shell {
             cx,
             |this, window, cx| this.toggle_preview(&TogglePreview, window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-readable-width",
             "Readable line width",
             true,
@@ -374,7 +375,7 @@ impl Shell {
             |this, _, cx| this.toggle_readable_width(cx),
         ));
         rows.push(top_menu_separator(cx));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-right-panel",
             "Backlinks and outline",
             self.vault.is_some(),
@@ -382,7 +383,7 @@ impl Shell {
             cx,
             |this, window, cx| this.toggle_right_panel(window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-sidebar",
             "Sidebar",
             true,
@@ -390,7 +391,7 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_sidebar(cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-status",
             "Status bar",
             true,
@@ -398,7 +399,7 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_status_bar(cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-sidebar-right",
             "Sidebar on the right",
             self.layout.sidebar,
@@ -406,7 +407,7 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_sidebar_side(cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-theme",
             "Dark theme",
             true,
@@ -415,7 +416,7 @@ impl Shell {
             |this, _, cx| this.toggle_theme(cx),
         ));
         rows.push(top_menu_separator(cx));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-zoom-in",
             "Zoom in",
             can_zoom_in,
@@ -423,7 +424,7 @@ impl Shell {
             cx,
             |this, window, cx| this.zoom_in(&ZoomIn, window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-zoom-out",
             "Zoom out",
             can_zoom_out,
@@ -431,7 +432,7 @@ impl Shell {
             cx,
             |this, window, cx| this.zoom_out(&ZoomOut, window, cx),
         ));
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-view-zoom-reset",
             "Reset zoom",
             can_reset_zoom,
@@ -491,7 +492,7 @@ impl Shell {
         let settings = file_link("settings.json");
         let keymap = file_link("keymap.json");
 
-        let mut rows: Vec<AnyElement> = vec![top_menu_item(
+        let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-settings-vault",
             if self.vault.is_some() {
                 "Change vault folder…"
@@ -503,7 +504,7 @@ impl Shell {
             cx,
             |this, window, cx| this.choose_vault(window, cx),
         )];
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-settings-folder",
             "Open config folder",
             folder.is_some(),
@@ -516,7 +517,7 @@ impl Shell {
             },
         ));
         let enabled = settings.is_some();
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-settings-settings",
             "Open settings.json",
             enabled,
@@ -529,7 +530,7 @@ impl Shell {
             },
         ));
         let enabled = keymap.is_some();
-        rows.push(top_menu_item(
+        rows.push(self.menu_item(
             "menu-settings-keymap",
             "Open keymap.json",
             enabled,
@@ -618,64 +619,114 @@ fn top_menu_button(
         .into_any_element()
 }
 
-pub(super) fn top_menu_item(
-    id: &'static str,
-    label: &'static str,
-    enabled: bool,
-    checked: bool,
-    cx: &mut Context<Shell>,
-    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
-) -> AnyElement {
-    let foreground = cx.theme().popover_foreground;
-    let muted = cx.theme().muted_foreground;
-    // The panel sits on `popover`, one step above `list_hover` on the gray ramp;
-    // a row highlight takes the active fill, like the kit's own menus.
-    let hover = cx.theme().list_active;
-    div()
-        .id(id)
-        .role(Role::MenuItem)
-        .test_support()
-        .aria_label(label)
-        // The check mark is visual only otherwise; expose it as the item state.
-        .aria_selected(checked)
-        .flex()
-        .items_center()
-        .gap_4()
-        // The same 24px row as the kit's popup menus and the pane lists.
-        .h(rems(scale::ROW))
-        .px_3()
-        .when(enabled, |row| {
-            row.cursor_pointer()
-                .hover(move |row| row.bg(hover))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    on_click(this, window, cx);
-                    this.open_menu = None;
-                    cx.notify();
-                }))
-        })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .w(rems(scale::ICON_SM))
-                        .flex()
-                        .justify_center()
-                        .text_color(foreground)
-                        .when(checked, |slot| {
-                            slot.child(Icon::new(IconName::Check).size(rems(scale::ICON_SM)))
-                        }),
-                )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(if enabled { foreground } else { muted })
-                        .child(label),
-                ),
-        )
-        .into_any_element()
+impl Shell {
+    /// One menu row. Enabled rows also register their action under the next
+    /// keyboard index, so Enter runs the highlighted row like a click.
+    fn menu_item(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        enabled: bool,
+        checked: bool,
+        cx: &mut Context<Shell>,
+        on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    ) -> AnyElement {
+        let foreground = cx.theme().popover_foreground;
+        let muted = cx.theme().muted_foreground;
+        // The panel sits on `popover`, one step above `list_hover` on the gray ramp;
+        // a row highlight takes the active fill, like the kit's own menus.
+        let hover = cx.theme().list_active;
+        let action: MenuAction = Rc::new(on_click);
+        let highlighted = enabled && {
+            let mut actions = self.menu_actions.borrow_mut();
+            actions.push(action.clone());
+            self.menu_cursor == Some(actions.len() - 1)
+        };
+        div()
+            .id(id)
+            .role(Role::MenuItem)
+            .test_support()
+            .aria_label(label)
+            // The check mark is visual only otherwise; expose it as the item state.
+            .aria_selected(checked)
+            .flex()
+            .items_center()
+            .gap_4()
+            // The same 24px row as the kit's popup menus and the pane lists.
+            .h(rems(scale::ROW))
+            .px_3()
+            .when(highlighted, move |row| row.bg(hover))
+            .when(enabled, |row| {
+                row.cursor_pointer()
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        action(this, window, cx);
+                        this.open_menu = None;
+                        cx.notify();
+                    }))
+            })
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .w(rems(scale::ICON_SM))
+                            .flex()
+                            .justify_center()
+                            .text_color(foreground)
+                            .when(checked, |slot| {
+                                slot.child(Icon::new(IconName::Check).size(rems(scale::ICON_SM)))
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(if enabled { foreground } else { muted })
+                            .child(label),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// Keys while a menu is open: up/down move the row highlight (wrapping),
+    /// left/right switch menu, Enter runs the row, Escape or F10 closes.
+    pub(super) fn menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.open_menu else { return };
+        let rows = self.menu_actions.borrow().len();
+        let cursor = self.menu_cursor;
+        match key {
+            "escape" | "f10" => self.open_menu = None,
+            "down" if rows > 0 => self.menu_cursor = Some(cursor.map_or(0, |c| (c + 1) % rows)),
+            "up" if rows > 0 => {
+                self.menu_cursor = Some(cursor.map_or(rows - 1, |c| (c + rows - 1) % rows));
+            }
+            "left" | "right" => {
+                let order = [TopMenu::File, TopMenu::View, TopMenu::Settings];
+                let at = order.iter().position(|m| *m == menu).unwrap_or(0);
+                let next = if key == "right" { at + 1 } else { at + order.len() - 1 };
+                self.open_menu = Some(order[next % order.len()]);
+                self.menu_cursor = Some(0);
+            }
+            "enter" => {
+                let action = cursor.and_then(|c| self.menu_actions.borrow().get(c).cloned());
+                let Some(action) = action else { return };
+                action(self, window, cx);
+                self.open_menu = None;
+            }
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// F10 from anywhere: reveal the strip and open File with the first row lit.
+    pub(super) fn open_menu_by_key(&mut self, cx: &mut Context<Self>) {
+        self.menu_bar_open = true;
+        self.open_menu = Some(TopMenu::File);
+        self.menu_cursor = Some(0);
+        cx.notify();
+    }
 }
 
 pub(super) fn top_menu_separator(cx: &mut Context<Shell>) -> AnyElement {

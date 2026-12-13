@@ -450,6 +450,10 @@ pub struct Shell {
     app_paths: Option<AppPaths>,
     /// File, View or Settings menu open under the top bar.
     open_menu: Option<TopMenu>,
+    /// Keyboard row highlight among the open menu's enabled rows; None for pointer use.
+    menu_cursor: Option<usize>,
+    /// The open menu's enabled row actions, refilled each render so Enter can run one.
+    menu_actions: std::cell::RefCell<Vec<MenuAction>>,
     /// The top-bar menu strip is revealed; false leaves only its trigger.
     menu_bar_open: bool,
     /// Every open tab in strip order: notes, views and project pages (D-0045).
@@ -662,6 +666,8 @@ enum RepoLoad {
     Loaded(app_git::RepoSnapshot),
     Error(String),
 }
+
+type MenuAction = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TopMenu {
@@ -1106,6 +1112,8 @@ impl Shell {
             error,
             app_paths: app,
             open_menu: None,
+            menu_cursor: None,
+            menu_actions: Default::default(),
             menu_bar_open: false,
             tabs,
             selected,

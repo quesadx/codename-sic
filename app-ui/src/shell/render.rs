@@ -30,10 +30,11 @@ impl Render for Shell {
                     return;
                 }
                 if this.open_menu.is_some() {
-                    if event.keystroke.key == "escape" {
-                        this.open_menu = None;
-                        cx.notify();
-                    }
+                    this.menu_key(&event.keystroke.key, window, cx);
+                    return;
+                }
+                if event.keystroke.key == "f10" {
+                    this.open_menu_by_key(cx);
                     return;
                 }
                 if this.menu_bar_open && event.keystroke.key == "escape" {

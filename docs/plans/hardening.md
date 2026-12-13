@@ -6,22 +6,21 @@ phase ahead, per PLAN.md; this file only fixes scope and order.
 ## Progress
 
 Done 2026-12-13: **0.1** (M22-006 merged), **0.2** (PLAN status line and M16-M22 table),
-**M18-004**, **M18-005**, **M24-002**.
+**M18-004**, **M18-005**, **M24-001**, **M24-002**.
 
 Waiting on the user: 0.3 (QUALITY.md), 0.4 (D-0045/47/48), 0.5 (licence), 0.6 (worktree
 prune; none touched).
 
 Not started: **M21-003** (needs the `image` decision below), **M23-001 to M23-004**,
-**M24-001**, **M24-003**, the word-count measurement.
+**M24-003**, the word-count measurement.
 
 M21-003 finding: `image 0.25.10` (with `png 0.18.1`) is already in the tree through
 `gpui-base`, and the editor's provider must return a decoded `Arc<RenderImage>`, so the
 provider needs `image` as a direct, exact-pinned `app-ui` dependency. That is an ADR and a
 licence check (MIT/Apache) before code.
 
-Resume here: **M24-001** (check whether gpui-kit 0.13's popup menu has arrow traversal
-before writing any), then **M23-001**, then M24-003 and M23-002 to M23-004. M21-003 waits
-on the `image` ADR. Task files for M23 and M24-001/003 do not exist yet; cut them one
+Resume here: **M23-001**, then M24-003 and M23-002 to M23-004. M21-003 waits
+on the `image` ADR. Task files for M23 and M24-003 do not exist yet; cut them one
 phase ahead per PLAN.md (M24-002 is the template). Run the full doc-aware
 `/graphify . --update` once; `graphify update .` only rebuilds code. Branch-per-task and
 `check.sh` before each ff-only merge, as in AGENTS.md.

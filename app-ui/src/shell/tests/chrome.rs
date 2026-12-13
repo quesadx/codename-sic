@@ -735,3 +735,42 @@ fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
     })
     .expect("escape from tasks");
 }
+
+#[gpui_kit::test]
+fn the_top_menu_works_by_keyboard(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(None, cx);
+    cx.run_until_parked();
+    let open = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.open_menu);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("f10", cx);
+        window.render_frame(cx);
+    });
+    assert_eq!(open(cx), Some(TopMenu::File));
+
+    // Right switches menu; Left wraps back; Down then Up wrap the row highlight.
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.press("right", cx);
+        window.render_frame(cx);
+    });
+    assert_eq!(open(cx), Some(TopMenu::View));
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.press("left", cx);
+        window.render_frame(cx);
+        window.press("up", cx);
+        window.render_frame(cx);
+    });
+    let (cursor, rows) = shell.read_with(cx, |s, _| (s.menu_cursor, s.menu_actions.borrow().len()));
+    assert_eq!(cursor, Some(rows - 1));
+
+    // Enter runs the highlighted row and closes the menu; Escape also closes.
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+    });
+    assert_eq!(open(cx), None);
+    let _ = cx.update_window(handle, |_, window, cx| {
+        window.press("f10", cx);
+        window.press("escape", cx);
+    });
+    assert_eq!(open(cx), None);
+}
