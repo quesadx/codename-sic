@@ -901,6 +901,7 @@ impl NoteView {
                     let mut editor = EditorState::new(window, cx).with_text(text);
                     // ksic hides the gutter drag grip; see vendor/zorite-editor.
                     editor.set_grip_visible(false);
+                    images::install_image_provider(&mut editor, &self.path, cx);
                     editor
                 });
                 if self.live {
@@ -1089,17 +1090,20 @@ impl Shell {
 
         let (mut vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
-            Some(Ok(opened)) => (
-                Some(VaultView {
-                    vault: opened.vault,
-                    name: opened.name,
-                    notes: opened.notes,
-                    folders: opened.folders,
-                    repos: opened.repos,
-                    selected: None,
-                }),
-                None,
-            ),
+            Some(Ok(opened)) => {
+                images::set_image_root(opened.vault.root(), cx);
+                (
+                    Some(VaultView {
+                        vault: opened.vault,
+                        name: opened.name,
+                        notes: opened.notes,
+                        folders: opened.folders,
+                        repos: opened.repos,
+                        selected: None,
+                    }),
+                    None,
+                )
+            }
             Some(Err(error)) => (None, Some(error)),
         };
         let workspace = vault
@@ -1552,6 +1556,7 @@ mod editor;
 pub(crate) mod format;
 mod garden;
 mod home;
+mod images;
 mod item_row;
 mod layout;
 mod motion;

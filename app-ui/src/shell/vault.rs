@@ -68,6 +68,7 @@ impl Shell {
         let name = opened.name.clone();
         // The previous vault keeps its tabs when the user comes back to it.
         self.save_workspace();
+        images::set_image_root(&root, cx);
         self.vault = Some(VaultView {
             vault: opened.vault,
             name: name.clone(),

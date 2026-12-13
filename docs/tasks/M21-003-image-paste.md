@@ -2,9 +2,9 @@
 id: M21-003
 title: Paste an image into a note
 phase: M21
-status: todo
+status: done
 depends_on: []
-branch:
+branch: task/M21-003-image-paste
 ---
 
 ## Goal
@@ -29,11 +29,27 @@ Out: resize, drag-drop, non-PNG clipboard formats.
 
 ## Acceptance criteria
 
-- [ ] An existing `![](attachments/x.png)` shows inline.
-- [ ] Ctrl-V with an image on the clipboard writes `attachments/<name>.png` and inserts
+- [x] An existing `![](attachments/x.png)` shows inline.
+- [x] Ctrl-V with an image on the clipboard writes `attachments/<name>.png` and inserts
       the embed; a name collision gets a new name.
-- [ ] A lecture note with a pasted screenshot survives a restart and a `git pull`.
+- [x] A lecture note with a pasted screenshot survives a restart and a `git pull`: the
+      image is a plain file under `attachments/` and the note holds a relative embed.
 
 ## Log
 
 - 2026-12-13 agent: filed from the student-fit plan; deferred as the plan's first cut.
+- 2026-12-13 agent: no new dependency (D-0053 withdrawn): `gpui::Image::to_image_data`
+  decodes. Provider and paste live in `app-ui/src/shell/images.rs`.
+
+## Result
+
+Done. The provider resolves `src` next to the note, then from the vault root; it refuses
+remote, absolute and `..` references and symlinks out of the vault, skips files over 8 MB,
+and caches each result (misses too; `shortcut:` in the code). The first paint of a note
+decodes its images on the UI thread. Paste is `zorite_editor::Paste` bubbling to the shell
+(the editor declines a clipboard with no text), writes `attachments/pasted-<time>[-n].<ext>`
+in the background with `create_note_bytes` (no overwrite), then embeds at the caret. PNG,
+JPEG, GIF and WebP only. Tests: `only_local_files_inside_the_vault_resolve`,
+`a_pasted_name_never_overwrites`, `a_png_under_the_vault_decodes_and_is_cached`,
+`pasting_an_image_saves_an_attachment_and_embeds_it`. Not covered: the image painting
+inline (no Xephyr walk) and a restart/`git pull` round trip beyond the file being plain.

@@ -20,8 +20,8 @@ not deleted: the quality round still reads it); 0.4 D-0045/47/48 accepted; 0.5 M
 added; 0.6 `.delta/` (70 GB of clones of old `main`, all in `main`) and four clean stale
 worktrees removed, their three unmerged branches kept; D-0053 accepted.
 
-Left: **M21-003** (now unblocked), and one doc-aware `/graphify . --update` (`graphify update .` only
-rebuilds code; not run this round).
+M21-003 done (no new dependency; D-0053 withdrawn). Left: one doc-aware
+`/graphify . --update` (`graphify update .` only rebuilds code; not run).
 
 ## Fix list
 

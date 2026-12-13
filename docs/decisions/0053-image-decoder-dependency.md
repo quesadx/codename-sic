@@ -1,6 +1,6 @@
 # D-0053: `image` as a direct, exact-pinned `app-ui` dependency
 
-- Status: accepted (2026-12-13)
+- Status: accepted (2026-12-13), then not needed: withdrawn the same day
 - Date: 2026-12-13
 - Task: M21-003
 
@@ -27,3 +27,9 @@ provider and the paste writer.
 
 Decode through GPUI's own image path if `gpui-kit` exposes one for raw bytes; not found in
 0.13, hence this record.
+
+## Outcome
+
+Withdrawn while building M21-003: `gpui::Image::to_image_data` decodes PNG, JPEG, GIF, WebP
+and BMP with the `image` crate GPUI already links, so `app-ui` needs no direct dependency
+and `Cargo.toml` is unchanged.

@@ -1053,3 +1053,48 @@ fn a_change_during_a_save_conflicts_instead_of_overwriting(cx: &mut TestAppConte
     })
     .expect("conflict shown");
 }
+
+#[gpui_kit::test]
+fn pasting_an_image_saves_an_attachment_and_embeds_it(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "", cx);
+    cx.update(|cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_image(
+            &gpui_kit::Image::from_bytes(
+                gpui_kit::ImageFormat::Png,
+                crate::shell::images::TINY_PNG.to_vec(),
+            ),
+        ))
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-v", cx);
+    })
+    .expect("paste");
+    cx.run_until_parked();
+
+    let saved: Vec<_> = fs::read_dir(temp.path().join("attachments"))
+        .expect("attachments folder")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(saved[0].starts_with("pasted-") && saved[0].ends_with(".png"));
+    assert_eq!(
+        fs::read(temp.path().join("attachments").join(&saved[0])).expect("bytes"),
+        crate::shell::images::TINY_PNG
+    );
+    let text = cx.update(|cx| editor_value(shell.read(cx), cx));
+    assert!(
+        text.contains(&format!("![](attachments/{})", saved[0])),
+        "{text:?}"
+    );
+}
