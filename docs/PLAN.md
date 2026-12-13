@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 except M18-004/005 and M21-003 (todo); M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 except M21-003 (image paste, todo; M18-004/005 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) in progress; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -405,6 +405,39 @@ gate walkthrough is in [plans/overhaul.md](plans/overhaul.md) and M15-011.
 Each of 004, 006 and 007 removes one sidebar pane so every merge leaves the app coherent;
 008 is isolated behind 007; 009 lands last because it needs every view to exist. D-0046
 amends D-0041 (repository state returns, read-only). DESIGN, PRODUCT and README describe the overhauled app (M15-011).
+
+## M16–M22 — Student fit
+
+Gate: **met 2026-12-13 except M21-003.** Plan and rationale in
+[plans/student-fit.md](plans/student-fit.md); follow-up fixes in
+[plans/hardening.md](plans/hardening.md). M17 is M16-001 (external changes). M18-003
+(drag to move) was cut by design.
+
+| Task | Title |
+|---|---|
+| [M16-001](tasks/M16-001-external-changes.md) | Pick up notes created outside the app |
+| [M16-002](tasks/M16-002-polish-hardening.md) | Polish and hardening round |
+| [M16-003](tasks/M16-003-backend-hardening.md) | Backend hardening |
+| [M16-004](tasks/M16-004-calendar-ux-polish.md) | Calendar always shows the grid; cross-app UX polish |
+| [M16-005](tasks/M16-005-ux-consistency.md) | UX consistency pass over labels and rows |
+| [M16-006](tasks/M16-006-ram-diet.md) | RAM diet |
+| [M18-001](tasks/M18-001-expand-recurrence.md) | Expand recurring events for display |
+| [M18-002](tasks/M18-002-weekly-timetable-line.md) | Weekly timetable from the capture prompt |
+| [M18-004](tasks/M18-004-skip-occurrence.md) | Skip this occurrence of a series |
+| [M18-005](tasks/M18-005-recurring-reminders.md) | Reminders for every occurrence |
+| [M19-001](tasks/M19-001-event-links-follow-renames.md) | Event links follow renames and moves |
+| [M19-002](tasks/M19-002-note-events.md) | A note shows its events |
+| [M20-001](tasks/M20-001-repos-root.md) | Repositories folder and repo picker |
+| [M20-002](tasks/M20-002-new-course.md) | New course in one line |
+| [M21-001](tasks/M21-001-daily-note.md) | Daily note |
+| [M21-002](tasks/M21-002-templates.md) | Notes from templates |
+| [M21-003](tasks/M21-003-image-paste.md) | Paste an image into a note |
+| [M22-001](tasks/M22-001-gate-dormant-sync.md) | Gate dormant remote code behind features |
+| [M22-002](tasks/M22-002-docs.md) | Student positioning and stale pane docs |
+| [M22-003](tasks/M22-003-view-state-consistency.md) | View-tab loading, empty and error states |
+| [M22-004](tasks/M22-004-page-consistency-pass.md) | Page consistency pass and event end time |
+| [M22-005](tasks/M22-005-hub-and-home-polish.md) | Hub section labels and Home first step |
+| [M22-006](tasks/M22-006-retry-and-state-standard.md) | Retry on every load error and a documented state standard |
 
 ## M9 — Live Preview (post-release, spike-gated)
 
