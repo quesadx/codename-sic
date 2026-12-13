@@ -136,6 +136,43 @@ impl CalendarFile {
         changed
     }
 
+    /// Cancel one occurrence of a recurring event by appending an EXDATE; nothing else in
+    /// the component changes. `start` must be a current occurrence (see
+    /// [`occurrences`](Self::occurrences)), so a stale or repeated skip is an error.
+    pub fn skip_occurrence(
+        &mut self,
+        uid: &str,
+        start: jiff::civil::DateTime,
+    ) -> Result<(), Error> {
+        let index = self
+            .inner
+            .components
+            .iter()
+            .position(|component| {
+                component.component_type == ICalendarComponentType::VEvent
+                    && text(component, ICalendarProperty::Uid) == Some(uid)
+            })
+            .ok_or_else(|| Error::EventNotFound(uid.to_string()))?;
+        if !self
+            .occurrences()
+            .iter()
+            .any(|occurrence| occurrence.uid == uid && occurrence.start == start)
+        {
+            return Err(Error::InvalidEvent(format!("{start} is not an occurrence")));
+        }
+        let old = CalendarEvent::decode(&self.inner.components[index], &self.inner.components)
+            .map_err(Error::InvalidEvent)?;
+        // EXDATE must repeat DTSTART's value type and zone to match it.
+        let exdate = match old.start {
+            EventTime::Date(_) => EventTime::Date(start.date()),
+            EventTime::DateTime { zone, .. } => EventTime::DateTime { local: start, zone },
+        };
+        self.inner.components[index]
+            .entries
+            .push(start_entry(ICalendarProperty::Exdate, &exdate));
+        Ok(())
+    }
+
     /// Replace SUMMARY and DTSTART of the VEVENT with `uid`.
     ///
     /// DTEND shifts by the start delta; a DURATION follows the start by definition. A
@@ -785,6 +822,46 @@ mod tests {
             .expect_err("moving recurrence dates");
         assert!(error.to_string().contains("recurrence dates"), "{error}");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
+    }
+
+    #[test]
+    fn skipping_one_occurrence_writes_one_exdate_and_nothing_else() {
+        use jiff::civil::datetime;
+        for dtstart in [
+            "DTSTART;TZID=Europe/Berlin:20261125T100000",
+            "DTSTART:20261125T100000Z",
+            "DTSTART;VALUE=DATE:20261125",
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+                 BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+                 {dtstart}\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Lecture\r\nEND:VEVENT\r\n\
+                 END:VCALENDAR\r\n"
+            );
+            let mut file = CalendarFile::parse(&input).expect("parse");
+            let before = file.to_ical();
+            let skipped = if dtstart.contains("DATE") {
+                datetime(2026, 12, 2, 0, 0, 0, 0)
+            } else {
+                datetime(2026, 12, 2, 10, 0, 0, 0)
+            };
+            file.skip_occurrence("one@example.com", skipped)
+                .expect("skip");
+
+            let after = file.to_ical();
+            assert_eq!(after.matches("EXDATE").count(), 1, "{after}");
+            assert_eq!(
+                after.replace("EXDATE", "X").lines().count(),
+                before.lines().count() + 1
+            );
+            assert!(
+                !file.occurrences().iter().any(|o| o.start == skipped),
+                "{after}"
+            );
+            assert_eq!(file.occurrences().len(), 3, "{after}");
+            // a repeated skip names a date that is no longer an occurrence
+            assert!(file.skip_occurrence("one@example.com", skipped).is_err());
+        }
     }
 
     #[test]

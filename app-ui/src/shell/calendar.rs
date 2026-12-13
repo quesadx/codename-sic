@@ -707,6 +707,34 @@ impl Shell {
             .map_err(|error| error.to_string())
     }
 
+    /// Cancel one occurrence of a series with an EXDATE, after the store's hash check.
+    pub(super) fn skip_calendar_occurrence(
+        &mut self,
+        name: &str,
+        uid: &str,
+        occurrence: jiff::civil::DateTime,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.calendar_root().and_then(|root| {
+            let store = CalendarStore::open(root).map_err(|error| error.to_string())?;
+            let mut stored = store
+                .read_calendar(name)
+                .map_err(|error| error.to_string())?;
+            stored
+                .calendar
+                .skip_occurrence(uid, occurrence)
+                .map_err(|error| error.to_string())?;
+            store
+                .update_calendar(name, &stored.calendar, &stored.hash)
+                .map_err(|error| error.to_string())
+        });
+        match result {
+            Ok(_) => self.load_calendar(window, cx),
+            Err(message) => self.set_calendar_message(message, cx),
+        }
+    }
+
     /// Delete the edited event's resource after the store's hash check.
     pub(super) fn delete_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut editor) = self.calendar_editor.take() else {
@@ -1580,6 +1608,15 @@ impl Shell {
         let uid = item.uid.clone();
         let menu_name = item.name.clone();
         let menu_uid = item.uid.clone();
+        // The occurrence this row shows; all-day ones are stored at midnight.
+        let skip = item.recurring.then(|| {
+            let time = item
+                .time
+                .as_deref()
+                .and_then(|time| time.parse::<jiff::civil::Time>().ok())
+                .unwrap_or_default();
+            item.start.to_datetime(time)
+        });
         let link = item.link.clone().map(|link| {
             let label = crate::calendar_view::link_label(&link);
             Button::new(format!("calendar-day-event-link-{position}"))
@@ -1625,10 +1662,21 @@ impl Shell {
                     let shell = shell.clone();
                     let name = menu_name.clone();
                     let uid = menu_uid.clone();
-                    menu.item(
-                        PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+                    let edit = menu.item(PopupMenuItem::new("Edit event").on_click({
+                        let (shell, name, uid) = (shell.clone(), name.clone(), uid.clone());
+                        move |_, window, cx| {
                             let _ = shell.update(cx, |this, cx| {
                                 this.edit_calendar_event(&name, uid.clone(), window, cx);
+                            });
+                        }
+                    }));
+                    let Some(occurrence) = skip else {
+                        return edit;
+                    };
+                    edit.item(
+                        PopupMenuItem::new("Skip this one").on_click(move |_, window, cx| {
+                            let _ = shell.update(cx, |this, cx| {
+                                this.skip_calendar_occurrence(&name, &uid, occurrence, window, cx);
                             });
                         }),
                     )

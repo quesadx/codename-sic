@@ -1811,6 +1811,43 @@ fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn skipping_one_occurrence_removes_that_day_and_keeps_the_series(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    write(
+        &temp.path().join("calendar/weekly.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+         BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
+         DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nSUMMARY:Series\r\n\
+         END:VEVENT\r\nEND:VCALENDAR\r\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            let skipped = jiff::civil::date(2026, 12, 2).at(10, 0, 0, 0);
+            shell.skip_calendar_occurrence("weekly.ics", "series", skipped, window, cx);
+        });
+    })
+    .expect("skip");
+    cx.run_until_parked();
+
+    let text = fs::read_to_string(temp.path().join("calendar/weekly.ics")).expect("resource");
+    assert_eq!(text.matches("EXDATE").count(), 1, "{text}");
+    cx.update(|cx| {
+        let CalendarLoad::Loaded(data) = &shell.read(cx).calendar_data else {
+            panic!("calendar not loaded");
+        };
+        let days = |day| data.events_on(day).count();
+        assert_eq!(days(jiff::civil::date(2026, 11, 25)), 1);
+        assert_eq!(days(jiff::civil::date(2026, 12, 2)), 0);
+        assert_eq!(days(jiff::civil::date(2026, 12, 9)), 1);
+    });
+}
+
+#[gpui_kit::test]
 fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
