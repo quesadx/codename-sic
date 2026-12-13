@@ -787,29 +787,39 @@ impl Shell {
     }
 
     /// Read the open hub's `README.md` for the Overview, when the project has one.
-    // shortcut: one UI-thread read per project load; move it to the load pass if a
-    // README ever gets large enough to notice.
-    pub(super) fn refresh_hub_readme(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_hub_readme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hub_readme_id = self.hub_readme_id.wrapping_add(1);
+        let id = self.hub_readme_id;
         let readme = self.open_project_ref().and_then(|project| {
             let path = join_path(Some(&project.folder), "README.md");
             project.notes.contains(&path).then_some(path)
         });
-        let text = readme.and_then(|path| {
-            let view = self.vault.as_ref()?;
-            let text = view.vault.read_note(&path).ok()?.text;
-            Some((path, text))
-        });
-        match text {
-            None => self.hub_readme = None,
-            Some((path, text)) => {
-                let state = match self.hub_readme.take() {
+        let (Some(path), Some(vault)) = (readme, self.vault.as_ref().map(|v| v.vault.clone()))
+        else {
+            self.hub_readme = None;
+            return;
+        };
+        let read_path = path.clone();
+        self.spawn_guarded(
+            window,
+            cx,
+            move || vault.read_note(&read_path).ok().map(|note| note.text),
+            move |shell| shell.hub_readme_id == id,
+            move |shell, text, _, cx| {
+                let Some(text) = text else {
+                    shell.hub_readme = None;
+                    cx.notify();
+                    return;
+                };
+                let state = match shell.hub_readme.take() {
                     Some((_, state)) => state,
                     None => cx.new(|cx| TextViewState::markdown("", cx)),
                 };
                 state.update(cx, |state, cx| state.set_text(preview_body(&text), cx));
-                self.hub_readme = Some((path, state));
-            }
-        }
+                shell.hub_readme = Some((path, state));
+                cx.notify();
+            },
+        );
     }
 
     /// Read the open hub's repository state off the UI thread (read-only, D-0046). A

@@ -774,3 +774,26 @@ fn the_top_menu_works_by_keyboard(cx: &mut TestAppContext) {
     });
     assert_eq!(open(cx), None);
 }
+
+#[gpui_kit::test]
+fn a_stale_background_result_is_dropped(cx: &mut TestAppContext) {
+    let (handle, shell) = open_shell(None, cx);
+    cx.run_until_parked();
+    let landed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _ = cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            for (value, fresh) in [(1, true), (2, false)] {
+                let landed = landed.clone();
+                shell.spawn_guarded(
+                    window,
+                    cx,
+                    move || value,
+                    move |_| fresh,
+                    move |_, value, _, _| landed.borrow_mut().push(value),
+                );
+            }
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(*landed.borrow(), vec![1]);
+}

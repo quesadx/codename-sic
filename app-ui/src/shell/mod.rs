@@ -578,6 +578,8 @@ pub struct Shell {
     repo_load_id: u64,
     /// The open hub's README, rendered read-only in its Overview.
     hub_readme: Option<(String, Entity<TextViewState>)>,
+    /// Generation of the hub README read; a newer one drops older results.
+    hub_readme_id: u64,
     /// The notes Home lists, newest edit first; read in the background on entry.
     home_recent: Vec<String>,
     home_load_id: u64,
@@ -1188,6 +1190,7 @@ impl Shell {
             repo_status: None,
             repo_load_id: 0,
             hub_readme: None,
+            hub_readme_id: 0,
             home_recent: Vec::new(),
             home_load_id: 0,
         };
@@ -1502,6 +1505,7 @@ pub(super) struct OpenedVault {
     repos: Vec<String>,
 }
 
+mod background;
 mod calendar;
 mod commands;
 mod content;

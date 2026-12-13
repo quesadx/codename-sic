@@ -228,7 +228,7 @@ impl Shell {
                         Err(error) => ProjectState::Error(error),
                     };
                     shell.clamp_project_state();
-                    shell.refresh_hub_readme(cx);
+                    shell.refresh_hub_readme(window, cx);
                     shell.refresh_repo_status(window, cx);
                 }
                 if shell.task_load_id == task_id {
