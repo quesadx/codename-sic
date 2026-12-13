@@ -14,8 +14,8 @@ use std::time::Duration;
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 pub(super) use crate::scale;
 use app_calendar::{
-    CalendarFile, CalendarStore, EventFields, EventTime, StoreError, StoredCalendar, export_file,
-    import_file,
+    CalendarFile, CalendarStore, EventEnd, EventFields, EventTime, StoreError, StoredCalendar,
+    export_file, import_file,
 };
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
@@ -617,6 +617,8 @@ struct CalendarEditor {
     /// Chosen in the shared date picker, so it is always a valid day.
     date: jiff::civil::Date,
     time: Entity<InputState>,
+    /// Same-day end time; empty keeps whatever end the event already has.
+    end: Entity<InputState>,
     categories: Entity<InputState>,
     link: Entity<LinkSelect>,
     /// The edited event is a series; only its stored occurrence is shown.

@@ -469,7 +469,13 @@ impl Shell {
             summary: event.summary.clone(),
             date,
             time,
-            end: None,
+            // Only a same-day timed end fits the form's one End field.
+            end: match &event.end {
+                Some(EventEnd::DateTime { local, .. }) if local.date() == date => {
+                    Some(local.time())
+                }
+                _ => None,
+            },
             link: event.link.clone(),
             categories: event.categories.clone(),
         };
@@ -630,6 +636,21 @@ impl Shell {
                     .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
             )
         };
+        let end_text = editor.end.read(cx).value().trim().to_string();
+        let end = if end_text.is_empty() {
+            None
+        } else {
+            let end = end_text
+                .parse::<jiff::civil::Time>()
+                .map_err(|_| "End must be HH:MM or empty.".to_string())?;
+            match time {
+                None => return Err("An end needs a start time.".to_string()),
+                Some(start) if end <= start => {
+                    return Err("The end must be after the start.".to_string());
+                }
+                Some(_) => Some(end),
+            }
+        };
         let link_text = editor.link.read(cx).selected_value().cloned();
         let link = self.event_link(link_text.as_deref().unwrap_or(""))?;
         let categories = parse_categories(&editor.categories.read(cx).value());
@@ -637,7 +658,7 @@ impl Shell {
             summary,
             date,
             time,
-            end: None,
+            end,
             link,
             categories,
         };
@@ -944,16 +965,42 @@ impl Shell {
                                                             ),
                                                         )
                                                         .child(
-                                                            div().flex_1().min_w(field_min).child(
-                                                                field(
-                                                                    "Time (HH:MM, empty = all day)",
-                                                                    "calendar-editor-time",
-                                                                    Input::new(&editor.time)
-                                                                        .aria_label("Event time")
-                                                                        .text_sm()
-                                                                        .into_any_element(),
+                                                            // Start and End share one cell so the pair is as wide as Date.
+                                                            div()
+                                                                .flex_1()
+                                                                .min_w(field_min)
+                                                                .flex()
+                                                                .gap_2()
+                                                                .child(
+                                                                    div().flex_1().min_w_0().child(
+                                                                        field(
+                                                                            "Time",
+                                                                            "calendar-editor-time",
+                                                                            Input::new(
+                                                                                &editor.time,
+                                                                            )
+                                                                            .aria_label(
+                                                                                "Event time",
+                                                                            )
+                                                                            .text_sm()
+                                                                            .into_any_element(),
+                                                                        ),
+                                                                    ),
+                                                                )
+                                                                .child(
+                                                                    div().flex_1().min_w_0().child(
+                                                                        field(
+                                                                            "End",
+                                                                            "calendar-editor-end",
+                                                                            Input::new(&editor.end)
+                                                                                .aria_label(
+                                                                                    "Event end",
+                                                                                )
+                                                                                .text_sm()
+                                                                                .into_any_element(),
+                                                                        ),
+                                                                    ),
                                                                 ),
-                                                            ),
                                                         ),
                                                 )
                                                 .child(
@@ -1442,6 +1489,9 @@ impl Shell {
                 panel
                     .w_full()
                     .h(rems(scale::DAY_PANEL_STACKED_H))
+                    // At the minimum window the strip would leave the grid a sliver;
+                    // the list scrolls, the grid does not.
+                    .max_h(relative(0.4))
                     .border_t_1()
             })
             .child(day_header)
@@ -1926,11 +1976,24 @@ pub(super) fn new_calendar_editor(
         .map(|time| time.strftime("%H:%M").to_string())
         .unwrap_or_default();
     let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
-    let time = cx.new(|cx| InputState::new(window, cx).default_value(time));
+    let time = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("All day")
+            .default_value(time)
+    });
+    let end = fields
+        .end
+        .map(|end| end.strftime("%H:%M").to_string())
+        .unwrap_or_default();
+    let end = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("HH:MM")
+            .default_value(end)
+    });
     let categories =
         cx.new(|cx| InputState::new(window, cx).default_value(fields.categories.join(", ")));
-    let mut events = Vec::with_capacity(3);
-    for input in [&title, &time, &categories] {
+    let mut events = Vec::with_capacity(4);
+    for input in [&title, &time, &end, &categories] {
         events.push(
             cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
                 // Typing repaints the input itself; only Enter saves.
@@ -1947,6 +2010,7 @@ pub(super) fn new_calendar_editor(
         title,
         date: fields.date,
         time,
+        end,
         categories,
         link,
         recurring,

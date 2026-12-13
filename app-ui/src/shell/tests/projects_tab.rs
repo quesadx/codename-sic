@@ -161,6 +161,10 @@ fn a_hub_is_one_tab_with_its_sections(cx: &mut TestAppContext) {
             "the note edited last comes first"
         );
         assert_eq!(window.find("project-recent-1").label(), Some("parser"));
+        assert_eq!(
+            window.find("project-repository-heading").label(),
+            Some("Repository")
+        );
         assert_eq!(window.find("project-repo-path").label(), Some("repo"));
         let status = window.find("status-vault");
         let status = status.label().expect("status");

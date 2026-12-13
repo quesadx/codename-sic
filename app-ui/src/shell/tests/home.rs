@@ -55,6 +55,25 @@ fn with_nothing_to_restore_the_app_opens_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn home_of_an_empty_vault_offers_a_new_note_until_one_exists(cx: &mut TestAppContext) {
+    let empty = tempfile::tempdir().expect("empty vault");
+    let (handle, _) = open_home(empty.path(), cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("home-new-note").is_some());
+    })
+    .expect("empty home");
+
+    let (temp, _) = home_fixture();
+    let (handle, _) = open_home(temp.path(), cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("home-new-note").is_none());
+    })
+    .expect("home with notes");
+}
+
+#[gpui_kit::test]
 fn restored_tabs_are_not_overridden_by_home(cx: &mut TestAppContext) {
     let (temp, _) = home_fixture();
     write(

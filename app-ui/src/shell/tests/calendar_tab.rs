@@ -943,7 +943,11 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
             "the link field wraps below the categories"
         );
         assert_eq!(date.left(), time.left(), "stacked fields share a column");
-        assert_eq!(date.right(), time.right(), "stacked fields share a width");
+        // Start and End share the second cell, so the pair spans the Date column.
+        let end = window.find("calendar-editor-end").bounds();
+        assert_eq!(time.top(), end.top(), "start and end share a row");
+        assert!(time.right() < end.left(), "end follows the start");
+        assert_eq!(date.right(), end.right(), "the pair spans the date's width");
         shell.update(cx, |shell, cx| shell.set_sidebar_width(SIDEBAR_WIDTH, cx));
         window.render_frame(cx);
         window.input("New event", cx);
@@ -1032,6 +1036,66 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
     cx.update(|cx| {
         assert!(shell.read(cx).calendar_editor.is_none());
     });
+}
+
+#[gpui_kit::test]
+fn calendar_editor_validates_and_saves_an_end_time(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    let set_times = |start: &'static str, end: &'static str| {
+        let shell = shell.clone();
+        move |window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| {
+                let editor = shell.calendar_editor.as_ref().expect("editor");
+                editor
+                    .time
+                    .update(cx, |state, cx| state.set_value(start, window, cx));
+                editor
+                    .end
+                    .update(cx, |state, cx| state.set_value(end, window, cx));
+            });
+        }
+    };
+
+    // An end that does not follow the start keeps the form open with the reason.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Standup", cx);
+        set_times("09:00", "08:00")(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("refused end");
+    cx.update(|cx| {
+        let editor = shell.read(cx).calendar_editor.as_ref().expect("form stays");
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("The end must be after the start.")
+        );
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        set_times("09:00", "09:45")(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("saved end");
+    cx.run_until_parked();
+
+    let saved = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("event text"))
+        .find(|text| text.contains("SUMMARY:Standup"))
+        .expect("saved event");
+    assert!(saved.contains("T090000"), "{saved}");
+    assert!(
+        saved.contains("DTEND:") && saved.contains("T094500"),
+        "{saved}"
+    );
 }
 
 #[gpui_kit::test]

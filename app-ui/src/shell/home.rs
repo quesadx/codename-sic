@@ -463,6 +463,32 @@ impl Shell {
             ));
         }
 
+        // A vault with no notes has nothing to list: carry the next step, as the
+        // other empty panes do.
+        if self
+            .vault
+            .as_ref()
+            .is_some_and(|view| view.notes.is_empty())
+        {
+            column = column.child(
+                div()
+                    .id("home-new-note")
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label("New note")
+                    .h(rems(scale::ROW))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .cursor_pointer()
+                    .hover(move |link| link.bg(hover))
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                    }))
+                    .child("New note"),
+            );
+        }
+
         if let Some(message) = self.task_message.clone() {
             column = column.child(
                 div()

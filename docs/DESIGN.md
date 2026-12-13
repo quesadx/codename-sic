@@ -117,8 +117,8 @@ so zoom scales the whole app.
   state while a view tab is selected.
 - Home answers "what now?": Today (tasks due or overdue and today's events), the Inbox
   card (open undated vault-inbox items with toggle, date picker and open source), recent
-  projects, recent notes and a quiet Garden link. With no restored tabs the app opens
-  Home.
+  projects, recent notes and a quiet Garden link. A vault with no notes adds a New note
+  row. With no restored tabs the app opens Home.
 - Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done, a
   project chip, a By project toggle and the Capture action (the one prompt for tasks and
   events); the filter and group persist in
@@ -132,7 +132,8 @@ so zoom scales the whole app.
   inbox (`inbox` in `.ksic/settings.json`, default `Inbox.md`).
 - Calendar: a 32px header with previous/title/next, Today, a category filter when the
   loaded events define categories, New event and Month/Week; the grid fills the tab and
-  the Day panel is its right column (under the grid when narrow). A month cell lists up
+  the Day panel is its right column (under the grid when narrow, at most 40% of the pane
+  high so the grid stays readable at the minimum window). A month cell lists up
   to three items, events then due tasks, then `+n`; today stays accent. The Day panel
   lists open tasks due that day, then all-day events, then timed events, as shared item
   rows; a task marker toggles in place, an event row opens the editor. An empty
@@ -172,13 +173,14 @@ so zoom scales the whole app.
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry
   description, edited in place, then the folder's `README.md` read-only), Progress (`n of
-  m done`, next due), Open tasks, Events, Recent notes (last 8 edited) and Repository
-  (path, Open, branch, changed count, ahead/behind, last 3 commits from a background
+  m done`, next due, one truncated line), Open tasks, Events, Recent notes (last 8
+  edited) and Repository, each under a 12px section label (path, Open, branch, changed count, ahead/behind, last 3 commits from a background
   read-only snapshot). A repository project hides Open tasks and Progress, because ksic
   never writes inside a repo; its New task goes to the vault inbox and says so. A folder
   that no longer exists shows as missing with a Remove project action. The Projects tab
   lists one row per project (open tasks, next due, `edited <date>`, repository mark),
-  newest first, with a search box; its header offers New project and Use folder as project, and an empty
+  newest first, with a search box; its flush header holds the search and, behind a hairline, New project and Use folder as
+  project, wrapping them under the search when narrow; an empty
   list says what makes a folder a project. Escape returns to the previous note.
 - Every view header (Tasks, Calendar, Projects, a project hub) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
@@ -190,8 +192,9 @@ so zoom scales the whole app.
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop. The command palette lists notes, search, `Capture task or event`, every view (Garden included), Open inbox, Tasks by due,
-  both task groupings, New calendar event, ICS and quit. The event form has categories
-  and a grouped Link select; both show their values as one line. A recurring event's
+  both task groupings, New calendar event, ICS and quit. The event form has Date, Time
+  and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
+  categories and a grouped Link select; both show their values as one line. A recurring event's
   editor shows a muted "Series - edits apply to every occurrence" line; a short
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard

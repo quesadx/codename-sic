@@ -941,10 +941,10 @@ impl Shell {
                     .flex()
                     .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    // The same flush 32px bar as every view: the search fills it edge
+                    // to edge and a hairline seam separates it from the actions. A
+                    // narrow pane wraps the actions under the search, never clips them.
                     .min_h(rems(scale::BAR))
-                    .py_1()
-                    .px_3()
                     .flex_shrink_0()
                     .bg(background)
                     .border_b_1()
@@ -952,41 +952,60 @@ impl Shell {
                     .child(
                         div()
                             .flex_1()
-                            // The search wraps above the actions before it gets
-                            // narrower than a usable field.
                             .min_w(rems(scale::FIELD))
-                            .child(Input::new(&self.project_search)),
+                            .h(rems(scale::BAR))
+                            .flex()
+                            .items_center()
+                            .child(
+                                Input::new(&self.project_search)
+                                    .appearance(false)
+                                    .cleanable(true)
+                                    .small()
+                                    .prefix(Icon::new(IconName::Search).text_color(muted)),
+                            ),
                     )
                     .child(
-                        Button::new("project-new")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::Plus))
-                            .label("New project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_entry_prompt(
-                                    PaletteMode::NewProject,
-                                    None,
-                                    None,
-                                    window,
-                                    cx,
-                                );
-                            })),
-                    )
-                    .child(
-                        Button::new("project-use-folder")
-                            .ghost()
-                            .small()
-                            .label("Use folder as project")
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_entry_prompt(
-                                    PaletteMode::UseFolder,
-                                    None,
-                                    None,
-                                    window,
-                                    cx,
-                                );
-                            })),
+                        div()
+                            .h(rems(scale::BAR))
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .ml_auto()
+                            .border_l_1()
+                            .border_color(border)
+                            .child(
+                                Button::new("project-new")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(IconName::Plus))
+                                    .label("New project")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.open_entry_prompt(
+                                            PaletteMode::NewProject,
+                                            None,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            )
+                            .child(
+                                Button::new("project-use-folder")
+                                    .ghost()
+                                    .small()
+                                    .label("Use folder as project")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.open_entry_prompt(
+                                            PaletteMode::UseFolder,
+                                            None,
+                                            None,
+                                            window,
+                                            cx,
+                                        );
+                                    })),
+                            ),
                     ),
             )
             .child(body)
@@ -1297,7 +1316,8 @@ impl Shell {
             .flex_col()
             .gap_1()
             .px_3()
-            .child(div().text_xs().text_color(muted).child(label))
+            // One line, truncated: a long next-task title must not wrap the section.
+            .child(div().truncate().text_xs().text_color(muted).child(label))
             .child(
                 div().h(rems(scale::MARK)).w_full().bg(track).child(
                     div()
@@ -1814,7 +1834,17 @@ impl Shell {
                     .child(message.clone()),
             );
         }
-        section.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .child(section_heading(
+                "project-repository-heading",
+                "Repository".to_owned(),
+                None,
+                muted,
+            ))
+            .child(section)
+            .into_any_element()
     }
 
     fn project_tasks(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

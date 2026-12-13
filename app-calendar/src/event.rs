@@ -24,8 +24,9 @@ pub struct EventFields {
     pub summary: String,
     pub date: Date,
     pub time: Option<Time>,
-    /// Same-day end of a timed event. Written on create only; an update keeps the stored
-    /// end (shortcut: the form has no end field, upgrade when it gets one).
+    /// Same-day end of a timed event. `Some` sets it on create and replaces the stored
+    /// end on update; `None` keeps whatever is stored. shortcut: an update cannot clear
+    /// an end, upgrade when the form needs "no end" for a stored one.
     pub end: Option<Time>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
@@ -156,7 +157,7 @@ impl CalendarFile {
             EventTime::DateTime { zone, .. } => zone.clone(),
             EventTime::Date(_) => EventZone::Floating,
         };
-        let new_start = start(fields, zone);
+        let new_start = start(fields, zone.clone());
         // Moving the start would leave EXDATE/RDATE and exception RECURRENCE-IDs at the
         // old time; recurrence editing is out of scope (D-0022).
         if old.start != new_start && has_recurrence_dates(&self.inner.components, uid) {
@@ -164,7 +165,13 @@ impl CalendarFile {
                 "cannot move an event with recurrence dates; edit the .ics directly".to_owned(),
             ));
         }
-        let new_end = shifted_end(&old, &new_start)?;
+        let new_end = match (fields.end, fields.time) {
+            (Some(end), Some(_)) => EndUpdate::Set(EventEnd::DateTime {
+                local: fields.date.to_datetime(end),
+                zone,
+            }),
+            _ => shifted_end(&old, &new_start)?,
+        };
         let event = &mut self.inner.components[index];
 
         set_text(event, ICalendarProperty::Summary, &fields.summary);
@@ -313,9 +320,13 @@ fn set_start(component: &mut ICalendarComponent, start: &EventTime) {
 }
 
 fn set_end(component: &mut ICalendarComponent, end: &EventEnd) -> Result<(), Error> {
-    component
-        .entries
-        .retain(|entry| entry.name != ICalendarProperty::Dtend);
+    // DTEND and DURATION are mutually exclusive, so setting one clears the other.
+    component.entries.retain(|entry| {
+        !matches!(
+            entry.name,
+            ICalendarProperty::Dtend | ICalendarProperty::Duration
+        )
+    });
     let entry = match end {
         EventEnd::Date(date) => date_entry(ICalendarProperty::Dtend, *date),
         EventEnd::DateTime { local, zone } => {
@@ -674,6 +685,24 @@ mod tests {
                 zone: EventZone::Named("Europe/Berlin".into()),
             })
         );
+    }
+
+    #[test]
+    fn update_sets_the_end_over_a_stored_duration() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261125T090000\r\nDURATION:PT1H\r\nSUMMARY:Workshop\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        let mut edited = fields("Workshop", date(2026, 11, 25), Some(time(9, 0, 0, 0)));
+        edited.end = Some(time(11, 0, 0, 0));
+
+        file.update_event("one@example.com", &edited)
+            .expect("update");
+        let written = file.to_ical();
+
+        assert!(written.contains("DTEND:20261125T110000"), "{written}");
+        assert!(!written.contains("DURATION"), "{written}");
     }
 
     #[test]
