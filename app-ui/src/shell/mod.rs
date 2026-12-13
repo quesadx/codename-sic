@@ -1371,8 +1371,8 @@ impl Shell {
 
     /// Settle the active tab's buffer: dirty, word and character counts for this frame.
     ///
-    /// shortcut: the active note's counts rescan the buffer on every painted frame;
-    /// upgrade if 400 KB typing frames measure over the spike gate.
+    /// The counts rescan the buffer on every painted frame: measured 0.52 ms p95 at
+    /// 400 KB in release (M23-005), 100x under the 50 ms gate, so no revision counter.
     fn refresh_word_counts(&mut self, cx: &App) {
         let Some(note) = self.active_tab_mut() else {
             return;
