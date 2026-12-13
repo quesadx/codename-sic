@@ -22,3 +22,8 @@ unsafe_code = "forbid"
 unwrap_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
+
+# Smaller, better-packed code means fewer resident pages. See RAM.md.
+[profile.release]
+lto = "fat"
+codegen-units = 1
