@@ -392,6 +392,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
  "winnow 1.0.5",
 ]
 
@@ -416,6 +417,7 @@ dependencies = [
  "serde_json_lenient",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

@@ -253,7 +253,24 @@ pub struct Index {
 
 impl Index {
     /// Open or create an index file and bring its schema up to date.
+    ///
+    /// A file that is not a database, is corrupt, or comes from a newer schema is moved
+    /// aside to `<name>.corrupt` and replaced by a fresh index: every row is derived
+    /// from the notes, so the next rebuild restores it. A locked or unreadable file
+    /// stays an error.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, IndexError> {
+        let path = path.as_ref();
+        match Self::open_file(path) {
+            Err(error) if error.is_unusable_file() => {
+                tracing::warn!(%error, path = %path.display(), "index file is unusable, starting a fresh one");
+                move_aside(path)?;
+                Self::open_file(path)
+            }
+            result => result,
+        }
+    }
+
+    fn open_file(path: &Path) -> Result<Self, IndexError> {
         Self::from_connection(Connection::open(path)?)
     }
 
@@ -276,8 +293,9 @@ impl Index {
 
     /// Replace the whole index with a fresh parse of every note, atomically.
     ///
-    /// Unreadable or invalid-UTF-8 notes fail the rebuild and leave the previous
-    /// index untouched. Invalid YAML only loses that note's frontmatter rows.
+    /// Notes that cannot be read (invalid UTF-8, too large, permissions, removed
+    /// mid-walk) are logged and left out; the rest are indexed. Invalid YAML only
+    /// loses that note's frontmatter rows.
     pub fn rebuild(&mut self, vault: &Vault) -> Result<usize, IndexError> {
         let paths = vault.list_notes()?;
         let resolver = Resolver::new(&paths);
@@ -287,13 +305,17 @@ impl Index {
         execute_cached(&transaction, "DELETE FROM notes_fts_trigram", [])?;
         execute_cached(&transaction, "DELETE FROM notes", [])?;
 
+        let mut indexed = 0;
         for path in &paths {
-            let (content, metadata) = read_note(vault, path)?;
+            let Some((content, metadata)) = read_note_or_skip(vault, path) else {
+                continue;
+            };
             insert_note(&transaction, path, &content, &metadata, &resolver)?;
+            indexed += 1;
         }
 
         transaction.commit()?;
-        Ok(paths.len())
+        Ok(indexed)
     }
 
     /// Update only the listed paths, skipping notes whose bytes did not change.
@@ -435,7 +457,11 @@ impl Index {
                 stats.unchanged += 1;
                 continue;
             }
-            let (content, metadata) = read_note(vault, path)?;
+            // An unreadable note keeps whatever row it had; one bad file must not
+            // abort the update for the rest.
+            let Some((content, metadata)) = read_note_or_skip(vault, path) else {
+                continue;
+            };
             let hash = content.hash.to_hex().to_string();
             if existing
                 .as_ref()
@@ -650,8 +676,46 @@ fn sync_state_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SyncStateRec
     })
 }
 
-fn read_note(vault: &Vault, path: &str) -> Result<(NoteContent, fs::Metadata), IndexError> {
-    Ok(vault.read_note_with_metadata(path)?)
+/// Read one note, or log and return `None` so the caller skips it.
+fn read_note_or_skip(vault: &Vault, path: &str) -> Option<(NoteContent, fs::Metadata)> {
+    match vault.read_note_with_metadata(path) {
+        Ok(read) => Some(read),
+        Err(error) => {
+            tracing::warn!(%error, note = path, "skipping unreadable note");
+            None
+        }
+    }
+}
+
+/// Move an unusable index file and its WAL side files next to it as `*.corrupt`,
+/// never over an earlier `.corrupt` copy. A stale WAL left behind would be replayed
+/// into the fresh database.
+fn move_aside(path: &Path) -> Result<(), IndexError> {
+    let suffix = (0..100)
+        .map(|attempt| {
+            if attempt == 0 {
+                ".corrupt".to_owned()
+            } else {
+                format!(".corrupt.{attempt}")
+            }
+        })
+        .find(|suffix| fs::symlink_metadata(with_suffix(path, suffix)).is_err())
+        .unwrap_or_else(|| ".corrupt".to_owned());
+    for side in ["", "-wal", "-shm"] {
+        let from = with_suffix(path, side);
+        if fs::symlink_metadata(&from).is_err() {
+            continue;
+        }
+        let to = with_suffix(path, &format!("{suffix}{side}"));
+        fs::rename(&from, &to).map_err(|source| IndexError::MoveAside { path: from, source })?;
+    }
+    Ok(())
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 /// Whether the file on disk still matches the size and mtime the index holds.
@@ -671,10 +735,15 @@ fn insert_note(
     resolver: &Resolver,
 ) -> Result<(), IndexError> {
     let split = frontmatter::split(&content.text);
-    let data = split
-        .frontmatter
-        .as_ref()
-        .and_then(|block| frontmatter::parse(&content.text[block.yaml.clone()]).ok());
+    let data = split.frontmatter.as_ref().and_then(|block| {
+        match frontmatter::parse(&content.text[block.yaml.clone()]) {
+            Ok(data) => Some(data),
+            Err(error) => {
+                tracing::warn!(%error, note = path, "ignoring invalid frontmatter");
+                None
+            }
+        }
+    });
     let facts = markdown::parse_at(split.body, split.body_offset);
     let title = data
         .as_ref()
@@ -1252,6 +1321,35 @@ pub enum IndexError {
     Migration(#[from] rusqlite_migration::Error),
     #[error(transparent)]
     Vault(#[from] VaultError),
+    #[error("failed to move the unusable index aside ({path}): {source}")]
+    MoveAside {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl IndexError {
+    /// Whether the file itself is bad (not a database, corrupt, or from an unsupported
+    /// schema), as opposed to busy, locked or unreadable.
+    fn is_unusable_file(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        let bad = |error: &rusqlite::Error| {
+            matches!(
+                error.sqlite_error_code(),
+                Some(NotADatabase | DatabaseCorrupt)
+            )
+        };
+        match self {
+            Self::Sql(error) => bad(error),
+            Self::Migration(rusqlite_migration::Error::RusqliteError { err, .. }) => bad(err),
+            Self::Migration(
+                rusqlite_migration::Error::SpecifiedSchemaVersion(_)
+                | rusqlite_migration::Error::InvalidUserVersion,
+            ) => true,
+            _ => false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1309,6 +1407,92 @@ mod tests {
             .connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("schema version")
+    }
+
+    #[test]
+    fn a_non_database_index_file_is_moved_aside_and_replaced() {
+        let directory = tempdir().expect("temp dir");
+        let path = directory.path().join("index.sqlite3");
+        fs::write(
+            &path,
+            b"this is definitely not a sqlite database, just text padding",
+        )
+        .expect("garbage index");
+
+        let index = Index::open(&path).expect("fresh index after move aside");
+
+        assert!(index.note_paths().expect("paths").is_empty());
+        assert_eq!(
+            fs::read(directory.path().join("index.sqlite3.corrupt")).expect("kept copy"),
+            b"this is definitely not a sqlite database, just text padding"
+        );
+    }
+
+    #[test]
+    fn a_second_corrupt_index_does_not_overwrite_the_first_copy() {
+        let directory = tempdir().expect("temp dir");
+        let path = directory.path().join("index.sqlite3");
+        fs::write(directory.path().join("index.sqlite3.corrupt"), b"first").expect("old copy");
+        fs::write(
+            &path,
+            b"second garbage that is not sqlite either, padded out",
+        )
+        .expect("garbage index");
+
+        Index::open(&path).expect("fresh index");
+
+        assert_eq!(
+            fs::read(directory.path().join("index.sqlite3.corrupt")).expect("first"),
+            b"first"
+        );
+        assert!(directory.path().join("index.sqlite3.corrupt.1").exists());
+    }
+
+    #[test]
+    fn a_busy_database_is_not_treated_as_corrupt() {
+        let busy = IndexError::Sql(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        ));
+        let corrupt = IndexError::Sql(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
+            None,
+        ));
+        assert!(!busy.is_unusable_file());
+        assert!(corrupt.is_unusable_file());
+    }
+
+    #[test]
+    fn rebuild_skips_a_note_that_cannot_be_read() {
+        let (directory, vault) = fixture_vault();
+        fs::write(vault.root().join("bad.md"), [0xff, 0xfe, 0xfd]).expect("invalid utf-8 note");
+        let (_, mut index) = open_index(&directory);
+
+        let indexed = index
+            .rebuild(&vault)
+            .expect("rebuild survives one bad note");
+
+        let paths = index.note_paths().expect("paths");
+        assert_eq!(indexed, paths.len());
+        assert!(paths.contains(&"Home.md".to_owned()));
+        assert!(!paths.contains(&"bad.md".to_owned()));
+    }
+
+    #[test]
+    fn rescan_and_sync_paths_skip_a_note_that_cannot_be_read() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        fs::write(vault.root().join("bad.md"), [0xff, 0xfe]).expect("bad note");
+        fs::write(vault.root().join("new.md"), "# New\n").expect("good note");
+
+        let stats = index.rescan(&vault).expect("rescan survives one bad note");
+        assert_eq!(stats.indexed, 1);
+        index
+            .sync_paths(&vault, &["bad.md".to_owned(), "new.md".to_owned()])
+            .expect("sync survives one bad note");
+        assert!(index.note("new.md").expect("lookup").is_some());
+        assert!(index.note("bad.md").expect("lookup").is_none());
     }
 
     #[test]
@@ -2068,14 +2252,16 @@ mod tests {
     }
 
     #[test]
-    fn index_rebuild_rolls_back_on_unreadable_note() {
+    fn index_rebuild_skips_an_unreadable_note_and_keeps_the_rest() {
         let (directory, vault) = fixture_vault();
         let (_, mut index) = open_index(&directory);
         index.rebuild(&vault).expect("rebuild");
         let before = dump(&index);
 
         fs::write(vault.root().join("broken.md"), [0xff, 0xfe]).expect("write broken note");
-        assert!(index.rebuild(&vault).is_err());
+        index
+            .rebuild(&vault)
+            .expect("rebuild skips the broken note");
         assert_eq!(before, dump(&index));
     }
 }

@@ -145,19 +145,48 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("state");
-    let temp = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    // `create_new` never follows a symlink or truncates a file that is already there, so
+    // a stale or planted temp name is skipped instead of written through.
+    let mut attempt = 0u32;
+    let (temp, mut file) = loop {
+        let candidate = parent.join(format!(".{name}.{}.{attempt}.tmp", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(source) if source.kind() == std::io::ErrorKind::AlreadyExists && attempt < 100 => {
+                attempt += 1;
+            }
+            Err(source) => return Err(source),
+        }
+    };
     let result = (|| {
-        let mut file = fs::File::create(&temp)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         // Windows cannot rename over a file that is still open.
         drop(file);
-        fs::rename(&temp, path)
+        fs::rename(&temp, path)?;
+        sync_dir(parent)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// Make the rename durable; POSIX does not guarantee it with the file sync alone.
+fn sync_dir(directory: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(directory)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = directory;
+        Ok(())
+    }
 }
 
 impl Config {
@@ -805,6 +834,30 @@ mod tests {
             .map(|entry| entry.expect("entry").file_name())
             .collect();
         assert_eq!(names, ["settings.json"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_atomic_never_writes_through_a_planted_temp_name() {
+        let temp = fixture();
+        let target = temp.path().join("settings.json");
+        let victim = temp.path().join("victim");
+        fs::write(&victim, "precious").expect("victim");
+        // The name the old implementation always used for this process.
+        let planted = temp
+            .path()
+            .join(format!(".settings.json.{}.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &planted).expect("symlink");
+        // And the first name the current one tries, which must be skipped.
+        let first = temp
+            .path()
+            .join(format!(".settings.json.{}.0.tmp", std::process::id()));
+        std::os::unix::fs::symlink(&victim, &first).expect("symlink");
+
+        write_atomic(&target, b"new").expect("write");
+
+        assert_eq!(fs::read_to_string(&target).expect("read"), "new");
+        assert_eq!(fs::read_to_string(&victim).expect("victim"), "precious");
     }
 
     #[test]

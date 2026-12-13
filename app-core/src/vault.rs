@@ -38,6 +38,9 @@ const PLUMBING_STATE: &str = ".ksic";
 /// Where [`Vault::trash`] moves removed entries, matching Obsidian's vault-local bin.
 const TRASH_DIR: &str = ".trash";
 
+/// The largest note [`Vault::read_note`] will read, in bytes.
+pub const MAX_NOTE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// An opened vault. The root is canonicalized, so all operations compare real paths.
 #[derive(Clone, Debug)]
 pub struct Vault {
@@ -101,7 +104,17 @@ impl Vault {
     pub fn list_entries(&self) -> Result<VaultEntries, VaultError> {
         let mut entries = VaultEntries::default();
         for entry in self.walk().build() {
-            let entry = entry?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                // An unreadable root means there is no vault to list; anything deeper
+                // (a folder without permission, one deleted mid-walk) loses only that
+                // entry, not the whole listing.
+                Err(error) if error.depth() == Some(0) => return Err(error.into()),
+                Err(error) => {
+                    tracing::warn!(%error, "skipping unreadable vault entry");
+                    continue;
+                }
+            };
             let Some(kind) = entry.file_type() else {
                 continue;
             };
@@ -180,7 +193,7 @@ impl Vault {
         relative: &str,
     ) -> Result<(NoteContent, fs::Metadata), VaultError> {
         let path = self.resolve(relative)?;
-        let mut file = File::open(&path).map_err(|source| VaultError::Io {
+        let file = File::open(&path).map_err(|source| VaultError::Io {
             action: "read note",
             path: path.clone(),
             source,
@@ -190,14 +203,29 @@ impl Vault {
             path: path.clone(),
             source,
         })?;
+        // shortcut: notes over 64 MiB are refused rather than read whole into memory,
+        // upgrade when a streaming reader exists.
+        if metadata.len() > MAX_NOTE_BYTES {
+            return Err(VaultError::TooLarge {
+                path,
+                size: metadata.len(),
+            });
+        }
         let mut bytes = Vec::with_capacity(metadata.len() as usize);
-        file.read_to_end(&mut bytes)
+        // The file may grow after the stat; the cap holds for what is actually read.
+        file.take(MAX_NOTE_BYTES + 1)
+            .read_to_end(&mut bytes)
             .map_err(|source| VaultError::Io {
                 action: "read note",
                 path: path.clone(),
                 source,
             })?;
-        drop(file);
+        if bytes.len() as u64 > MAX_NOTE_BYTES {
+            return Err(VaultError::TooLarge {
+                path,
+                size: bytes.len() as u64,
+            });
+        }
         let text = String::from_utf8(bytes).map_err(|_| VaultError::InvalidUtf8(path))?;
         let hash = blake3::hash(text.as_bytes());
         Ok((NoteContent { text, hash }, metadata))
@@ -265,6 +293,27 @@ impl Vault {
         if fs::symlink_metadata(&target).is_ok() {
             return Err(VaultError::AlreadyExists(to.to_owned()));
         }
+        // `fs::rename` replaces an existing file, so a file created at `target` after
+        // the check above would be lost. A hard link fails instead of replacing.
+        // shortcut: folders cannot be hard-linked, so they keep check-then-rename and a
+        // narrow race remains, upgrade when a portable renameat2(RENAME_NOREPLACE) is
+        // in `std`.
+        if fs::symlink_metadata(&source).is_ok_and(|metadata| metadata.is_file()) {
+            match fs::hard_link(&source, &target) {
+                Ok(()) => {
+                    return fs::remove_file(&source).map_err(|source_error| VaultError::Io {
+                        action: "rename",
+                        path: source,
+                        source: source_error,
+                    });
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    return Err(VaultError::AlreadyExists(to.to_owned()));
+                }
+                // No hard links on this filesystem: fall back to the plain rename.
+                Err(_) => {}
+            }
+        }
         fs::rename(&source, &target).map_err(|source_error| VaultError::Io {
             action: "rename",
             path: source,
@@ -287,7 +336,8 @@ impl Vault {
             path: bin.clone(),
             source,
         })?;
-        let target = free_name(&bin, Path::new(name));
+        let target = free_name(&bin, Path::new(name))
+            .ok_or_else(|| VaultError::TrashFull(relative.to_owned()))?;
         fs::rename(&source, &target).map_err(|source_error| VaultError::Io {
             action: "move to trash",
             path: source,
@@ -356,10 +406,13 @@ impl Vault {
 }
 
 /// The first free name in `dir` for `name`, then `name 2`, `name 3`, …
-fn free_name(dir: &Path, name: &Path) -> PathBuf {
+///
+/// `None` when every candidate is taken: returning a taken name would let the rename
+/// that follows overwrite an earlier trashed file.
+fn free_name(dir: &Path, name: &Path) -> Option<PathBuf> {
     let candidate = dir.join(name);
-    if !candidate.exists() {
-        return candidate;
+    if fs::symlink_metadata(&candidate).is_err() {
+        return Some(candidate);
     }
     let stem = name
         .file_stem()
@@ -373,11 +426,11 @@ fn free_name(dir: &Path, name: &Path) -> PathBuf {
             file_name.push_str(extension);
         }
         let candidate = dir.join(file_name);
-        if !candidate.exists() {
-            return candidate;
+        if fs::symlink_metadata(&candidate).is_err() {
+            return Some(candidate);
         }
     }
-    dir.join(name)
+    None
 }
 
 fn relative_string(relative: &Path) -> Option<String> {
@@ -491,6 +544,10 @@ pub enum VaultError {
     AlreadyExists(String),
     #[error("note is not valid UTF-8: {0}")]
     InvalidUtf8(PathBuf),
+    #[error("note is too large to open ({size} bytes): {path}")]
+    TooLarge { path: PathBuf, size: u64 },
+    #[error("the trash already holds too many entries named like {0:?}")]
+    TrashFull(String),
     #[error("failed to {action} {path}: {source}")]
     Io {
         action: &'static str,

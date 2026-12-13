@@ -419,3 +419,78 @@ fn permission_denied_write_is_an_io_error() {
     }
     assert_eq!(vault.read_note("folder/beta.md").unwrap().text, "beta");
 }
+
+#[test]
+fn trash_errors_when_every_name_is_taken_and_keeps_earlier_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let vault = Vault::create(temp.path().join("vault")).unwrap();
+    for round in 0..999 {
+        vault
+            .create_note("a.md", &format!("round {round}"))
+            .unwrap();
+        vault.trash("a.md").unwrap();
+    }
+    vault.create_note("a.md", "last").unwrap();
+
+    assert!(matches!(vault.trash("a.md"), Err(VaultError::TrashFull(_))));
+
+    assert_eq!(vault.read_note("a.md").unwrap().text, "last");
+    assert_eq!(vault.read_note(".trash/a.md").unwrap().text, "round 0");
+    assert_eq!(
+        vault.read_note(".trash/a 999.md").unwrap().text,
+        "round 998"
+    );
+}
+
+#[test]
+fn rename_moves_a_file_without_leaving_a_link_behind() {
+    let (_temp, vault) = fixture();
+    vault.rename("alpha.md", "omega.md").unwrap();
+
+    assert!(matches!(
+        vault.read_note("alpha.md"),
+        Err(VaultError::Io { .. })
+    ));
+    assert_eq!(vault.read_note("omega.md").unwrap().text, "alpha");
+    assert!(matches!(
+        vault.rename("omega.md", "folder/beta.md"),
+        Err(VaultError::AlreadyExists(_))
+    ));
+    assert_eq!(vault.read_note("folder/beta.md").unwrap().text, "beta");
+    assert_eq!(vault.read_note("omega.md").unwrap().text, "alpha");
+}
+
+#[cfg(unix)]
+#[test]
+fn list_entries_skips_an_unreadable_folder_instead_of_failing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (temp, vault) = fixture();
+    let locked = temp.path().join("vault/locked");
+    write_file(&locked.join("hidden.md"), "hidden");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let restricted = fs::read_dir(&locked).is_err();
+
+    let result = vault.list_entries();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+
+    if restricted {
+        let entries = result.unwrap();
+        assert!(entries.notes.contains(&"alpha.md".to_owned()));
+        assert!(entries.folders.contains(&"locked".to_owned()));
+    }
+}
+
+#[test]
+fn oversized_notes_are_rejected_with_a_typed_error() {
+    let (temp, vault) = fixture();
+    let big = temp.path().join("vault/big.md");
+    let file = fs::File::create(&big).unwrap();
+    file.set_len(app_core::vault::MAX_NOTE_BYTES + 1).unwrap();
+    drop(file);
+
+    assert!(matches!(
+        vault.read_note("big.md"),
+        Err(VaultError::TooLarge { .. })
+    ));
+}

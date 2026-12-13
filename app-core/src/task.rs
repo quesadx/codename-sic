@@ -248,6 +248,18 @@ impl Task {
             return None;
         }
         text.get(self.title_range.clone())?;
+        // The due field's range must still hold a due token: a stale offset can lie off a
+        // character boundary or point at other text, and splicing there would panic or
+        // eat unrelated bytes.
+        if let Some(field) = &self.metadata.due {
+            let token = text.get(field.range.clone())?;
+            if !["📅", "due:", "[due::", "(due::"]
+                .iter()
+                .any(|marker| token.starts_with(marker))
+            {
+                return None;
+            }
+        }
         match (&self.metadata.due, due) {
             (Some(field), Some(date)) if field.value == date => Some(text.to_owned()),
             (Some(field), Some(date)) => {
@@ -365,13 +377,20 @@ enum ParsedField {
     Ignored,
 }
 
+const MAX_TRAILING_TOKENS: usize = 8;
+
 fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
     // A CRLF line leaves its `\r` in the slice; trailing whitespace would otherwise
     // hide the metadata at the end of the title.
     let content = content.trim_end_matches([' ', '\t', '\r']);
     let mut start = content.len();
     let mut metadata = TaskMetadata::default();
-    while start > 0 {
+    // shortcut: only the last 8 trailing metadata tokens are read; older ones stay in
+    // the title, upgrade when a real line carries more.
+    for _ in 0..MAX_TRAILING_TOKENS {
+        if start == 0 {
+            break;
+        }
         let prefix = &content[..start];
         let trimmed = prefix.trim_end_matches([' ', '\t']);
         let Some((field, field_start)) = trailing_field(trimmed) else {
@@ -390,15 +409,17 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
 }
 
 fn trailing_field(content: &str) -> Option<(ParsedField, usize)> {
-    let mut candidates: Vec<_> = content
-        .char_indices()
-        .filter(|(index, character)| *index > 0 && character.is_whitespace())
-        .map(|(index, _)| index)
-        .collect();
+    // Walk whitespace from the right without collecting it: a match returns at once, so a
+    // long line costs one pass per token, not one allocation of the whole line.
     // Metadata may start the title; a bare metadata line then has an empty title and is
     // not a task (D-0014).
-    candidates.push(0);
-    for index in candidates.into_iter().rev() {
+    let candidates = content
+        .char_indices()
+        .rev()
+        .filter(|(index, character)| *index > 0 && character.is_whitespace())
+        .map(|(index, _)| index)
+        .chain(std::iter::once(0));
+    for index in candidates {
         let mut remaining = content[index..].trim_start_matches([' ', '\t']);
         if let Ok(field) = metadata_field.parse_next(&mut remaining)
             && remaining.is_empty()
@@ -768,6 +789,32 @@ mod tests {
             parse(&replaced)[0].set_due(&replaced, None).as_deref(),
             Some("- [ ] Ship parser ⏫ project: M3\r\n* [x] done\n")
         );
+    }
+
+    #[test]
+    fn set_due_rejects_a_stale_due_range_without_panicking() {
+        let original = "- [ ] pay 📅 2026-12-14\n";
+        let task = parse(original).remove(0);
+        let date = Some(Date::constant(2026, 12, 20));
+
+        // Text without the due token at that offset, or cut inside the emoji.
+        assert_eq!(task.set_due("- [ ] pay later than that, ok\n", date), None);
+        assert_eq!(task.set_due("- [ ] pay é é é é é é é é\n", date), None);
+        assert_eq!(task.set_due("- [ ] pay", date), None);
+        assert_eq!(task.set_due("- [ ] pay", None), None);
+    }
+
+    #[test]
+    fn a_very_long_line_of_metadata_tokens_parses_quickly() {
+        let line = format!("- [ ] title{}\n", " 📅 2026-12-14".repeat(200_000 / 14));
+        assert!(line.len() > 200_000);
+
+        let started = std::time::Instant::now();
+        let tasks = parse(&line);
+
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(tasks.len(), 1);
+        assert!(tasks[0].metadata.due.is_some());
     }
 
     #[test]

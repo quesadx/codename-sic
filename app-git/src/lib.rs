@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use git2::{BranchType, Repository, Sort, Status, StatusOptions};
+use git2::{BranchType, Repository, RepositoryOpenFlags, Sort, Status, StatusOptions};
 use jiff::Timestamp;
 
 /// One repository state as the dashboard shows it.
@@ -42,9 +42,20 @@ pub enum GitError {
     Git(#[from] git2::Error),
 }
 
-/// Read the repository containing `path`, walking up like git does.
+/// Open the repository whose root is `path` itself. It never walks upward: a project
+/// folder that is not a repository, inside a vault that is one, would otherwise report
+/// the vault's status and commits as its own.
+fn open_here(path: &Path) -> Result<Repository, git2::Error> {
+    Repository::open_ext(
+        path,
+        RepositoryOpenFlags::NO_SEARCH,
+        std::iter::empty::<&std::ffi::OsStr>(),
+    )
+}
+
+/// Read the repository rooted at `path`; a folder inside a repository is not one.
 pub fn snapshot(path: &Path, log_limit: usize) -> Result<RepoSnapshot, GitError> {
-    let repo = Repository::discover(path).map_err(|source| GitError::Open {
+    let repo = open_here(path).map_err(|source| GitError::Open {
         path: path.to_owned(),
         source,
     })?;
@@ -97,7 +108,7 @@ pub fn snapshot(path: &Path, log_limit: usize) -> Result<RepoSnapshot, GitError>
 /// Read-only and local: a remote without a URL (a bare name or a broken config)
 /// reads as `None`, and a path that is not a repository reads as `None` too.
 pub fn remote_url(path: &Path) -> Option<String> {
-    let repo = Repository::discover(path).ok()?;
+    let repo = open_here(path).ok()?;
     let name = match repo.find_remote("origin") {
         Ok(_) => "origin".to_owned(),
         Err(_) => repo
@@ -356,6 +367,21 @@ mod tests {
             Some("git@github.com:o/r.git")
         );
         assert_eq!(remote_url(&directory.path().join("missing")), None);
+    }
+
+    #[test]
+    fn a_folder_inside_a_repository_is_not_itself_a_repository() {
+        let directory = tempdir().expect("temp dir");
+        let repo = init(directory.path());
+        commit(&repo, "a.txt", "one\n", "first");
+        repo.remote("origin", "git@github.com:o/r.git")
+            .expect("origin remote");
+        let inner = directory.path().join("notes/project");
+        fs::create_dir_all(&inner).expect("inner folder");
+
+        assert!(snapshot(&inner, 5).is_err());
+        assert_eq!(remote_url(&inner), None);
+        assert!(snapshot(directory.path(), 5).is_ok());
     }
 
     #[test]

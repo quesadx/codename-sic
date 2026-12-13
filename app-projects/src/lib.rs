@@ -52,6 +52,9 @@ pub struct Entry {
     /// Suppresses a detected repository from the Projects view.
     #[serde(default, skip_serializing_if = "is_false")]
     pub hidden: bool,
+    /// Keys ksic does not know, kept so a hand-added key survives a save.
+    #[serde(flatten)]
+    pub extra: serde_json_lenient::Map<String, serde_json_lenient::Value>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -59,12 +62,13 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// The `.ksic/projects.json` registry.
-// shortcut: keys ksic does not know are dropped on the next save, upgrade to a
-// preserving merge if people hand-add their own keys.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Registry {
     #[serde(default)]
     pub projects: Vec<Entry>,
+    /// Keys ksic does not know, kept so a hand-added key survives a save.
+    #[serde(flatten)]
+    pub extra: serde_json_lenient::Map<String, serde_json_lenient::Value>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -83,11 +87,31 @@ impl Registry {
     pub fn load(root: &Path) -> Result<Self, RegistryError> {
         let path = app_runtime::workspace::ksic_dir(root).join(REGISTRY_FILE);
         match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json_lenient::from_str(&text)
+            Ok(text) => serde_json_lenient::from_str::<Self>(&text)
+                .map(Self::validated)
                 .map_err(|error| RegistryError::Parse(error.to_string())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(error.into()),
         }
+    }
+
+    /// Drop entries whose path is empty, absolute or climbs out with `..`: the registry
+    /// is a hand-editable file and its paths are joined onto the vault root.
+    fn validated(mut self) -> Self {
+        self.projects
+            .retain_mut(|entry| match normalize_folder(&entry.path) {
+                // `normalize_folder` trims edge slashes, which would quietly turn the
+                // absolute `/etc` into the vault folder `etc`.
+                Ok(path) if !entry.path.trim_start().starts_with('/') => {
+                    entry.path = path;
+                    true
+                }
+                _ => {
+                    tracing::warn!(path = %entry.path, "ignoring a projects.json entry with an invalid path");
+                    false
+                }
+            });
+        self
     }
 
     pub fn save(&self, root: &Path) -> std::io::Result<()> {
@@ -97,14 +121,18 @@ impl Registry {
     }
 
     fn entry_mut(&mut self, folder: &str) -> &mut Entry {
-        if let Some(index) = self.projects.iter().position(|entry| entry.path == folder) {
-            return &mut self.projects[index];
-        }
-        self.projects.push(Entry {
-            path: folder.to_owned(),
-            ..Entry::default()
-        });
-        self.projects.last_mut().expect("just pushed")
+        let index = self
+            .projects
+            .iter()
+            .position(|entry| entry.path == folder)
+            .unwrap_or_else(|| {
+                self.projects.push(Entry {
+                    path: folder.to_owned(),
+                    ..Entry::default()
+                });
+                self.projects.len() - 1
+            });
+        &mut self.projects[index]
     }
 
     /// Point every entry at or under `from` at `to`; true when any changed.
@@ -483,6 +511,45 @@ mod tests {
     }
 
     #[test]
+    fn unknown_keys_survive_a_load_and_save() {
+        let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
+        let root = directory.path();
+        fs::create_dir_all(root.join(".ksic")).expect("dir");
+        fs::write(
+            root.join(".ksic/projects.json"),
+            r#"{"owner": "me", "projects": [{"path": "code", "color": "red"}]}"#,
+        )
+        .expect("write");
+
+        let registry = Registry::load(root).expect("load");
+        registry.save(root).expect("save");
+
+        let text = fs::read_to_string(root.join(".ksic/projects.json")).expect("file");
+        assert!(text.contains("\"owner\""), "{text}");
+        assert!(text.contains("\"color\""), "{text}");
+    }
+
+    #[test]
+    fn entries_with_unsafe_paths_are_dropped_on_load() {
+        let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
+        let root = directory.path();
+        fs::create_dir_all(root.join(".ksic")).expect("dir");
+        fs::write(
+            root.join(".ksic/projects.json"),
+            r#"{"projects": [
+                {"path": "/etc"}, {"path": "../outside"}, {"path": "a/../../b"},
+                {"path": ""}, {"path": "good/"}
+            ]}"#,
+        )
+        .expect("write");
+
+        let registry = Registry::load(root).expect("load");
+
+        let paths: Vec<_> = registry.projects.iter().map(|entry| &entry.path).collect();
+        assert_eq!(paths, ["good"]);
+    }
+
+    #[test]
     fn registry_round_trips_and_a_missing_file_is_empty() {
         let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
         let root = directory.path();
@@ -501,6 +568,7 @@ mod tests {
                     ..Entry::default()
                 },
             ],
+            ..Registry::default()
         };
         registry.save(root).expect("save");
         assert_eq!(Registry::load(root).expect("load"), registry);
@@ -574,6 +642,7 @@ mod tests {
                     ..Entry::default()
                 },
             ],
+            ..Registry::default()
         };
         let repos = vec![
             "code/app".to_owned(),
@@ -796,6 +865,7 @@ mod tests {
         fn retarget_keeps_every_entry(from in "[a-c/]{1,6}", to in "[a-c/]{1,6}", paths in proptest::collection::vec("[a-c/]{1,8}", 0..6)) {
             let mut registry = Registry {
                 projects: paths.iter().map(|path| Entry { path: path.clone(), ..Entry::default() }).collect(),
+                ..Registry::default()
             };
             registry.retarget(&from, &to);
             prop_assert_eq!(registry.projects.len(), paths.len());
