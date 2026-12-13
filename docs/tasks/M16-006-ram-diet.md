@@ -1,10 +1,10 @@
 ---
-id: M16-004
+id: M16-006
 title: RAM diet
 phase: M16
 status: doing
-depends_on: [M16-003]
-branch: task/M16-004-ram-diet
+depends_on: [M16-005]
+branch: task/M16-006-ram-diet
 ---
 
 ## Goal
