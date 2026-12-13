@@ -101,7 +101,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 24] = [
+const COMMANDS: [(&str, CommandId); 25] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -127,6 +127,7 @@ const COMMANDS: [(&str, CommandId); 24] = [
     ("Reload notes", CommandId::ReloadNotes),
     ("Import ICS", CommandId::ImportIcs),
     ("Export ICS", CommandId::ExportIcs),
+    ("Set repositories folder", CommandId::SetReposRoot),
     ("Quit", CommandId::Quit),
 ];
 
@@ -153,6 +154,7 @@ enum CommandId {
     RemoveProject,
     LinkRepository,
     ChangeRepository,
+    SetReposRoot,
     RemoveRepository,
     CaptureTask,
     OpenInbox,
@@ -476,6 +478,8 @@ pub struct Shell {
     capture_message: Option<String>,
     /// The vault's capture note, the `inbox` setting; vault-relative.
     inbox: String,
+    /// The `repos_root` setting: where the repository picker looks first.
+    repos_root: Option<PathBuf>,
     /// Notes-pane and vault results or refusals shown as a bottom-right toast.
     notes_notice: Option<Notice>,
     /// Bumped per notice so a stale dismiss timer cannot clear a newer one.
@@ -986,6 +990,8 @@ enum PaletteMode {
     Capture,
     ImportIcs,
     ExportIcs,
+    /// Pick one repository under `repos_root` for the open project.
+    Repos,
 }
 
 impl Shell {
@@ -1098,6 +1104,7 @@ impl Shell {
             date_picker: None,
             capture_message: None,
             inbox: config.settings.inbox,
+            repos_root: config.settings.repos_root,
             notes_notice: None,
             notice_seq: 0,
             entry_message: None,

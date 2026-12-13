@@ -1103,3 +1103,39 @@ fn hub_tasks_toggle_and_a_stale_task_index_opens_nothing(cx: &mut TestAppContext
         "another project's task is untouched"
     );
 }
+
+#[gpui_kit::test]
+fn link_repository_lists_the_repos_root_and_links_the_chosen_one(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write_registry(temp.path(), r#"{ "projects": [ { "path": "Course" } ] }"#);
+    write(&temp.path().join("Course/notes.md"), "# Notes\n");
+    let code = tempfile::tempdir().expect("repos root");
+    init_repo(&code.path().join("algo"));
+    init_repo(&code.path().join("os"));
+    fs::create_dir_all(code.path().join("plain")).expect("plain folder");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_hub(handle, &shell, "Course", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.repos_root = Some(code.path().to_path_buf());
+            shell.link_repository(window, cx);
+        });
+        let palette = shell.read(cx).palette.as_ref().expect("repo palette");
+        assert_eq!(palette.mode, PaletteMode::Repos);
+        assert_eq!(palette.ranked.len(), 2, "plain has no .git");
+        shell.update(cx, |shell, cx| {
+            shell.confirm_palette(IndexPath::default().row(1), window, cx)
+        });
+    })
+    .expect("choose the second repository");
+    cx.run_until_parked();
+
+    let registry = fs::read_to_string(temp.path().join(".ksic/projects.json")).expect("registry");
+    assert!(
+        registry.contains(&code.path().join("os").to_string_lossy().into_owned()),
+        "{registry}"
+    );
+    assert!(shell.read_with(cx, |shell, _| shell.palette.is_none()));
+}

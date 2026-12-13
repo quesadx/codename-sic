@@ -440,6 +440,22 @@ fn notes_under(paths: &[String], folder: &str) -> Vec<String> {
         .collect()
 }
 
+/// Git repositories one level below `root`: direct child folders that hold `.git`,
+/// sorted by name. A missing or unreadable folder is an empty list.
+// shortcut: one level only, upgrade when repos are kept in nested groups.
+pub fn scan_repos(root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut repos: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.join(".git").exists())
+        .collect();
+    repos.sort();
+    repos
+}
+
 /// The form a picked repository path is stored in.
 ///
 /// A path inside the vault is relative to the vault root using `/` separators; any
@@ -489,6 +505,25 @@ mod tests {
     use tempfile::tempdir;
 
     use super::*;
+
+    #[test]
+    fn scan_repos_lists_direct_children_with_git_sorted() {
+        let directory = tempdir().expect("temp dir");
+        for path in ["b/.git", "a/.git", "plain/src", "a/nested/.git"] {
+            fs::create_dir_all(directory.path().join(path)).expect("dir");
+        }
+        let names: Vec<_> = scan_repos(directory.path())
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .expect("name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, ["a", "b"]);
+        assert!(scan_repos(&directory.path().join("missing")).is_empty());
+    }
 
     /// Write the files, open the vault and build its in-memory index.
     fn indexed(files: &[(&str, &str)]) -> (tempfile::TempDir, Vault, Index) {

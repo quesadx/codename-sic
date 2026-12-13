@@ -63,6 +63,7 @@ impl Shell {
         // from the next launch, upgrade when bindings can be rebound at runtime.
         let config = vault_config(self.app_paths.as_ref(), Some(&root));
         self.inbox = config.settings.inbox;
+        self.repos_root = config.settings.repos_root;
         let name = opened.name.clone();
         // The previous vault keeps its tabs when the user comes back to it.
         self.save_workspace();

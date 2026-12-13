@@ -30,6 +30,7 @@ impl Shell {
             (PaletteMode::Notes, Some(vault)) => {
                 vault.notes.iter().take(PALETTE_ROWS).cloned().collect()
             }
+            (PaletteMode::Repos, _) => self.repo_choices(),
             _ => Vec::new(),
         };
         // Opening another palette mode from a command in the palette keeps the
@@ -374,6 +375,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.link_repository(window, cx);
                     }
+                    CommandId::SetReposRoot => {
+                        self.close_palette(window, cx);
+                        self.pick_repos_root(window, cx);
+                    }
                     CommandId::RemoveRepository => {
                         self.close_palette(window, cx);
                         self.remove_repository(window, cx);
@@ -420,6 +425,13 @@ impl Shell {
                         self.quit(window, cx);
                     }
                 }
+            }
+            PaletteMode::Repos => {
+                let Some(path) = path else {
+                    return;
+                };
+                self.close_palette(window, cx);
+                self.set_project_repo(Some(path.into()), window, cx);
             }
             PaletteMode::Search => {
                 // Enter while the new query has no rows yet must not close the palette.
@@ -620,6 +632,12 @@ impl Shell {
                         .chain(self.task_commands())
                         .map(|(label, _)| CommandItem::new().label(label)),
                 ),
+            PaletteMode::Repos => Command::new(&palette.state)
+                .placeholder("Link a repository")
+                .items(palette.ranked.iter().map(|path| {
+                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+                    CommandItem::new().label(name)
+                })),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("New note in {folder}"),

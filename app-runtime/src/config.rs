@@ -20,6 +20,8 @@ pub struct Settings {
     pub theme: Theme,
     /// Vault-relative path of the capture inbox note.
     pub inbox: String,
+    /// Folder whose direct children that hold `.git` are offered as course repositories.
+    pub repos_root: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -28,6 +30,7 @@ impl Default for Settings {
             vault: None,
             theme: Theme::default(),
             inbox: DEFAULT_INBOX.to_owned(),
+            repos_root: None,
         }
     }
 }
@@ -99,6 +102,18 @@ impl AppPaths {
     pub fn save_theme(&self, vault: Option<&Path>, theme: Theme) -> Result<(), SaveSettingsError> {
         let path = self.vault_file(vault, "settings.json");
         save_setting(&path, "theme", Value::String(theme.as_str().to_owned()))
+    }
+
+    /// Write the repositories folder into the settings file in effect for `vault`, as
+    /// [`save_theme`](Self::save_theme) does.
+    pub fn save_repos_root(
+        &self,
+        vault: Option<&Path>,
+        root: &Path,
+    ) -> Result<(), SaveSettingsError> {
+        let root = root.to_str().ok_or(SaveSettingsError::PathNotUtf8)?;
+        let path = self.vault_file(vault, "settings.json");
+        save_setting(&path, "repos_root", Value::String(root.to_owned()))
     }
 
     /// The file in effect for `name`: the vault's `.ksic/` copy when it exists, else the
@@ -236,7 +251,7 @@ impl Config {
         };
         let unknown: Vec<_> = settings
             .keys()
-            .filter(|key| !matches!(key.as_str(), "vault" | "theme" | "inbox"))
+            .filter(|key| !matches!(key.as_str(), "vault" | "theme" | "inbox" | "repos_root"))
             .map(String::as_str)
             .collect();
         if !unknown.is_empty() {
@@ -259,6 +274,18 @@ impl Config {
                 valid.then_some(value)
             })
             .unwrap_or_else(|| DEFAULT_INBOX.to_owned());
+        let repos_root = optional_field::<String>(&settings, "repos_root", &settings_path)
+            .and_then(|value| {
+                let path = expand_home(&value);
+                if path.is_none() {
+                    warn(
+                        &mut warnings,
+                        &settings_path,
+                        format!("ignoring repos_root {value:?}: use an absolute path or ~/…"),
+                    );
+                }
+                path
+            });
 
         let keymap_path = paths.vault_file(root.as_deref(), "keymap.json");
         let raw_keymap: KeymapFile =
@@ -269,6 +296,7 @@ impl Config {
                 theme: optional_field::<Theme>(&settings, "theme", &settings_path)
                     .unwrap_or_default(),
                 inbox,
+                repos_root,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -280,6 +308,17 @@ impl Config {
             warnings,
         }
     }
+}
+
+/// An absolute path, with a leading `~/` taken from `HOME`; anything else is None.
+// shortcut: `~` needs `HOME` (Windows users write the full path), upgrade with a
+// platform home lookup when a Windows user asks.
+fn expand_home(value: &str) -> Option<PathBuf> {
+    let path = match value.strip_prefix("~/") {
+        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
+        None => PathBuf::from(value),
+    };
+    path.is_absolute().then_some(path)
 }
 
 /// An inbox is one visible vault note: relative, no `..`, no dot or plumbing folder.
@@ -465,6 +504,7 @@ mod tests {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
                 inbox: DEFAULT_INBOX.to_owned(),
+                repos_root: None,
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -783,6 +823,30 @@ mod tests {
         )
         .expect("parse");
         assert_eq!(global["theme"], "light");
+    }
+
+    #[test]
+    fn repos_root_must_be_absolute_and_expands_a_home_prefix() {
+        let config = fixture();
+        let paths = paths(config.path());
+        let load = |text: &str| {
+            let vault = vault_with(&[("settings.json", text)]);
+            Config::load_for(&paths, Some(vault.path()))
+        };
+
+        let loaded = load(r#"{"repos_root":"/home/me/code"}"#);
+        assert_eq!(loaded.settings.repos_root, Some("/home/me/code".into()));
+        assert!(loaded.warnings.is_empty());
+        assert_eq!(load("{}").settings.repos_root, None);
+        let relative = load(r#"{"repos_root":"code"}"#);
+        assert_eq!(relative.settings.repos_root, None);
+        assert_eq!(relative.warnings.len(), 1);
+        if let Some(home) = std::env::var_os("HOME") {
+            assert_eq!(
+                expand_home("~/code"),
+                Some(PathBuf::from(home).join("code"))
+            );
+        }
     }
 
     #[test]

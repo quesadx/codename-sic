@@ -248,6 +248,11 @@ impl Shell {
         };
         let folder = project.folder.clone();
         self.repo_message = None;
+        // The repositories folder answers first; the native picker is the way out of it.
+        if !self.repo_choices().is_empty() {
+            self.open_palette(PaletteMode::Repos, window, cx);
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -280,6 +285,52 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// Repositories directly under the `repos_root` setting, as absolute paths.
+    pub(super) fn repo_choices(&self) -> Vec<String> {
+        self.repos_root.as_deref().map_or_else(Vec::new, |root| {
+            app_projects::scan_repos(root)
+                .into_iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    /// Pick the folder that holds the student's repositories and keep it in settings.
+    pub(super) fn pick_repos_root(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use this folder for repositories".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = receiver.await;
+            let _ = this.update_in(cx, |shell, _, cx| {
+                if let Ok(Ok(Some(paths))) = result
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    shell.set_repos_root(path, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn set_repos_root(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let root = self.vault_root().map(Path::to_path_buf);
+        let saved = self
+            .app_paths
+            .as_ref()
+            .map(|paths| paths.save_repos_root(root.as_deref(), &path));
+        self.repos_root = Some(path);
+        let notice = match saved {
+            Some(Err(error)) => Notice::danger(format!("Repositories folder not saved: {error}")),
+            _ => Notice::info("Repositories folder set.".to_owned()),
+        };
+        self.show_notice(notice, cx);
+        cx.notify();
     }
 
     /// Clear the project's linked repository.
