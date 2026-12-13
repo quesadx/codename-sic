@@ -2,9 +2,9 @@
 id: M16-001
 title: Pick up notes created outside the app
 phase: M16
-status: todo
+status: doing
 depends_on: []
-branch:
+branch: task/M16-001-external-changes
 ---
 
 ## Goal
