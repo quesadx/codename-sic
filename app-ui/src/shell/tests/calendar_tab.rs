@@ -671,8 +671,13 @@ fn calendar_reentry_reloads_tasks_from_disk(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn calendar_events_render_when_tasks_fail(cx: &mut TestAppContext) {
     let (temp, _today) = calendar_task_fixture();
-    fs::write(temp.path().join("bad.md"), [0xff, 0xfe]).expect("invalid note");
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    // An index path that is a directory cannot be opened, so the task load fails.
+    let index = tempfile::tempdir().expect("index dir");
+    let (handle, _) = open_shell_with_index(
+        Some(temp.path().to_path_buf()),
+        index.path().to_path_buf(),
+        cx,
+    );
     cx.run_until_parked();
     open_calendar(handle, cx);
 
@@ -680,7 +685,9 @@ fn calendar_events_render_when_tasks_fail(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let error = window.find("calendar-task-error");
         assert!(
-            error.label().is_some_and(|error| error.contains("UTF-8")),
+            error
+                .label()
+                .is_some_and(|error| error.contains("unable to open")),
             "the task error is inline"
         );
         assert!(

@@ -967,8 +967,14 @@ fn an_empty_filter_says_so_and_the_done_filter_lists_closed_tasks(cx: &mut TestA
 fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "plain\n");
-    fs::write(temp.path().join("bad.md"), [0xff, 0xfe]).expect("invalid note");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    // An index path that is a directory cannot be opened and is not a corrupt file to
+    // move aside, so the load fails. (An unreadable note is skipped, not fatal.)
+    let index = tempfile::tempdir().expect("index dir");
+    let (handle, shell) = open_shell_with_index(
+        Some(temp.path().to_path_buf()),
+        index.path().to_path_buf(),
+        cx,
+    );
     cx.run_until_parked();
     open_tasks_tab(handle, cx);
 
@@ -976,7 +982,7 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let error = window.find("task-error");
         let error = error.label().expect("task error");
-        assert!(error.contains("UTF-8"), "error was {error:?}");
+        assert!(error.contains("unable to open"), "error was {error:?}");
     })
     .expect("task error");
 
@@ -985,7 +991,7 @@ fn task_index_error_is_shown_and_notes_stay_usable(cx: &mut TestAppContext) {
         window.render_frame(cx);
         let error = window.find("task-error");
         let error = error.label().expect("task error");
-        assert!(error.contains("UTF-8"), "error was {error:?}");
+        assert!(error.contains("unable to open"), "error was {error:?}");
         assert!(shell.read(cx).tasks_selected());
     })
     .expect("flat list error");

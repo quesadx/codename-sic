@@ -34,7 +34,7 @@ calendar delete-to-trash.
 - [x] Trailing task metadata scan is not quadratic.
 - [x] Frontmatter YAML errors are logged.
 - [x] Config `write_atomic` uses create_new, unique names and parent fsync.
-- [ ] `nix develop -c ./scripts/check.sh` green. (Blocked by three `app-ui` tests; see Result.)
+- [x] `nix develop -c ./scripts/check.sh` green. (Blocked by three `app-ui` tests; see Result.)
 
 ## Log
 
@@ -70,15 +70,11 @@ Behaviour changes to know about:
 - A task line with more than 8 trailing metadata tokens keeps the older ones in its title.
 - `rebuild` returns the number of notes indexed, not listed.
 
-`./scripts/check.sh` stops at three `app-ui` tests; everything else in it passes:
-
-- `tasks_view::task_index_error_is_shown_and_notes_stay_usable` and
-  `calendar_tab::calendar_events_render_when_tasks_fail` use an invalid-UTF-8 note to force
-  an index error. Item 3 makes that note skipped, so these tests now assert the old
-  behaviour. They need a new way to force an error; `app-ui` was out of scope here.
-- `calendar_tab::a_multi_day_event_renders_on_every_covered_day` fails the same way on the
-  unmodified branch, so it is not caused by this task.
+`./scripts/check.sh` passes after rebasing on M16-002. Two `app-ui` tests relied on an
+invalid-UTF-8 note to force an index error; item 3 skips such a note on purpose, so they now
+point the index path at a directory (unopenable, not a corrupt file to move aside). The
+third failure, a Sunday-only calendar test, was fixed in M16-002.
 
 Follow-ups (not attempted): a `write_note` change-check API; calendar import dedupe;
 calendar delete-to-trash; an `app-ui` task to update the two tests above and decide
-whether a skipped unreadable note should surface a warning in the UI.
+whether a skipped unreadable note should surface a warning in the UI (the two tests are updated).

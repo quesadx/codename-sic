@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: M16-002 polish round in progress (rail actions restored, D-0049); M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M16-002 polish round and M16-003 backend hardening done (rail actions restored, D-0049; M16-001 file watching still todo); M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
