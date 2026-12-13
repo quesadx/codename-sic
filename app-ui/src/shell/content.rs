@@ -15,7 +15,6 @@ impl Shell {
         let danger = theme.danger_foreground;
         let border = theme.border;
         let background = theme.background;
-        let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
 
         let body = if self.home_selected() {
@@ -161,6 +160,7 @@ impl Shell {
                         pane = pane.child(
                             div()
                                 .id("note-message")
+                                .role(Role::Alert)
                                 .test_support()
                                 .aria_label(message.clone())
                                 .px_3()
@@ -193,9 +193,12 @@ impl Shell {
                                         .id("note-reload")
                                         .test_support()
                                         .aria_label("Reload")
+                                        .role(Role::Button)
+                                        .flex()
+                                        .items_center()
+                                        .h(rems(scale::ROW))
                                         .px_2()
                                         .cursor_pointer()
-                                        .text_color(accent)
                                         .hover(move |button| button.bg(hover))
                                         .on_click(cx.listener(Self::reload_note))
                                         .child("Reload"),
@@ -205,9 +208,12 @@ impl Shell {
                                         .id("note-overwrite")
                                         .test_support()
                                         .aria_label("Overwrite")
+                                        .role(Role::Button)
+                                        .flex()
+                                        .items_center()
+                                        .h(rems(scale::ROW))
                                         .px_2()
                                         .cursor_pointer()
-                                        .text_color(accent)
                                         .hover(move |button| button.bg(hover))
                                         .on_click(cx.listener(Self::overwrite_note))
                                         .child("Overwrite"),

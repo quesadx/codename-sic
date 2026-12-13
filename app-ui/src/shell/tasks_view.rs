@@ -108,6 +108,7 @@ impl Shell {
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let border = theme.border;
+        let background = theme.background;
         let by_project = self.task_grouping == TaskGrouping::Project;
 
         let mut header = div()
@@ -117,9 +118,13 @@ impl Shell {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .px_1()
+            // The same 32px header every view carries, on the content fill that joins
+            // the active tab.
+            .min_h(rems(scale::BAR))
+            .px_3()
             .py_1()
             .flex_shrink_0()
+            .bg(background)
             .border_b_1()
             .border_color(border);
         for (filter, id, label) in FILTERS {
@@ -147,13 +152,17 @@ impl Shell {
                     this.set_task_grouping(next, cx);
                 },
             ))
-            .child(text_button(
-                "task-capture",
-                "Capture task",
-                false,
-                cx,
-                |this, window, cx| this.quick_capture(&QuickCapture, window, cx),
-            ));
+            .child(
+                // One prompt takes tasks and events, so the label names neither.
+                Button::new("task-capture")
+                    .ghost()
+                    .small()
+                    .icon(Icon::new(IconName::Plus))
+                    .label("Capture")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.quick_capture(&QuickCapture, window, cx);
+                    })),
+            );
 
         let body = match &self.tasks {
             TaskList::Loading => {

@@ -34,11 +34,11 @@ fn the_sidebar_never_changes_the_calendar_surface(cx: &mut TestAppContext) {
     cx.run_until_parked();
     open_calendar(handle, cx);
 
-    // The Notes cell shows and hides the sidebar; the calendar stays on the surface.
+    // The rail toggle shows and hides the sidebar; the calendar stays on the surface.
     for visible in [false, true] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            window.click("tab-notes", cx);
+            window.click("rail-sidebar", cx);
             window.render_frame(cx);
             assert!(
                 window.try_find("calendar-title").is_some(),
@@ -328,7 +328,7 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-editor").is_none());
 
         // The sidebar toggle keeps the calendar surface; the explicit close does not.
-        window.click("tab-notes", cx);
+        window.click("rail-sidebar", cx);
         window.render_frame(cx);
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("tab-close:view:calendar").is_some());
@@ -580,8 +580,10 @@ fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
         window.press("w", cx);
         window.render_frame(cx);
         // Start day: the week pill and the Day list row; continuation: week only.
+        // On a Sunday tomorrow opens the next week, so its pill is not in this grid.
+        let continued = usize::from(calendar_view::week_days(today).contains(&next));
         assert_eq!(window.find_all_by_label("Offsite").len(), 2);
-        assert_eq!(window.find_all_by_label("↳ Offsite").len(), 1);
+        assert_eq!(window.find_all_by_label("↳ Offsite").len(), continued);
         assert_eq!(
             shell.read(cx).calendar_tab().map(|view| view.span),
             Some(CalendarSpan::Week)
@@ -1785,7 +1787,7 @@ fn calendar_week_label_names_the_start_year_when_the_week_crosses_new_year() {
 
     // A week inside one year keeps the short start form.
     let inside = calendar_view::week_days(jiff::civil::date(2026, 11, 25));
-    assert_eq!(calendar_view::week_label(&inside), "Nov 23 – Nov 29, 2026");
+    assert_eq!(calendar_view::week_label(&inside), "23 Nov - 29 Nov 2026");
 }
 
 #[gpui_kit::test]
@@ -2018,12 +2020,7 @@ fn the_calendar_header_keeps_every_action_at_the_minimum_window(cx: &mut TestApp
             window.try_find("calendar-category-filter").is_some(),
             "the categories load"
         );
-        for action in [
-            "calendar-new",
-            "calendar-month",
-            "calendar-week",
-            "calendar-close",
-        ] {
+        for action in ["calendar-new", "calendar-month", "calendar-week"] {
             let bounds = window.find(action).bounds();
             assert!(
                 bounds.left() >= calendar.left() && bounds.right() <= calendar.right(),

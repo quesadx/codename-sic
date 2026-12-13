@@ -964,6 +964,7 @@ impl Shell {
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(IconName::Close))
+                                    .tooltip("Close tab")
                                     .accessibility_label(close_label)
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
@@ -1022,6 +1023,7 @@ impl Shell {
                             .ghost()
                             .small()
                             .icon(Icon::new(IconName::Close))
+                            .tooltip("Close tab")
                             .accessibility_label(format!(
                                 "Close {}{}",
                                 tab.path,
@@ -1053,7 +1055,7 @@ impl Shell {
                     .aria_label(mode)
                     .flex()
                     .items_center()
-                    .h(px(scale::BAR_PX))
+                    .h(rems(scale::BAR))
                     .px_3()
                     .border_l_1()
                     .border_color(border)

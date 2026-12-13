@@ -108,7 +108,6 @@ impl Shell {
         let theme = cx.theme();
         let border = theme.border;
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         let background = theme.sidebar;
         let hover = theme.list_hover;
 
@@ -132,7 +131,9 @@ impl Shell {
                         .into_any_element()
                 }
                 BacklinkLoad::Error(error) => {
-                    centered_message("panel-error", error.clone(), danger).into_any_element()
+                    sidebar_error("panel-error", error.clone(), cx, |this, window, cx| {
+                        this.load_backlinks(window, cx);
+                    })
                 }
                 BacklinkLoad::Loaded(paths) if paths.is_empty() => {
                     note_empty("No backlinks", "No other note links here yet.")

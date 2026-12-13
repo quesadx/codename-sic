@@ -36,7 +36,7 @@ fn the_list_shows_registered_and_detected_projects_newest_first(cx: &mut TestApp
             .label()
             .expect("first row")
             .to_owned();
-        assert!(sic.starts_with("Sic - 1 open - next 2026-12-01"), "{sic:?}");
+        assert!(sic.starts_with("Sic - 1 open - next 1 Dec"), "{sic:?}");
         assert!(sic.ends_with("repository"), "{sic:?}");
         let repo = window
             .find("project-1")
@@ -141,7 +141,7 @@ fn a_hub_is_one_tab_with_its_sections(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find("project-progress").label(),
-            Some("2 of 3 tasks done - next: model task (2026-12-01)")
+            Some("2 of 3 tasks done - next: model task (1 Dec)")
         );
         assert_eq!(
             window.find("project-tasks-heading").label(),
@@ -682,8 +682,12 @@ fn remove_project_deletes_only_the_entry(cx: &mut TestAppContext) {
     cx.run_until_parked();
     open_hub(handle, &shell, "Projects/Sic", cx);
 
+    // The hub offers Remove only for a missing folder; this is the row menu's path.
     cx.update_window(handle, |_, window, cx| {
-        window.click("project-remove", cx);
+        assert!(window.try_find("project-remove").is_none());
+        shell.update(cx, |shell, cx| {
+            shell.remove_project("Projects/Sic", window, cx)
+        });
     })
     .expect("remove");
     cx.run_until_parked();
@@ -709,7 +713,7 @@ fn removing_a_repository_project_hides_it_and_keeps_the_folder(cx: &mut TestAppC
     open_hub(handle, &shell, "repo", cx);
 
     cx.update_window(handle, |_, window, cx| {
-        window.click("project-remove", cx);
+        shell.update(cx, |shell, cx| shell.remove_project("repo", window, cx));
     })
     .expect("remove");
     cx.run_until_parked();
@@ -1029,8 +1033,6 @@ fn the_hub_header_keeps_every_action_at_the_minimum_window(cx: &mut TestAppConte
             "project-new-note",
             "project-new-task",
             "project-new-event",
-            "project-remove",
-            "project-close",
         ] {
             let bounds = window.find(action).bounds();
             assert!(

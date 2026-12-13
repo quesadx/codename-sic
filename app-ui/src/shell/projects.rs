@@ -956,7 +956,7 @@ impl Shell {
                     parts.push(format!("{open} open"));
                 }
                 if let Some(next) = next {
-                    parts.push(format!("next {next}"));
+                    parts.push(format!("next {}", short_date(&next)));
                 }
             }
             if let Some(when) = project.last_activity.and_then(activity_label) {
@@ -1173,7 +1173,6 @@ impl Shell {
     fn project_progress(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let accent = crate::theme::accent(theme);
         let track = theme.border;
         let TaskList::Loaded(tasks) = &self.tasks else {
             return div().into_any_element();
@@ -1197,7 +1196,7 @@ impl Shell {
             .min();
         let mut label = format!("{done} of {total} tasks done");
         if let Some((due, title)) = next {
-            label.push_str(&format!(" - next: {title} ({due})"));
+            label.push_str(&format!(" - next: {title} ({})", short_date(&due)));
         }
         div()
             .id("project-progress")
@@ -1209,11 +1208,12 @@ impl Shell {
             .px_3()
             .child(div().text_xs().text_color(muted).child(label))
             .child(
-                div().h(rems(0.25)).w_full().bg(track).child(
+                div().h(rems(scale::MARK)).w_full().bg(track).child(
                     div()
                         .h_full()
                         .w(relative(done as f32 / total as f32))
-                        .bg(accent),
+                        // Progress is a fact, not state: the accent stays for focus and today.
+                        .bg(muted),
                 ),
             )
             .into_any_element()
@@ -1338,7 +1338,7 @@ impl Shell {
         let hover = theme.list_hover;
         let when = format!(
             "{} - {}",
-            item.start.strftime("%a %d %b"),
+            crate::calendar_view::day_date(item.start),
             item.time.as_deref().unwrap_or("all-day")
         );
         let label = format!("{when} - {}", item.summary);
@@ -1501,8 +1501,11 @@ impl Shell {
                         })),
                 );
         }
-        actions = actions
-            .child(
+        // A folder that is gone has nothing else to offer; an existing project's
+        // Remove lives in the list's row menu and the palette. The tab's own close
+        // control closes the hub, as it does every view.
+        if missing {
+            actions = actions.child(
                 Button::new("project-remove")
                     .ghost()
                     .small()
@@ -1510,17 +1513,8 @@ impl Shell {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.remove_project(&remove_folder, window, cx);
                     })),
-            )
-            .child(
-                Button::new("project-close")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Close))
-                    .accessibility_label("Close project")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.close_project(window, cx);
-                    })),
             );
+        }
 
         div()
             .id("project-header")
@@ -1789,7 +1783,7 @@ fn activity_label(when: std::time::SystemTime) -> Option<String> {
     Some(
         stamp
             .to_zoned_datetime(jiff::tz::TimeZone::system())
-            .strftime("%d %b")
+            .strftime("%-d %b")
             .to_string(),
     )
 }

@@ -354,8 +354,9 @@ impl Shell {
             )
     }
 
-    /// The vertical rail down the window edge: the pane options, then a
-    /// hairline and the two create actions pinned to the bottom. It sits
+    /// The vertical rail down the window edge: the five view cells, then,
+    /// pinned to the bottom behind hairlines, the sidebar toggle and the two
+    /// create actions. It sits
     /// outside the sidebar, so the sidebar's outer edge stays the one the
     /// resize handle rides.
     pub(super) fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -368,24 +369,53 @@ impl Shell {
         let border = theme.sidebar_border;
         let on_left = self.layout.sidebar_side == SidebarSide::Left;
 
-        // Five cells (D-0045): Notes shows or hides the sidebar, the rest open a view
-        // tab. A selected view lights its own cell.
+        let (toggle_label, toggle_hint, toggle_icon) = match (self.layout.sidebar, on_left) {
+            (true, true) => (
+                "Hide sidebar",
+                "Close the notes tree",
+                IconName::PanelLeftClose,
+            ),
+            (true, false) => (
+                "Hide sidebar",
+                "Close the notes tree",
+                IconName::PanelRightClose,
+            ),
+            (false, true) => (
+                "Show sidebar",
+                "Open the notes tree",
+                IconName::PanelLeftOpen,
+            ),
+            (false, false) => (
+                "Show sidebar",
+                "Open the notes tree",
+                IconName::PanelRightOpen,
+            ),
+        };
+
+        // Five navigation cells (D-0045): Notes reveals the tree, the rest open a view
+        // tab. A selected view lights its own cell. The bottom group holds the sidebar
+        // toggle and the two create actions (D-0049).
         let cells = vec![
             rail_cell(
                 "tab-notes",
                 "Notes",
                 Icon::default().path("icons/file-text.svg"),
-                "Notes - Show or hide the notes tree".to_owned(),
-                self.layout.sidebar,
+                "Notes - The notes tree".to_owned(),
+                Some(self.layout.sidebar),
                 cx,
-                |this, _, cx| this.toggle_sidebar(cx),
+                |this, window, cx| {
+                    if !this.layout.sidebar {
+                        this.toggle_sidebar(cx);
+                    }
+                    this.show_notes(window, cx);
+                },
             ),
             rail_cell(
                 "tab-home",
                 "Home",
                 Icon::default().path("icons/house.svg"),
                 "Home - Today, the inbox and what you were doing".to_owned(),
-                self.home_selected(),
+                Some(self.home_selected()),
                 cx,
                 |this, window, cx| this.show_home(window, cx),
             ),
@@ -394,7 +424,7 @@ impl Shell {
                 "Tasks",
                 Icon::default().path("icons/circle-check.svg"),
                 "Tasks - Every task in the vault".to_owned(),
-                self.tasks_selected(),
+                Some(self.tasks_selected()),
                 cx,
                 |this, window, cx| this.show_tasks(window, cx),
             ),
@@ -403,7 +433,7 @@ impl Shell {
                 "Calendar",
                 Icon::default().path("icons/calendar.svg"),
                 "Calendar - Events and due tasks by day".to_owned(),
-                self.calendar_selected(),
+                Some(self.calendar_selected()),
                 cx,
                 |this, window, cx| this.show_calendar(window, cx),
             ),
@@ -413,7 +443,7 @@ impl Shell {
                 Icon::default().path("icons/folder.svg"),
                 "Projects - Folders with a repository or a registry entry".to_owned(),
                 // A project hub is a Projects view too, so it lights the same cell.
-                self.projects_selected() || self.selected_project().is_some(),
+                Some(self.projects_selected() || self.selected_project().is_some()),
                 cx,
                 |this, window, cx| this.show_projects(window, cx),
             ),
@@ -430,21 +460,57 @@ impl Shell {
             .when(on_left, |rail| rail.border_r_1().border_color(border))
             .when(!on_left, |rail| rail.border_l_1().border_color(border))
             .children(cells)
+            .child(div().flex_1())
+            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
+            .child(rail_cell(
+                "rail-sidebar",
+                toggle_label,
+                Icon::new(toggle_icon),
+                format!("{toggle_label} - {toggle_hint}"),
+                None,
+                cx,
+                |this, _, cx| this.toggle_sidebar(cx),
+            ))
+            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
+            .child(rail_cell(
+                "rail-new-note",
+                "New note",
+                Icon::new(IconName::Plus),
+                "New note - Create a note".to_owned(),
+                None,
+                cx,
+                |this, window, cx| {
+                    this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                },
+            ))
+            .child(rail_cell(
+                "rail-new-folder",
+                "New folder",
+                Icon::default().path("icons/folder-plus.svg"),
+                "New folder - Create a folder".to_owned(),
+                None,
+                cx,
+                |this, window, cx| {
+                    this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+                },
+            ))
             .into_any_element()
     }
 }
 
 /// One square cell of the vertical rail: an icon button that fills the rail's
-/// width, tooltipped, with the selected fill marking the pane in front.
+/// width, tooltipped. `selected` is `Some` for a view cell (the fill marks the
+/// view in front) and `None` for an action, which is never selected.
 fn rail_cell(
     id: &'static str,
     label: &'static str,
     icon: Icon,
     tooltip: String,
-    active: bool,
+    selected: Option<bool>,
     cx: &mut Context<Shell>,
     on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> AnyElement {
+    let active = selected == Some(true);
     let theme = cx.theme();
     let color = if active {
         theme.sidebar_foreground
@@ -455,7 +521,7 @@ fn rail_cell(
         .id(id)
         .test_support()
         .aria_label(label)
-        .aria_selected(active)
+        .when_some(selected, |cell, selected| cell.aria_selected(selected))
         .w_full()
         .h(rems(scale::BAR))
         .child(

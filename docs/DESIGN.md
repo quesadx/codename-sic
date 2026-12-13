@@ -82,11 +82,12 @@ so zoom scales the whole app.
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): five 32px square cells at the
-  top (Notes toggles the sidebar; Home, Tasks, Calendar and Projects open their tabs), a
-  hairline, and New note and New folder pinned to the bottom. The active cell is filled,
-  the others take a hover fill, and every cell has a tooltip. Garden is reachable from
-  the palette and Home only. The rail shares the sidebar fill and is cut from the
+  follows the sidebar when View moves it to the right): five 32px square view cells at
+  the top (Notes reveals and focuses the tree; Home, Tasks, Calendar and Projects open
+  their tabs), then, pinned to the bottom behind hairlines, Hide/Show sidebar, New note
+  and New folder (D-0049). A view cell is filled while its view is in front and reports
+  a selected state; the bottom three are actions and never do. Every cell has a tooltip
+  in the form `Name - description`. Garden is reachable from the palette and Home only. The rail shares the sidebar fill and is cut from the
   content by a hairline. The sidebar navigates, the main area shows, and everything in
   the main area is a tab (D-0045).
 - Tabs: a note is one tab per file, each view (Home, Tasks, Calendar, Projects, Garden)
@@ -117,7 +118,8 @@ so zoom scales the whole app.
   projects, recent notes and a quiet Garden link. With no restored tabs the app opens
   Home.
 - Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done, a
-  project chip and a By project toggle; the filter and group persist in
+  project chip, a By project toggle and the Capture action (the one prompt for tasks and
+  events); the filter and group persist in
   `.ksic/workspace.json`. Rows are the shared item row: marker (checkbox, or time for an
   event), the whole title, `project - note`, date; the metadata wraps under the title
   when narrow. `d` opens the due-date picker (Today / Tomorrow / Next week / Pick / No
@@ -161,7 +163,7 @@ so zoom scales the whole app.
   count and last edit, and the empty garden offers New note. The content scrolls
   vertically and uses only theme colours and 1px lines.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
-  folder path when it adds a parent, New note, New task, New event and close; it takes the
+  folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry
   description, edited in place, then the folder's `README.md` read-only), Progress (`n of
   m done`, next due), Open tasks, Events, Recent notes (last 8 edited) and Repository
@@ -172,8 +174,10 @@ so zoom scales the whole app.
   lists one row per project (open tasks, next due, last activity, repository mark),
   newest first, with a search box and an empty state offering New project and Use folder
   as project. Escape returns to the previous note.
-- Toolbars, pane headers and the top bar share the sidebar fill, except the calendar and
-  hub headers, which take the content fill so they join their view tabs; the
+- Every view header (Tasks, Calendar, Projects, a project hub) is the same 32px bar on
+  the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
+  because the tab's close control closes the view. Other toolbars, pane headers and the
+  top bar share the sidebar fill; the
   status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 24px line of
   12px metadata carrying the active tab's count and the note's word count on the left,
   and the note's character count, the caret's line/column and zoom on the right, each
@@ -247,6 +251,11 @@ asks for reduced motion.
   confirmation leaves after four seconds and drains a 4px bar for its remaining time; a
   refusal stays until the next action and has no bar. Prompt footers keep the inline
   form.
+- Dates are day-first and unpadded everywhere: `12 Dec` in rows, `Sat 12 Dec` where the
+  weekday helps, `23 Nov - 29 Nov 2026` for a week; the year appears only when it
+  disambiguates. Date ranges join with ` - `.
+- Loading is `Loading <noun>…`, an error offers Retry, and an empty state names the state
+  in the primary colour with a muted hint.
 - Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own

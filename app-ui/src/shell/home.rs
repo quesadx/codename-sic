@@ -321,7 +321,7 @@ impl Shell {
         }
         if rows.is_empty() {
             let label = match &self.tasks {
-                TaskList::Loading => "Loading…".to_owned(),
+                TaskList::Loading => "Loading tasks…".to_owned(),
                 TaskList::Error(error) => error.clone(),
                 TaskList::Loaded(_) => "Nothing due today".to_owned(),
             };

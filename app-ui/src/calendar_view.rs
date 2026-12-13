@@ -286,16 +286,16 @@ pub(crate) fn week_label(days: &[Date]) -> String {
         // A week that crosses New Year would otherwise name only the end year.
         (Some(first), Some(last)) if first.year() != last.year() => {
             format!(
-                "{} – {}",
-                first.strftime("%b %d, %Y"),
-                last.strftime("%b %d, %Y")
+                "{} - {}",
+                first.strftime("%-d %b %Y"),
+                last.strftime("%-d %b %Y")
             )
         }
         (Some(first), Some(last)) => {
             format!(
-                "{} – {}",
-                first.strftime("%b %d"),
-                last.strftime("%b %d, %Y")
+                "{} - {}",
+                first.strftime("%-d %b"),
+                last.strftime("%-d %b %Y")
             )
         }
         _ => String::new(),
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(days[0], date(2026, 11, 23));
         assert_eq!(days[6], date(2026, 11, 29));
         assert_eq!(month_label(date(2026, 11, 25)), "November 2026");
-        assert_eq!(week_label(&days), "Nov 23 – Nov 29, 2026");
+        assert_eq!(week_label(&days), "23 Nov - 29 Nov 2026");
     }
 
     #[test]

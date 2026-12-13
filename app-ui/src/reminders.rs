@@ -200,7 +200,7 @@ fn instant(time: &EventTime) -> Option<Timestamp> {
 
 fn start_label(time: &EventTime) -> String {
     match time {
-        EventTime::Date(date) => date.strftime("%b %d").to_string(),
+        EventTime::Date(date) => date.strftime("%-d %b").to_string(),
         EventTime::DateTime { local, .. } => local.strftime("%H:%M").to_string(),
     }
 }

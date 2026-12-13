@@ -65,7 +65,7 @@ fn a_task_row_names_its_project_note_and_date() {
 }
 
 #[gpui_kit::test]
-fn the_notes_cell_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
+fn the_rail_toggle_collapses_and_the_notes_cell_reopens_the_sidebar(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -75,9 +75,11 @@ fn the_notes_cell_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
             window.render_frame(cx);
             let full = window.find("sidebar-panel").bounds().size.width;
             assert_eq!(window.find("tab-notes").selected(), Some(true));
-            window.click("tab-notes", cx);
+            assert_eq!(window.find("rail-sidebar").label(), Some("Hide sidebar"));
+            window.click("rail-sidebar", cx);
             window.render_frame(cx);
             assert!(!shell.read(cx).layout.sidebar);
+            assert_eq!(window.find("rail-sidebar").label(), Some("Show sidebar"));
             assert_eq!(window.find("tab-notes").selected(), Some(false));
             assert!(window.try_find("sidebar-rail").is_some());
             full
@@ -101,7 +103,7 @@ fn the_notes_cell_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("sidebar-panel").is_none());
-        // The Notes cell reopens the panel instead of leaving the rail dead.
+        // The Notes cell reveals the tree, so the rail is never a dead end.
         window.click("tab-notes", cx);
         window.render_frame(cx);
         assert!(window.try_find("sidebar").is_some());

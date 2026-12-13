@@ -433,12 +433,13 @@ impl Shell {
         let rem = f32::from(window.rem_size());
         match &view.state {
             GardenLoad::Loading => {
-                centered_message("garden-loading", "Growing the garden…".to_owned(), muted)
+                centered_message("garden-loading", "Loading garden…".to_owned(), muted)
                     .into_any_element()
             }
             GardenLoad::Error(error) => {
-                centered_message("garden-error", error.clone(), theme.danger_foreground)
-                    .into_any_element()
+                sidebar_error("garden-error", error.clone(), cx, |this, window, cx| {
+                    this.load_garden(window, cx);
+                })
             }
             GardenLoad::Loaded(garden) if garden.plants.is_empty() => {
                 let actions = vec![

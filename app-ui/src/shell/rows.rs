@@ -51,7 +51,7 @@ pub(super) fn task_marker(status: &str) -> &'static str {
     }
 }
 /// `2026-11-20` as `20 Nov`, the form the calendar's day header uses.
-fn short_date(value: &str) -> String {
+pub(super) fn short_date(value: &str) -> String {
     value.parse::<jiff::civil::Date>().map_or_else(
         |_| value.to_owned(),
         |date| format!("{} {}", date.day(), date.strftime("%b")),

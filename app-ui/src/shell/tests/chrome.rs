@@ -325,9 +325,9 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_rail_is_exactly_five_cells_top_down(cx: &mut TestAppContext) {
+fn the_rail_is_five_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
     let temp = palette_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -340,28 +340,57 @@ fn the_rail_is_exactly_five_cells_top_down(cx: &mut TestAppContext) {
             "tab-tasks",
             "tab-calendar",
             "tab-projects",
+            "rail-sidebar",
+            "rail-new-note",
+            "rail-new-folder",
         ];
         let mut bottom = rail.top();
         for id in ids {
             let cell = window.find(id).bounds();
             assert!(cell.top() >= bottom, "{id} overlaps the cell above");
             assert!(cell.right() <= rail.right());
+            assert_eq!(cell.size.height, px(32.), "{id} is one bar high");
             bottom = cell.bottom();
         }
-        // The rest moved out: Links and Garden to the panel and the palette, the
-        // sidebar toggle to Notes, the create actions to the palette and File menu.
-        for gone in [
-            "tab-links",
-            "tab-garden",
-            "rail-sidebar",
-            "rail-new-note",
-            "rail-new-folder",
-        ] {
+        // The last cell sits on the rail's bottom edge, the group below the views.
+        assert!(rail.bottom() - bottom <= px(1.));
+        assert!(
+            window.find("tab-projects").bounds().bottom()
+                <= window.find("rail-sidebar").bounds().top()
+        );
+        // The smallest window still holds both groups without overlap.
+        window.resize(size(px(640.), px(480.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        let views_end = window.find("tab-projects").bounds().bottom();
+        let actions_start = window.find("rail-sidebar").bounds().top();
+        assert!(
+            views_end <= actions_start,
+            "views end at {views_end:?}, actions start at {actions_start:?}"
+        );
+        // Links and Garden live in the right panel and the palette.
+        for gone in ["tab-links", "tab-garden"] {
             assert!(
                 window.try_find(gone).is_none(),
                 "{gone} is still on the rail"
             );
         }
+
+        window.click("rail-new-note", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewNote)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+
+        window.click("rail-new-folder", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewFolder)
+        );
     })
     .expect("rail cells");
 }

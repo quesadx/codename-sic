@@ -209,7 +209,7 @@ impl Shell {
         let has_note = note.is_some();
         let mut rows: Vec<AnyElement> = vec![top_menu_item(
             "menu-file-new-note",
-            "New note",
+            "New note…",
             has_vault,
             false,
             cx,
@@ -217,7 +217,7 @@ impl Shell {
         )];
         rows.push(top_menu_item(
             "menu-file-new-folder",
-            "New folder",
+            "New folder…",
             has_vault,
             false,
             cx,
@@ -227,7 +227,7 @@ impl Shell {
         ));
         rows.push(top_menu_item(
             "menu-file-new-project",
-            "New project",
+            "New project…",
             has_vault,
             false,
             cx,
@@ -246,7 +246,7 @@ impl Shell {
         let rename_target = note.clone();
         rows.push(top_menu_item(
             "menu-file-rename",
-            "Rename note",
+            "Rename note…",
             has_note,
             false,
             cx,

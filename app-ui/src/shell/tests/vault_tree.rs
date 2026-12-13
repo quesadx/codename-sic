@@ -600,11 +600,11 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
         assert_eq!(
             menu_rows(window),
             [
-                "New note",
-                "New folder",
-                "New project",
+                "New note…",
+                "New folder…",
+                "New project…",
                 "Save",
-                "Rename note",
+                "Rename note…",
                 "Move note to trash",
                 "Go to note",
                 "Search notes",

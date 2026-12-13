@@ -1024,7 +1024,6 @@ impl Shell {
         let border = theme.border;
         let background = theme.background;
         let foreground = theme.foreground;
-        let accent = crate::theme::accent(theme);
 
         let Some(view) = self.calendar_view() else {
             return div().into_any_element();
@@ -1153,17 +1152,7 @@ impl Shell {
                                 view.span == CalendarSpan::Week,
                                 cx,
                                 |this, _, cx| this.set_calendar_span(CalendarSpan::Week, cx),
-                            ))
-                            .child(
-                                Button::new("calendar-close")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(IconName::Close))
-                                    .accessibility_label("Close calendar")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.close_calendar(window, cx);
-                                    })),
-                            ),
+                            )),
                     ),
             )
             .when_some(warning, |header, warning| {
@@ -1199,7 +1188,8 @@ impl Shell {
                         .test_support()
                         .aria_label(notice.clone())
                         .text_xs()
-                        .text_color(accent)
+                        // A confirmation is status, not state: muted, like every notice.
+                        .text_color(muted)
                         .px_3()
                         .pb_1()
                         .child(notice),
@@ -1885,7 +1875,7 @@ impl Shell {
                     .flex_shrink_0()
                     .truncate()
                     .text_xs()
-                    .text_color(accent)
+                    .text_color(muted)
                     .child(format!("+{extra}"))
                     .into_any_element(),
             );
@@ -2071,7 +2061,7 @@ pub(super) fn calendar_pill(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     let theme = cx.theme();
-    let accent = crate::theme::accent(theme);
+    let hover = theme.list_hover;
     let muted = theme.muted_foreground;
     // Timed and all-day events share one colour: the accent marks state, and
     // the leading time already says which kind of event this is. A continuation
@@ -2106,7 +2096,7 @@ pub(super) fn calendar_pill(
         .w_full()
         .truncate()
         .cursor_pointer()
-        .hover(move |pill| pill.text_color(accent))
+        .hover(move |pill| pill.bg(hover))
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.edit_calendar_event(&name, uid.clone(), window, cx);
         }))
