@@ -14,7 +14,12 @@ pub struct LoggingGuard {
 
 pub fn init(log_dir: &Path) -> Result<LoggingGuard, RuntimeError> {
     let appender = tracing_appender::rolling::daily(log_dir, "ksic.log");
-    let (file_writer, guard) = tracing_appender::non_blocking(appender);
+    // The default queue holds 128,000 lines and allocates (and touches) all of it up
+    // front, about 4 MB. 1,024 is plenty for info-level lines; a full queue drops the
+    // newest lines (lossy), never blocks the UI.
+    let (file_writer, guard) = tracing_appender::non_blocking::NonBlockingBuilder::default()
+        .buffered_lines_limit(1_024)
+        .finish(appender);
 
     // The terminal stays quiet by default so CLI output remains scriptable; the
     // file records info-level diagnostics. RUST_LOG raises both when needed.

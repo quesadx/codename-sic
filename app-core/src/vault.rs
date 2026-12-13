@@ -139,6 +139,10 @@ impl Vault {
         entries.notes.sort();
         entries.folders.sort();
         entries.repos.sort();
+        // The lists live as long as the vault is open; drop the growth slack.
+        entries.notes.shrink_to_fit();
+        entries.folders.shrink_to_fit();
+        entries.repos.shrink_to_fit();
         Ok(entries)
     }
 

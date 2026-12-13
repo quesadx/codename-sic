@@ -1038,7 +1038,7 @@ impl Shell {
     }
 
     /// The project hub: one scrolling column per project (D-0046).
-    pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn project_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let (muted, danger) = {
             let theme = cx.theme();
             (theme.muted_foreground, theme.danger_foreground)
@@ -1065,7 +1065,7 @@ impl Shell {
                 danger,
             ));
         } else {
-            body.push(self.project_overview(project, cx));
+            body.push(self.project_overview(window, project, cx));
             if !project.is_repo {
                 body.push(self.project_progress(project, cx));
                 body.push(
@@ -1114,7 +1114,12 @@ impl Shell {
 
     /// The description (edited through the one-line prompt, like every one-line
     /// entry) and the folder's `README.md`, rendered read-only.
-    fn project_overview(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
+    fn project_overview(
+        &self,
+        window: &Window,
+        project: &FolderProject,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let foreground = theme.foreground;
@@ -1164,7 +1169,9 @@ impl Shell {
                     .test_support()
                     .max_h(rems(scale::X8 * 2.))
                     .overflow_hidden()
-                    .child(TextView::new(state).style(preview_style(px(14.)))),
+                    .child(TextView::new(state).style(preview_style(
+                        rems(scale::NOTE_TEXT).to_pixels(window.rem_size()),
+                    ))),
             );
         }
         section.into_any_element()

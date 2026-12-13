@@ -643,7 +643,11 @@ impl Index {
                 title_end: row.get::<_, i64>(9)?.max(0) as usize,
             })
         })?;
-        rows.collect::<Result<_, _>>().map_err(IndexError::from)
+        let mut tasks = rows.collect::<Result<Vec<_>, _>>()?;
+        // Collecting doubles the capacity as it grows; the list is kept for the whole
+        // session, so give the slack back (about 40% of a 10,000-task list).
+        tasks.shrink_to_fit();
+        Ok(tasks)
     }
 
     /// Full-text search over titles and bodies with bounded snippets.

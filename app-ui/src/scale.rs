@@ -67,8 +67,9 @@ pub(crate) const BASE_PX: f32 = 16.0;
 pub(crate) const BAR_PX: f32 = BAR * BASE_PX;
 pub(crate) const SIDEBAR_PX: f32 = SIDEBAR * BASE_PX;
 pub(crate) const LOGO_PX: f32 = LOGO * BASE_PX;
-/// The editor's monospace size, still 13px at the 16px base.
-pub(crate) const BASE_MONO_PX: f32 = 13.0;
+/// The kit's mono token, at the one size the app reads text at: the editor's
+/// 14px body, not the kit's 13px default.
+pub(crate) const BASE_MONO_PX: f32 = BASE_PX * NOTE_TEXT;
 /// Editor scroll margin, in pixels like the caret bounds it corrects.
 pub(crate) const SCROLL_MARGIN_PX: f32 = 48.0;
 
