@@ -2,9 +2,9 @@
 id: M18-004
 title: Skip this occurrence of a series
 phase: M18
-status: todo
+status: doing
 depends_on: [M18-001]
-branch:
+branch: task/M18-004-skip-occurrence
 ---
 
 ## Goal
