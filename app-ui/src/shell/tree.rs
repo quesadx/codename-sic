@@ -105,6 +105,118 @@ struct LinkRewrite {
     text: String,
 }
 
+/// What the background half of a rename or move hands back to the UI thread.
+struct RetargetOutcome {
+    /// The rename's own result; nothing else ran if it failed or the pass refused.
+    result: Result<(), String>,
+    /// Registry, calendar and link-write failures, reported after the rename.
+    failures: Vec<String>,
+    /// Rewritten notes, at their new paths, for the open tabs to pick up.
+    written: Vec<(String, NoteContent)>,
+}
+
+/// Old path to new path for every note under `from`, plus the resolvers before and
+/// after; None when nothing under `from` is a note, so no link can change.
+fn rename_plan(
+    notes: &[String],
+    from: &str,
+    to: &str,
+) -> Option<(BTreeMap<String, String>, Resolver, Resolver)> {
+    let renamed: BTreeMap<String, String> = notes
+        .iter()
+        .filter_map(|path| {
+            let rest = path.strip_prefix(from)?;
+            (rest.is_empty() || rest.starts_with('/'))
+                .then(|| (path.clone(), format!("{to}{rest}")))
+        })
+        .collect();
+    if renamed.is_empty() {
+        return None;
+    }
+    let old = Resolver::new(notes);
+    let mut new_paths: Vec<String> = notes
+        .iter()
+        .map(|path| renamed.get(path).cloned().unwrap_or_else(|| path.clone()))
+        .collect();
+    new_paths.sort();
+    Some((renamed, old, Resolver::new(&new_paths)))
+}
+
+/// The disk half of a rename or move: read and parse every note, then rename and write.
+///
+/// `dirty` is the open buffers with unsaved edits when the work started; a note that
+/// would be rewritten while in it refuses the move before anything changes.
+fn retarget_work(
+    vault: &Vault,
+    notes: &[String],
+    from: &str,
+    to: &str,
+    action: &str,
+    dirty: &BTreeSet<String>,
+) -> RetargetOutcome {
+    let mut outcome = RetargetOutcome {
+        result: Ok(()),
+        failures: Vec::new(),
+        written: Vec::new(),
+    };
+    let mut rewrites = Vec::new();
+    if let Some((renamed, old, new)) = rename_plan(notes, from, to) {
+        for path in notes {
+            let Ok(content) = vault.read_note(path) else {
+                continue;
+            };
+            let Some(text) = old.rewrite_links(&new, path, &content.text, &renamed) else {
+                continue;
+            };
+            if dirty.contains(path) {
+                outcome.result = Err(format!(
+                    "Unsaved changes: save {path} before {action} {from}."
+                ));
+                return outcome;
+            }
+            let new_path = renamed.get(path).cloned().unwrap_or_else(|| path.clone());
+            rewrites.push(LinkRewrite {
+                path: new_path,
+                text,
+            });
+        }
+    }
+    if let Err(error) = vault.rename(from, to) {
+        outcome.result = Err(error.to_string());
+        return outcome;
+    }
+    // A project entry follows its folder in the same pass; a registry that cannot
+    // be read is reported and left as it is.
+    if let Err(error) = app_projects::retarget(vault.root(), from, to) {
+        outcome
+            .failures
+            .push(format!(".ksic/projects.json: {error}"));
+    }
+    // Event links follow the move too (D-0052); a vault without a calendar has none.
+    match CalendarStore::open(vault.root().join(CALENDAR_DIR)) {
+        Ok(store) => {
+            if let Err(error) = store.retarget_links(from, to) {
+                outcome.failures.push(format!("calendar: {error}"));
+            }
+        }
+        Err(StoreError::FolderNotFound(_)) => {}
+        Err(error) => outcome.failures.push(format!("calendar: {error}")),
+    }
+    for rewrite in rewrites {
+        match vault.write_note(&rewrite.path, &rewrite.text) {
+            Ok(hash) => outcome.written.push((
+                rewrite.path,
+                NoteContent {
+                    text: rewrite.text,
+                    hash,
+                },
+            )),
+            Err(error) => outcome.failures.push(format!("{}: {error}", rewrite.path)),
+        }
+    }
+    outcome
+}
+
 /// The flattened tree and the row sizes its virtual list renders.
 ///
 /// `sizes` holds one entry per row, so the list and the rows cannot disagree.
@@ -1108,13 +1220,7 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        match self.retarget_entry(from, &to, "Renamed", "renaming", window, cx) {
-            Ok(()) => self.close_palette(window, cx),
-            Err(message) => {
-                self.entry_message = Some(message);
-                cx.notify();
-            }
-        }
+        self.retarget_entry(from, &to, "Renamed", "renaming", window, cx);
     }
 
     /// Move a note or folder to another vault folder, keeping its name.
@@ -1170,20 +1276,16 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        match self.retarget_entry(from, &to, "Moved", "moving", window, cx) {
-            Ok(()) => self.close_palette(window, cx),
-            Err(message) => {
-                self.entry_message = Some(message);
-                cx.notify();
-            }
-        }
+        self.retarget_entry(from, &to, "Moved", "moving", window, cx);
     }
 
     /// Rename or move `from` to `to`, then rewrite the links that pointed at it.
     ///
-    /// The rewrite pass runs before the filesystem change and refuses when an affected
-    /// note has unsaved edits, so a buffer can never save a stale link over it. Link
-    /// write failures are reported after the rename, whose own write already succeeded.
+    /// The unsaved-buffer check runs here, before anything is touched, and refuses when
+    /// a buffer holds an affected link, so a buffer can never save a stale link over it.
+    /// The whole-vault link pass and every write then run in the background; the
+    /// palette stays open and shows the work until it lands. Link write failures are
+    /// reported after the rename, whose own write already succeeded.
     fn retarget_entry(
         &mut self,
         from: &str,
@@ -1192,42 +1294,79 @@ impl Shell {
         action: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<(), String> {
-        let rewrites = self.link_rewrites(from, to, action, cx)?;
-        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
-            return Err("No vault is open.".to_owned());
+    ) {
+        if self.retarget_busy {
+            self.entry_message = Some("Another rename or move is still running.".to_owned());
+            cx.notify();
+            return;
+        }
+        if let Err(message) = self.dirty_buffer_guard(from, to, action, cx) {
+            self.entry_message = Some(message);
+            cx.notify();
+            return;
+        }
+        let Some(view) = &self.vault else {
+            self.entry_message = Some("No vault is open.".to_owned());
+            cx.notify();
+            return;
         };
-        vault.rename(from, to).map_err(|error| error.to_string())?;
-        self.remap_entry_paths(from, to);
-
-        let mut failures = Vec::new();
-        // A project entry follows its folder in the same pass; a registry that cannot
-        // be read is reported and left as it is.
-        if let Err(error) = app_projects::retarget(vault.root(), from, to) {
-            failures.push(format!(".ksic/projects.json: {error}"));
-        }
-        // Event links follow the move too (D-0052); a vault without a calendar has none.
-        match CalendarStore::open(vault.root().join(CALENDAR_DIR)) {
-            Ok(store) => {
-                if let Err(error) = store.retarget_links(from, to) {
-                    failures.push(format!("calendar: {error}"));
+        let vault = view.vault.clone();
+        let notes = view.notes.clone();
+        let dirty: BTreeSet<String> = self
+            .notes()
+            .filter(|tab| tab.is_dirty(cx))
+            .map(|tab| tab.path.clone())
+            .collect();
+        let root = vault.root().to_path_buf();
+        let (from, to) = (from.to_owned(), to.to_owned());
+        let (verb, action) = (verb.to_owned(), action.to_owned());
+        self.retarget_busy = true;
+        self.entry_message = Some("Working…".to_owned());
+        cx.notify();
+        let (work_from, work_to, work_action) = (from.clone(), to.clone(), action);
+        self.spawn_guarded(
+            window,
+            cx,
+            move || retarget_work(&vault, &notes, &work_from, &work_to, &work_action, &dirty),
+            |_| true,
+            move |shell, outcome, window, cx| {
+                shell.retarget_busy = false;
+                shell.entry_message = None;
+                // The vault was switched while this ran; its state is not ours to touch.
+                if shell.vault.as_ref().map(|view| view.vault.root()) != Some(root.as_path()) {
+                    return;
                 }
-            }
-            Err(StoreError::FolderNotFound(_)) => {}
-            Err(error) => failures.push(format!("calendar: {error}")),
+                shell.finish_retarget(&from, &to, &verb, outcome, window, cx);
+            },
+        );
+    }
+
+    /// The UI half of a rename or move once the background work has landed.
+    fn finish_retarget(
+        &mut self,
+        from: &str,
+        to: &str,
+        verb: &str,
+        outcome: RetargetOutcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let RetargetOutcome {
+            result,
+            mut failures,
+            written,
+        } = outcome;
+        if let Err(message) = result {
+            self.entry_message = Some(message);
+            cx.notify();
+            return;
         }
-        for rewrite in rewrites {
-            match vault.write_note(&rewrite.path, &rewrite.text) {
-                Ok(hash) => self.apply_tab_text(
-                    &rewrite.path,
-                    NoteContent {
-                        text: rewrite.text,
-                        hash,
-                    },
-                    window,
-                    cx,
-                ),
-                Err(error) => failures.push(format!("{}: {error}", rewrite.path)),
+        self.remap_entry_paths(from, to);
+        for (path, content) in written {
+            // A buffer typed into while the work ran keeps its text; its next save
+            // finds the changed bytes and writes a conflict copy rather than losing it.
+            if self.dirty_tab(&path, cx).is_none() {
+                self.apply_tab_text(&path, content, window, cx);
             }
         }
         self.entry_message = None;
@@ -1242,52 +1381,33 @@ impl Shell {
         let notice = if failures.is_empty() {
             Notice::info(format!("{verb} {from} to {to}."))
         } else {
+            failures.sort();
             Notice::danger(format!(
                 "{verb} {from} to {to}, but updates failed for {}.",
                 failures.join(", ")
             ))
         };
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+        }
         self.show_notice(notice, cx);
         cx.notify();
-        Ok(())
     }
 
-    /// Text changes for every note whose links resolve into the `from` -> `to` move.
-    // shortcut: the read, parse and rewrite run on the UI thread, upgrade when a
-    // vault's note count makes rename or move visibly stutter.
-    fn link_rewrites(
+    /// Refuse the move while an open buffer with unsaved edits holds an affected link.
+    fn dirty_buffer_guard(
         &self,
         from: &str,
         to: &str,
         action: &str,
         cx: &App,
-    ) -> Result<Vec<LinkRewrite>, String> {
+    ) -> Result<(), String> {
         let Some(view) = &self.vault else {
-            return Ok(Vec::new());
+            return Ok(());
         };
-        let renamed: BTreeMap<String, String> = view
-            .notes
-            .iter()
-            .filter_map(|path| {
-                let rest = path.strip_prefix(from)?;
-                (rest.is_empty() || rest.starts_with('/'))
-                    .then(|| (path.clone(), format!("{to}{rest}")))
-            })
-            .collect();
-        if renamed.is_empty() {
-            return Ok(Vec::new());
-        }
-        let old = Resolver::new(&view.notes);
-        let mut new_paths: Vec<String> = view
-            .notes
-            .iter()
-            .map(|path| renamed.get(path).cloned().unwrap_or_else(|| path.clone()))
-            .collect();
-        new_paths.sort();
-        let new = Resolver::new(&new_paths);
-
-        // A dirty buffer with an affected link cannot be written and must not be left
-        // holding the old target until its next save.
+        let Some((renamed, old, new)) = rename_plan(&view.notes, from, to) else {
+            return Ok(());
+        };
         for tab in self.notes().filter(|tab| tab.is_dirty(cx)) {
             let NoteBody::Loaded { editor, .. } = &tab.body else {
                 continue;
@@ -1302,30 +1422,7 @@ impl Shell {
                 ));
             }
         }
-
-        let mut rewrites = Vec::new();
-        for path in &view.notes {
-            let Ok(content) = view.vault.read_note(path) else {
-                continue;
-            };
-            let Some(text) = old.rewrite_links(&new, path, &content.text, &renamed) else {
-                continue;
-            };
-            if self
-                .notes()
-                .any(|tab| &tab.path == path && tab.is_dirty(cx))
-            {
-                return Err(format!(
-                    "Unsaved changes: save {path} before {action} {from}."
-                ));
-            }
-            let new_path = renamed.get(path).cloned().unwrap_or_else(|| path.clone());
-            rewrites.push(LinkRewrite {
-                path: new_path,
-                text,
-            });
-        }
-        Ok(rewrites)
+        Ok(())
     }
 
     /// Point tabs, folds and the open project at a renamed or moved path prefix.

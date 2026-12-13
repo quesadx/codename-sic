@@ -235,10 +235,16 @@ fn rename_moves_event_links_with_the_note_and_its_folder(cx: &mut TestAppContext
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.rename_entry("Course/exam.md", "final", window, cx);
+        });
+    })
+    .expect("rename the note");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
             shell.rename_entry("Course", "Algorithms", window, cx);
         });
     })
-    .expect("rename the note, then its folder");
+    .expect("rename the folder");
     cx.run_until_parked();
 
     let ics = fs::read_to_string(temp.path().join("calendar/one.ics")).expect("ics");
@@ -1207,4 +1213,25 @@ fn new_from_template_without_templates_says_where_to_put_them(cx: &mut TestAppCo
                 .is_some_and(|notice| notice.message.contains("Templates folder"))
         );
     });
+}
+
+#[gpui_kit::test]
+fn a_second_rename_waits_for_the_running_one(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("a.md"), "a");
+    write(&temp.path().join("b.md"), "b");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("a.md", "a2", window, cx);
+            shell.rename_entry("b.md", "b2", window, cx);
+        });
+    })
+    .expect("start two renames");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("a2.md").is_file());
+    assert!(temp.path().join("b.md").is_file(), "the second was refused");
 }
