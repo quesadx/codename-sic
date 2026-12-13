@@ -284,8 +284,6 @@ impl Shell {
     /// Space: flip the selected task's checkbox in its source note.
     ///
     /// Only the state byte is rewritten; the rest of the note stays byte-identical.
-    // shortcut: the read, rewrite and write run on the UI thread; move them to the
-    // background executor when notes grow large.
     pub(super) fn toggle_task(
         &mut self,
         index: usize,
@@ -307,43 +305,37 @@ impl Shell {
             return;
         }
 
-        // Re-read so the toggle starts from the bytes on disk, not a stale index row.
-        let disk = match vault.read_note(&record.path) {
-            Ok(content) => content,
-            Err(error) => {
-                self.task_message = Some(error.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        let task = app_core::task::parse(&disk.text)
-            .into_iter()
-            .find(|task| task.range.start == record.start && task.title == record.title);
-        let Some(task) = task else {
-            self.task_message = Some(STALE_TASK.to_owned());
-            self.load_tasks(window, cx);
+        if self.task_toggle_busy {
             return;
-        };
-        let status = if task.status == TaskStatus::Todo {
-            TaskStatus::Done
-        } else {
-            TaskStatus::Todo
-        };
-        let Some(text) = task.set_status(&disk.text, status) else {
-            self.task_message = Some(STALE_TASK.to_owned());
-            self.load_tasks(window, cx);
-            return;
-        };
-        match vault.write_note(&record.path, &text) {
-            Ok(hash) => {
-                self.task_message = None;
-                let content = NoteContent { text, hash };
-                self.apply_tab_text(&record.path, content, window, cx);
-            }
-            Err(error) => self.task_message = Some(error.to_string()),
         }
-        cx.notify();
-        self.load_tasks(window, cx);
+        self.task_toggle_busy = true;
+        // Re-read so the toggle starts from the bytes on disk, not a stale index row.
+        let path = record.path.clone();
+        self.spawn_guarded(
+            window,
+            cx,
+            move || toggle_on_disk(&vault, &record),
+            |_| true,
+            move |shell, result, window, cx| {
+                shell.task_toggle_busy = false;
+                match result {
+                    Ok(content) => {
+                        shell.task_message = None;
+                        // A buffer typed into while this ran keeps its text; its
+                        // next save hits the hash guard and writes a conflict copy.
+                        if shell.dirty_tab(&path, cx).is_none() {
+                            shell.apply_tab_text(&path, content, window, cx);
+                        }
+                    }
+                    Err(ToggleError::Stale) => {
+                        shell.task_message = Some(STALE_TASK.to_owned());
+                    }
+                    Err(ToggleError::Io(message)) => shell.task_message = Some(message),
+                }
+                cx.notify();
+                shell.load_tasks(window, cx);
+            },
+        );
     }
 
     /// Where ctrl-n captures, and why (D-0048): the note you are in, else the vault
@@ -663,4 +655,34 @@ pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<S
         parts.push(priority.as_str().to_owned());
     }
     Some(parts.join(" - "))
+}
+
+/// Why a background toggle did not write.
+enum ToggleError {
+    /// The task is gone or moved since the index row was read.
+    Stale,
+    Io(String),
+}
+
+/// Flip one task's checkbox in the note on disk; only the state byte changes.
+fn toggle_on_disk(vault: &Vault, record: &TaskRecord) -> Result<NoteContent, ToggleError> {
+    let disk = vault
+        .read_note(&record.path)
+        .map_err(|error| ToggleError::Io(error.to_string()))?;
+    let task = app_core::task::parse(&disk.text)
+        .into_iter()
+        .find(|task| task.range.start == record.start && task.title == record.title)
+        .ok_or(ToggleError::Stale)?;
+    let status = if task.status == TaskStatus::Todo {
+        TaskStatus::Done
+    } else {
+        TaskStatus::Todo
+    };
+    let text = task
+        .set_status(&disk.text, status)
+        .ok_or(ToggleError::Stale)?;
+    let hash = vault
+        .write_note(&record.path, &text)
+        .map_err(|error| ToggleError::Io(error.to_string()))?;
+    Ok(NoteContent { text, hash })
 }

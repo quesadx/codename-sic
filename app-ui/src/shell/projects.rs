@@ -393,8 +393,6 @@ impl Shell {
     /// Write or clear the open project's linked `repo` in the registry.
     ///
     /// A picked folder must resolve to a git repository before anything is written.
-    // shortcut: git discovery runs on the UI thread for one picker result; move it
-    // to the background executor if linking a huge repository becomes noticeable.
     pub(super) fn set_project_repo(
         &mut self,
         repo: Option<PathBuf>,
@@ -416,18 +414,40 @@ impl Shell {
         else {
             return;
         };
-        let value = match repo {
-            Some(path) => {
-                if app_git::snapshot(&path, 1).is_err() {
-                    self.repo_message = Some(format!("Not a git repository: {}", path.display()));
+        let Some(path) = repo else {
+            self.write_project_repo(&root, &folder, None, window, cx);
+            return;
+        };
+        // Git discovery can be slow on a huge repository; keep it off the UI thread.
+        self.repo_message = Some("Checking repository…".to_owned());
+        cx.notify();
+        let probe = path.clone();
+        self.spawn_guarded(
+            window,
+            cx,
+            move || app_git::snapshot(&probe, 1).is_ok(),
+            |_| true,
+            move |shell, is_repo, window, cx| {
+                if !is_repo {
+                    shell.repo_message = Some(format!("Not a git repository: {}", path.display()));
                     cx.notify();
                     return;
                 }
-                Some(app_projects::repo_value(&root, &path))
-            }
-            None => None,
-        };
-        match app_projects::set_repo(&root, &folder, value.as_deref()) {
+                let value = app_projects::repo_value(&root, &path);
+                shell.write_project_repo(&root, &folder, Some(value), window, cx);
+            },
+        );
+    }
+
+    fn write_project_repo(
+        &mut self,
+        root: &Path,
+        folder: &str,
+        value: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match app_projects::set_repo(root, folder, value.as_deref()) {
             Ok(()) => {
                 self.repo_message = None;
                 self.reload_tree();

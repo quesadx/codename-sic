@@ -582,6 +582,8 @@ pub struct Shell {
     hub_readme_id: u64,
     /// A rename or move is running in the background; a second one waits.
     retarget_busy: bool,
+    /// A task toggle is reading or writing its note; a second one is ignored.
+    task_toggle_busy: bool,
     /// The notes Home lists, newest edit first; read in the background on entry.
     home_recent: Vec<String>,
     home_load_id: u64,
@@ -1194,6 +1196,7 @@ impl Shell {
             hub_readme: None,
             hub_readme_id: 0,
             retarget_busy: false,
+            task_toggle_busy: false,
             home_recent: Vec::new(),
             home_load_id: 0,
         };
