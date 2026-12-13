@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 except M21-003 (image paste, todo; M18-004/005 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) in progress; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 (M18-004/005 and M21-003 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) done 2026-12-13; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -407,7 +407,7 @@ amends D-0041 (repository state returns, read-only). DESIGN, PRODUCT and README 
 
 ## M16–M22 — Student fit
 
-Gate: **met 2026-12-13 except M21-003.** Plan and rationale in
+Gate: **met 2026-12-13.** Plan and rationale in
 [plans/student-fit.md](plans/student-fit.md); follow-up fixes in
 [plans/hardening.md](plans/hardening.md). M17 is M16-001 (external changes). M18-003
 (drag to move) was cut by design.

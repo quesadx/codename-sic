@@ -1,6 +1,6 @@
 # Plan: close the fixable gaps from the 2026-12-13 status review
 
-Status: executed 2026-12-13 except the items waiting on the user (see Progress). Proposed 2026-12-13. Nothing here changes the stack. Task files are cut one
+Status: executed 2026-12-13 (see Progress). Nothing here changes the stack. Task files are cut one
 phase ahead, per PLAN.md; this file only fixes scope and order.
 
 ## Progress
