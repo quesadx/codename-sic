@@ -480,6 +480,7 @@ impl Shell {
                     name: opened.name,
                     notes: opened.notes,
                     folders: opened.folders,
+                    repos: opened.repos,
                     selected: None,
                 });
                 self.error = None;

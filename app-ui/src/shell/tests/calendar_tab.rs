@@ -34,11 +34,7 @@ fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
     cx.run_until_parked();
     open_calendar(handle, cx);
 
-    for pane in [
-        SidebarPane::Notes,
-        SidebarPane::Projects,
-        SidebarPane::Links,
-    ] {
+    for pane in [SidebarPane::Notes, SidebarPane::Links] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             shell.update(cx, |shell, cx| shell.select_pane(pane, window, cx));
@@ -333,9 +329,9 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         assert!(window.try_find("calendar-editor").is_none());
 
         // Selecting a lens keeps the calendar surface; the explicit close does not.
-        window.click("tab-projects", cx);
+        window.click("tab-links", cx);
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Projects);
+        assert_eq!(shell.read(cx).pane, SidebarPane::Links);
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("tab-close:view:calendar").is_some());
         window.press("ctrl-shift-c", cx);
@@ -1053,7 +1049,8 @@ fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppC
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");
     write(&temp.path().join("beta.md"), "# Beta\n");
-    write(&temp.path().join("Sic/_project.md"), "# Sic\n");
+    write(&temp.path().join("Sic/a.md"), "# A\n");
+    write_registry(temp.path(), r#"{ "projects": [ { "path": "Sic" } ] }"#);
     let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
@@ -1151,19 +1148,22 @@ fn calendar_form_creates_categories_and_filters_events(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn event_links_open_the_project_that_owns_a_nested_marker(cx: &mut TestAppContext) {
+fn event_links_open_the_project_that_owns_the_path(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("Uni/_project.md"), "# Uni\n");
-    write(&temp.path().join("Uni/CS101/_project.md"), "# Nested\n");
+    write(&temp.path().join("Uni/CS101/a.md"), "# A\n");
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Uni" }, { "path": "Uni/CS101" } ] }"#,
+    );
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
-    // Before the project list loads, the disk fallback keeps the outermost marker.
+    // Before the project list loads, the registry read directly gives the same answer.
     cx.update(|cx| {
         assert_eq!(
             shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
-            Some("Uni".to_owned()),
-            "the loader ignores the nested marker, so the ancestor owns the path"
+            Some("Uni/CS101".to_owned()),
+            "the longest project folder owns the path"
         );
     });
     cx.update_window(handle, |_, window, cx| {
@@ -1174,8 +1174,8 @@ fn event_links_open_the_project_that_owns_a_nested_marker(cx: &mut TestAppContex
     cx.update(|cx| {
         assert_eq!(
             shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
-            Some("Uni".to_owned()),
-            "the loaded list has one valid project"
+            Some("Uni/CS101".to_owned()),
+            "the loaded list agrees"
         );
     });
 }
@@ -1250,9 +1250,9 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
     let today = jiff::ZonedDateTime::now().date();
     let tomorrow = today.tomorrow().expect("tomorrow");
     let temp = tempfile::tempdir().expect("temp vault");
-    write(
-        &temp.path().join("Uni/2026-fall/CS101/_project.md"),
-        "# CS101\n",
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Uni/2026-fall/CS101" } ] }"#,
     );
     write(
         &temp.path().join("Uni/2026-fall/CS101/lecture.md"),
@@ -1308,7 +1308,7 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         cx.update(|cx| shell.read(cx).project_tab()),
-        Some("Uni/2026-fall/CS101/_project.md".to_owned())
+        Some("Uni/2026-fall/CS101".to_owned())
     );
     // The page opens as its own tab; the calendar it was opened from stays in the
     // strip instead of being replaced (D-0045: one tab per view, no shared slot).

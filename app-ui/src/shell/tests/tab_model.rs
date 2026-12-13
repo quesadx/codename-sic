@@ -13,7 +13,8 @@ fn strip(shell: &Shell) -> Vec<String> {
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
             Tab::Tasks(_) => "tasks".to_owned(),
-            Tab::Project(page) => format!("project:{}", page.marker),
+            Tab::Projects => "projects".to_owned(),
+            Tab::Project(page) => format!("project:{}", page.folder),
         })
         .collect()
 }
@@ -25,9 +26,12 @@ fn selected(shell: &Shell) -> Option<String> {
 
 fn two_project_vault() -> TempDir {
     let temp = fixture_vault();
-    write(&temp.path().join("Uni/A/_project.md"), "# A\n");
     write(&temp.path().join("Uni/A/notes.md"), "- [ ] a task\n");
-    write(&temp.path().join("Uni/B/_project.md"), "# B\n");
+    write(&temp.path().join("Uni/B/b.md"), "# B\n");
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Uni/A" }, { "path": "Uni/B" } ] }"#,
+    );
     temp
 }
 
@@ -84,15 +88,9 @@ fn a_project_page_is_one_tab_per_folder(cx: &mut TestAppContext) {
             .into_iter()
             .filter(|tab| tab.starts_with("project:"))
             .collect();
-        assert_eq!(
-            pages,
-            ["project:Uni/A/_project.md", "project:Uni/B/_project.md"]
-        );
-        assert_eq!(
-            selected(shell).as_deref(),
-            Some("project:Uni/A/_project.md")
-        );
-        assert_eq!(shell.project_tab().as_deref(), Some("Uni/A/_project.md"));
+        assert_eq!(pages, ["project:Uni/A", "project:Uni/B"]);
+        assert_eq!(selected(shell).as_deref(), Some("project:Uni/A"));
+        assert_eq!(shell.project_tab().as_deref(), Some("Uni/A"));
     });
 }
 
@@ -203,7 +201,7 @@ fn views_and_project_pages_are_saved_in_strip_order(cx: &mut TestAppContext) {
         workspace.tabs,
         [
             // The vault's first note (uppercase sorts before lowercase) opens by default.
-            TabEntry::note("Uni/A/_project.md"),
+            TabEntry::note("Uni/A/notes.md"),
             TabEntry::View(ViewEntry::Calendar),
             TabEntry::View(ViewEntry::Project {
                 folder: "Uni/A".to_owned()
@@ -232,20 +230,12 @@ fn a_saved_strip_restores_views_order_and_selection(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         assert_eq!(
             strip(shell),
-            [
-                "note:zeta.md",
-                "calendar",
-                "project:Uni/A/_project.md",
-                "garden"
-            ],
+            ["note:zeta.md", "calendar", "project:Uni/A", "garden"],
             "unknown views, missing notes and repeats are dropped; order kept"
         );
-        assert_eq!(
-            selected(shell).as_deref(),
-            Some("project:Uni/A/_project.md")
-        );
+        assert_eq!(selected(shell).as_deref(), Some("project:Uni/A"));
         assert!(shell.view_active());
-        assert!(shell.pane == SidebarPane::Projects);
+        assert!(shell.pane == SidebarPane::Notes);
         assert_eq!(
             shell.active_note_path().as_deref(),
             Some("zeta.md"),
@@ -332,10 +322,7 @@ fn renaming_a_project_folder_moves_its_page_tab(cx: &mut TestAppContext) {
             .into_iter()
             .filter(|tab| tab.starts_with("project:"))
             .collect();
-        assert_eq!(
-            pages,
-            ["project:Uni/Alpha/_project.md", "project:Uni/B/_project.md"]
-        );
+        assert_eq!(pages, ["project:Uni/Alpha", "project:Uni/B"]);
     });
 }
 

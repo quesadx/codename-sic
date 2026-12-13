@@ -20,6 +20,7 @@ impl Shell {
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
             | PaletteMode::UseFolder
+            | PaletteMode::ProjectDescription
             | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self.entry_message = None,
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
@@ -334,11 +335,34 @@ impl Shell {
                         if let Some(folder) = folder {
                             self.open_palette(PaletteMode::NewNote, window, cx);
                             if let Some(palette) = &mut self.palette {
-                                palette.target = (!folder.is_empty()).then_some(folder);
+                                palette.target = Some(folder);
                             }
                         }
                     }
                     CommandId::ProjectNewTask => self.open_capture_prompt(window, cx),
+                    CommandId::ProjectDescription => {
+                        let folder = self
+                            .open_project_ref()
+                            .map(|project| (project.folder.clone(), project.description.clone()));
+                        if let Some((folder, description)) = folder {
+                            self.open_entry_prompt(
+                                PaletteMode::ProjectDescription,
+                                Some(folder),
+                                description,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    CommandId::RemoveProject => {
+                        self.close_palette(window, cx);
+                        if let Some(folder) = self
+                            .open_project_ref()
+                            .map(|project| project.folder.clone())
+                        {
+                            self.remove_project(&folder, window, cx);
+                        }
+                    }
                     CommandId::LinkRepository | CommandId::ChangeRepository => {
                         self.close_palette(window, cx);
                         self.link_repository(window, cx);
@@ -422,6 +446,14 @@ impl Shell {
             PaletteMode::UseFolder => {
                 let folder = state.read(cx).query(cx).to_string();
                 self.use_folder_as_project(&folder, window, cx);
+            }
+            PaletteMode::ProjectDescription => {
+                let text = state.read(cx).query(cx).to_string();
+                let Some(folder) = target else {
+                    self.close_palette(window, cx);
+                    return;
+                };
+                self.set_project_description(&folder, &text, window, cx);
             }
             PaletteMode::MoveEntry => {
                 let dest = state.read(cx).query(cx).to_string();
@@ -601,6 +633,11 @@ impl Shell {
                 "Vault folder path to use as a project",
                 "Use as project",
             ),
+            PaletteMode::ProjectDescription => prompt_command(
+                &palette.state,
+                "A short description of the project; empty clears it",
+                "Save description",
+            ),
             PaletteMode::MoveEntry => {
                 let placeholder = match &palette.target {
                     Some(path) => format!("Move {path} to folder; empty for the vault root"),
@@ -651,6 +688,7 @@ impl Shell {
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
             | PaletteMode::UseFolder
+            | PaletteMode::ProjectDescription
             | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self
                 .entry_message

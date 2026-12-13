@@ -47,7 +47,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
 }
 
 #[test]
-fn tree_rows_skip_the_project_marker_note() {
+fn tree_rows_list_a_marker_named_note_like_any_other() {
     let folders = vec!["p".to_owned()];
     let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
 
@@ -59,7 +59,7 @@ fn tree_rows_skip_the_project_marker_note() {
             TreeRow::Folder { .. } => None,
         })
         .collect();
-    assert_eq!(paths, ["p/note.md"]);
+    assert_eq!(paths, ["p/_project.md", "p/note.md"]);
 }
 
 #[gpui_kit::test]

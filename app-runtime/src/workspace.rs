@@ -62,7 +62,9 @@ pub enum ViewEntry {
     Calendar,
     Garden,
     Tasks,
-    /// A project page, by its vault-relative folder ("" for the vault root).
+    /// The project list.
+    Projects,
+    /// A project hub, by its vault-relative folder.
     Project {
         folder: String,
     },

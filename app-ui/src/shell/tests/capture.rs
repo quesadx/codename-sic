@@ -83,7 +83,7 @@ fn capture_in_a_note_appends_to_that_note(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_per_folder_inbox_is_created(cx: &mut TestAppContext) {
     let temp = course_fixture();
-    write(&temp.path().join("Course/_project.md"), "# Course\n");
+    write_registry(temp.path(), r#"{ "projects": [ { "path": "Course" } ] }"#);
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_note(&shell, handle, "Course/Week 4.md", cx);
@@ -154,15 +154,14 @@ fn capture_on_a_view_tab_goes_to_the_inbox(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_project_page_new_task_goes_through_the_same_route(cx: &mut TestAppContext) {
+fn the_hub_new_task_goes_through_the_same_route_into_the_projects_tasks_note(
+    cx: &mut TestAppContext,
+) {
     let temp = project_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_project_pane(handle, cx);
+    open_hub(handle, &shell, "Projects/Sic", cx);
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
         window.click("project-new-task", cx);
         assert_eq!(
             shell
@@ -170,18 +169,19 @@ fn the_project_page_new_task_goes_through_the_same_route(cx: &mut TestAppContext
                 .palette
                 .as_ref()
                 .and_then(|palette| palette.target.clone()),
-            Some("Inbox.md".to_owned())
+            Some("Projects/Sic/Tasks.md".to_owned())
         );
         window.input("ship it", cx);
         window.press("enter", cx);
     })
-    .expect("new task from the page");
+    .expect("new task from the hub");
     cx.run_until_parked();
 
     assert_eq!(
-        fs::read_to_string(temp.path().join("Inbox.md")).expect("inbox"),
+        fs::read_to_string(temp.path().join("Projects/Sic/Tasks.md")).expect("tasks note"),
         "- [ ] ship it\n"
     );
+    assert!(!temp.path().join("Inbox.md").exists());
     assert!(!temp.path().join("Projects/Sic/Inbox.md").exists());
 }
 

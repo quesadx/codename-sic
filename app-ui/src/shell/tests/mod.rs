@@ -44,9 +44,9 @@ impl Shell {
         self.calendar_view()
     }
 
-    /// Marker path of the open project page, whether or not it is selected.
+    /// Folder of the open project hub, whether or not it is selected.
     fn project_tab(&self) -> Option<String> {
-        self.project_marker().map(str::to_owned)
+        self.project_folder().map(str::to_owned)
     }
 
     /// Strip index of the first view tab.
@@ -56,14 +56,14 @@ impl Shell {
 
     /// Title of the project page tab.
     fn project_tab_title_for_test(&self) -> Option<String> {
-        self.project_marker()
-            .map(|marker| self.project_title(marker))
+        self.project_folder()
+            .map(|folder| self.project_title(folder))
     }
 
-    /// Open a project page tab for `marker` without selecting it or loading data.
-    fn set_project_tab(&mut self, marker: &str) {
+    /// Open a project hub tab for `folder` without selecting it or loading data.
+    fn set_project_tab(&mut self, folder: &str) {
         self.tabs.push(Tab::Project(ProjectTab {
-            marker: marker.to_owned(),
+            folder: folder.to_owned(),
         }));
     }
 }
@@ -428,6 +428,7 @@ fn open_tasks_flat(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Open the Projects list tab.
 fn open_project_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -437,36 +438,77 @@ fn open_project_pane(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-/// One folder project with a repo and tasks, plus one bad marker.
+/// Open one project's hub as a tab, whatever the list order.
+fn open_hub(handle: AnyWindowHandle, shell: &Entity<Shell>, folder: &str, cx: &mut TestAppContext) {
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_project_folder(folder, window, cx)
+        });
+    })
+    .expect("open hub");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("frame");
+}
+
+/// Write `.ksic/projects.json`.
+fn write_registry(vault: &Path, json: &str) {
+    write(&vault.join(".ksic/projects.json"), json);
+}
+
+/// Set a file's modified time to `seconds` before now.
+fn age(path: &Path, seconds: u64) {
+    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(seconds);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .expect("open")
+        .set_modified(when)
+        .expect("mtime");
+}
+
+/// A registered project with a linked repo and tasks, a detected repository, and a
+/// registry entry whose folder is gone. `Projects/Sic` was edited last.
 fn project_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
     init_repo(&temp.path().join("repo"));
-    write(
-        &temp.path().join("Projects/Sic/_project.md"),
-        "---\nrepo: repo\n---\n# Sic\n",
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [
+            { "path": "Projects/Sic", "repo": "repo", "description": "Compiler work" },
+            { "path": "Projects/Gone" }
+        ] }"#,
     );
     write(
         &temp.path().join("Projects/Sic/alpha.md"),
         "- [ ] model task 📅 2026-12-01\n- [x] old task\n- [-] cancelled task\n",
     );
     write(
+        &temp.path().join("Projects/Sic/README.md"),
+        "# Sic readme\n",
+    );
+    write(
         &temp.path().join("Projects/Sic/notes/parser.md"),
         "# Parser\n",
     );
-    write(
-        &temp.path().join("Projects/Broken/_project.md"),
-        "---\nrepo: [broken\n---\n",
-    );
     write(&temp.path().join("plain.md"), "# Plain\n");
+    age(&temp.path().join("Projects/Sic/README.md"), 400);
+    age(&temp.path().join("Projects/Sic/notes/parser.md"), 300);
+    age(&temp.path().join("Projects/Sic/alpha.md"), 200);
+    age(&temp.path().join("repo/README.md"), 100_000);
     temp
 }
 
 /// Two projects and four events: two linked to Sic, one to Zeta, one past.
 fn project_event_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("Projects/Sic/_project.md"), "# Sic\n");
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Projects/Sic" }, { "path": "Projects/Zeta" } ] }"#,
+    );
     write(&temp.path().join("Projects/Sic/alpha.md"), "# Alpha\n");
-    write(&temp.path().join("Projects/Zeta/_project.md"), "# Zeta\n");
+    write(&temp.path().join("Projects/Zeta/zeta.md"), "# Zeta\n");
     let today = jiff::ZonedDateTime::now().date();
     let yesterday = today.yesterday().expect("yesterday");
     write(
@@ -493,12 +535,17 @@ fn project_event_fixture() -> TempDir {
     temp
 }
 
-/// A `type: project` note outside any marker folder: an ordinary note now.
+/// The marker files M10 wrote: ordinary notes now, and no project without a registry
+/// entry or a `.git`.
 fn typed_project_note_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
     write(
-        &temp.path().join("Projects/Zed.md"),
-        "---\ntype: project\ntitle: Zed\nrepos: [repo]\n---\n- [ ] legacy task\n",
+        &temp.path().join("Projects/Zed/_project.md"),
+        "---\nrepo: repo\n---\n- [ ] legacy task\n",
+    );
+    write(
+        &temp.path().join("Old/alpha.md"),
+        "---\ntype: project\nrepos: [repo]\n---\n- [ ] typed task\n",
     );
     temp
 }
@@ -597,8 +644,10 @@ fn event_link_fixture() -> TempDir {
 /// One project task per folder, so a wrong task index opens the wrong file.
 fn split_project_fixture() -> TempDir {
     let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("Projects/Sic/_project.md"), "# Sic\n");
-    write(&temp.path().join("Projects/Zed/_project.md"), "# Zed\n");
+    write_registry(
+        temp.path(),
+        r#"{ "projects": [ { "path": "Projects/Sic" }, { "path": "Projects/Zed" } ] }"#,
+    );
     write(
         &temp.path().join("Projects/Sic/sic.md"),
         "- [ ] model task\n",
@@ -663,7 +712,7 @@ mod links;
 mod note_tabs;
 mod notes;
 mod palette_search;
-mod projects_pane;
+mod projects_tab;
 mod tab_model;
 mod tasks_view;
 mod vault_tree;

@@ -1,6 +1,6 @@
 # D-0046: Projects come from a registry and `.git`; the page becomes a hub
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 - Task: M15-007
 - Amends: D-0036, D-0038, D-0040, D-0041

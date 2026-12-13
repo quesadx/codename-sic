@@ -103,7 +103,7 @@ impl Shell {
         if self.tasks_surface() {
             return self.listed_task();
         }
-        if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
+        if self.hub_surface() {
             return self
                 .project_task_indices()
                 .contains(&self.task_selected)
@@ -251,7 +251,7 @@ impl Shell {
         // the Tasks view lists a filtered subset to clamp to.
         let visible = if self.tasks_selected() {
             self.visible_task_indices()
-        } else if self.pane == SidebarPane::Projects && self.selected_project().is_some() {
+        } else if self.hub_surface() {
             self.project_task_indices()
         } else {
             return;
@@ -352,6 +352,26 @@ impl Shell {
     /// prompt says so, because ksic never writes into a repository.
     pub(super) fn capture_route(&self) -> CaptureRoute {
         let inbox = || self.inbox.clone();
+        // On a hub the capture is the project's own checklist, `Tasks.md`; a
+        // repository gets the inbox instead, because ksic never writes inside one.
+        if let Some(folder) = self.selected_project() {
+            let target = join_path(Some(folder), PROJECT_TASKS);
+            let in_repo = self
+                .vault
+                .as_ref()
+                .is_some_and(|view| repo_folder(view.vault.root(), &target).is_some());
+            if !in_repo {
+                return CaptureRoute { target, hint: None };
+            }
+            return CaptureRoute {
+                target: inbox(),
+                hint: Some(format!(
+                    "{} is a repository, adding to {} instead",
+                    self.project_title(folder),
+                    note_name(&self.inbox)
+                )),
+            };
+        }
         let Some(path) = self
             .selected
             .and_then(|index| self.tabs.get(index))
@@ -506,9 +526,8 @@ impl Shell {
             self.load_tasks(window, cx);
             return;
         }
-        match self.pane {
-            SidebarPane::Projects => self.load_projects(window, cx),
-            SidebarPane::Notes | SidebarPane::Links | SidebarPane::Garden => {}
+        if self.hub_surface() {
+            self.load_projects(window, cx);
         }
     }
 }

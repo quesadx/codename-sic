@@ -5,6 +5,7 @@
 //! folder stay the source of truth; this crate reads the registry and the vault walk.
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use app_core::index::{Index, IndexError};
 use app_core::vault::{Vault, VaultError};
@@ -29,7 +30,14 @@ pub struct FolderProject {
     pub missing: bool,
     /// Every indexed `.md` under the folder, sorted.
     pub notes: Vec<String>,
+    /// The last notes edited under the folder, newest first.
+    pub recent: Vec<String>,
+    /// When the newest of them was edited.
+    pub last_activity: Option<SystemTime>,
 }
+
+/// How many recent notes a project keeps.
+const RECENT: usize = 8;
 
 /// One `projects.json` entry; only `path` is required.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +265,13 @@ pub enum LoadError {
     Vault(#[from] VaultError),
 }
 
+/// The projects without the note lists: the registry plus the repositories the vault
+/// walk found. The tree uses this for its marks and its folder menu.
+pub fn discover(vault: &Vault, repos: &[String]) -> Vec<FolderProject> {
+    let registry = Registry::load(vault.root()).unwrap_or_default();
+    project_list(vault, &registry, repos, &[]).folders
+}
+
 /// Load the projects: registry entries plus every repository, a repository's own
 /// nested `.git` folders excluded. An unreadable registry still lists the repositories
 /// and carries a warning.
@@ -351,7 +366,35 @@ fn project(vault: &Vault, entry: &Entry, is_repo: bool, paths: &[String]) -> Fol
             .or_else(|| is_repo.then(|| entry.path.clone())),
         is_repo,
         missing: !vault.root().join(&entry.path).is_dir(),
+        recent: Vec::new(),
+        last_activity: None,
         notes: notes_under(paths, &entry.path),
+    }
+    .with_activity(vault)
+}
+
+impl FolderProject {
+    /// Stat the notes once to find the newest. Runs in the background load; the tree's
+    /// discovery passes no notes, so it never stats.
+    // shortcut: one stat per note per load, upgrade to the index's mtimes when a
+    // vault with huge repositories makes the load slow.
+    fn with_activity(mut self, vault: &Vault) -> Self {
+        let mut stamped: Vec<(SystemTime, &String)> = self
+            .notes
+            .iter()
+            .filter_map(|path| {
+                let modified = std::fs::metadata(vault.root().join(path))
+                    .ok()?
+                    .modified()
+                    .ok()?;
+                Some((modified, path))
+            })
+            .collect();
+        stamped.sort_by(|a, b| b.cmp(a));
+        stamped.truncate(RECENT);
+        self.last_activity = stamped.first().map(|(when, _)| *when);
+        self.recent = stamped.into_iter().map(|(_, path)| path.clone()).collect();
+        self
     }
 }
 
@@ -663,6 +706,38 @@ mod tests {
             "a sibling prefix is not a child"
         );
         assert!(!retarget(root, "Nothing", "Else").expect("no change"));
+    }
+
+    #[test]
+    fn recent_notes_are_the_newest_first_and_capped() {
+        let files: Vec<(String, String)> = (0..10)
+            .map(|n| (format!("p/n{n}.md"), format!("# {n}\n")))
+            .collect();
+        let refs: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        let (directory, vault, index) = indexed(&refs);
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let newest = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(9_000);
+        for n in 0..10 {
+            let file = fs::File::options()
+                .write(true)
+                .open(directory.path().join(format!("p/n{n}.md")))
+                .expect("open");
+            file.set_modified(if n == 3 {
+                newest
+            } else {
+                old + std::time::Duration::from_secs(n)
+            })
+            .expect("mtime");
+        }
+        register(&vault, "p").expect("register");
+        let list = load(&vault, &index).expect("load");
+        let project = &list.folders[0];
+        assert_eq!(project.recent.len(), RECENT);
+        assert_eq!(project.recent[0], "p/n3.md");
+        assert_eq!(project.last_activity, Some(newest));
     }
 
     #[test]

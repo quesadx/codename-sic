@@ -72,6 +72,7 @@ impl Shell {
             name: name.clone(),
             notes: opened.notes,
             folders: opened.folders,
+            repos: opened.repos,
             selected: None,
         });
         self.index_path = self.app_paths.as_ref().map(|paths| paths.index_path(&root));

@@ -6,8 +6,8 @@ use super::*;
 
 /// The badge a project folder row carries after its name.
 ///
-/// A folder with a `_project.md` marker is a project; the mark says whether it
-/// also points at a repository, and which host.
+/// A project folder (registered or holding a `.git`); the mark says whether it also
+/// points at a repository, and which host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ProjectMark {
     /// A repository whose `origin` (or first remote) is on GitHub.
@@ -16,7 +16,7 @@ pub(super) enum ProjectMark {
     GitLab,
     /// A linked repository on another host, or without a remote.
     Repo,
-    /// A marker folder with no repository linked yet.
+    /// A registered folder with no repository linked.
     Unlinked,
 }
 
@@ -120,7 +120,7 @@ impl TreeRows {
         collapsed: &BTreeSet<String>,
         row_height: Pixels,
     ) -> Self {
-        let marks = project_marks(&view.vault, &view.notes);
+        let marks = project_marks(&view.vault, &view.repos);
         let rows = tree_rows(&view.folders, &view.notes, collapsed, &marks);
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
@@ -180,26 +180,25 @@ pub(super) fn tree_rows(
     rows
 }
 
-/// Every marker folder's repository mark, keyed by folder path.
+/// Every project folder's repository mark, keyed by folder path.
 ///
-/// One marker read and one local git lookup per project, so a tree change pays
+/// One registry read and one local git lookup per project, so a tree change pays
 /// this, not every frame.
 // shortcut: the reads run on the UI thread; move them to the background when a
 // vault with many repositories folds with a visible hitch.
-fn project_marks(vault: &Vault, notes: &[String]) -> BTreeMap<String, ProjectMark> {
-    notes
-        .iter()
-        .filter_map(|path| {
-            let folder = app_projects::marker_folder(path)?;
-            let repo = app_projects::declared_repo(vault, path);
-            let remote = repo
+fn project_marks(vault: &Vault, repos: &[String]) -> BTreeMap<String, ProjectMark> {
+    app_projects::discover(vault, repos)
+        .into_iter()
+        .map(|project| {
+            let remote = project
+                .repo
                 .as_deref()
                 .and_then(|declared| app_projects::repo_path(vault.root(), declared))
                 .and_then(|path| app_git::remote_url(&path));
-            Some((
-                folder.to_owned(),
-                ProjectMark::new(repo.is_some(), remote.as_deref()),
-            ))
+            (
+                project.folder,
+                ProjectMark::new(project.repo.is_some(), remote.as_deref()),
+            )
         })
         .collect()
 }
@@ -227,11 +226,6 @@ fn push_rows(
         }
     }
     for (path, index) in &branch.notes {
-        // The project marker is plumbing, not a note the tree lists; the
-        // project page title opens it.
-        if app_projects::marker_folder(path).is_some() {
-            continue;
-        }
         let path = SharedString::from(*path);
         rows.push(TreeRow::Note {
             name: row_name(&path),
@@ -848,6 +842,7 @@ impl Shell {
             .and_then(|index| view.notes.get(index).cloned());
         view.notes = entries.notes;
         view.folders = entries.folders;
+        view.repos = entries.repos;
         view.selected = selected.and_then(|path| {
             view.notes
                 .binary_search_by(|note| note.as_str().cmp(&path))
@@ -1149,6 +1144,11 @@ impl Shell {
         self.remap_entry_paths(from, to);
 
         let mut failures = Vec::new();
+        // A project entry follows its folder in the same pass; a registry that cannot
+        // be read is reported and left as it is.
+        if let Err(error) = app_projects::retarget(vault.root(), from, to) {
+            failures.push(format!(".ksic/projects.json: {error}"));
+        }
         for rewrite in rewrites {
             match vault.write_note(&rewrite.path, &rewrite.text) {
                 Ok(hash) => self.apply_tab_text(
@@ -1165,7 +1165,7 @@ impl Shell {
         }
         self.entry_message = None;
         self.reload_tree();
-        if self.project_marker().is_some() || self.tasks_selected() {
+        if self.project_folder().is_some() || self.tasks_selected() {
             self.load_projects(window, cx);
         }
         self.reindex_links_if_visible(window, cx);
@@ -1173,7 +1173,7 @@ impl Shell {
             Notice::info(format!("{verb} {from} to {to}."))
         } else {
             Notice::danger(format!(
-                "{verb} {from} to {to}, but link updates failed for {}.",
+                "{verb} {from} to {to}, but updates failed for {}.",
                 failures.join(", ")
             ))
         };
@@ -1263,7 +1263,7 @@ impl Shell {
         for tab in &mut self.tabs {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
-                Tab::Project(page) => &mut page.marker,
+                Tab::Project(page) => &mut page.folder,
                 Tab::Tasks(view) => match &mut view.project {
                     Some(marker) => marker,
                     None => continue,
@@ -1313,26 +1313,12 @@ impl Shell {
                 for index in victims {
                     self.close_tab(index, window, cx);
                 }
-                // Capture this before closing the page: the project list still needs
-                // the reload when the trashed entry was the open project.
-                let refresh_projects = self.project_marker().is_some()
+                // A registered project whose folder was trashed stays listed as missing
+                // until the user removes it; a detected repository just disappears and
+                // its hub closes in the reload.
+                let refresh_projects = self.project_folder().is_some()
                     || self.tasks_selected()
-                    || matches!(self.pane, SidebarPane::Projects);
-                let gone: Vec<usize> = self
-                    .tabs
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, tab)| matches!(tab, Tab::Project(page) if in_entry(&page.marker, path)))
-                    .map(|(index, _)| index)
-                    .rev()
-                    .collect();
-                if !gone.is_empty() {
-                    for index in gone {
-                        self.drop_view_tab(index);
-                    }
-                    self.repo_message = None;
-                    self.project_message = Some("Project not found".to_owned());
-                }
+                    || self.projects_selected();
                 self.reload_tree();
                 if refresh_projects {
                     self.load_projects(window, cx);

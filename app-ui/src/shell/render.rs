@@ -66,39 +66,31 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if this.pane == SidebarPane::Projects {
-                    if this.selected_project().is_some() {
-                        match event.keystroke.key.as_str() {
-                            "escape" => this.close_project(window, cx),
-                            "e" => this.open_project_note(window, cx),
-                            "enter" => this.open_project_task(window, cx),
-                            "space" => {
-                                if this.project_task_indices().contains(&this.task_selected) {
-                                    let index = this.task_selected;
-                                    this.toggle_task(index, window, cx);
+                if this.projects_surface() {
+                    this.projects_key(&event.keystroke.key, window, cx);
+                    return;
+                }
+                if this.hub_surface() {
+                    match event.keystroke.key.as_str() {
+                        "escape" => this.close_project(window, cx),
+                        "enter" => this.open_project_task(window, cx),
+                        "space" => {
+                            if this.project_task_indices().contains(&this.task_selected) {
+                                let index = this.task_selected;
+                                this.toggle_task(index, window, cx);
+                            }
+                        }
+                        key if key.eq_ignore_ascii_case("d") => {
+                            if this.project_task_indices().contains(&this.task_selected) {
+                                let index = this.task_selected;
+                                if event.keystroke.modifiers.shift {
+                                    this.clear_task_due(index, window, cx);
+                                } else {
+                                    this.open_due_prompt(index, window, cx);
                                 }
                             }
-                            key if key.eq_ignore_ascii_case("d") => {
-                                if this.project_task_indices().contains(&this.task_selected) {
-                                    let index = this.task_selected;
-                                    if event.keystroke.modifiers.shift {
-                                        this.clear_task_due(index, window, cx);
-                                    } else {
-                                        this.open_due_prompt(index, window, cx);
-                                    }
-                                }
-                            }
-                            key => this.move_project_task_selection(key, cx),
                         }
-                    } else {
-                        match event.keystroke.key.as_str() {
-                            "escape" => this.show_notes(window, cx),
-                            "enter" => {
-                                let index = this.project_selected;
-                                this.open_project(index, window, cx);
-                            }
-                            key => this.move_project_selection(key, cx),
-                        }
+                        key => this.move_project_task_selection(key, cx),
                     }
                     return;
                 }

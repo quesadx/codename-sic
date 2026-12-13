@@ -934,7 +934,7 @@ fn empty_vault_has_no_tasks(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("tab-projects").selected(), Some(true));
-        assert_eq!(window.find("sidebar-empty").label(), Some("No projects"));
+        assert_eq!(window.find("projects-empty").label(), Some("No projects"));
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
         assert!(status.contains("0 projects"), "status was {status:?}");
@@ -1265,11 +1265,11 @@ fn the_view_groups_by_project_and_skips_headers(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("task-group-Projects/Sic/_project.md").label(),
+            window.find("task-group-Projects/Sic").label(),
             Some("Sic - 1 task")
         );
         assert_eq!(
-            window.find("task-group-Projects/Zed/_project.md").label(),
+            window.find("task-group-Projects/Zed").label(),
             Some("Zed - 1 task")
         );
         // Each row still names its project and note.
@@ -1313,7 +1313,7 @@ fn the_project_chip_narrows_the_list_to_one_project(cx: &mut TestAppContext) {
         assert!(window.try_find("task-0").is_some());
         assert!(window.try_find("task-2").is_some());
         shell.update(cx, |shell, cx| {
-            shell.set_task_project(Some("Projects/Zed/_project.md".to_owned()), cx);
+            shell.set_task_project(Some("Projects/Zed".to_owned()), cx);
         });
         window.render_frame(cx);
         assert_eq!(
@@ -1344,7 +1344,7 @@ fn a_chip_on_a_vanished_project_lists_everything_again(cx: &mut TestAppContext) 
     cx.run_until_parked();
     open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
     shell.update(cx, |shell, cx| {
-        shell.set_task_project(Some("Projects/Gone/_project.md".to_owned()), cx);
+        shell.set_task_project(Some("Projects/Gone".to_owned()), cx);
     });
 
     cx.update_window(handle, |_, window, cx| {

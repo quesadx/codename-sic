@@ -11,8 +11,9 @@ impl Tab {
             Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
             Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
             Self::Tasks(_) => TabEntry::View(ViewEntry::Tasks),
+            Self::Projects => TabEntry::View(ViewEntry::Projects),
             Self::Project(page) => TabEntry::View(ViewEntry::Project {
-                folder: app_projects::marker_folder(&page.marker)?.to_owned(),
+                folder: page.folder.clone(),
             }),
         })
     }
@@ -165,27 +166,50 @@ impl Shell {
         self.tasks_selected() && self.pane == SidebarPane::Notes
     }
 
-    pub(super) fn project_index(&self, marker: &str) -> Option<usize> {
+    pub(super) fn project_index(&self, folder: &str) -> Option<usize> {
         self.tabs
             .iter()
-            .position(|tab| matches!(tab, Tab::Project(page) if page.marker == marker))
+            .position(|tab| matches!(tab, Tab::Project(page) if page.folder == folder))
     }
 
-    /// The marker of the project page on the content surface.
+    pub(super) fn projects_index(&self) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::Projects))
+    }
+
+    pub(super) fn projects_selected(&self) -> bool {
+        self.selected
+            .and_then(|index| self.tabs.get(index))
+            .is_some_and(|tab| matches!(tab, Tab::Projects))
+    }
+
+    /// The Projects list is on the content surface and no lens is asking for the
+    /// keys, like the Tasks view.
+    pub(super) fn projects_surface(&self) -> bool {
+        self.projects_selected() && self.pane == SidebarPane::Notes
+    }
+
+    /// A project hub is on the content surface and owns the keys.
+    pub(super) fn hub_surface(&self) -> bool {
+        self.selected_project().is_some() && self.pane == SidebarPane::Notes
+    }
+
+    /// The folder of the project hub on the content surface.
     pub(super) fn selected_project(&self) -> Option<&str> {
         match self.tabs.get(self.selected?)? {
-            Tab::Project(page) => Some(&page.marker),
+            Tab::Project(page) => Some(&page.folder),
             _ => None,
         }
     }
 
-    /// The marker of the project the page code acts on: the selected page, else the
+    /// The folder of the project the hub code acts on: the selected page, else the
     /// last page opened. Pane keys, capture and the sidebar keep reading a page that
     /// a note tab is hiding.
-    pub(super) fn project_marker(&self) -> Option<&str> {
+    pub(super) fn project_folder(&self) -> Option<&str> {
         self.selected_project().or_else(|| {
             self.tabs.iter().rev().find_map(|tab| match tab {
-                Tab::Project(page) => Some(page.marker.as_str()),
+                Tab::Project(page) => Some(page.folder.as_str()),
                 _ => None,
             })
         })
@@ -243,14 +267,26 @@ impl Shell {
         self.select_tab(index);
     }
 
-    /// Find or open the page tab for a project marker and select it.
-    pub(super) fn open_project_tab(&mut self, marker: &str) {
-        let index = match self.project_index(marker) {
+    /// Find or open the hub tab for a project folder and select it.
+    pub(super) fn open_project_tab(&mut self, folder: &str) {
+        let index = match self.project_index(folder) {
             Some(index) => index,
             None => {
                 self.tabs.push(Tab::Project(ProjectTab {
-                    marker: marker.to_owned(),
+                    folder: folder.to_owned(),
                 }));
+                self.tabs.len() - 1
+            }
+        };
+        self.select_tab(index);
+    }
+
+    /// Find or open the Projects list tab and select it.
+    pub(super) fn open_projects_tab(&mut self) {
+        let index = match self.projects_index() {
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Projects);
                 self.tabs.len() - 1
             }
         };
@@ -410,9 +446,10 @@ impl Shell {
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
             Some(Tab::Tasks(_)) => self.show_tasks(window, cx),
+            Some(Tab::Projects) => self.show_projects(window, cx),
             Some(Tab::Project(page)) => {
-                let marker = page.marker.clone();
-                self.show_project_view(&marker, window, cx);
+                let folder = page.folder.clone();
+                self.show_project_view(&folder, window, cx);
             }
         }
     }
@@ -832,41 +869,36 @@ impl Shell {
             Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
             Tab::Tasks(_) => Some(("Tasks".to_owned(), "view:tasks".to_owned())),
+            Tab::Projects => Some(("Projects".to_owned(), "view:projects".to_owned())),
             Tab::Project(page) => Some((
-                self.project_title(&page.marker),
-                format!("view:project:{}", page.marker),
+                self.project_title(&page.folder),
+                format!("view:project:{}", page.folder),
             )),
         }
     }
 
     /// A project page's title: the loaded project's, else its folder name.
-    pub(super) fn project_title(&self, marker: &str) -> String {
+    pub(super) fn project_title(&self, folder: &str) -> String {
         if let ProjectState::Loaded(projects) = &self.projects
-            && let Some(project) = projects.by_path(marker)
+            && let Some(project) = projects.by_folder(folder)
         {
             return project.title.clone();
         }
-        let vault_name = self
-            .vault
-            .as_ref()
-            .and_then(|view| view.vault.root().file_name())
-            .and_then(|name| name.to_str())
-            .unwrap_or("Vault");
-        project_tab_title(marker, vault_name)
+        folder.rsplit('/').next().unwrap_or(folder).to_owned()
     }
 
     /// Bring a project page back to the content surface.
     pub(super) fn show_project_view(
         &mut self,
-        marker: &str,
+        folder: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.project_index(marker).is_none() || self.calendar_editor.is_some() {
+        if self.project_index(folder).is_none() || self.calendar_editor.is_some() {
             return;
         }
-        self.pane = SidebarPane::Projects;
-        self.open_project_tab(marker);
+        self.pane = SidebarPane::Notes;
+        self.open_project_tab(folder);
         // The page may have been hidden while a note changed its tasks; refresh the
         // combined project/task pass like any pane entry.
         self.load_projects(window, cx);

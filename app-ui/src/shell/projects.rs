@@ -1,11 +1,19 @@
-//! Project folders: the index, the work surface and its actions.
+//! Projects: the list tab, the hub tab and their actions (D-0046).
+//!
+//! A project is a folder in `.ksic/projects.json` or holding a `.git`; ksic writes
+//! nothing inside it. Task and event membership is one longest-folder match
+//! (`Projects::owner`).
 
 use super::*;
 
+use content::preview_style;
 use gpui_kit::PathPromptOptions;
 
 /// Where a new project folder goes; created on demand.
 const PROJECTS_DIR: &str = "Projects";
+
+/// What a project's own task file is called; created on the first hub **New task**.
+pub(super) const PROJECT_TASKS: &str = "Tasks.md";
 
 impl Projects {
     pub(super) fn new(list: ProjectList) -> Self {
@@ -16,7 +24,7 @@ impl Projects {
         Self {
             folders: list.folders,
             titles,
-            errors: list.errors,
+            warning: list.warning,
         }
     }
 
@@ -32,12 +40,14 @@ impl Projects {
         self.folders.get(index)
     }
 
-    pub(super) fn by_path(&self, path: &str) -> Option<&FolderProject> {
-        self.folders.iter().find(|project| project.path == path)
+    pub(super) fn by_folder(&self, folder: &str) -> Option<&FolderProject> {
+        self.folders.iter().find(|project| project.folder == folder)
     }
 
-    pub(super) fn position(&self, path: &str) -> Option<usize> {
-        self.folders.iter().position(|project| project.path == path)
+    pub(super) fn position(&self, folder: &str) -> Option<usize> {
+        self.folders
+            .iter()
+            .position(|project| project.folder == folder)
     }
 
     /// The folder path to show when another project shares the title.
@@ -55,40 +65,32 @@ impl Projects {
         Some(project.folder.clone())
     }
 
-    pub(super) fn open_tasks(&self, index: usize, tasks: &TaskList) -> usize {
-        let Some(project) = self.get(index) else {
-            return 0;
+    /// Open tasks of a project, then the earliest due date among them.
+    pub(super) fn open_tasks(&self, index: usize, tasks: &TaskList) -> (usize, Option<String>) {
+        let (Some(project), TaskList::Loaded(tasks)) = (self.get(index), tasks) else {
+            return (0, None);
         };
-        let TaskList::Loaded(tasks) = tasks else {
-            return 0;
-        };
-        tasks
+        let open: Vec<&TaskRecord> = tasks
             .iter()
             .filter(|task| {
                 task.status == TaskStatus::Todo.as_str() && task_in_project(task, project)
             })
-            .count()
+            .collect();
+        let next = open.iter().filter_map(|task| task.due.clone()).min();
+        (open.len(), next)
     }
-}
 
-impl Projects {
     /// The project that owns a vault path: the longest project folder containing it.
     ///
     /// This is the one project lookup. The Tasks chip and grouping, a task row's
-    /// project, and the capture and link code all resolve through it, so when the
-    /// registry replaces the marker (M15-007) only this function reads differently.
+    /// project, and the capture and link code all resolve through it.
     pub(super) fn owner(&self, path: &str) -> Option<usize> {
         self.folders
             .iter()
             .enumerate()
-            .filter(|(_, project)| project.folder.is_empty() || in_entry(path, &project.folder))
+            .filter(|(_, project)| in_entry(path, &project.folder))
             .max_by_key(|(_, project)| project.folder.len())
             .map(|(slot, _)| slot)
-    }
-
-    /// The project folder that owns `path`, as a project.
-    pub(super) fn containing(&self, path: &str) -> Option<&FolderProject> {
-        self.get(self.owner(path)?)
     }
 
     /// The owner of each task, in task order; computed once per load, not per frame.
@@ -117,7 +119,7 @@ impl Projects {
                 continue;
             };
             groups.push(TaskGroup {
-                id: project.path.clone(),
+                id: project.folder.clone(),
                 label: project.title.clone(),
                 tasks: indices,
             });
@@ -134,11 +136,11 @@ impl Projects {
 }
 
 pub(super) fn task_in_project(task: &TaskRecord, project: &FolderProject) -> bool {
-    project.folder.is_empty() || in_entry(&task.path, &project.folder)
+    in_entry(&task.path, &project.folder)
 }
 
 impl Shell {
-    /// Create the `Projects/<name>` folder and marker, then open its page.
+    /// Add `Projects/<name>` as a project, creating the folder, and open its hub.
     pub(super) fn create_project(
         &mut self,
         name: &str,
@@ -152,40 +154,11 @@ impl Shell {
             cx.notify();
             return;
         }
-        if let Some(issue) = self.prompt_guard() {
-            self.entry_message = Some(issue);
-            cx.notify();
-            return;
-        }
         let folder = format!("{PROJECTS_DIR}/{name}");
-        let result = {
-            let Some(view) = self.vault.as_ref() else {
-                self.close_palette(window, cx);
-                return;
-            };
-            app_projects::create(&view.vault, &folder)
-        };
-        match result {
-            Ok(marker) => {
-                self.entry_message = None;
-                self.close_palette(window, cx);
-                self.reload_tree();
-                self.project_message = None;
-                self.open_project_tab(&marker);
-                self.pane = SidebarPane::Projects;
-                self.load_projects(window, cx);
-                self.load_calendar(window, cx);
-                window.focus(&self.focus, cx);
-                cx.notify();
-            }
-            Err(error) => {
-                self.entry_message = Some(error.to_string());
-                cx.notify();
-            }
-        }
+        self.add_project(window, cx, |vault| app_projects::create(vault, &folder));
     }
 
-    /// Turn an existing vault folder into a project in place and open its page.
+    /// Register an existing vault folder as a project and open its hub.
     pub(super) fn use_folder_as_project(
         &mut self,
         folder: &str,
@@ -193,45 +166,37 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let folder = folder.trim().replace('\\', "/");
-        let folder = folder.trim_matches('/');
-        if !valid_entry_name(folder) {
+        let folder = folder.trim_matches('/').to_owned();
+        if !valid_entry_name(&folder) {
             self.entry_message =
                 Some("Enter an existing folder path without dot-prefixed segments.".to_owned());
             cx.notify();
             return;
         }
+        self.add_project(window, cx, |vault| app_projects::register(vault, &folder));
+    }
+
+    fn add_project(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        add: impl FnOnce(&Vault) -> Result<String, app_projects::CreateError>,
+    ) {
         if let Some(issue) = self.prompt_guard() {
             self.entry_message = Some(issue);
             cx.notify();
             return;
         }
-        let Some(view) = self.vault.as_ref() else {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             self.close_palette(window, cx);
             return;
         };
-        if view
-            .folders
-            .binary_search_by(|f| f.as_str().cmp(folder))
-            .is_err()
-            && !view.vault.root().join(folder).is_dir()
-        {
-            self.entry_message = Some(format!("Folder {folder} was not found in the vault."));
-            cx.notify();
-            return;
-        }
-        let result = app_projects::create(&view.vault, folder);
-        match result {
-            Ok(marker) => {
+        match add(&vault) {
+            Ok(folder) => {
                 self.entry_message = None;
                 self.close_palette(window, cx);
                 self.reload_tree();
-                self.project_message = None;
-                self.open_project_tab(&marker);
-                self.pane = SidebarPane::Projects;
-                self.load_projects(window, cx);
-                self.load_calendar(window, cx);
-                window.focus(&self.focus, cx);
-                cx.notify();
+                self.open_project_folder(&folder, window, cx);
             }
             Err(error) => {
                 self.entry_message = Some(error.to_string());
@@ -240,55 +205,48 @@ impl Shell {
         }
     }
 
-    /// Whether the folder holds a project marker; the tree and its menu use it.
+    /// Whether the folder is a project right now; the tree menu uses it.
     pub(super) fn folder_is_project(&self, folder: &str) -> bool {
-        let marker = join_path(Some(folder), app_projects::MARKER);
-        self.vault
-            .as_ref()
-            .is_some_and(|view| view.notes.binary_search(&marker).is_ok())
+        self.project_folders().iter().any(|known| known == folder)
     }
 
-    /// Whether the folder menu should offer Use as project: the folder exists and is
-    /// neither a project nor inside one.
+    /// Whether the folder menu should offer Use as project: a real folder that is
+    /// not a project yet.
     pub(super) fn can_use_as_project(&self, folder: &str) -> bool {
-        let Some(view) = &self.vault else {
-            return false;
-        };
-        if view
-            .folders
-            .binary_search_by(|f| f.as_str().cmp(folder))
-            .is_err()
-        {
-            return false;
-        }
-        // A marker below this folder would be nested and ignored by the loader.
-        if view.notes.iter().any(|note| {
-            app_projects::marker_folder(note).is_some_and(|marked| in_entry(marked, folder))
-        }) {
-            return false;
-        }
-        let root = view.vault.root();
-        let mut ancestor = folder;
-        loop {
-            if root.join(ancestor).join(app_projects::MARKER).is_file() {
-                return false;
-            }
-            if ancestor.is_empty() {
-                break;
-            }
-            ancestor = ancestor.rsplit_once('/').map_or("", |(parent, _)| parent);
-        }
-        true
+        self.vault.as_ref().is_some_and(|view| {
+            view.folders
+                .binary_search_by(|f| f.as_str().cmp(folder))
+                .is_ok()
+        }) && !self.folder_is_project(folder)
     }
 
-    /// Open the native folder picker and write the chosen repository into the marker.
+    /// The folders that are projects: the loaded list, else the registry and the
+    /// repositories the last walk found.
+    pub(super) fn project_folders(&self) -> Vec<String> {
+        match &self.projects {
+            ProjectState::Loaded(loaded) => loaded
+                .folders
+                .iter()
+                .filter(|project| !project.missing)
+                .map(|project| project.folder.clone())
+                .collect(),
+            _ => self.vault.as_ref().map_or_else(Vec::new, |view| {
+                app_projects::discover(&view.vault, &view.repos)
+                    .into_iter()
+                    .map(|project| project.folder)
+                    .collect()
+            }),
+        }
+    }
+
+    /// Open the native folder picker and link the chosen repository to the project.
     pub(super) fn link_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.open_project_ref() else {
-            self.repo_message = Some("Open a project first.".to_owned());
+        let Some(project) = self.open_project_ref().filter(|project| !project.is_repo) else {
+            self.repo_message = Some("Open a project that is not a repository first.".to_owned());
             cx.notify();
             return;
         };
-        let marker = project.path.clone();
+        let folder = project.folder.clone();
         self.repo_message = None;
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
@@ -300,12 +258,12 @@ impl Shell {
             let result = receiver.await;
             let _ = this.update_in(cx, |shell, window, cx| match result {
                 Ok(Ok(Some(paths))) => {
-                    // The page can change while the native picker is open; only the
+                    // The hub can change while the native picker is open; only the
                     // project that opened it may receive the result.
                     if let Some(path) = paths.into_iter().next()
                         && shell
                             .open_project_ref()
-                            .is_some_and(|project| project.path == marker)
+                            .is_some_and(|project| project.folder == folder)
                     {
                         shell.set_project_repo(Some(path), window, cx);
                     }
@@ -324,12 +282,12 @@ impl Shell {
         .detach();
     }
 
-    /// Remove the `repo:` key and reload the page.
+    /// Clear the project's linked repository.
     pub(super) fn remove_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_project_repo(None, window, cx);
     }
 
-    /// Hand the declared repository's resolved path to the OS file manager.
+    /// Hand the project's repository path to the OS file manager.
     pub(super) fn open_repository(&mut self, cx: &mut Context<Self>) {
         let Some(declared) = self
             .open_project_ref()
@@ -357,7 +315,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Write or clear `repo:` in the open folder project's marker.
+    /// Write or clear the open project's linked `repo` in the registry.
     ///
     /// A picked folder must resolve to a git repository before anything is written.
     // shortcut: git discovery runs on the UI thread for one picker result; move it
@@ -368,17 +326,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(project) = self.open_project_ref() else {
+        let Some(folder) = self
+            .open_project_ref()
+            .map(|project| project.folder.clone())
+        else {
             self.repo_message = Some("Open a project first.".to_owned());
             cx.notify();
             return;
         };
-        let marker = project.path.clone();
-        if self.dirty_tab(&marker, cx).is_some() {
-            self.repo_message = Some(UNSAVED_REPO.to_owned());
-            cx.notify();
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
             return;
-        }
+        };
         let value = match repo {
             Some(path) => {
                 if app_git::snapshot(&path, 1).is_err() {
@@ -386,42 +348,75 @@ impl Shell {
                     cx.notify();
                     return;
                 }
-                let Some(root) = self
-                    .vault
-                    .as_ref()
-                    .map(|view| view.vault.root().to_path_buf())
-                else {
-                    return;
-                };
                 Some(app_projects::repo_value(&root, &path))
             }
             None => None,
         };
-        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
-            return;
-        };
-        let disk = match vault.read_note(&marker) {
-            Ok(content) => content,
-            Err(error) => {
-                self.repo_message = Some(error.to_string());
-                cx.notify();
-                return;
-            }
-        };
-        let text = app_core::frontmatter::set_string(&disk.text, "repo", value.as_deref());
-        if text == disk.text {
-            self.repo_message = None;
-            cx.notify();
-            return;
-        }
-        match vault.write_note(&marker, &text) {
-            Ok(hash) => {
+        match app_projects::set_repo(&root, &folder, value.as_deref()) {
+            Ok(()) => {
                 self.repo_message = None;
-                self.apply_tab_text(&marker, NoteContent { text, hash }, window, cx);
-                self.rebuild_tree();
+                self.reload_tree();
                 self.load_projects(window, cx);
             }
             Err(error) => self.repo_message = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    /// Save the description the palette prompt typed, or clear it when empty.
+    pub(super) fn set_project_description(
+        &mut self,
+        folder: &str,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            return;
+        };
+        match app_projects::set_description(&root, folder, Some(text)) {
+            Ok(()) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                self.load_projects(window, cx);
+            }
+            Err(error) => {
+                self.entry_message = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    /// "Remove project": the registry entry goes (a repository is hidden instead);
+    /// the folder and its files stay. The hub closes.
+    pub(super) fn remove_project(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            return;
+        };
+        match app_projects::remove(&root, folder) {
+            Ok(()) => {
+                if let Some(index) = self.project_index(folder) {
+                    self.drop_view_tab(index);
+                }
+                self.repo_message = None;
+                self.reload_tree();
+                self.load_projects(window, cx);
+                self.show_notice(Notice::info(format!("Removed project {folder}.")), cx);
+            }
+            Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),
         }
         cx.notify();
     }
@@ -434,12 +429,16 @@ impl Shell {
         };
         commands.push(("New note in project", CommandId::ProjectNewNote));
         commands.push(("New task in project", CommandId::ProjectNewTask));
-        if project.repo.is_none() {
-            commands.push(("Link repository", CommandId::LinkRepository));
-        } else {
-            commands.push(("Change repository", CommandId::ChangeRepository));
-            commands.push(("Remove repository", CommandId::RemoveRepository));
+        commands.push(("Edit project description", CommandId::ProjectDescription));
+        if !project.is_repo {
+            if project.repo.is_none() {
+                commands.push(("Link repository", CommandId::LinkRepository));
+            } else {
+                commands.push(("Change repository", CommandId::ChangeRepository));
+                commands.push(("Remove repository", CommandId::RemoveRepository));
+            }
         }
+        commands.push(("Remove project", CommandId::RemoveProject));
         commands
     }
 
@@ -463,84 +462,78 @@ impl Shell {
         if self.palette.is_some() {
             return;
         }
-        if let Some(index) = self
-            .selected_project()
-            .and_then(|marker| self.project_index(marker))
+        if self.projects_selected()
+            && let Some(index) = self.projects_index()
         {
-            self.repo_message = None;
             self.close_view_tab(index, window, cx);
         } else {
             self.show_projects(window, cx);
         }
     }
 
-    pub(super) fn project_count(&self) -> usize {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.len(),
-            _ => 0,
-        }
-    }
-
-    pub(super) fn project_at(&self, index: usize) -> Option<&FolderProject> {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.get(index),
-            _ => None,
-        }
-    }
-
     pub(super) fn open_project_ref(&self) -> Option<&FolderProject> {
-        let path = self.project_marker()?;
+        let folder = self.project_folder()?;
         match &self.projects {
-            ProjectState::Loaded(projects) => projects.by_path(path),
+            ProjectState::Loaded(projects) => projects.by_folder(folder),
             _ => None,
         }
     }
 
+    /// Keep the list selection and the open hubs on projects that still exist. A
+    /// hub whose entry is gone closes; a missing folder stays, flagged, until the
+    /// user removes the project.
     pub(super) fn clamp_project_state(&mut self) {
-        let count = self.project_count();
-        if count == 0 {
-            self.project_selected = 0;
-            self.close_missing_project();
-        } else {
-            self.project_selected = self.project_selected.min(count - 1);
-            match self.open_project_ref().map(|project| project.path.clone()) {
-                Some(path) => {
-                    if let Some(index) = self.project_position(&path) {
-                        self.project_selected = index;
-                    }
-                }
-                None => self.close_missing_project(),
+        let ProjectState::Loaded(projects) = &self.projects else {
+            return;
+        };
+        let gone: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| {
+                matches!(tab, Tab::Project(page) if projects.by_folder(&page.folder).is_none())
+            })
+            .map(|(index, _)| index)
+            .rev()
+            .collect();
+        for index in gone {
+            if self.drop_view_tab(index) == Some(true) {
+                self.project_message = Some("Project not found".to_owned());
             }
+            self.repo_message = None;
         }
+        let count = self.visible_projects(None).len();
+        self.project_selected = self.project_selected.min(count.saturating_sub(1));
         self.clamp_task_selection();
     }
 
-    fn project_position(&self, path: &str) -> Option<usize> {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.position(path),
-            _ => None,
-        }
-    }
-
-    /// Drop a page whose folder is gone; the list stays usable.
-    fn close_missing_project(&mut self) {
-        // A page whose project is gone: close it, and say so when it was on screen.
-        let Some(marker) = self.project_marker().map(str::to_owned) else {
-            return;
+    /// The projects the list tab shows, as slots into the project list: the search
+    /// narrows them, and the most recently touched come first.
+    pub(super) fn visible_projects(&self, cx: Option<&App>) -> Vec<usize> {
+        let ProjectState::Loaded(projects) = &self.projects else {
+            return Vec::new();
         };
-        let Some(index) = self.project_index(&marker) else {
-            return;
-        };
-        if let Some(was_showing) = self.drop_view_tab(index) {
-            self.repo_message = None;
-            if was_showing {
-                self.project_message = Some("Project not found".to_owned());
-            }
-        }
+        let query = cx
+            .map(|cx| self.project_search.read(cx).value().trim().to_lowercase())
+            .unwrap_or_default();
+        let mut slots: Vec<usize> = (0..projects.len())
+            .filter(|&slot| {
+                projects.get(slot).is_some_and(|project| {
+                    query.is_empty()
+                        || project.title.to_lowercase().contains(&query)
+                        || project.folder.to_lowercase().contains(&query)
+                })
+            })
+            .collect();
+        slots.sort_by(|&a, &b| {
+            let activity = |slot: usize| projects.get(slot).and_then(|p| p.last_activity);
+            activity(b).cmp(&activity(a)).then(a.cmp(&b))
+        });
+        slots
     }
 
     pub(super) fn move_project_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(last) = self.project_count().checked_sub(1) else {
+        let Some(last) = self.visible_projects(Some(cx)).len().checked_sub(1) else {
             return;
         };
         let current = self.project_selected;
@@ -557,9 +550,46 @@ impl Shell {
         }
     }
 
-    /// Open task indices belonging to the open project, in `sort_tasks` order.
+    /// Keys on the Projects list tab.
+    pub(super) fn projects_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // While the search box has focus its own bindings type; Escape and Enter
+        // hand the keys back to the list.
+        if self.project_search.focus_handle(cx).is_focused(window) {
+            if matches!(key, "escape" | "enter" | "down") {
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
+            return;
+        }
+        match key {
+            "escape" => self.show_notes(window, cx),
+            "enter" => self.open_selected_project(window, cx),
+            "/" => self
+                .project_search
+                .update(cx, |state, cx| state.focus(window, cx)),
+            key => self.move_project_selection(key, cx),
+        }
+    }
+
+    fn open_selected_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = self.visible_projects(Some(cx));
+        let Some(folder) =
+            visible
+                .get(self.project_selected)
+                .and_then(|&slot| match &self.projects {
+                    ProjectState::Loaded(projects) => projects.get(slot).map(|p| p.folder.clone()),
+                    _ => None,
+                })
+        else {
+            return;
+        };
+        self.open_project_folder(&folder, window, cx);
+    }
+
+    /// Open task indices belonging to the open project, in `sort_tasks` order. A
+    /// repository has no tasks in its hub (D-0046).
     pub(super) fn project_task_indices(&self) -> Vec<usize> {
-        let Some(project) = self.open_project_ref() else {
+        let Some(project) = self.open_project_ref().filter(|project| !project.is_repo) else {
             return Vec::new();
         };
         let TaskList::Loaded(tasks) = &self.tasks else {
@@ -577,7 +607,7 @@ impl Shell {
 
     /// Every closed task in the open project; done and cancelled both count.
     pub(super) fn project_closed_count(&self) -> usize {
-        let Some(project) = self.open_project_ref() else {
+        let Some(project) = self.open_project_ref().filter(|project| !project.is_repo) else {
             return 0;
         };
         let TaskList::Loaded(tasks) = &self.tasks else {
@@ -614,83 +644,38 @@ impl Shell {
         }
     }
 
-    /// Enter in the Projects pane: open the selected project's page.
-    pub(super) fn open_project(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.project_at(index) else {
-            return;
-        };
-        let path = project.path.clone();
-        self.project_selected = index;
-        self.open_project_tab(&path);
-        self.project_message = None;
-        self.repo_message = None;
-        self.clamp_task_selection();
-        self.load_calendar(window, cx);
-        window.focus(&self.focus, cx);
-        cx.notify();
-    }
-
-    /// The project folder containing `folder`, read from disk when the list is not
-    /// loaded yet. Nested markers are ignored by the loader, so the outermost marker
-    /// is the project that owns the path.
+    /// The project folder containing `folder`, read from the registry and the
+    /// repositories when the list is not loaded yet.
     pub(super) fn nearest_project_folder(&self, folder: &str) -> Option<String> {
         let folder = folder.trim_matches('/');
-        if let ProjectState::Loaded(projects) = &self.projects
-            && let Some(project) = projects.containing(folder)
-        {
-            return Some(project.folder.clone());
-        }
-        let root = &self.vault.as_ref()?.vault.root();
-        let mut folder = folder;
-        let mut found = None;
-        loop {
-            let marker = if folder.is_empty() {
-                app_projects::MARKER.to_owned()
-            } else {
-                format!("{folder}/{}", app_projects::MARKER)
-            };
-            if root.join(marker).is_file() {
-                found = Some(folder.to_owned());
-            }
-            if folder.is_empty() {
-                return found;
-            }
-            folder = folder.rsplit_once('/').map_or("", |(parent, _)| parent);
-        }
+        self.project_folders()
+            .into_iter()
+            .filter(|project| in_entry(folder, project))
+            .max_by_key(String::len)
     }
 
-    /// Open a project from the Notes tree: its folder may not be in the list yet.
+    /// Open a project's hub as a tab and refresh what it shows.
     pub(super) fn open_project_folder(
         &mut self,
         folder: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let marker = join_path(Some(folder), app_projects::MARKER);
-        self.open_project_tab(&marker);
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.pane = SidebarPane::Notes;
+        self.open_project_tab(folder);
         self.project_message = None;
         self.repo_message = None;
-        self.pane = SidebarPane::Projects;
         self.load_projects(window, cx);
         self.load_calendar(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
-    /// `e` on the page: open the marker note.
-    pub(super) fn open_project_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.open_project_ref().map(|project| project.path.clone()) else {
-            return;
-        };
-        self.open_vault_note(&path, window, cx);
-    }
-
-    /// Enter on a page task: open its source note.
+    /// Enter on a hub task: open its source note.
     pub(super) fn open_project_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clamp_task_selection();
         // Clamping an empty project to 0 would still hit another project's row,
@@ -698,35 +683,28 @@ impl Shell {
         if !self.project_task_indices().contains(&self.task_selected) {
             return;
         }
-        let Some(path) = (match &self.tasks {
-            TaskList::Loaded(tasks) => tasks.get(self.task_selected).map(|task| task.path.clone()),
-            _ => None,
-        }) else {
-            return;
-        };
-        self.open_vault_note(&path, window, cx);
+        let index = self.task_selected;
+        self.open_task(index, window, cx);
     }
 
-    /// `‹ Projects`: back to the project list and close the view tab.
+    /// `Projects` in the hub header: close the hub and show the list.
     pub(super) fn leave_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self
             .selected_project()
-            .and_then(|marker| self.project_index(marker))
+            .and_then(|folder| self.project_index(folder))
         else {
             return;
         };
         self.drop_view_tab(index);
         self.repo_message = None;
-        self.pane = SidebarPane::Projects;
-        window.focus(&self.focus, cx);
-        cx.notify();
+        self.show_projects(window, cx);
     }
 
     /// Escape or the tab close control: return to the previous note tab.
     pub(super) fn close_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self
             .selected_project()
-            .and_then(|marker| self.project_index(marker))
+            .and_then(|folder| self.project_index(folder))
         else {
             return;
         };
@@ -734,9 +712,296 @@ impl Shell {
         self.close_view_tab(index, window, cx);
     }
 
-    pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// Read the open hub's `README.md` for the Overview, when the project has one.
+    // shortcut: one UI-thread read per project load; move it to the load pass if a
+    // README ever gets large enough to notice.
+    pub(super) fn refresh_hub_readme(&mut self, cx: &mut Context<Self>) {
+        let readme = self.open_project_ref().and_then(|project| {
+            let path = join_path(Some(&project.folder), "README.md");
+            project.notes.contains(&path).then_some(path)
+        });
+        let text = readme.and_then(|path| {
+            let view = self.vault.as_ref()?;
+            let text = view.vault.read_note(&path).ok()?.text;
+            Some((path, text))
+        });
+        match text {
+            None => self.hub_readme = None,
+            Some((path, text)) => {
+                let state = match self.hub_readme.take() {
+                    Some((_, state)) => state,
+                    None => cx.new(|cx| TextViewState::markdown("", cx)),
+                };
+                state.update(cx, |state, cx| state.set_text(preview_body(&text), cx));
+                self.hub_readme = Some((path, state));
+            }
+        }
+    }
+
+    /// The Projects tab: a search box over one row per project.
+    pub(super) fn projects_content(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let border = theme.border;
+        let background = theme.background;
+        let danger = theme.danger_foreground;
+
+        let body: AnyElement = match &self.projects {
+            ProjectState::Loading => {
+                centered_message("projects-loading", "Loading projects…".to_owned(), muted)
+                    .into_any_element()
+            }
+            ProjectState::Error(error) => {
+                sidebar_error("projects-error", error.clone(), cx, |this, window, cx| {
+                    this.load_projects(window, cx);
+                })
+            }
+            ProjectState::Loaded(projects) => {
+                let visible = self.visible_projects(Some(cx));
+                let mut rows: Vec<AnyElement> = Vec::new();
+                if let Some(warning) = &projects.warning {
+                    rows.push(
+                        div()
+                            .id("projects-warning")
+                            .test_support()
+                            .aria_label(warning.clone())
+                            .px_3()
+                            .py_1()
+                            .text_xs()
+                            .text_color(danger)
+                            .child(warning.clone())
+                            .into_any_element(),
+                    );
+                }
+                if let Some(message) = &self.project_message {
+                    rows.push(line("project-message", message.clone(), muted));
+                }
+                if projects.is_empty() {
+                    rows.push(self.projects_empty(cx));
+                } else if visible.is_empty() {
+                    rows.push(line(
+                        "projects-no-match",
+                        "No project matches".to_owned(),
+                        muted,
+                    ));
+                }
+                for (position, &slot) in visible.iter().enumerate() {
+                    rows.push(self.project_row(
+                        slot,
+                        position,
+                        self.project_selected == position,
+                        cx,
+                    ));
+                }
+                div()
+                    .id("project-list")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            }
+        };
+
+        div()
+            .id("projects-view")
+            .test_support()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("projects-header")
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_h(rems(scale::BAR))
+                    .px_3()
+                    .bg(background)
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.project_search)),
+                    )
+                    .child(
+                        Button::new("project-new")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("New project")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_entry_prompt(
+                                    PaletteMode::NewProject,
+                                    None,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                    .child(
+                        Button::new("project-use-folder")
+                            .ghost()
+                            .small()
+                            .label("Use folder as project")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_entry_prompt(
+                                    PaletteMode::UseFolder,
+                                    None,
+                                    None,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    ),
+            )
+            .child(body)
+            .into_any_element()
+    }
+
+    fn projects_empty(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("projects-empty")
+            .test_support()
+            .aria_label("No projects")
+            .flex_1()
+            .child(empty_state_hint(
+                "No projects",
+                "A folder with a .git is a project; add any other folder with Use folder as project.",
+                cx,
+            ))
+            .into_any_element()
+    }
+
+    /// One row of the Projects list: title, open tasks and next due, last activity,
+    /// repository mark, and a flag for a folder that is gone.
+    fn project_row(
+        &self,
+        slot: usize,
+        position: usize,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ProjectState::Loaded(projects) = &self.projects else {
+            return div().into_any_element();
+        };
+        let Some(project) = projects.get(slot) else {
+            return div().into_any_element();
+        };
+        let theme = cx.theme();
+        let foreground = theme.foreground;
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let selected_background = theme.list_active;
+        let hover_background = theme.list_hover;
+        let title = project.title.clone();
+        let folder = project.folder.clone();
+        let mut parts = Vec::new();
+        if project.missing {
+            parts.push("missing".to_owned());
+        } else {
+            // A failed task load omits the count instead of claiming zero.
+            if matches!(self.tasks, TaskList::Loaded(_)) && !project.is_repo {
+                let (open, next) = projects.open_tasks(slot, &self.tasks);
+                if open > 0 {
+                    parts.push(format!("{open} open"));
+                }
+                if let Some(next) = next {
+                    parts.push(format!("next {next}"));
+                }
+            }
+            if let Some(when) = project.last_activity.and_then(activity_label) {
+                parts.push(when);
+            }
+            if project.repo.is_some() {
+                parts.push("repository".to_owned());
+            }
+        }
+        if let Some(path) = projects.row_path(slot) {
+            parts.push(path);
+        }
+        let detail = parts.join(" - ");
+        let label = if detail.is_empty() {
+            title.clone()
+        } else {
+            format!("{title} - {detail}")
+        };
+        let missing = project.missing;
+        let open_folder = folder.clone();
+        let menu_folder = folder.clone();
+        let shell = cx.entity().downgrade();
+        div()
+            .id(format!("project-{position}"))
+            .role(Role::ListItem)
+            .aria_selected(selected)
+            .aria_label(label)
+            .test_support()
+            .flex_shrink_0()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(rems(scale::ROW))
+            .px_3()
+            .cursor_pointer()
+            .overflow_hidden()
+            .text_color(foreground)
+            .when(selected, |row| row.bg(selected_background))
+            .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.project_selected = position;
+                this.open_project_folder(&open_folder, window, cx);
+            }))
+            .context_menu(move |menu, _, _| {
+                let open = shell.clone();
+                let remove = shell.clone();
+                let open_folder = menu_folder.clone();
+                let remove_folder = menu_folder.clone();
+                menu.item(
+                    PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
+                        let _ = open.update(cx, |this, cx| {
+                            this.open_project_folder(&open_folder, window, cx);
+                        });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Remove project").on_click(move |_, window, cx| {
+                        let _ = remove.update(cx, |this, cx| {
+                            this.remove_project(&remove_folder, window, cx);
+                        });
+                    }),
+                )
+            })
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
+            .when(!detail.is_empty(), |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .max_w(relative(0.6))
+                        .truncate()
+                        .text_xs()
+                        .text_color(if missing { danger } else { muted })
+                        .child(detail),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The project hub: one scrolling column per project (D-0046).
+    pub(super) fn project_content(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (muted, danger) = {
+            let theme = cx.theme();
+            (theme.muted_foreground, theme.danger_foreground)
+        };
 
         let Some(project) = self.open_project_ref() else {
             let label = if matches!(self.projects, ProjectState::Loading) {
@@ -748,22 +1013,38 @@ impl Shell {
         };
 
         let header = self.project_header(project, cx);
-        // The repository is context, the tasks are the work, the events are the
-        // plan: identity first, then the two lists, rows contiguous inside a
-        // section and only the sections take a gap.
-        let body: Vec<AnyElement> = vec![
-            self.project_repo_row(project, cx),
-            div()
-                .flex()
-                .flex_col()
-                .children(self.project_tasks(cx))
-                .into_any_element(),
-            div()
-                .flex()
-                .flex_col()
-                .children(self.project_events(project, cx))
-                .into_any_element(),
-        ];
+        let mut body: Vec<AnyElement> = Vec::new();
+        if project.missing {
+            body.push(line(
+                "project-folder-missing",
+                format!(
+                    "The folder {} is gone. Remove the project to clear it.",
+                    project.folder
+                ),
+                danger,
+            ));
+        } else {
+            body.push(self.project_overview(project, cx));
+            if !project.is_repo {
+                body.push(self.project_progress(project, cx));
+                body.push(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(self.project_tasks(cx))
+                        .into_any_element(),
+                );
+            }
+            body.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .children(self.project_events(project, cx))
+                    .into_any_element(),
+            );
+            body.push(self.project_recent(project, cx));
+            body.push(self.project_repo_row(project, cx));
+        }
 
         div()
             .id("project-dashboard")
@@ -777,7 +1058,7 @@ impl Shell {
             .child(
                 div()
                     // Per project, so opening another project starts at the top.
-                    .id(format!("project-body-{}", project.path))
+                    .id(format!("project-body-{}", project.folder))
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -788,6 +1069,171 @@ impl Shell {
                     .children(body),
             )
             .into_any_element()
+    }
+
+    /// The description (edited through the one-line prompt, like every one-line
+    /// entry) and the folder's `README.md`, rendered read-only.
+    fn project_overview(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        let hover = theme.list_hover;
+        let folder = project.folder.clone();
+        let description = project.description.clone();
+        let (text, color) = match &description {
+            Some(text) => (text.clone(), foreground),
+            None => ("Add a short description".to_owned(), muted),
+        };
+        let current = description.clone();
+        let mut section = div()
+            .id("project-overview")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .child(
+                div()
+                    .id("project-description")
+                    .test_support()
+                    .aria_label(text.clone())
+                    .cursor_pointer()
+                    .text_sm()
+                    .text_color(color)
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_entry_prompt(
+                            PaletteMode::ProjectDescription,
+                            Some(folder.clone()),
+                            current.clone(),
+                            window,
+                            cx,
+                        );
+                    }))
+                    .child(text),
+            );
+        if let Some((_, state)) = self
+            .hub_readme
+            .as_ref()
+            .filter(|(path, _)| path == &join_path(Some(&project.folder), "README.md"))
+        {
+            section = section.child(
+                div()
+                    .id("project-readme")
+                    .test_support()
+                    .max_h(rems(scale::X8 * 2.))
+                    .overflow_hidden()
+                    .child(TextView::new(state).style(preview_style(px(14.)))),
+            );
+        }
+        section.into_any_element()
+    }
+
+    /// `n of m tasks done` with a bar, and the next due open task.
+    fn project_progress(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let accent = crate::theme::accent(theme);
+        let track = theme.border;
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return div().into_any_element();
+        };
+        let owned: Vec<&TaskRecord> = tasks
+            .iter()
+            .filter(|task| task_in_project(task, project))
+            .collect();
+        let total = owned.len();
+        let done = owned
+            .iter()
+            .filter(|task| task.status != TaskStatus::Todo.as_str())
+            .count();
+        if total == 0 {
+            return div().into_any_element();
+        }
+        let next = owned
+            .iter()
+            .filter(|task| task.status == TaskStatus::Todo.as_str())
+            .filter_map(|task| Some((task.due.clone()?, task.title.clone())))
+            .min();
+        let mut label = format!("{done} of {total} tasks done");
+        if let Some((due, title)) = next {
+            label.push_str(&format!(" - next: {title} ({due})"));
+        }
+        div()
+            .id("project-progress")
+            .test_support()
+            .aria_label(label.clone())
+            .flex()
+            .flex_col()
+            .gap_1()
+            .px_3()
+            .child(div().text_xs().text_color(muted).child(label))
+            .child(
+                div().h(rems(0.25)).w_full().bg(track).child(
+                    div()
+                        .h_full()
+                        .w(relative(done as f32 / total as f32))
+                        .bg(accent),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// The last notes edited under the folder: where was I.
+    fn project_recent(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
+        if project.recent.is_empty() {
+            return div().into_any_element();
+        }
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
+        let hover = theme.list_hover;
+        let mut rows = vec![section_heading(
+            "project-recent-heading",
+            "Recent notes".to_owned(),
+            None,
+            muted,
+        )];
+        for (index, path) in project.recent.iter().enumerate() {
+            let open = path.clone();
+            let name = note_name(path).to_owned();
+            let rest = path
+                .strip_prefix(&project.folder)
+                .and_then(|rest| rest.strip_prefix('/'))
+                .and_then(|rest| rest.rsplit_once('/').map(|(parent, _)| parent.to_owned()));
+            rows.push(
+                div()
+                    .id(format!("project-recent-{index}"))
+                    .role(Role::ListItem)
+                    .aria_label(name.clone())
+                    .test_support()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(rems(scale::ROW))
+                    .px_3()
+                    .cursor_pointer()
+                    .text_color(foreground)
+                    .hover(move |row| row.bg(hover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_vault_note(&open, window, cx);
+                    }))
+                    .child(div().min_w_0().truncate().text_sm().child(name))
+                    .when_some(rest, |row, rest| {
+                        row.child(
+                            div()
+                                .flex_none()
+                                .truncate()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(rest),
+                        )
+                    })
+                    .into_any_element(),
+            );
+        }
+        div().flex().flex_col().children(rows).into_any_element()
     }
 
     /// Upcoming events linked to the project folder or anything under it.
@@ -816,9 +1262,9 @@ impl Shell {
                     .iter()
                     .filter(|item| item.last >= today)
                     .filter(|item| {
-                        item.link.as_deref().is_some_and(|link| {
-                            project.folder.is_empty() || in_entry(link, &project.folder)
-                        })
+                        item.link
+                            .as_deref()
+                            .is_some_and(|link| in_entry(link, &project.folder))
                     })
                     .take(5)
                     .collect();
@@ -961,60 +1407,68 @@ impl Shell {
         let title = project.title.clone();
         // A top-level folder's path repeats its title, so show the path only
         // when it adds a parent.
-        let path = if project.folder.is_empty() {
-            Some("Vault root".to_owned())
-        } else if project.folder.contains('/') {
-            Some(project.folder.clone())
-        } else {
-            None
-        };
+        let path = project.folder.contains('/').then(|| project.folder.clone());
         let folder = project.folder.clone();
-        let note_target = (!folder.is_empty()).then(|| folder.clone());
+        let note_target = Some(folder.clone());
         let event_folder = folder.clone();
-        let hover = theme.list_hover;
+        let remove_folder = folder;
+        let missing = project.missing;
 
-        let actions = div()
+        let mut actions = div()
             .flex()
             .items_center()
             .justify_end()
             .flex_wrap()
             .gap_1()
             .ml_auto()
-            .min_w_0()
+            .min_w_0();
+        if !missing {
+            actions = actions
+                .child(
+                    Button::new("project-new-note")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Plus))
+                        .label("New note")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_entry_prompt(
+                                PaletteMode::NewNote,
+                                note_target.clone(),
+                                None,
+                                window,
+                                cx,
+                            );
+                        })),
+                )
+                .child(
+                    Button::new("project-new-task")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Plus))
+                        .label("New task")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_capture_prompt(window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("project-new-event")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Plus))
+                        .label("New event")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.new_project_event(event_folder.clone(), window, cx);
+                        })),
+                );
+        }
+        actions = actions
             .child(
-                Button::new("project-new-note")
+                Button::new("project-remove")
                     .ghost()
                     .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .label("New note")
+                    .label("Remove project")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_entry_prompt(
-                            PaletteMode::NewNote,
-                            note_target.clone(),
-                            None,
-                            window,
-                            cx,
-                        );
-                    })),
-            )
-            .child(
-                Button::new("project-new-task")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .label("New task")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_capture_prompt(window, cx);
-                    })),
-            )
-            .child(
-                Button::new("project-new-event")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .label("New event")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.new_project_event(event_folder.clone(), window, cx);
+                        this.remove_project(&remove_folder, window, cx);
                     })),
             )
             .child(
@@ -1063,19 +1517,12 @@ impl Shell {
                             .id("project-title")
                             .test_support()
                             .aria_label(title.clone())
-                            // The page's own name outranks the path: the path gives
+                            // The hub's own name outranks the path: the path gives
                             // way first, and the name elides only past that.
                             .min_w_0()
                             .truncate()
-                            .cursor_pointer()
                             .text_sm()
-                            // The page's own name outranks the actions beside it
-                            // without leaving the 14px UI size.
                             .text_color(foreground)
-                            .hover(move |title| title.bg(hover))
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.open_project_note(window, cx);
-                            }))
                             .child(title),
                     )
                     .when_some(path, |row, path| {
@@ -1097,10 +1544,13 @@ impl Shell {
             .into_any_element()
     }
 
+    /// The repository: its path and Open. A repository project cannot be re-linked or
+    /// unlinked (it is its own repo); a plain project can link one elsewhere.
     fn project_repo_row(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
+        let is_repo = project.is_repo;
         let mut section = div()
             .id("project-repository")
             .test_support()
@@ -1109,79 +1559,92 @@ impl Shell {
             .gap_1()
             .px_3();
 
-        let row: AnyElement = if let Some(declared) = project.repo.as_deref() {
+        let row: Option<AnyElement> = if let Some(declared) = project.repo.as_deref() {
             let shell = cx.entity().downgrade();
-            div()
-                .id("project-repo")
-                .test_support()
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(rems(scale::ROW))
-                .child(
-                    Icon::default()
-                        .path("icons/git-branch.svg")
-                        .size(rems(scale::ICON))
-                        .text_color(muted),
-                )
-                .child(
-                    div()
-                        .id("project-repo-path")
-                        .test_support()
-                        .aria_label(declared.to_owned())
-                        .min_w_0()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(declared.to_owned()),
-                )
-                .child(div().flex_1())
-                .child(
-                    Button::new("project-open-repo")
-                        .ghost()
-                        .small()
-                        .label("Open")
-                        .accessibility_label("Open repository")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_repository(cx);
-                        })),
-                )
-                .context_menu(move |menu, _, _| {
-                    let change = shell.clone();
-                    let remove = shell.clone();
-                    menu.item(PopupMenuItem::new("Change repository…").on_click(
-                        move |_, window, cx| {
-                            let _ = change.update(cx, |this, cx| this.link_repository(window, cx));
-                        },
-                    ))
-                    .item(
-                        PopupMenuItem::new("Remove repository").on_click(move |_, window, cx| {
-                            let _ =
-                                remove.update(cx, |this, cx| this.remove_repository(window, cx));
-                        }),
+            Some(
+                div()
+                    .id("project-repo")
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .h(rems(scale::ROW))
+                    .child(
+                        Icon::default()
+                            .path("icons/git-branch.svg")
+                            .size(rems(scale::ICON))
+                            .text_color(muted),
                     )
-                })
-                .into_any_element()
+                    .child(
+                        div()
+                            .id("project-repo-path")
+                            .test_support()
+                            .aria_label(declared.to_owned())
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(declared.to_owned()),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("project-open-repo")
+                            .ghost()
+                            .small()
+                            .label("Open")
+                            .accessibility_label("Open repository")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.open_repository(cx);
+                            })),
+                    )
+                    .context_menu(move |menu, _, _| {
+                        // A repository project is its own repo: nothing to change.
+                        if is_repo {
+                            return menu;
+                        }
+                        let change = shell.clone();
+                        let remove = shell.clone();
+                        menu.item(PopupMenuItem::new("Change repository…").on_click(
+                            move |_, window, cx| {
+                                let _ =
+                                    change.update(cx, |this, cx| this.link_repository(window, cx));
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new("Remove repository").on_click(
+                                move |_, window, cx| {
+                                    let _ = remove
+                                        .update(cx, |this, cx| this.remove_repository(window, cx));
+                                },
+                            ),
+                        )
+                    })
+                    .into_any_element(),
+            )
+        } else if !is_repo {
+            Some(
+                div()
+                    .id("project-no-repo")
+                    .test_support()
+                    .flex()
+                    .items_center()
+                    .h(rems(scale::ROW))
+                    .child(
+                        Button::new("project-link-repo")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("Link repository")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.link_repository(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+            )
         } else {
-            div()
-                .id("project-no-repo")
-                .test_support()
-                .flex()
-                .items_center()
-                .h(rems(scale::ROW))
-                .child(
-                    Button::new("project-link-repo")
-                        .ghost()
-                        .small()
-                        .icon(Icon::new(IconName::Plus))
-                        .label("Link repository")
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.link_repository(window, cx);
-                        })),
-                )
-                .into_any_element()
+            None
         };
-        section = section.child(row);
+        section = section.children(row);
         if let Some(message) = &self.repo_message {
             section = section.child(
                 div()
@@ -1207,32 +1670,7 @@ impl Shell {
         } else {
             format!("Tasks - {open} open")
         };
-        // The closed count rides on the section line: the status bar carries it
-        // too, so it never earns a row of its own.
-        let closed = match &self.tasks {
-            TaskList::Loaded(_) => {
-                let count = self.project_closed_count();
-                (count > 0).then(|| {
-                    let label = count_label(count, "closed task");
-                    div()
-                        .id("project-closed-count")
-                        .test_support()
-                        .aria_label(label.clone())
-                        .flex_none()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(label)
-                        .into_any_element()
-                })
-            }
-            _ => None,
-        };
-        let mut rows = vec![section_heading(
-            "project-tasks-heading",
-            label,
-            closed,
-            muted,
-        )];
+        let mut rows = vec![section_heading("project-tasks-heading", label, None, muted)];
         if let Some(message) = &self.task_message {
             rows.push(
                 div()
@@ -1247,133 +1685,43 @@ impl Shell {
             );
         }
         match &self.tasks {
-            TaskList::Loading => rows.push(line("project-tasks-loading", "Loading tasks…", muted)),
+            TaskList::Loading => rows.push(line(
+                "project-tasks-loading",
+                "Loading tasks…".to_owned(),
+                muted,
+            )),
             TaskList::Error(error) => rows.push(sidebar_error(
                 "project-task-error",
                 error.clone(),
                 cx,
                 |this, window, cx| this.load_projects(window, cx),
             )),
-            TaskList::Loaded(tasks) => {
+            TaskList::Loaded(_) => {
                 if visible.is_empty() {
-                    rows.push(line("project-no-tasks", "No open tasks", muted));
+                    rows.push(line("project-no-tasks", "No open tasks".to_owned(), muted));
                 }
                 for index in visible {
-                    rows.push(
-                        task_row(
-                            index,
-                            &tasks[index],
-                            self.task_selected == index,
-                            task_details(&tasks[index], &self.inbox),
-                            cx,
-                        )
-                        .into_any_element(),
-                    );
+                    rows.push(self.task_item_row(index, false, cx));
                 }
             }
         }
         rows
     }
-
-    /// One row for the Projects pane.
-    pub(super) fn project_row(
-        &self,
-        index: usize,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let Some(project) = self.project_at(index) else {
-            return div().into_any_element();
-        };
-        let theme = cx.theme();
-        let foreground = theme.sidebar_foreground;
-        let muted = theme.muted_foreground;
-        let selected_background = theme.list_active;
-        let hover_background = theme.list_hover;
-        let title = project.title.clone();
-        let mut parts = Vec::new();
-        // A failed task load omits the count instead of claiming zero; zero open
-        // tasks is a clean state, not a fact worth the row.
-        if matches!(self.tasks, TaskList::Loaded(_)) {
-            let open = self.project_task_count(index);
-            if open > 0 {
-                parts.push(format!("{open} open"));
-            }
-        }
-        if let Some(path) = self.row_path(index) {
-            parts.push(path);
-        }
-        let detail = parts.join(" - ");
-        let label = if detail.is_empty() {
-            title.clone()
-        } else {
-            format!("{title} - {detail}")
-        };
-        let open = cx.entity().downgrade();
-        div()
-            .id(format!("project-{index}"))
-            .role(Role::ListItem)
-            .aria_selected(selected)
-            .aria_label(label)
-            .test_support()
-            .flex_shrink_0()
-            .w_full()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(rems(scale::ROW))
-            .px_3()
-            .cursor_pointer()
-            .overflow_hidden()
-            .text_color(foreground)
-            .when(selected, |row| row.bg(selected_background))
-            .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_project(index, window, cx);
-            }))
-            .context_menu(move |menu, _, _| {
-                let open = open.clone();
-                menu.item(
-                    PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
-                        let _ = open.update(cx, |this, cx| this.open_project(index, window, cx));
-                    }),
-                )
-            })
-            .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
-            .when(!detail.is_empty(), |row| {
-                row.child(
-                    div()
-                        .flex_none()
-                        // The title leads: the count and a colliding path share
-                        // the trailing edge without squeezing the title below
-                        // 60% of the row.
-                        .max_w(relative(0.4))
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(detail),
-                )
-            })
-            .into_any_element()
-    }
-
-    fn project_task_count(&self, index: usize) -> usize {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.open_tasks(index, &self.tasks),
-            _ => 0,
-        }
-    }
-
-    fn row_path(&self, index: usize) -> Option<String> {
-        match &self.projects {
-            ProjectState::Loaded(projects) => projects.row_path(index),
-            _ => None,
-        }
-    }
 }
 
-/// A section heading inside the project page: 12px like the Tasks group
-/// headers, with an optional muted fact at the trailing edge.
+/// "12 Dec" for the last edit under a project, in local time.
+fn activity_label(when: std::time::SystemTime) -> Option<String> {
+    let stamp = jiff::Timestamp::try_from(when).ok()?;
+    Some(
+        stamp
+            .to_zoned_datetime(jiff::tz::TimeZone::system())
+            .strftime("%d %b")
+            .to_string(),
+    )
+}
+
+/// A section heading inside the hub: 12px like the Tasks group headers, with an
+/// optional muted fact at the trailing edge.
 fn section_heading(
     id: &'static str,
     label: String,
@@ -1402,11 +1750,11 @@ fn section_heading(
         .into_any_element()
 }
 
-fn line(id: &'static str, label: &'static str, color: Hsla) -> AnyElement {
+fn line(id: &'static str, label: String, color: Hsla) -> AnyElement {
     div()
         .id(id)
         .test_support()
-        .aria_label(label)
+        .aria_label(label.clone())
         .px_3()
         .text_xs()
         .text_color(color)

@@ -18,7 +18,7 @@ use app_calendar::{
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_projects::{self, FolderProject, ProjectFileError, ProjectList};
+use app_projects::{self, FolderProject, ProjectList};
 use app_runtime::workspace::{TabEntry, TaskFilter, TaskGrouping, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
@@ -76,8 +76,6 @@ const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks."
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when changing the vault would leave an unsaved buffer behind.
 const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
-/// Shown when a repository write would race an unsaved project marker.
-const UNSAVED_REPO: &str = "Unsaved changes: save before changing the repository.";
 const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
 const STALE_CAPTURE: &str = "That note changed on disk; try again.";
 /// Shown when a due-date write would race an unsaved buffer.
@@ -146,6 +144,8 @@ enum CommandId {
     UseFolder,
     ProjectNewNote,
     ProjectNewTask,
+    ProjectDescription,
+    RemoveProject,
     LinkRepository,
     ChangeRepository,
     RemoveRepository,
@@ -531,12 +531,16 @@ pub struct Shell {
     /// Project notes and load state for the Projects pane.
     projects: ProjectState,
     project_selected: usize,
+    /// The Projects tab's search box.
+    project_search: Entity<InputState>,
     /// Muted line in the project list after the open project vanished.
     project_message: Option<String>,
     /// Like `load_id`, but for the project query.
     project_load_id: u64,
     /// Inline repository refusal or write error on the open page.
     repo_message: Option<String>,
+    /// The open hub's README, rendered read-only in its Overview.
+    hub_readme: Option<(String, Entity<TextViewState>)>,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -623,7 +627,6 @@ enum TopMenu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SidebarPane {
     Notes,
-    Projects,
     Links,
     Garden,
 }
@@ -631,12 +634,11 @@ enum SidebarPane {
 impl SidebarPane {
     /// Every pane in toolbar order. One list keeps the buttons, the labels and
     /// the info lines in step.
-    const ALL: [Self; 4] = [Self::Notes, Self::Projects, Self::Links, Self::Garden];
+    const ALL: [Self; 3] = [Self::Notes, Self::Links, Self::Garden];
 
     fn label(self) -> &'static str {
         match self {
             Self::Notes => "Notes",
-            Self::Projects => "Projects",
             Self::Links => "Links",
             Self::Garden => "Garden",
         }
@@ -646,7 +648,6 @@ impl SidebarPane {
     fn tab_id(self) -> &'static str {
         match self {
             Self::Notes => "tab-notes",
-            Self::Projects => "tab-projects",
             Self::Links => "tab-links",
             Self::Garden => "tab-garden",
         }
@@ -657,7 +658,6 @@ impl SidebarPane {
     fn icon(self) -> Icon {
         let path = match self {
             Self::Notes => "icons/file-text.svg",
-            Self::Projects => "icons/folder.svg",
             Self::Links => "icons/external-link.svg",
             Self::Garden => "icons/sprout.svg",
         };
@@ -668,7 +668,6 @@ impl SidebarPane {
     fn info(self) -> &'static str {
         match self {
             Self::Notes => "All notes in the vault",
-            Self::Projects => "Project folders and their tasks",
             Self::Links => "Notes that link to this one",
             Self::Garden => "Notes as plants on folder beds",
         }
@@ -699,13 +698,14 @@ enum ProjectState {
     Error(String),
 }
 
-/// The Projects pane's folder markers in title order.
+/// The loaded projects in title order.
 #[derive(Debug, Default)]
 struct Projects {
     folders: Vec<FolderProject>,
     /// Lowercased title to count, to show the path when a title is ambiguous.
     titles: BTreeMap<String, usize>,
-    errors: Vec<ProjectFileError>,
+    /// The registry could not be read; repositories still list.
+    warning: Option<String>,
 }
 
 #[derive(Debug)]
@@ -721,6 +721,8 @@ struct VaultView {
     notes: Vec<String>,
     /// Folders listed even while empty, so a new one shows before its first note.
     folders: Vec<String>,
+    /// Folders holding a `.git`: the part of project discovery the walk provides.
+    repos: Vec<String>,
     selected: Option<usize>,
 }
 
@@ -802,6 +804,8 @@ enum Tab {
     Note(NoteView),
     Calendar(CalendarView),
     Project(ProjectTab),
+    /// The project list; a singleton like Tasks.
+    Projects,
     Garden(GardenView),
     Tasks(TasksView),
 }
@@ -810,15 +814,14 @@ enum Tab {
 /// workspace; the project chip is a narrowing for this sitting.
 #[derive(Default)]
 struct TasksView {
-    /// Marker path of the project the chip narrows to; None lists every project.
+    /// Folder of the project the chip narrows to; None lists every project.
     project: Option<String>,
 }
 
-/// A project page tab. The marker path stays the identity until the registry
-/// replaces it (M15-007).
+/// A project hub tab; the project folder is its identity (D-0046).
 struct ProjectTab {
-    /// Vault-relative path of the project marker note.
-    marker: String,
+    /// Vault-relative project folder.
+    folder: String,
 }
 
 impl NoteView {
@@ -994,6 +997,7 @@ enum PaletteMode {
     NewFolder,
     NewProject,
     UseFolder,
+    ProjectDescription,
     MoveEntry,
     RenameNote,
     Capture,
@@ -1036,6 +1040,7 @@ impl Shell {
                     name: opened.name,
                     notes: opened.notes,
                     folders: opened.folders,
+                    repos: opened.repos,
                     selected: None,
                 }),
                 None,
@@ -1152,9 +1157,21 @@ impl Shell {
             task_grouping,
             projects: ProjectState::Loading,
             project_selected: 0,
+            project_search: {
+                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
+                cx.subscribe_in(&input, window, |shell, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        shell.project_selected = 0;
+                        cx.notify();
+                    }
+                })
+                .detach();
+                input
+            },
             project_message: None,
             project_load_id: 0,
             repo_message: None,
+            hub_readme: None,
         };
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
@@ -1297,6 +1314,7 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         name,
         notes: entries.notes,
         folders: entries.folders,
+        repos: entries.repos,
     })
 }
 
@@ -1349,8 +1367,9 @@ fn restore_tabs(
             ))),
             TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
             TabEntry::View(ViewEntry::Tasks) => Some(Tab::Tasks(TasksView::default())),
+            TabEntry::View(ViewEntry::Projects) => Some(Tab::Projects),
             TabEntry::View(ViewEntry::Project { folder }) => Some(Tab::Project(ProjectTab {
-                marker: join_path(Some(folder), app_projects::MARKER),
+                folder: folder.clone(),
             })),
             // Filtered above; kept total so a new kind cannot panic here.
             TabEntry::View(ViewEntry::Unknown) => None,
@@ -1380,6 +1399,7 @@ pub(super) struct OpenedVault {
     name: String,
     notes: Vec<String>,
     folders: Vec<String>,
+    repos: Vec<String>,
 }
 
 mod calendar;
@@ -1415,6 +1435,7 @@ use format::*;
 use garden::GardenView;
 use item_row::*;
 use layout::*;
+use projects::PROJECT_TASKS;
 use rows::*;
 use tasks::{capture_preview, note_name};
 use tree::*;

@@ -510,35 +510,8 @@ impl Shell {
     /// Grouped Link targets: projects, open tabs, every note, then plain folders.
     /// A stored link the vault no longer has stays selectable so it is not lost.
     pub(super) fn link_choices(&self, current: Option<&str>) -> Vec<SearchableGroup<String>> {
-        let mut projects = Vec::new();
-        match &self.projects {
-            ProjectState::Loaded(loaded) => projects.extend(
-                loaded
-                    .folders
-                    .iter()
-                    .filter(|project| !project.folder.is_empty())
-                    .map(|project| project.folder.clone()),
-            ),
-            // shortcut: stats every folder when the Projects pane never loaded; a local
-            // vault is cheap, upgrade if a large vault pauses on opening the form.
-            _ => {
-                if let Some(view) = &self.vault {
-                    let root = view.vault.root();
-                    projects.extend(
-                        view.folders
-                            .iter()
-                            .filter(|folder| {
-                                !folder.is_empty()
-                                    && root
-                                        .join(folder.as_str())
-                                        .join(app_projects::MARKER)
-                                        .is_file()
-                            })
-                            .cloned(),
-                    );
-                }
-            }
-        }
+        // The registry and the repositories, the same set the project lookup reads.
+        let mut projects = self.project_folders();
         projects.sort();
         projects.dedup();
 

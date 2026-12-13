@@ -328,6 +328,20 @@ impl Shell {
             }
             return;
         }
+        if self.hub_surface() {
+            let path = match &self.tasks {
+                TaskList::Loaded(tasks)
+                    if self.project_task_indices().contains(&self.task_selected) =>
+                {
+                    tasks.get(self.task_selected).map(|task| task.path.clone())
+                }
+                _ => None,
+            };
+            if let Some(path) = path {
+                self.open_note(path, OpenMode::NewTab, window, cx);
+            }
+            return;
+        }
         let path = match self.pane {
             SidebarPane::Notes => self
                 .vault
@@ -337,15 +351,6 @@ impl Shell {
                 BacklinkLoad::Loaded(paths) => paths.get(self.backlink_selected).cloned(),
                 _ => None,
             },
-            SidebarPane::Projects if self.project_marker().is_some() => match &self.tasks {
-                TaskList::Loaded(tasks) => {
-                    tasks.get(self.task_selected).map(|task| task.path.clone())
-                }
-                _ => None,
-            },
-            SidebarPane::Projects => self
-                .project_at(self.project_selected)
-                .map(|project| project.path.clone()),
             SidebarPane::Garden => None,
         };
         if let Some(path) = path {
@@ -392,7 +397,6 @@ impl Shell {
         } else if self.vault.is_some() {
             match self.pane {
                 SidebarPane::Notes => self.notes_body(cx),
-                SidebarPane::Projects => self.project_body(cx),
                 SidebarPane::Links => self.link_body(cx),
                 SidebarPane::Garden => self.notes_body(cx),
             }
@@ -453,10 +457,13 @@ impl Shell {
         // place after Notes. A selected view tab lights its own cell, not Notes.
         let tasks_selected = self.tasks_surface();
         let calendar_selected = self.calendar_surface();
-        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 2);
+        // A project hub is a Projects view too, so it lights the same rail cell.
+        let projects_selected = self.projects_surface() || self.hub_surface();
+        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 3);
         for pane in SidebarPane::ALL {
             let active = self.pane == pane
-                && !(pane == SidebarPane::Notes && (tasks_selected || calendar_selected));
+                && !(pane == SidebarPane::Notes
+                    && (tasks_selected || calendar_selected || projects_selected));
             cells.push(pane_tool(pane.tab_id(), pane, active, cx));
             if pane == SidebarPane::Notes {
                 cells.push(rail_cell(
@@ -476,6 +483,15 @@ impl Shell {
                     calendar_selected,
                     cx,
                     |this, window, cx| this.select_calendar(window, cx),
+                ));
+                cells.push(rail_cell(
+                    "tab-projects",
+                    "Projects",
+                    Icon::default().path("icons/folder.svg"),
+                    "Projects - Folders with a repository or a registry entry".to_owned(),
+                    projects_selected,
+                    cx,
+                    |this, window, cx| this.select_projects(window, cx),
                 ));
             }
         }
@@ -526,103 +542,6 @@ impl Shell {
                 },
             ))
             .into_any_element()
-    }
-
-    pub(super) fn project_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
-        match &self.projects {
-            ProjectState::Loading => empty_state("Loading projects…", muted).into_any_element(),
-            ProjectState::Error(error) => {
-                sidebar_error("project-error", error.clone(), cx, |this, window, cx| {
-                    this.load_projects(window, cx);
-                })
-            }
-            ProjectState::Loaded(projects) if projects.is_empty() && projects.errors.is_empty() => {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(empty_state_hint(
-                        "No projects",
-                        "Create one, or use an existing folder.",
-                        cx,
-                    ))
-                    .child(div().flex_1())
-                    .child(pane_action(
-                        "project-new",
-                        "New project",
-                        cx,
-                        |this, window, cx| {
-                            this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
-                        },
-                    ))
-                    .into_any_element()
-            }
-            ProjectState::Loaded(projects) => {
-                let mut rows = Vec::with_capacity(projects.len() + projects.errors.len() + 1);
-                if let Some(message) = &self.project_message {
-                    rows.push(
-                        div()
-                            .id("project-message")
-                            .test_support()
-                            .aria_label(message.clone())
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(message.clone())
-                            .into_any_element(),
-                    );
-                }
-                for index in 0..projects.len() {
-                    rows.push(self.project_row(index, self.project_selected == index, cx));
-                }
-                for (index, error) in projects.errors.iter().enumerate() {
-                    let label = format!("{}: {}", error.path, error.error);
-                    rows.push(
-                        div()
-                            .id(format!("project-error-{index}"))
-                            .test_support()
-                            .aria_label(label.clone())
-                            .px_3()
-                            .py_1()
-                            .text_xs()
-                            .text_color(danger)
-                            .child(label)
-                            .into_any_element(),
-                    );
-                }
-                div()
-                    .id("project-list")
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("project-list-rows")
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_col()
-                            .overflow_y_scroll()
-                            .children(rows),
-                    )
-                    .child(pane_action(
-                        "project-new",
-                        "New project",
-                        cx,
-                        |this, window, cx| {
-                            this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
-                        },
-                    ))
-                    .into_any_element()
-            }
-        }
     }
 
     pub(super) fn link_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -681,6 +600,14 @@ impl Shell {
         self.show_calendar(window, cx);
     }
 
+    /// The rail's Projects cell: open the tab, with the sidebar shown like any rail cell.
+    pub(super) fn select_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layout.sidebar {
+            self.toggle_sidebar(cx);
+        }
+        self.show_projects(window, cx);
+    }
+
     pub(super) fn select_pane(
         &mut self,
         pane: SidebarPane,
@@ -692,7 +619,6 @@ impl Shell {
         }
         match pane {
             SidebarPane::Notes => self.show_notes(window, cx),
-            SidebarPane::Projects => self.show_projects(window, cx),
             SidebarPane::Links => self.show_links(window, cx),
             SidebarPane::Garden => self.show_garden(window, cx),
         }

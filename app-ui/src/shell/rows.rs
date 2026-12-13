@@ -2,86 +2,6 @@
 
 use super::*;
 
-pub(super) fn task_row(
-    index: usize,
-    task: &TaskRecord,
-    selected: bool,
-    details: String,
-    cx: &mut Context<Shell>,
-) -> impl IntoElement + 'static + use<> {
-    let theme = cx.theme();
-    let foreground = if task.status == "todo" {
-        theme.sidebar_foreground
-    } else {
-        theme.muted_foreground
-    };
-    let selected_background = theme.list_active;
-    let hover_background = theme.list_hover;
-    let details_color = theme.muted_foreground;
-    let has_due = task.due.is_some();
-    let marker = task_marker(&task.status);
-    let title = task.title.clone();
-    let mut label = format!("{marker} {title}");
-    if !details.is_empty() {
-        label.push_str(" - ");
-        label.push_str(&details);
-    }
-    div()
-        .id(format!("task-{index}"))
-        .role(Role::ListItem)
-        .aria_selected(selected)
-        .aria_label(label)
-        .test_support()
-        .flex_shrink_0()
-        .w_full()
-        .flex()
-        .items_center()
-        .gap_2()
-        .h(rems(scale::ROW))
-        .px_3()
-        .cursor_pointer()
-        .overflow_hidden()
-        .text_color(foreground)
-        .when(selected, |row| row.bg(selected_background))
-        .when(!selected, |row| row.hover(|row| row.bg(hover_background)))
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.open_task(index, window, cx);
-        }))
-        .context_menu(task_context_menu(index, has_due, cx.entity().downgrade()))
-        // The marker is state, not title text: 12px muted, as in the Day list.
-        // It toggles in place like the Day list's marker; a row click opens the
-        // note.
-        .child(
-            div()
-                .id(format!("task-toggle-{index}"))
-                .role(Role::Button)
-                .aria_label("Toggle task")
-                .test_support()
-                .flex_none()
-                .cursor_pointer()
-                .text_xs()
-                .text_color(details_color)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.toggle_task(index, window, cx);
-                }))
-                .child(marker),
-        )
-        .child(div().flex_1().min_w_0().truncate().text_sm().child(title))
-        .when(!details.is_empty(), |row| {
-            row.child(
-                div()
-                    .flex_none()
-                    // Enough for a complete ISO due date; the title gives way.
-                    .max_w(relative(0.5))
-                    .truncate()
-                    .text_xs()
-                    .text_color(details_color)
-                    .child(details),
-            )
-        })
-}
-
 /// The task actions shared by the Tasks view and the calendar Day list, so the
 /// same task offers the same menu wherever it is a row.
 pub(super) fn task_context_menu(
@@ -130,24 +50,6 @@ pub(super) fn task_marker(status: &str) -> &'static str {
         _ => "[ ]",
     }
 }
-
-pub(super) fn task_details(task: &TaskRecord, inbox: &str) -> String {
-    let mut details = Vec::new();
-    if let Some(due) = &task.due {
-        details.push(format!("due {due}"));
-    }
-    if let Some(scheduled) = &task.scheduled {
-        details.push(format!("scheduled {scheduled}"));
-    }
-    if let Some(priority) = &task.priority {
-        details.push(priority.clone());
-    }
-    if let Some(source) = task_source(task, inbox) {
-        details.push(source);
-    }
-    details.join(" - ")
-}
-
 /// `2026-11-20` as `20 Nov`, the form the calendar's day header uses.
 fn short_date(value: &str) -> String {
     value.parse::<jiff::civil::Date>().map_or_else(

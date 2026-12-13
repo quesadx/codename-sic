@@ -45,6 +45,7 @@ impl Shell {
         // Keep rows already on screen while the reload runs; swapping in the
         // loading row would blank a view tab or the Tasks view mid-refresh.
         let keep_rows = self.selected_project().is_some()
+            || self.projects_selected()
             || self.calendar_selected()
             || matches!(self.tasks, TaskList::Loaded(_));
         if !keep_rows {
@@ -196,7 +197,9 @@ impl Shell {
         };
         let index_path = self.index_path.clone();
         // A page that is already on screen keeps its rows while the reload runs.
-        let page_open = self.selected_project().is_some() || self.calendar_selected();
+        let page_open = self.selected_project().is_some()
+            || self.projects_selected()
+            || self.calendar_selected();
         if !page_open {
             self.projects = ProjectState::Loading;
             self.tasks = TaskList::Loading;
@@ -223,6 +226,7 @@ impl Shell {
                         Err(error) => ProjectState::Error(error),
                     };
                     shell.clamp_project_state();
+                    shell.refresh_hub_readme(cx);
                 }
                 if shell.task_load_id == task_id {
                     shell.tasks = match tasks {
@@ -269,14 +273,22 @@ impl Shell {
         self.show_tasks(window, cx);
     }
 
+    /// Open or return to the Projects tab and refresh it. The sidebar goes back to the
+    /// notes tree: Projects is a main-area view (D-0045).
     pub(super) fn show_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = SidebarPane::Projects;
+        if self.vault.is_none() {
+            return;
+        }
+        self.pane = SidebarPane::Notes;
+        self.open_projects_tab();
+        self.project_message = None;
         window.focus(&self.focus, cx);
         self.load_projects(window, cx);
+        cx.notify();
     }
 
     /// The Notes pane. A selected view tab stays selected; focus goes to the tree, not the

@@ -25,7 +25,7 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 | `app-core` | Vault/note I/O, frontmatter, Markdown and task parsing, SQLite + FTS index |
 | `app-runtime` | Settings/keymap, paths, logging, file watching, index maintenance |
 | `app-calendar` | `calcard`/`chrono` and `libdav` boundaries; vdir store, events, todos, ICS, CalDAV (dormant) |
-| `app-projects` | Folder project discovery and legacy `type: project` notes |
+| `app-projects` | Project registry (`.ksic/projects.json`), `.git` detection and project actions; never writes inside a project |
 | `app-git` | Read-only `git2` snapshots |
 | `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets (sync dormant; keyring still used for dormant remote-sync secrets) |
 | `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |

@@ -311,8 +311,8 @@ impl Shell {
         let has_note = self.active_tab().is_some() && !self.view_selected();
         let tasks = self.tasks_surface();
         let calendar = self.calendar_surface();
-        let notes = self.pane == SidebarPane::Notes && !tasks && !calendar;
-        let projects = self.pane == SidebarPane::Projects;
+        let projects = self.projects_surface();
+        let notes = self.pane == SidebarPane::Notes && !tasks && !calendar && !projects;
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;

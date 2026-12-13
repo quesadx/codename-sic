@@ -53,7 +53,12 @@ impl Shell {
     }
 
     /// One task as a shared item row.
-    fn task_item_row(&self, index: usize, stacked: bool, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn task_item_row(
+        &self,
+        index: usize,
+        stacked: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let TaskList::Loaded(tasks) = &self.tasks else {
             return div().into_any_element();
         };
@@ -315,7 +320,7 @@ impl Shell {
                         Some(folder) => format!("{} ({folder})", project.title),
                         None => project.title.clone(),
                     };
-                    Some((project.path.clone(), label))
+                    Some((project.folder.clone(), label))
                 })
                 .collect(),
             _ => Vec::new(),

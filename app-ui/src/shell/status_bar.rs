@@ -19,6 +19,25 @@ impl Shell {
                 ),
                 _ => "Tasks".to_owned(),
             }]
+        } else if self.projects_surface() {
+            vec![match &self.projects {
+                ProjectState::Loaded(projects) => count_label(projects.len(), "project"),
+                _ => "Projects".to_owned(),
+            }]
+        } else if self.hub_surface() {
+            match self.open_project_ref() {
+                Some(project) if !project.is_repo => {
+                    let mut facts =
+                        vec![count_label(self.project_task_indices().len(), "open task")];
+                    let closed = self.project_closed_count();
+                    if closed > 0 {
+                        facts.push(count_label(closed, "closed task"));
+                    }
+                    facts
+                }
+                Some(_) => vec!["Repository".to_owned()],
+                None => vec!["Project".to_owned()],
+            }
         } else if self.calendar_surface() {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();
@@ -43,26 +62,6 @@ impl Shell {
                         cells
                     }
                     SidebarPane::Garden => Vec::new(),
-                    SidebarPane::Projects if self.project_marker().is_some() => {
-                        match self.open_project_ref() {
-                            Some(_) => {
-                                let mut facts = vec![count_label(
-                                    self.project_task_indices().len(),
-                                    "open task",
-                                )];
-                                let closed = self.project_closed_count();
-                                if closed > 0 {
-                                    facts.push(count_label(closed, "closed task"));
-                                }
-                                facts
-                            }
-                            None => vec![self.pane.label().to_owned()],
-                        }
-                    }
-                    SidebarPane::Projects => vec![match &self.projects {
-                        ProjectState::Loaded(projects) => count_label(projects.len(), "project"),
-                        _ => self.pane.label().to_owned(),
-                    }],
                     SidebarPane::Links => vec![match &self.backlinks {
                         BacklinkLoad::Loaded(paths) => count_label(paths.len(), "link"),
                         _ => self.pane.label().to_owned(),

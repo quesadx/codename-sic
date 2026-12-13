@@ -24,6 +24,8 @@ impl Shell {
             self.tasks_content(window, cx)
         } else if self.garden_selected() {
             self.garden_content(window, cx)
+        } else if self.projects_selected() {
+            self.projects_content(cx)
         } else if self.selected_project().is_some() {
             self.project_content(cx)
         } else {
@@ -234,7 +236,7 @@ impl Shell {
 ///
 /// shortcut: the multipliers mirror zorite 0.11.13's private `line_scale`;
 /// compare them when upgrading that pin.
-fn preview_style(body: Pixels) -> TextViewStyle {
+pub(super) fn preview_style(body: Pixels) -> TextViewStyle {
     let scale = |level: u8| match level {
         1 => 1.8,
         2 => 1.5,

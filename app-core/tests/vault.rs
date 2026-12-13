@@ -122,7 +122,11 @@ fn repos_are_listed_but_the_walk_still_descends_into_them() {
 
     let entries = vault.list_entries().unwrap();
     assert_eq!(entries.repos, ["code/app", "wt"]);
-    assert!(entries.notes.contains(&"code/app/docs/design.md".to_owned()));
+    assert!(
+        entries
+            .notes
+            .contains(&"code/app/docs/design.md".to_owned())
+    );
     assert!(!entries.folders.iter().any(|path| path.contains(".git")));
 }
 

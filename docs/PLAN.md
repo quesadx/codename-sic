@@ -1,7 +1,7 @@
 # ksic — development plan
 
-Status: M15 overhaul in progress (M15-001…M15-006 done), ADRs D-0045–D-0048 proposed and awaiting acceptance (tasks
-M15-007…M15-011 are `todo`; plan in [plans/overhaul.md](plans/overhaul.md)); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M15 overhaul in progress (M15-001…M15-007 done), D-0046 accepted, D-0045/D-0047/D-0048 proposed and awaiting acceptance (tasks
+M15-008…M15-011 are `todo`; plan in [plans/overhaul.md](plans/overhaul.md)); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -381,12 +381,12 @@ note, and the status line carries name, references and last edit. Reuses the ind
 
 ## M15 — Overhaul
 
-Gate: not met (M15-001…M15-006 done). The sidebar navigates and the main area shows: everything in the main area
+Gate: not met (M15-001…M15-007 done). The sidebar navigates and the main area shows: everything in the main area
 is a tab (D-0045). A project is a registry entry or a `.git` folder with a hub, and ksic
 writes no marker in project folders (D-0046). Tasks and events share one input, date
 picker and row (D-0047). Everything ksic remembers lives in `.ksic/`, and capture routes
-to the active note, then the inbox (D-0048). D-0045…D-0048 are `proposed`: no task
-starts until the user accepts them. Evidence per task: its log and X11 screenshots; the
+to the active note, then the inbox (D-0048). D-0046 is `accepted` (with the M15-007 request);
+D-0045, D-0047 and D-0048 are `proposed`. Evidence per task: its log and X11 screenshots; the
 gate walkthrough is in [plans/overhaul.md](plans/overhaul.md) and M15-011.
 
 | Task | Title |
