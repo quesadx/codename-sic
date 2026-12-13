@@ -99,7 +99,7 @@ impl Shell {
                 if let Err(error) = result {
                     tracing::warn!(%error, "search index rescan failed");
                 }
-                if shell.pane == SidebarPane::Links {
+                if shell.panel_visible() && shell.panel == PanelTab::Backlinks {
                     shell.load_backlinks(window, cx);
                 }
                 // A query typed while the index was building runs now.
@@ -276,7 +276,6 @@ impl Shell {
                     return;
                 };
                 self.close_palette(window, cx);
-                self.pane = SidebarPane::Notes;
                 self.open_note(path, OpenMode::Replace, window, cx);
                 self.focus_shell_while_note_loads(window, cx);
             }
@@ -307,6 +306,14 @@ impl Shell {
                     CommandId::Ungroup => {
                         self.close_palette(window, cx);
                         self.show_tasks_flat(window, cx);
+                    }
+                    CommandId::Home => {
+                        self.close_palette(window, cx);
+                        self.show_home(window, cx);
+                    }
+                    CommandId::ToggleRightPanel => {
+                        self.close_palette(window, cx);
+                        self.toggle_right_panel(window, cx);
                     }
                     CommandId::Calendar => {
                         self.close_palette(window, cx);
@@ -421,7 +428,6 @@ impl Shell {
                 };
                 let query = state.read(cx).query(cx).to_string();
                 self.close_palette(window, cx);
-                self.pane = SidebarPane::Notes;
                 self.pending_caret = Some((hit.path.clone(), query));
                 if self.open_note(hit.path, OpenMode::Replace, window, cx) {
                     self.apply_pending_caret(window, cx);

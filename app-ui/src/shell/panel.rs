@@ -1,0 +1,259 @@
+//! The right panel: Backlinks and Outline for the note you are in (D-0045).
+//!
+//! It shows only while a note tab is selected. On a view tab it is hidden, not
+//! closed: `layout.right_panel` keeps the choice, so it returns when you do.
+
+use super::*;
+
+/// A heading of the active note: its level, text and byte offset.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OutlineEntry {
+    pub(super) level: usize,
+    pub(super) title: String,
+    pub(super) offset: usize,
+}
+
+/// ATX headings outside fenced code, in document order.
+// shortcut: a line scan on every frame the Outline shows, not the Markdown parser;
+// setext headings are missed. Upgrade when the outline needs them or a 400 KB note
+// makes the frame measurable.
+pub(super) fn outline(text: &str) -> Vec<OutlineEntry> {
+    let mut entries = Vec::new();
+    let mut fenced = false;
+    let mut offset = 0;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+        } else if !fenced {
+            let level = trimmed.bytes().take_while(|byte| *byte == b'#').count();
+            let rest = &trimmed[level..];
+            if (1..=6).contains(&level) && rest.starts_with([' ', '\t']) {
+                let title = rest.trim().trim_end_matches('#').trim();
+                if !title.is_empty() {
+                    entries.push(OutlineEntry {
+                        level,
+                        title: title.to_owned(),
+                        offset,
+                    });
+                }
+            }
+        }
+        offset += line.len();
+    }
+    entries
+}
+
+impl Shell {
+    /// The panel is open and a note is on the surface.
+    pub(super) fn panel_visible(&self) -> bool {
+        self.layout.right_panel
+            && self.vault.is_some()
+            && !self.view_selected()
+            && self.active_tab().is_some()
+    }
+
+    pub(super) fn set_panel_tab(
+        &mut self,
+        tab: PanelTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.panel = tab;
+        if tab == PanelTab::Backlinks {
+            self.load_panel_backlinks(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Backlinks need the index; build it first when the app has not yet.
+    pub(super) fn load_panel_backlinks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.panel_visible() {
+            return;
+        }
+        if self.index_path.is_none() {
+            self.backlinks =
+                BacklinkLoad::Error("Links are unavailable: no index path.".to_owned());
+            cx.notify();
+            return;
+        }
+        if self.index_ready {
+            self.load_backlinks(window, cx);
+        } else {
+            self.backlinks = BacklinkLoad::Loading;
+            self.rescan_index(window, cx);
+        }
+    }
+
+    /// Put the caret on a heading of the active note and hand it the keys.
+    fn jump_to_heading(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(note) = self.active_tab_mut() else {
+            return;
+        };
+        let NoteBody::Loaded { editor, .. } = &note.body else {
+            return;
+        };
+        let editor = editor.clone();
+        note.reveal_caret = true;
+        editor.update(cx, |state, cx| state.set_cursor(offset, cx));
+        self.focus_active_note(window, cx);
+        cx.notify();
+    }
+
+    /// The panel element, or None when it is closed or a view tab is selected.
+    pub(super) fn right_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.panel_visible() {
+            return None;
+        }
+        let theme = cx.theme();
+        let border = theme.border;
+        let muted = theme.muted_foreground;
+        let danger = theme.danger_foreground;
+        let background = theme.sidebar;
+        let hover = theme.list_hover;
+
+        let note_empty = |label: &'static str, hint: &'static str| {
+            div()
+                .id("panel-empty")
+                .test_support()
+                .aria_label(label)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .child(div().text_sm().child(label))
+                .child(div().text_xs().text_color(muted).child(hint))
+                .into_any_element()
+        };
+        let body = match self.panel {
+            PanelTab::Backlinks => match &self.backlinks {
+                BacklinkLoad::Loading => {
+                    centered_message("panel-loading", "Loading backlinks…".to_owned(), muted)
+                        .into_any_element()
+                }
+                BacklinkLoad::Error(error) => {
+                    centered_message("panel-error", error.clone(), danger).into_any_element()
+                }
+                BacklinkLoad::Loaded(paths) if paths.is_empty() => {
+                    note_empty("No backlinks", "No other note links here yet.")
+                }
+                BacklinkLoad::Loaded(paths) => {
+                    let mut rows = Vec::with_capacity(paths.len());
+                    for (index, path) in paths.iter().enumerate() {
+                        rows.push(backlink_row(index, path, false, false, cx));
+                    }
+                    div()
+                        .id("backlink-list")
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .children(rows)
+                        .into_any_element()
+                }
+            },
+            PanelTab::Outline => {
+                let entries = match self.active_tab().map(|note| &note.body) {
+                    Some(NoteBody::Loaded { editor, .. }) => outline(editor.read(cx).text()),
+                    _ => Vec::new(),
+                };
+                if entries.is_empty() {
+                    note_empty("No headings", "Start a line with # to add one.")
+                } else {
+                    div()
+                        .id("outline-list")
+                        .test_support()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .overflow_y_scroll()
+                        .children(entries.into_iter().enumerate().map(|(index, entry)| {
+                            let offset = entry.offset;
+                            div()
+                                .id(format!("outline-{index}"))
+                                .role(Role::ListItem)
+                                .aria_label(entry.title.clone())
+                                .test_support()
+                                .flex_shrink_0()
+                                .h(rems(scale::ROW))
+                                .flex()
+                                .items_center()
+                                .pl(rems(scale::X3 + scale::X3 * (entry.level - 1) as f32))
+                                .pr_3()
+                                .cursor_pointer()
+                                .overflow_hidden()
+                                .hover(move |row| row.bg(hover))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.jump_to_heading(offset, window, cx);
+                                }))
+                                .child(div().min_w_0().truncate().child(entry.title))
+                        }))
+                        .into_any_element()
+                }
+            }
+        };
+
+        let tab_bar = div()
+            .id("panel-tabs")
+            .test_support()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(rems(scale::BAR))
+            .flex_shrink_0()
+            .border_b_1()
+            .border_color(border)
+            .child(text_button(
+                "panel-tab-backlinks",
+                "Backlinks",
+                self.panel == PanelTab::Backlinks,
+                cx,
+                |this, window, cx| this.set_panel_tab(PanelTab::Backlinks, window, cx),
+            ))
+            .child(text_button(
+                "panel-tab-outline",
+                "Outline",
+                self.panel == PanelTab::Outline,
+                cx,
+                |this, window, cx| this.set_panel_tab(PanelTab::Outline, window, cx),
+            ));
+
+        Some(
+            div()
+                .id("right-panel")
+                .test_support()
+                .w(rems(scale::SIDEBAR))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .bg(background)
+                .border_l_1()
+                .border_color(border)
+                .child(tab_bar)
+                .child(div().flex_1().min_h_0().flex().flex_col().child(body))
+                .into_any_element(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_lists_headings_with_offsets_and_skips_code() {
+        let text = "# One\n\ntext\n## Two ##\n```\n# not a heading\n```\n#tag\n###### Six\n####### seven\n";
+        let entries = outline(text);
+        let seen: Vec<_> = entries
+            .iter()
+            .map(|e| (e.level, e.title.as_str(), e.offset))
+            .collect();
+        let two = text.find("## Two").expect("two");
+        let six = text.find("###### Six").expect("six");
+        assert_eq!(seen, [(1, "One", 0), (2, "Two", two), (6, "Six", six)]);
+    }
+}

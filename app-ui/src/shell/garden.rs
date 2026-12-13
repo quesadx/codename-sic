@@ -353,7 +353,6 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.pane = SidebarPane::Garden;
         self.open_garden_tab();
         self.load_garden(window, cx);
         window.focus(&self.focus, cx);

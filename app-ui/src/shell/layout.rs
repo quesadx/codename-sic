@@ -126,6 +126,8 @@ pub(super) struct Layout {
     pub(super) status_bar: bool,
     /// Center note text on a readable measure instead of the full pane width.
     pub(super) readable_width: bool,
+    /// The right panel (Backlinks and Outline) is open; it still hides on a view tab.
+    pub(super) right_panel: bool,
 }
 
 impl Default for Layout {
@@ -135,6 +137,7 @@ impl Default for Layout {
             sidebar_side: SidebarSide::Left,
             status_bar: true,
             readable_width: true,
+            right_panel: false,
         }
     }
 }
@@ -157,6 +160,7 @@ impl Layout {
                 ("sidebar", value) => layout.sidebar = value != "0",
                 ("status_bar", value) => layout.status_bar = value != "0",
                 ("readable_width", value) => layout.readable_width = value != "0",
+                ("right_panel", value) => layout.right_panel = value == "1",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
                 _ => {}
@@ -171,10 +175,11 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nreadable_width={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
             u8::from(self.readable_width),
+            u8::from(self.right_panel),
         )
     }
 
@@ -230,6 +235,16 @@ impl Shell {
         cx.notify();
     }
 
+    /// Open or close the right panel. It loads what it shows when it opens.
+    pub(super) fn toggle_right_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.layout.right_panel = !self.layout.right_panel;
+        self.layout.save(self.layout_path.as_deref());
+        if self.panel == PanelTab::Backlinks {
+            self.load_panel_backlinks(window, cx);
+        }
+        cx.notify();
+    }
+
     /// Center note text on a readable measure, or use the full pane width.
     ///
     /// The measure changes line wrapping and scroll height, so the next frame
@@ -255,11 +270,14 @@ mod tests {
             sidebar_side: SidebarSide::Right,
             status_bar: false,
             readable_width: false,
+            right_panel: true,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
         assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
         // A file written before the readable-width key keeps the default.
         assert!(Layout::parse("sidebar=1\nstatus_bar=1\nsidebar_side=left\n").readable_width);
         assert!(!Layout::parse("readable_width=0\n").readable_width);
+        // The panel is opt-in: a file from before it keeps it closed.
+        assert!(!Layout::parse("sidebar=1\n").right_panel);
     }
 }

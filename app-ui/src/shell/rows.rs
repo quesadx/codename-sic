@@ -195,7 +195,11 @@ pub(super) fn backlink_row(
         .on_click({
             let target = target.clone();
             cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.open_vault_note(&target, window, cx);
+                // The index that produced the row can outlive the vault listing; open
+                // the note anyway. One deleted since indexing shows its read error.
+                if !this.open_vault_note(&target, window, cx) {
+                    this.open_note(target.clone(), OpenMode::Replace, window, cx);
+                }
             })
         })
         .context_menu({

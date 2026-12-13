@@ -522,7 +522,7 @@ impl Shell {
     }
 
     pub(super) fn refresh_tasks_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.tasks_selected() || self.calendar_selected() {
+        if self.tasks_selected() || self.calendar_selected() || self.home_selected() {
             self.load_tasks(window, cx);
             return;
         }

@@ -95,15 +95,13 @@ const BASE_MONO_SIZE: f32 = crate::scale::BASE_MONO_PX;
 const SIDEBAR_WIDTH: f32 = crate::scale::SIDEBAR;
 const SIDEBAR_MIN_WIDTH: f32 = crate::scale::SIDEBAR_MIN;
 const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
-/// Below this width a row's trailing fact would leave the title a word or two,
-/// so the sidebar drops the fact and the title keeps its text.
-const SIDEBAR_METADATA_MIN: f32 = crate::scale::SIDEBAR_METADATA_MIN;
 
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 22] = [
+const COMMANDS: [(&str, CommandId); 24] = [
     ("Go to note", CommandId::Notes),
+    ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
     ("New folder", CommandId::NewFolder),
@@ -119,6 +117,7 @@ const COMMANDS: [(&str, CommandId); 22] = [
     ("Ungroup tasks", CommandId::Ungroup),
     ("Go to projects", CommandId::Projects),
     ("Open garden", CommandId::Garden),
+    ("Toggle backlinks and outline", CommandId::ToggleRightPanel),
     ("Open in new tab", CommandId::OpenInNewTab),
     ("Toggle source mode", CommandId::ToggleSource),
     ("Reload notes", CommandId::ReloadNotes),
@@ -130,6 +129,8 @@ const COMMANDS: [(&str, CommandId); 22] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommandId {
     Notes,
+    Home,
+    ToggleRightPanel,
     Tasks,
     TasksByDue,
     GroupByProject,
@@ -447,7 +448,8 @@ pub struct Shell {
     /// Monotonic tab-read generation; a late result can never match a new tab.
     load_seq: u64,
     palette: Option<Palette>,
-    pane: SidebarPane,
+    /// The right panel's tab; whether it is open is `layout.right_panel`.
+    panel: PanelTab,
     tasks: TaskList,
     task_selected: usize,
     /// Inline task-pane error or refusal, cleared on the next successful toggle.
@@ -493,9 +495,8 @@ pub struct Shell {
     search_load_id: u64,
     /// Note path and query whose first match should get the caret after loading.
     pending_caret: Option<(String, String)>,
-    /// Backlinks for the open note, shown in the Links pane.
+    /// Backlinks for the active note, shown in the right panel.
     backlinks: BacklinkLoad,
-    backlink_selected: usize,
     /// Like `load_id`, but for the backlink query.
     backlink_load_id: u64,
     /// Config directory, for the Settings menu's file links.
@@ -544,6 +545,9 @@ pub struct Shell {
     repo_load_id: u64,
     /// The open hub's README, rendered read-only in its Overview.
     hub_readme: Option<(String, Entity<TextViewState>)>,
+    /// The notes Home lists, newest edit first; read in the background on entry.
+    home_recent: Vec<String>,
+    home_load_id: u64,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -635,54 +639,11 @@ enum TopMenu {
     Settings,
 }
 
+/// What the right panel shows for the active note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SidebarPane {
-    Notes,
-    Links,
-    Garden,
-}
-
-impl SidebarPane {
-    /// Every pane in toolbar order. One list keeps the buttons, the labels and
-    /// the info lines in step.
-    const ALL: [Self; 3] = [Self::Notes, Self::Links, Self::Garden];
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Notes => "Notes",
-            Self::Links => "Links",
-            Self::Garden => "Garden",
-        }
-    }
-
-    /// Stable test and accessibility id for the pane's toolbar button.
-    fn tab_id(self) -> &'static str {
-        match self {
-            Self::Notes => "tab-notes",
-            Self::Links => "tab-links",
-            Self::Garden => "tab-garden",
-        }
-    }
-
-    /// The pane icon, from the same Lucide set the kit bundles. Paths are used
-    /// rather than `IconName` so panes can name icons outside the kit's subset.
-    fn icon(self) -> Icon {
-        let path = match self {
-            Self::Notes => "icons/file-text.svg",
-            Self::Links => "icons/external-link.svg",
-            Self::Garden => "icons/sprout.svg",
-        };
-        Icon::default().path(path)
-    }
-
-    /// One line for the pane tooltip: what it holds, not what it is called.
-    fn info(self) -> &'static str {
-        match self {
-            Self::Notes => "All notes in the vault",
-            Self::Links => "Notes that link to this one",
-            Self::Garden => "Notes as plants on folder beds",
-        }
-    }
+enum PanelTab {
+    Backlinks,
+    Outline,
 }
 
 /// Drag payload for the sidebar edge; only carried, never painted.
@@ -813,6 +774,8 @@ enum OpenMode {
 /// open selects its tab.
 enum Tab {
     Note(NoteView),
+    /// What now: today, the inbox, recent projects and notes. A singleton.
+    Home,
     Calendar(CalendarView),
     Project(ProjectTab),
     /// The project list; a singleton like Tasks.
@@ -1075,19 +1038,10 @@ impl Shell {
         let mut restored = vault.as_ref().map_or_else(Restored::default, |view| {
             restore_tabs(view, &workspace, window, cx)
         });
-        // A vault with no saved workspace opens its first note, as before.
         if restored.tabs.is_empty()
             && let Some(view) = vault.as_ref()
-            && let Some(first) = view.notes.first()
         {
-            restored.tabs.push(Tab::Note(NoteView::new(
-                first.clone(),
-                view.vault.read_note(first),
-                window,
-                cx,
-            )));
-            restored.selected = Some(0);
-            restored.active = Some(0);
+            restored = opening_tabs(view, window, cx);
         }
         let Restored {
             tabs,
@@ -1124,7 +1078,7 @@ impl Shell {
             tab_scroll: ScrollHandle::new(),
             load_seq: 0,
             palette: None,
-            pane: SidebarPane::Notes,
+            panel: PanelTab::Backlinks,
             tasks: TaskList::Loading,
             task_selected: 0,
             task_message: None,
@@ -1149,7 +1103,6 @@ impl Shell {
             search_load_id: 0,
             pending_caret: None,
             backlinks: BacklinkLoad::Loaded(Vec::new()),
-            backlink_selected: 0,
             backlink_load_id: 0,
             config_dir,
             zoom,
@@ -1185,6 +1138,8 @@ impl Shell {
             repo_status: None,
             repo_load_id: 0,
             hub_readme: None,
+            home_recent: Vec::new(),
+            home_load_id: 0,
         };
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
@@ -1378,6 +1333,7 @@ fn restore_tabs(
             TabEntry::View(ViewEntry::Calendar) => Some(Tab::Calendar(CalendarView::new(
                 jiff::ZonedDateTime::now().date(),
             ))),
+            TabEntry::View(ViewEntry::Home) => Some(Tab::Home),
             TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
             TabEntry::View(ViewEntry::Tasks) => Some(Tab::Tasks(TasksView::default())),
             TabEntry::View(ViewEntry::Projects) => Some(Tab::Projects),
@@ -1406,6 +1362,46 @@ fn restore_tabs(
     }
 }
 
+/// What a vault with nothing to restore opens: Home, the empty-state tab (D-0045).
+fn opening_tabs(view: &VaultView, window: &mut Window, cx: &mut Context<Shell>) -> Restored {
+    // Most shell tests predate Home and start on the first note; they set this
+    // switch, the app never does.
+    #[cfg(test)]
+    if START_ON_FIRST_NOTE.with(std::cell::Cell::get) {
+        return match view.notes.first() {
+            Some(first) => Restored {
+                tabs: vec![Tab::Note(NoteView::new(
+                    first.clone(),
+                    view.vault.read_note(first),
+                    window,
+                    cx,
+                ))],
+                selected: Some(0),
+                active: Some(0),
+            },
+            None => Restored::default(),
+        };
+    }
+    let _ = (view, window, cx);
+    Restored::home()
+}
+
+impl Restored {
+    /// Home alone, selected.
+    fn home() -> Self {
+        Self {
+            tabs: vec![Tab::Home],
+            selected: Some(0),
+            active: None,
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static START_ON_FIRST_NOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A freshly read vault: the handle plus the two lists the tree renders.
 pub(super) struct OpenedVault {
     vault: Vault,
@@ -1423,10 +1419,12 @@ mod dialogs;
 mod editor;
 pub(crate) mod format;
 mod garden;
+mod home;
 mod item_row;
 mod layout;
 mod motion;
 mod palette;
+mod panel;
 mod panes;
 mod projects;
 mod render;

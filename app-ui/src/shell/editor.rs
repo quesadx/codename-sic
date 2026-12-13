@@ -44,7 +44,6 @@ impl Shell {
         }) else {
             return false;
         };
-        self.pane = SidebarPane::Notes;
         self.select(index, window, cx)
     }
 

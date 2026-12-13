@@ -665,7 +665,6 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = SidebarPane::Notes;
         self.open_project_tab(folder);
         self.project_message = None;
         self.repo_message = None;

@@ -53,7 +53,11 @@ impl Render for Shell {
                     this.tasks_key(&event.keystroke.key, shift, window, cx);
                     return;
                 }
-                if this.garden_selected() && this.pane == SidebarPane::Garden {
+                // Home has no keys of its own; they must not move the hidden tree.
+                if this.home_selected() {
+                    return;
+                }
+                if this.garden_selected() {
                     this.garden_key(&event.keystroke.key, window, cx);
                     return;
                 }
@@ -91,14 +95,6 @@ impl Render for Shell {
                             }
                         }
                         key => this.move_project_task_selection(key, cx),
-                    }
-                    return;
-                }
-                if this.pane == SidebarPane::Links {
-                    match event.keystroke.key.as_str() {
-                        "escape" => this.show_notes(window, cx),
-                        "enter" => this.open_backlink(this.backlink_selected, window, cx),
-                        key => this.move_backlink_selection(key, cx),
                     }
                     return;
                 }
@@ -153,14 +149,17 @@ impl Render for Shell {
                     body.child(self.content(window, cx))
                 } else {
                     let panel = self.sidebar_panel(cx);
+                    let right = self.right_panel(cx);
                     if self.layout.sidebar_side == SidebarSide::Left {
                         // The rail sits on the window edge; the sidebar keeps the
                         // resizable edge the View menu can move to the right.
                         body.child(self.rail(cx))
                             .when_some(panel, |body, panel| body.child(panel))
                             .child(self.content(window, cx))
+                            .when_some(right, |body, right| body.child(right))
                     } else {
-                        body.child(self.content(window, cx))
+                        body.when_some(right, |body, right| body.child(right))
+                            .child(self.content(window, cx))
                             .when_some(panel, |body, panel| body.child(panel))
                             .child(self.rail(cx))
                     }

@@ -18,7 +18,9 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
 
-        let body = if self.calendar_selected() {
+        let body = if self.home_selected() {
+            self.home_content(window, cx)
+        } else if self.calendar_selected() {
             self.calendar_content(window, cx)
         } else if self.tasks_selected() {
             self.tasks_content(window, cx)

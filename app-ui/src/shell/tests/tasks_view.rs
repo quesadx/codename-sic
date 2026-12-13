@@ -65,7 +65,7 @@ fn a_task_row_names_its_project_note_and_date() {
 }
 
 #[gpui_kit::test]
-fn the_rail_toggle_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
+fn the_notes_cell_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -74,11 +74,11 @@ fn the_rail_toggle_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
         .update_window(handle, |_, window, cx| {
             window.render_frame(cx);
             let full = window.find("sidebar-panel").bounds().size.width;
-            assert_eq!(window.find("rail-sidebar").label(), Some("Hide sidebar"));
-            window.click("rail-sidebar", cx);
+            assert_eq!(window.find("tab-notes").selected(), Some(true));
+            window.click("tab-notes", cx);
             window.render_frame(cx);
             assert!(!shell.read(cx).layout.sidebar);
-            assert_eq!(window.find("rail-sidebar").label(), Some("Show sidebar"));
+            assert_eq!(window.find("tab-notes").selected(), Some(false));
             assert!(window.try_find("sidebar-rail").is_some());
             full
         })
@@ -101,19 +101,19 @@ fn the_rail_toggle_collapses_and_reopens_the_sidebar(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("sidebar-panel").is_none());
-        // A pane cell reopens the panel instead of leaving the rail dead.
+        // The Notes cell reopens the panel instead of leaving the rail dead.
         window.click("tab-notes", cx);
         window.render_frame(cx);
         assert!(window.try_find("sidebar").is_some());
     })
-    .expect("settle the collapse and reopen from a pane");
+    .expect("settle the collapse and reopen");
 
     cx.executor().advance_clock(motion::ENTER * 2);
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("sidebar-panel").bounds().size.width, full);
-        assert_eq!(window.find("rail-sidebar").label(), Some("Hide sidebar"));
+        assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("settle the reveal");
 }
@@ -200,7 +200,6 @@ fn each_filter_lists_its_tasks_and_enter_opens_the_note(cx: &mut TestAppContext)
         // Tasks is a tab: the strip holds it and the rail lights it.
         assert!(shell.read(cx).tasks_selected());
         assert_eq!(window.find("tab-tasks").selected(), Some(true));
-        assert_eq!(window.find("tab-notes").selected(), Some(false));
         assert!(window.try_find("tab-close:view:tasks").is_some());
         // Today is the default filter.
         assert_eq!(window.find("task-filter-today").selected(), Some(true));
@@ -288,7 +287,6 @@ fn each_filter_lists_its_tasks_and_enter_opens_the_note(cx: &mut TestAppContext)
         // The note takes the surface; the Tasks tab stays in the strip.
         assert!(!shell.read(cx).tasks_selected());
         assert!(window.try_find("tab-close:view:tasks").is_some());
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
         assert_eq!(window.find("tab-tasks").selected(), Some(false));
     })
     .expect("opened due note");
@@ -529,7 +527,6 @@ fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
             Some("folder/beta.md")
         );
         assert_eq!(window.find("note-1").selected(), Some(true));
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
         assert!(window.try_find("task-list").is_none());
     })
     .expect("open task note");
@@ -898,7 +895,6 @@ fn opening_a_task_with_an_unsaved_buffer_prompts(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(active_path(shell.read(cx)).as_deref(), Some("alpha.md"));
         assert!(window.try_find("replace-prompt").is_some());
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
     })
     .expect("prompted task switch");
 }
@@ -1208,7 +1204,7 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     );
     cx.run_until_parked();
     shell.update(cx, |shell, cx| {
-        shell.tasks = TaskList::Loaded(Vec::new());
+        shell.tasks = TaskList::Loaded(vec![task_record("old.md", "todo", "old task", None, 0)]);
         shell.task_message = Some("old task error".to_owned());
         shell.project_message = Some("old project error".to_owned());
         shell.set_task_grouping(TaskGrouping::Flat, cx);
@@ -1238,7 +1234,11 @@ fn switching_vault_drops_old_tasks(cx: &mut TestAppContext) {
     let (tasks_loading, load_id, task_message, project_message) = cx.update(|cx| {
         let shell = shell.read(cx);
         (
-            matches!(shell.tasks, TaskList::Loading),
+            // The switch lands on Home, which reloads: Loading, or the new vault's own.
+            match &shell.tasks {
+                TaskList::Loaded(tasks) => tasks.iter().all(|task| task.title != "old task"),
+                _ => true,
+            },
             shell.task_load_id,
             shell.task_message.clone(),
             shell.project_message.clone(),

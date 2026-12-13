@@ -50,6 +50,11 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/sprout.svg"
             ))));
         }
+        if path == "icons/house.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/house.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.

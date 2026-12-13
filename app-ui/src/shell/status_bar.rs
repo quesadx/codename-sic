@@ -8,6 +8,8 @@ impl Shell {
         // say "Notes - 9 notes". The sidebar toolbar marks the active pane.
         let mut cells = if let Some(cells) = self.garden_status() {
             cells
+        } else if self.home_selected() {
+            vec!["Home".to_owned()]
         } else if self.tasks_surface() {
             vec![match &self.tasks {
                 TaskList::Loaded(tasks) => count_label(
@@ -51,22 +53,15 @@ impl Shell {
             cells
         } else {
             match &self.vault {
-                Some(vault) => match self.pane {
-                    SidebarPane::Notes => {
-                        let mut cells = vec![note_count(vault.notes.len())];
-                        if let Some(NoteView { words, .. }) = self.active_tab() {
-                            // Both counts come from the one tab cache, so the word
-                            // and char cells cannot disagree in a frame.
-                            cells.push(count_label(words.count(), "word"));
-                        }
-                        cells
+                Some(vault) => {
+                    let mut cells = vec![note_count(vault.notes.len())];
+                    if let Some(NoteView { words, .. }) = self.active_tab() {
+                        // Both counts come from the one tab cache, so the word
+                        // and char cells cannot disagree in a frame.
+                        cells.push(count_label(words.count(), "word"));
                     }
-                    SidebarPane::Garden => Vec::new(),
-                    SidebarPane::Links => vec![match &self.backlinks {
-                        BacklinkLoad::Loaded(paths) => count_label(paths.len(), "link"),
-                        _ => self.pane.label().to_owned(),
-                    }],
-                },
+                    cells
+                }
                 None => vec!["No vault open".to_owned()],
             }
         };
@@ -108,16 +103,13 @@ impl Shell {
         );
         // The char count and the caret cell mirror the live buffer, so they
         // ride in the right group rather than with the vault facts.
-        let chars = match (self.pane, self.active_tab()) {
-            // The calendar owns the bar while it is on the surface, as the pane did.
-            (
-                SidebarPane::Notes,
-                Some(NoteView {
-                    body: NoteBody::Loaded { .. },
-                    words,
-                    ..
-                }),
-            ) if !self.calendar_surface() => Some(words.chars()),
+        let chars = match self.active_tab() {
+            // A view owns the bar while it is on the surface.
+            Some(NoteView {
+                body: NoteBody::Loaded { .. },
+                words,
+                ..
+            }) if !self.view_selected() => Some(words.chars()),
             _ => None,
         };
         let caret = self.caret_position(cx);

@@ -10,6 +10,7 @@ fn strip(shell: &Shell) -> Vec<String> {
         .iter()
         .map(|tab| match tab {
             Tab::Note(note) => format!("note:{}", note.path),
+            Tab::Home => "home".to_owned(),
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
             Tab::Tasks(_) => "tasks".to_owned(),
@@ -135,7 +136,6 @@ fn closing_the_selected_view_returns_to_the_note_you_are_in(cx: &mut TestAppCont
         );
         assert_eq!(strip(shell), ["note:alpha.md", "note:zeta.md", "calendar"]);
         assert!(!shell.view_active());
-        assert!(shell.pane == SidebarPane::Notes);
     });
 }
 
@@ -235,7 +235,6 @@ fn a_saved_strip_restores_views_order_and_selection(cx: &mut TestAppContext) {
         );
         assert_eq!(selected(shell).as_deref(), Some("project:Uni/A"));
         assert!(shell.view_active());
-        assert!(shell.pane == SidebarPane::Notes);
         assert_eq!(
             shell.active_note_path().as_deref(),
             Some("zeta.md"),
@@ -345,14 +344,13 @@ fn tasks_is_one_tab_from_the_rail_the_palette_and_the_keys(cx: &mut TestAppConte
             "the sidebar keeps the tree"
         );
         assert_eq!(window.find("tab-tasks").selected(), Some(true));
-        assert_eq!(window.find("tab-notes").selected(), Some(false));
 
         // ctrl-t leaves for the note you are in; the tab stays in the strip.
         window.press("ctrl-t", cx);
         window.render_frame(cx);
         assert!(shell.read(cx).tasks_index().is_some());
         assert!(window.try_find("tasks-view").is_none());
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
+        assert_eq!(window.find("tab-tasks").selected(), Some(false));
 
         // Every way in focuses the one tab instead of adding another.
         window.press("ctrl-t", cx);

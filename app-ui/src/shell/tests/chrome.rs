@@ -295,10 +295,10 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
         // The rail keeps its 32px; only the pane body clamps with the drag.
         let sidebar = window.find("sidebar").bounds();
         let rail = window.find("sidebar-rail").bounds();
-        let links = window.find("tab-links").bounds();
+        let last = window.find("tab-projects").bounds();
         assert_eq!(sidebar.size.width, px(160.));
         assert_eq!(rail.size.width, px(32.));
-        assert!(links.right() <= rail.right());
+        assert!(last.right() <= rail.right());
     });
     assert_eq!(
         shell.read_with(cx, |shell, _| shell.sidebar_width),
@@ -325,41 +325,45 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_rail_pins_the_create_actions_below_the_panes(cx: &mut TestAppContext) {
+fn the_rail_is_exactly_five_cells_top_down(cx: &mut TestAppContext) {
     let temp = palette_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         let rail = window.find("sidebar-rail").bounds();
-        let new_note = window.find("rail-new-note").bounds();
-        let new_folder = window.find("rail-new-folder").bounds();
-        let notes = window.find("tab-notes").bounds();
         assert_eq!(rail.size.width, px(32.));
-        assert!(rail.left() <= new_note.left() && notes.right() <= rail.right());
-        assert!(notes.bottom() <= new_note.top());
-        assert!(new_note.bottom() <= new_folder.top());
-        assert!(new_folder.bottom() <= rail.bottom());
-        assert!(rail.bottom() - new_folder.bottom() <= px(1.));
-
-        window.click("rail-new-note", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
-            Some(PaletteMode::NewNote)
-        );
-        window.press("escape", cx);
-        window.render_frame(cx);
-
-        window.click("rail-new-folder", cx);
-        window.render_frame(cx);
-        assert_eq!(
-            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
-            Some(PaletteMode::NewFolder)
-        );
+        let ids = [
+            "tab-notes",
+            "tab-home",
+            "tab-tasks",
+            "tab-calendar",
+            "tab-projects",
+        ];
+        let mut bottom = rail.top();
+        for id in ids {
+            let cell = window.find(id).bounds();
+            assert!(cell.top() >= bottom, "{id} overlaps the cell above");
+            assert!(cell.right() <= rail.right());
+            bottom = cell.bottom();
+        }
+        // The rest moved out: Links and Garden to the panel and the palette, the
+        // sidebar toggle to Notes, the create actions to the palette and File menu.
+        for gone in [
+            "tab-links",
+            "tab-garden",
+            "rail-sidebar",
+            "rail-new-note",
+            "rail-new-folder",
+        ] {
+            assert!(
+                window.try_find(gone).is_none(),
+                "{gone} is still on the rail"
+            );
+        }
     })
-    .expect("rail create actions");
+    .expect("rail cells");
 }
 
 #[gpui_kit::test]
@@ -480,11 +484,13 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
             menu_rows(window),
             [
                 "Notes",
+                "Home",
                 "Tasks",
                 "Calendar",
                 "Projects",
                 "Toggle preview",
                 "Readable line width",
+                "Backlinks and outline",
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",
@@ -666,7 +672,7 @@ fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
         assert!(window.try_find("pane-hint").is_none());
         window.press("escape", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("tab-notes").selected(), Some(true));
+        assert!(window.try_find("note-editor").is_some());
         assert!(window.try_find("pane-hint").is_none());
     })
     .expect("escape from tasks");

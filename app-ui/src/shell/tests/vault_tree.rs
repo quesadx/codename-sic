@@ -746,7 +746,7 @@ fn top_bar_and_sidebar_rail_open_the_note_prompts(cx: &mut TestAppContext) {
         window.press("escape", cx);
         window.render_frame(cx);
 
-        window.click("rail-new-note-button", cx);
+        window.press("ctrl-shift-n", cx);
         window.render_frame(cx);
         assert_eq!(
             shell.read(cx).palette.as_ref().map(|palette| palette.mode),

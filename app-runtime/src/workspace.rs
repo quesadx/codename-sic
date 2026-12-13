@@ -59,6 +59,7 @@ impl TabEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "view", rename_all = "snake_case")]
 pub enum ViewEntry {
+    Home,
     Calendar,
     Garden,
     Tasks,
@@ -161,6 +162,7 @@ mod tests {
 
         let workspace = Workspace {
             tabs: vec![
+                TabEntry::View(ViewEntry::Home),
                 TabEntry::note("a.md"),
                 TabEntry::View(ViewEntry::Calendar),
                 TabEntry::note("folder/b.md"),

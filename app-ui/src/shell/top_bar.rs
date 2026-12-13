@@ -306,13 +306,12 @@ impl Shell {
     }
 
     fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        // A calendar tab can stay open while another pane shows; only the pane
-        // decides which of these destination items is checked.
+        // Views are tabs; the selected tab alone decides which item is checked.
         let has_note = self.active_tab().is_some() && !self.view_selected();
         let tasks = self.tasks_surface();
         let calendar = self.calendar_surface();
         let projects = self.projects_surface();
-        let notes = self.pane == SidebarPane::Notes && !tasks && !calendar && !projects;
+        let notes = !self.view_selected();
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
@@ -325,6 +324,14 @@ impl Shell {
             cx,
             |this, window, cx| this.show_notes(window, cx),
         )];
+        rows.push(top_menu_item(
+            "menu-view-home",
+            "Home",
+            self.vault.is_some(),
+            self.home_selected(),
+            cx,
+            |this, window, cx| this.show_home(window, cx),
+        ));
         rows.push(top_menu_item(
             "menu-view-tasks",
             "Tasks",
@@ -367,6 +374,14 @@ impl Shell {
             |this, _, cx| this.toggle_readable_width(cx),
         ));
         rows.push(top_menu_separator(cx));
+        rows.push(top_menu_item(
+            "menu-view-right-panel",
+            "Backlinks and outline",
+            self.vault.is_some(),
+            self.layout.right_panel,
+            cx,
+            |this, window, cx| this.toggle_right_panel(window, cx),
+        ));
         rows.push(top_menu_item(
             "menu-view-sidebar",
             "Sidebar",

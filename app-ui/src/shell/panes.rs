@@ -45,6 +45,7 @@ impl Shell {
         // Keep rows already on screen while the reload runs; swapping in the
         // loading row would blank a view tab or the Tasks view mid-refresh.
         let keep_rows = self.selected_project().is_some()
+            || self.home_selected()
             || self.projects_selected()
             || self.calendar_selected()
             || matches!(self.tasks, TaskList::Loaded(_));
@@ -198,6 +199,7 @@ impl Shell {
         let index_path = self.index_path.clone();
         // A page that is already on screen keeps its rows while the reload runs.
         let page_open = self.selected_project().is_some()
+            || self.home_selected()
             || self.projects_selected()
             || self.calendar_selected();
         if !page_open {
@@ -258,7 +260,6 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.pane = SidebarPane::Notes;
         self.open_tasks_tab();
         self.task_message = None;
         window.focus(&self.focus, cx);
@@ -284,7 +285,6 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.pane = SidebarPane::Notes;
         self.open_projects_tab();
         self.project_message = None;
         window.focus(&self.focus, cx);
@@ -299,7 +299,6 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
-        self.pane = SidebarPane::Notes;
         if self.view_selected() {
             window.focus(&self.focus, cx);
         } else {
@@ -318,7 +317,6 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.pane = SidebarPane::Notes;
         self.show_calendar_view(window, cx);
         // The Day panel and the month cells pair events with the tasks due that day, and
         // name each task's project; reload on every entry so edits made elsewhere show.

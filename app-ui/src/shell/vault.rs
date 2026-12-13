@@ -8,7 +8,6 @@ impl Shell {
     /// Open the platform folder picker and switch to the chosen vault.
     pub(super) fn choose_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.notes().any(|tab| tab.is_dirty(cx)) {
-            self.pane = SidebarPane::Notes;
             self.show_notice(Notice::danger(UNSAVED_VAULT.to_owned()), cx);
             cx.notify();
             return;
@@ -94,10 +93,14 @@ impl Shell {
             })
             .cloned()
             .collect();
-        let restored = match self.vault.as_ref() {
+        let mut restored = match self.vault.as_ref() {
             Some(view) => restore_tabs(view, &workspace, window, cx),
             None => Restored::default(),
         };
+        // A vault with nothing saved opens on Home, like a first launch.
+        if restored.tabs.is_empty() && self.vault.is_some() {
+            restored = Restored::home();
+        }
         self.tabs = restored.tabs;
         self.selected = restored.selected;
         self.active = restored.active;
@@ -118,6 +121,8 @@ impl Shell {
         self.repo_message = None;
         self.garden_load_id = self.garden_load_id.wrapping_add(1);
         self.calendar_editor = None;
+        self.home_recent.clear();
+        self.home_load_id = self.home_load_id.wrapping_add(1);
         self.backlinks = BacklinkLoad::Loaded(Vec::new());
         self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
         let notice = match saved {
@@ -128,7 +133,6 @@ impl Shell {
                 .unwrap_or_else(|| Notice::info(format!("Opened vault {name}."))),
         };
         self.show_notice(notice, cx);
-        self.pane = SidebarPane::Notes;
         self.rebuild_tree();
         crate::reminders::set_vault(Some(root));
         // A rescan started for the old vault must not block this one.
@@ -143,7 +147,6 @@ impl Shell {
     /// Show a vault-level message where the current pane can see it.
     fn vault_notice(&mut self, message: String, cx: &mut Context<Self>) {
         if self.vault.is_some() {
-            self.pane = SidebarPane::Notes;
             self.show_notice(Notice::danger(message), cx);
         } else {
             self.error = Some(message);

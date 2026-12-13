@@ -244,7 +244,7 @@ fn ctrl_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn links_pane_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
+fn the_panel_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
     let temp = link_fixture();
     let index = temp.path().join("index.sqlite3");
     let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
@@ -256,114 +256,82 @@ fn links_pane_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
     })
     .expect("open beta");
     cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("open links pane");
-    cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(window.find("tab-links").selected(), Some(true));
+        assert!(window.try_find("right-panel").is_some());
+        assert_eq!(window.find("panel-tab-backlinks").selected(), Some(true));
         assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
-        window.press("enter", cx);
-    })
-    .expect("open backlink by keyboard");
-    cx.run_until_parked();
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
-
-    // Click-through works too.
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("down", cx);
-        window.press("enter", cx);
-    })
-    .expect("reopen beta");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("reopen links pane");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
         window.click("backlink-0", cx);
     })
     .expect("open backlink by click");
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+
+    // The panel follows the note you are in: alpha has no backlinks from beta... it
+    // does (beta links back), so the list names beta now.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("backlink-0").label(), Some("folder/beta.md"));
+    })
+    .expect("the panel follows the note");
 }
 
 #[gpui_kit::test]
-fn links_pane_shows_no_backlinks(cx: &mut TestAppContext) {
+fn the_panel_shows_no_backlinks(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let index = temp.path().join("index.sqlite3");
-    let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
     cx.run_until_parked();
-
+    open_right_panel(handle, &shell, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("open links pane");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("sidebar-empty").label(), Some("No backlinks"));
+        assert_eq!(window.find("panel-empty").label(), Some("No backlinks"));
     })
     .expect("empty backlinks");
 }
 
 #[gpui_kit::test]
-fn links_pane_reports_a_missing_index_and_keeps_editing_usable(cx: &mut TestAppContext) {
+fn the_panel_reports_a_missing_index_and_keeps_editing_usable(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-links", cx);
-        window.render_frame(cx);
-        let error = window.find("links-error");
-        let error = error.label().expect("links error");
+        let error = window.find("panel-error");
+        let error = error.label().expect("panel error");
         assert!(error.contains("unavailable"), "error was {error:?}");
-        window.click("tab-notes", cx);
     })
     .expect("index error");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("note-editor").is_some());
-        window.press("ctrl-end", cx);
-        window.input(" still editable", cx);
-    })
-    .expect("editing after index error");
+    assert!(
+        cx.update_window(handle, |_, window, _| window
+            .try_find("note-editor")
+            .is_some())
+            .expect("editor")
+    );
+    append_to_editor(handle, " still editable", cx);
     assert!(cx.update(|cx| editor_value(shell.read(cx), cx).ends_with(" still editable")));
 }
 
 #[gpui_kit::test]
-fn links_pane_refreshes_after_save(cx: &mut TestAppContext) {
+fn the_panel_refreshes_after_save(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");
     let index = temp.path().join("index.sqlite3");
-    let (handle, _) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
     cx.run_until_parked();
 
     append_to_editor(handle, "\n[[alpha]]", cx);
+    open_right_panel(handle, &shell, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("open links pane");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(window.find("sidebar-empty").label(), Some("No backlinks"));
+        assert_eq!(window.find("panel-empty").label(), Some("No backlinks"));
         window.press("ctrl-s", cx);
     })
-    .expect("save while links are visible");
+    .expect("save while backlinks are visible");
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
@@ -386,12 +354,7 @@ fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
     })
     .expect("open beta");
     cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("open links pane");
-    cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -402,7 +365,7 @@ fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
                 vault.notes.retain(|note| note != "alpha.md");
             }
         });
-        window.press("enter", cx);
+        window.click("backlink-0", cx);
     })
     .expect("open a backlink missing from the listing");
     cx.run_until_parked();
@@ -502,12 +465,7 @@ fn a_stale_backlink_context_menu_opens_the_note_it_shows(cx: &mut TestAppContext
     })
     .expect("open beta");
     cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-links", cx);
-    })
-    .expect("open links pane");
-    cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);

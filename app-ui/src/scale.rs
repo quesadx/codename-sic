@@ -36,7 +36,6 @@ pub(crate) const HAIRLINE_PX: f32 = 1.0;
 pub(crate) const SIDEBAR: f32 = 15.5;
 pub(crate) const SIDEBAR_MIN: f32 = 10.0;
 pub(crate) const SIDEBAR_MAX: f32 = 30.0;
-pub(crate) const SIDEBAR_METADATA_MIN: f32 = 14.0;
 /// The Calendar's Day panel: a right column, or a strip under the grid below the
 /// measure at which the grid still has room for seven columns beside it.
 pub(crate) const DAY_PANEL: f32 = 20.0;
@@ -110,7 +109,6 @@ mod tests {
             SIDEBAR,
             SIDEBAR_MIN,
             SIDEBAR_MAX,
-            SIDEBAR_METADATA_MIN,
             DAY_PANEL,
             DAY_PANEL_STACKED_H,
             DAY_PANEL_BESIDE_MIN,

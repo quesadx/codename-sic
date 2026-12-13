@@ -23,7 +23,7 @@ fn dirty(repo: &Path) -> String {
 #[gpui_kit::test]
 fn the_list_shows_registered_and_detected_projects_newest_first(cx: &mut TestAppContext) {
     let temp = project_fixture();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_project_pane(handle, cx);
 
@@ -53,9 +53,8 @@ fn the_list_shows_registered_and_detected_projects_newest_first(cx: &mut TestApp
         let status = window.find("status-vault");
         let status = status.label().expect("status");
         assert!(status.contains("3 projects"), "{status:?}");
-        assert_eq!(
-            shell.read(cx).pane,
-            SidebarPane::Notes,
+        assert!(
+            window.try_find("note-0").is_some(),
             "the sidebar stays the notes tree"
         );
     })
@@ -866,7 +865,6 @@ fn project_folders_carry_a_tree_marker_and_open_from_the_menu(cx: &mut TestAppCo
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(window.find("project-title").label(), Some("Sic"));
-        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
         assert!(shell.read(cx).view_active());
     })
     .expect("hub from the tree");
@@ -976,21 +974,14 @@ fn the_rail_opens_the_list_and_the_sidebar_pane_is_gone(cx: &mut TestAppContext)
         window.render_frame(cx);
         assert!(window.try_find("projects-view").is_some());
         assert!(shell.read(cx).projects_selected());
-        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
         assert!(window.try_find("project-list").is_some());
         window.press("escape", cx);
     })
     .expect("escape");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
     })
     .expect("notes");
-    assert!(
-        !SidebarPane::ALL
-            .iter()
-            .any(|pane| pane.label() == "Projects")
-    );
 }
 
 #[gpui_kit::test]

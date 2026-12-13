@@ -119,8 +119,20 @@ fn open_shell_with_paths_keymap(
     paths: ShellPaths,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<Shell>) {
+    // Most tests predate Home and start on the first note; `open_home_shell` opts out.
+    open_shell_start(vault, keymap, paths, true, cx)
+}
+
+fn open_shell_start(
+    vault: Option<PathBuf>,
+    keymap: &Keymap,
+    paths: ShellPaths,
+    first_note: bool,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
     cx.update(gpui_kit::init);
     cx.update(|cx| crate::shell::init(cx, keymap));
+    START_ON_FIRST_NOTE.with(|flag| flag.set(first_note));
     let mut shell = None;
     let window = cx.open_window(size(px(800.), px(600.)), |window, cx| {
         let view = cx.new(|cx| Shell::new(vault, paths, window, cx));
@@ -128,6 +140,31 @@ fn open_shell_with_paths_keymap(
         gpui_kit::base::Root::new(view, window, cx)
     });
     (window.into(), shell.expect("the window ran its builder"))
+}
+
+/// A shell that starts as the app does: on Home when nothing restores.
+fn open_home_shell(
+    vault: &Path,
+    paths: ShellPaths,
+    cx: &mut TestAppContext,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    open_shell_start(
+        Some(vault.to_path_buf()),
+        &Keymap::default(),
+        paths,
+        false,
+        cx,
+    )
+}
+
+/// Open the right panel, as the View menu does.
+fn open_right_panel(handle: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut TestAppContext) {
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+    })
+    .expect("open the right panel");
+    cx.run_until_parked();
 }
 
 fn write(path: &Path, contents: &str) {
@@ -708,6 +745,7 @@ mod calendar_tab;
 mod capture;
 mod chrome;
 mod garden_tab;
+mod home;
 mod links;
 mod note_tabs;
 mod notes;

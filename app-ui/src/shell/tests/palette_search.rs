@@ -259,6 +259,7 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
             command_rows(window),
             [
                 "Go to note",
+                "Go to home",
                 "Search notes",
                 "New note",
                 "New folder",
@@ -268,8 +269,7 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "Open inbox",
                 "New calendar event",
                 // The palette shows the rows that fit; grouping commands follow.
-                "Go to calendar",
-                "Go to tasks"
+                "Go to calendar"
             ]
         );
         shell.update(cx, |shell, cx| {

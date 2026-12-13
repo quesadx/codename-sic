@@ -8,6 +8,7 @@ impl Tab {
     pub(super) fn entry(&self) -> Option<TabEntry> {
         Some(match self {
             Self::Note(note) => TabEntry::Note(note.path.clone()),
+            Self::Home => TabEntry::View(ViewEntry::Home),
             Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
             Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
             Self::Tasks(_) => TabEntry::View(ViewEntry::Tasks),
@@ -74,6 +75,24 @@ impl Shell {
             .is_some_and(|tab| tab.as_note().is_none())
     }
 
+    pub(super) fn home_index(&self) -> Option<usize> {
+        self.tabs.iter().position(|tab| matches!(tab, Tab::Home))
+    }
+
+    pub(super) fn home_selected(&self) -> bool {
+        self.selected
+            .is_some_and(|index| self.home_index() == Some(index))
+    }
+
+    /// Find or open the Home tab and select it.
+    pub(super) fn open_home_tab(&mut self) {
+        let index = self.home_index().unwrap_or_else(|| {
+            self.tabs.push(Tab::Home);
+            self.tabs.len() - 1
+        });
+        self.select_tab(index);
+    }
+
     pub(super) fn calendar_index(&self) -> Option<usize> {
         self.tabs
             .iter()
@@ -104,7 +123,7 @@ impl Shell {
     /// The Calendar tab is on the content surface and the sidebar is not asking for a
     /// lens of its own, so the calendar keys, status and rail cell apply.
     pub(super) fn calendar_surface(&self) -> bool {
-        self.calendar_selected() && self.pane == SidebarPane::Notes
+        self.calendar_selected()
     }
 
     pub(super) fn garden_index(&self) -> Option<usize> {
@@ -163,7 +182,7 @@ impl Shell {
     /// lens of its own, so the Tasks keys, status and rail cell apply. Like the
     /// calendar, a lens picked while a view is open takes the keys and the status.
     pub(super) fn tasks_surface(&self) -> bool {
-        self.tasks_selected() && self.pane == SidebarPane::Notes
+        self.tasks_selected()
     }
 
     pub(super) fn project_index(&self, folder: &str) -> Option<usize> {
@@ -187,12 +206,12 @@ impl Shell {
     /// The Projects list is on the content surface and no lens is asking for the
     /// keys, like the Tasks view.
     pub(super) fn projects_surface(&self) -> bool {
-        self.projects_selected() && self.pane == SidebarPane::Notes
+        self.projects_selected()
     }
 
     /// A project hub is on the content surface and owns the keys.
     pub(super) fn hub_surface(&self) -> bool {
-        self.selected_project().is_some() && self.pane == SidebarPane::Notes
+        self.selected_project().is_some()
     }
 
     /// The folder of the project hub on the content surface.
@@ -443,6 +462,7 @@ impl Shell {
         match self.tabs.get(index) {
             None => {}
             Some(Tab::Note(_)) => self.activate_note_tab(index, window, cx),
+            Some(Tab::Home) => self.show_home(window, cx),
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
             Some(Tab::Tasks(_)) => self.show_tasks(window, cx),
@@ -467,9 +487,10 @@ impl Shell {
         if stale_caret {
             self.pending_caret = None;
         }
-        self.pane = SidebarPane::Notes;
         self.sync_selection();
         self.focus_active_note(window, cx);
+        // The right panel follows the note you are in.
+        self.load_panel_backlinks(window, cx);
         cx.notify();
     }
 
@@ -504,7 +525,6 @@ impl Shell {
         }
         // The surface returns to the note you are in; a view tab stays in the strip.
         self.selected = self.active;
-        self.pane = SidebarPane::Notes;
         let mut replace_now = false;
         let index = match mode {
             OpenMode::Replace => match self.active {
@@ -866,6 +886,7 @@ impl Shell {
     fn view_tab_identity(&self, tab: &Tab) -> Option<(String, String)> {
         match tab {
             Tab::Note(_) => None,
+            Tab::Home => Some(("Home".to_owned(), "view:home".to_owned())),
             Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
             Tab::Tasks(_) => Some(("Tasks".to_owned(), "view:tasks".to_owned())),
@@ -897,7 +918,6 @@ impl Shell {
         if self.project_index(folder).is_none() || self.calendar_editor.is_some() {
             return;
         }
-        self.pane = SidebarPane::Notes;
         self.open_project_tab(folder);
         // The page may have been hidden while a note changed its tasks; refresh the
         // combined project/task pass like any pane entry.

@@ -3,24 +3,7 @@
 use super::*;
 
 impl Shell {
-    pub(super) fn show_links(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.calendar_editor.is_some() {
-            self.refuse_editor_switch(cx);
-            return;
-        }
-        self.pane = SidebarPane::Links;
-        window.focus(&self.focus, cx);
-        if self.index_path.is_none() {
-            self.backlinks =
-                BacklinkLoad::Error("Links are unavailable: no index path.".to_owned());
-            cx.notify();
-            return;
-        }
-        self.backlinks = BacklinkLoad::Loading;
-        self.rescan_index(window, cx);
-    }
-
-    /// Query the persistent index for notes linking to the open note.
+    /// Query the persistent index for notes linking to the active note.
     pub(super) fn load_backlinks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.backlink_load_id = self.backlink_load_id.wrapping_add(1);
         let load_id = self.backlink_load_id;
@@ -67,76 +50,25 @@ impl Shell {
             Ok(paths) => BacklinkLoad::Loaded(paths),
             Err(error) => BacklinkLoad::Error(error),
         };
-        self.clamp_backlink_selection();
         cx.notify();
     }
 
-    pub(super) fn clamp_backlink_selection(&mut self) {
-        let count = match &self.backlinks {
-            BacklinkLoad::Loaded(paths) => paths.len(),
-            _ => 0,
-        };
-        self.backlink_selected = self.backlink_selected.min(count.saturating_sub(1));
-    }
-
-    /// Re-query when the pane is visible; note changes do not alter the index.
+    /// Re-query backlinks when the right panel shows them for a note.
     pub(super) fn refresh_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane == SidebarPane::Links && self.index_ready {
+        if self.panel_visible() && self.panel == PanelTab::Backlinks && self.index_ready {
             self.load_backlinks(window, cx);
         }
     }
 
-    /// Request an index refresh when the pane is visible, e.g. after a save.
+    /// Request an index refresh when the panel is visible, e.g. after a save.
     pub(super) fn reindex_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pane == SidebarPane::Links {
+        if self.panel_visible() {
             self.rescan_index(window, cx);
         }
         // A plant's leaves and roots read the same index, so a save or rename
         // while the Garden is the open surface refreshes it in place.
         if self.garden_selected() {
             self.load_garden(window, cx);
-        }
-    }
-
-    pub(super) fn move_backlink_selection(&mut self, key: &str, cx: &mut Context<Self>) {
-        let BacklinkLoad::Loaded(paths) = &self.backlinks else {
-            return;
-        };
-        let Some(last) = paths.len().checked_sub(1) else {
-            return;
-        };
-        let next = match key {
-            "up" => self.backlink_selected.saturating_sub(1),
-            "down" => (self.backlink_selected + 1).min(last),
-            "home" => 0,
-            "end" => last,
-            _ => return,
-        };
-        if next != self.backlink_selected {
-            self.backlink_selected = next;
-            cx.notify();
-        }
-    }
-
-    /// Enter or click on a backlink row: open that note.
-    pub(super) fn open_backlink(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(path) = (match &self.backlinks {
-            BacklinkLoad::Loaded(paths) => paths.get(index).cloned(),
-            _ => None,
-        }) else {
-            return;
-        };
-        // The index that produced the row can outlive the vault listing; the
-        // new-tab path opens it anyway, so Enter must reach the same note
-        // instead of doing nothing. A note deleted since indexing shows its
-        // read error in the tab.
-        if !self.open_vault_note(&path, window, cx) {
-            self.open_note(path, OpenMode::Replace, window, cx);
         }
     }
 
@@ -342,17 +274,10 @@ impl Shell {
             }
             return;
         }
-        let path = match self.pane {
-            SidebarPane::Notes => self
-                .vault
-                .as_ref()
-                .and_then(|vault| vault.selected_path().map(str::to_owned)),
-            SidebarPane::Links => match &self.backlinks {
-                BacklinkLoad::Loaded(paths) => paths.get(self.backlink_selected).cloned(),
-                _ => None,
-            },
-            SidebarPane::Garden => None,
-        };
+        let path = self
+            .vault
+            .as_ref()
+            .and_then(|vault| vault.selected_path().map(str::to_owned));
         if let Some(path) = path {
             self.open_note(path, OpenMode::NewTab, window, cx);
         }
@@ -395,11 +320,7 @@ impl Shell {
                 )
                 .into_any_element()
         } else if self.vault.is_some() {
-            match self.pane {
-                SidebarPane::Notes => self.notes_body(cx),
-                SidebarPane::Links => self.link_body(cx),
-                SidebarPane::Garden => self.notes_body(cx),
-            }
+            self.notes_body(cx)
         } else {
             empty_state("No vault open", muted).into_any_element()
         };
@@ -446,55 +367,57 @@ impl Shell {
         let background = theme.sidebar;
         let border = theme.sidebar_border;
         let on_left = self.layout.sidebar_side == SidebarSide::Left;
-        let (toggle_label, toggle_icon) = match (self.layout.sidebar, on_left) {
-            (true, true) => ("Hide sidebar", IconName::PanelLeftClose),
-            (true, false) => ("Hide sidebar", IconName::PanelRightClose),
-            (false, true) => ("Show sidebar", IconName::PanelLeftOpen),
-            (false, false) => ("Show sidebar", IconName::PanelRightOpen),
-        };
 
-        // Tasks and Calendar are main-area tabs, not sidebar panes, but they keep their
-        // place after Notes. A selected view tab lights its own cell, not Notes.
-        let tasks_selected = self.tasks_surface();
-        let calendar_selected = self.calendar_surface();
-        // A project hub is a Projects view too, so it lights the same rail cell.
-        let projects_selected = self.projects_surface() || self.hub_surface();
-        let mut cells = Vec::with_capacity(SidebarPane::ALL.len() + 3);
-        for pane in SidebarPane::ALL {
-            let active = self.pane == pane
-                && !(pane == SidebarPane::Notes
-                    && (tasks_selected || calendar_selected || projects_selected));
-            cells.push(pane_tool(pane.tab_id(), pane, active, cx));
-            if pane == SidebarPane::Notes {
-                cells.push(rail_cell(
-                    "tab-tasks",
-                    "Tasks",
-                    Icon::default().path("icons/circle-check.svg"),
-                    "Tasks - Every task in the vault".to_owned(),
-                    tasks_selected,
-                    cx,
-                    |this, window, cx| this.select_tasks(window, cx),
-                ));
-                cells.push(rail_cell(
-                    "tab-calendar",
-                    "Calendar",
-                    Icon::default().path("icons/calendar.svg"),
-                    "Calendar - Events and due tasks by day".to_owned(),
-                    calendar_selected,
-                    cx,
-                    |this, window, cx| this.select_calendar(window, cx),
-                ));
-                cells.push(rail_cell(
-                    "tab-projects",
-                    "Projects",
-                    Icon::default().path("icons/folder.svg"),
-                    "Projects - Folders with a repository or a registry entry".to_owned(),
-                    projects_selected,
-                    cx,
-                    |this, window, cx| this.select_projects(window, cx),
-                ));
-            }
-        }
+        // Five cells (D-0045): Notes shows or hides the sidebar, the rest open a view
+        // tab. A selected view lights its own cell.
+        let cells = vec![
+            rail_cell(
+                "tab-notes",
+                "Notes",
+                Icon::default().path("icons/file-text.svg"),
+                "Notes - Show or hide the notes tree".to_owned(),
+                self.layout.sidebar,
+                cx,
+                |this, _, cx| this.toggle_sidebar(cx),
+            ),
+            rail_cell(
+                "tab-home",
+                "Home",
+                Icon::default().path("icons/house.svg"),
+                "Home - Today, the inbox and what you were doing".to_owned(),
+                self.home_selected(),
+                cx,
+                |this, window, cx| this.show_home(window, cx),
+            ),
+            rail_cell(
+                "tab-tasks",
+                "Tasks",
+                Icon::default().path("icons/circle-check.svg"),
+                "Tasks - Every task in the vault".to_owned(),
+                self.tasks_selected(),
+                cx,
+                |this, window, cx| this.show_tasks(window, cx),
+            ),
+            rail_cell(
+                "tab-calendar",
+                "Calendar",
+                Icon::default().path("icons/calendar.svg"),
+                "Calendar - Events and due tasks by day".to_owned(),
+                self.calendar_selected(),
+                cx,
+                |this, window, cx| this.show_calendar(window, cx),
+            ),
+            rail_cell(
+                "tab-projects",
+                "Projects",
+                Icon::default().path("icons/folder.svg"),
+                "Projects - Folders with a repository or a registry entry".to_owned(),
+                // A project hub is a Projects view too, so it lights the same cell.
+                self.projects_selected() || self.selected_project().is_some(),
+                cx,
+                |this, window, cx| this.show_projects(window, cx),
+            ),
+        ];
 
         div()
             .id("sidebar-rail")
@@ -507,141 +430,8 @@ impl Shell {
             .when(on_left, |rail| rail.border_r_1().border_color(border))
             .when(!on_left, |rail| rail.border_l_1().border_color(border))
             .children(cells)
-            .child(div().flex_1())
-            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
-            .child(rail_cell(
-                "rail-sidebar",
-                toggle_label,
-                Icon::new(toggle_icon),
-                toggle_label.to_owned(),
-                false,
-                cx,
-                |this, _, cx| this.toggle_sidebar(cx),
-            ))
-            .child(div().h(px(scale::HAIRLINE_PX)).bg(border))
-            .child(rail_cell(
-                "rail-new-note",
-                "New note",
-                Icon::new(IconName::Plus),
-                "New note".to_owned(),
-                false,
-                cx,
-                |this, window, cx| {
-                    this.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
-                },
-            ))
-            .child(rail_cell(
-                "rail-new-folder",
-                "New folder",
-                Icon::default().path("icons/folder-plus.svg"),
-                "New folder".to_owned(),
-                false,
-                cx,
-                |this, window, cx| {
-                    this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
-                },
-            ))
             .into_any_element()
     }
-
-    pub(super) fn link_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        match &self.backlinks {
-            BacklinkLoad::Loading => empty_state("Loading links…", muted).into_any_element(),
-            BacklinkLoad::Error(error) => {
-                sidebar_error("links-error", error.clone(), cx, |this, window, cx| {
-                    this.show_links(window, cx);
-                })
-            }
-            BacklinkLoad::Loaded(paths) if paths.is_empty() => {
-                empty_state_hint("No backlinks", "No other note links here yet.", cx)
-                    .into_any_element()
-            }
-            BacklinkLoad::Loaded(paths) => {
-                let mut rows = Vec::with_capacity(paths.len());
-                let show_parent = self.sidebar_width >= SIDEBAR_METADATA_MIN;
-                for (index, path) in paths.iter().enumerate() {
-                    rows.push(backlink_row(
-                        index,
-                        path,
-                        self.backlink_selected == index,
-                        show_parent,
-                        cx,
-                    ));
-                }
-                div()
-                    .id("backlink-list")
-                    .test_support()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .overflow_y_scroll()
-                    .children(rows)
-                    .into_any_element()
-            }
-        }
-    }
-
-    /// The rail's Tasks cell: open the tab, with the sidebar shown like any rail cell.
-    pub(super) fn select_tasks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.layout.sidebar {
-            self.toggle_sidebar(cx);
-        }
-        self.show_tasks(window, cx);
-    }
-
-    /// The rail's Calendar cell: open the tab, with the sidebar shown like any rail cell.
-    pub(super) fn select_calendar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.layout.sidebar {
-            self.toggle_sidebar(cx);
-        }
-        self.show_calendar(window, cx);
-    }
-
-    /// The rail's Projects cell: open the tab, with the sidebar shown like any rail cell.
-    pub(super) fn select_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.layout.sidebar {
-            self.toggle_sidebar(cx);
-        }
-        self.show_projects(window, cx);
-    }
-
-    pub(super) fn select_pane(
-        &mut self,
-        pane: SidebarPane,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.layout.sidebar {
-            self.toggle_sidebar(cx);
-        }
-        match pane {
-            SidebarPane::Notes => self.show_notes(window, cx),
-            SidebarPane::Links => self.show_links(window, cx),
-            SidebarPane::Garden => self.show_garden(window, cx),
-        }
-    }
-}
-
-/// A sidebar pane option in the rail: icon only, with a tooltip that gives the
-/// pane's name and what it holds.
-fn pane_tool(
-    id: &'static str,
-    pane: SidebarPane,
-    active: bool,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    rail_cell(
-        id,
-        pane.label(),
-        pane.icon(),
-        format!("{} - {}", pane.label(), pane.info()),
-        active,
-        cx,
-        move |this, window, cx| this.select_pane(pane, window, cx),
-    )
 }
 
 /// One square cell of the vertical rail: an icon button that fills the rail's

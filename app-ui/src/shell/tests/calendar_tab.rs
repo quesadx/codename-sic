@@ -28,52 +28,51 @@ fn the_calendar_is_a_tab_that_survives_note_switches(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn lenses_never_change_the_calendar_surface(cx: &mut TestAppContext) {
+fn the_sidebar_never_changes_the_calendar_surface(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
 
-    for pane in [SidebarPane::Notes, SidebarPane::Links] {
+    // The Notes cell shows and hides the sidebar; the calendar stays on the surface.
+    for visible in [false, true] {
         cx.update_window(handle, |_, window, cx| {
             window.render_frame(cx);
-            shell.update(cx, |shell, cx| shell.select_pane(pane, window, cx));
+            window.click("tab-notes", cx);
             window.render_frame(cx);
             assert!(
                 window.try_find("calendar-title").is_some(),
-                "{pane:?} hid the calendar"
+                "the sidebar toggle hid the calendar"
             );
-            assert!(
-                window.try_find("tab-close:view:calendar").is_some(),
-                "{pane:?} dropped the view tab"
-            );
-            // Notes with the calendar open is the calendar's surface: its cell is lit.
-            let lit = if pane == SidebarPane::Notes {
-                "tab-calendar"
-            } else {
-                pane.tab_id()
-            };
-            assert_eq!(window.find(lit).selected(), Some(true));
-            assert_eq!(shell.read(cx).pane, pane);
-            assert!(shell.read(cx).view_active(), "{pane:?} closed it");
+            assert!(window.try_find("tab-close:view:calendar").is_some());
+            assert_eq!(window.find("tab-calendar").selected(), Some(true));
+            assert_eq!(shell.read(cx).layout.sidebar, visible);
+            assert!(shell.read(cx).view_active(), "the toggle closed it");
             assert_eq!(
                 active_path(shell.read(cx)).as_deref(),
                 Some("note.md"),
-                "{pane:?} replaced the note"
+                "the toggle replaced the note"
             );
         })
-        .expect("lens switch");
+        .expect("sidebar toggle");
         cx.run_until_parked();
+        cx.executor().advance_clock(motion::ENTER * 4);
     }
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("escape", cx);
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Notes);
-        assert!(shell.read(cx).view_active(), "Escape closed the calendar");
-        assert!(window.try_find("calendar-title").is_some());
+        assert!(
+            !shell.read(cx).view_active(),
+            "Escape must close the calendar"
+        );
+        assert!(window.try_find("calendar-title").is_none());
 
+        window.press("ctrl-shift-c", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).view_active(), "ctrl-shift-c must reopen it");
+        assert!(window.try_find("calendar-title").is_some());
         window.press("ctrl-shift-c", cx);
         window.render_frame(cx);
         assert!(!shell.read(cx).view_active(), "ctrl-shift-c must close it");
@@ -328,10 +327,9 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_none());
 
-        // Selecting a lens keeps the calendar surface; the explicit close does not.
-        window.click("tab-links", cx);
+        // The sidebar toggle keeps the calendar surface; the explicit close does not.
+        window.click("tab-notes", cx);
         window.render_frame(cx);
-        assert_eq!(shell.read(cx).pane, SidebarPane::Links);
         assert!(window.try_find("calendar").is_some());
         assert!(window.try_find("tab-close:view:calendar").is_some());
         window.press("ctrl-shift-c", cx);

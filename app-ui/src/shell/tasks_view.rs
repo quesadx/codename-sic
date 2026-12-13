@@ -59,6 +59,17 @@ impl Shell {
         stacked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.task_item_row_with(index, stacked, None, cx)
+    }
+
+    /// A task row with an action at its trailing edge, such as Home's date button.
+    pub(super) fn task_item_row_with(
+        &self,
+        index: usize,
+        stacked: bool,
+        trailing: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let TaskList::Loaded(tasks) = &self.tasks else {
             return div().into_any_element();
         };
@@ -70,12 +81,13 @@ impl Shell {
             marker: task_marker(&task.status).to_owned(),
             marker_id: format!("task-toggle-{index}"),
             toggles: true,
-            trailing: None,
+            trailing,
             title: task.title.clone(),
             context: task_context_text(task, self.task_project_title(index), &self.inbox),
             date: task_date_text(task),
             closed: task.status != TaskStatus::Todo.as_str(),
-            selected: self.task_selected == index,
+            // Home has no row keys, so no row there is the selection.
+            selected: self.task_selected == index && !self.home_selected(),
             stacked,
         };
         let actions = ItemRowActions {
