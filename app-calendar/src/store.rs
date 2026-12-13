@@ -158,6 +158,31 @@ impl CalendarStore {
         Ok(blake3::hash(text.as_bytes()))
     }
 
+    /// Retarget event links in every resource (see [`CalendarFile::retarget_links`]) and
+    /// return how many links changed. Each file is rewritten only when one did, under
+    /// the hash check, so a concurrent edit is reported rather than overwritten. Every
+    /// resource is tried; the first error is returned after the rest ran.
+    pub fn retarget_links(&self, from: &str, to: &str) -> Result<usize, StoreError> {
+        let mut changed = 0;
+        let mut first_error = None;
+        for name in self.list_calendars()? {
+            let result = self.read_calendar(&name).and_then(|mut stored| {
+                let count = stored.calendar.retarget_links(from, to);
+                if count > 0 {
+                    self.update_calendar(&name, &stored.calendar, &stored.hash)?;
+                }
+                Ok(count)
+            });
+            match result {
+                Ok(count) => changed += count,
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        first_error.map_or(Ok(changed), Err)
+    }
+
     /// Delete a resource only if it still has the hash from the last read.
     pub fn delete_calendar(&self, name: &str, expected: &Hash) -> Result<(), StoreError> {
         let path = self.resolve(name)?;

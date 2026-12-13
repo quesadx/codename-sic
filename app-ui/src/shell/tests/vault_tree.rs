@@ -212,6 +212,41 @@ fn rename_rewrites_links_and_refreshes_a_clean_tab(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn rename_moves_event_links_with_the_note_and_its_folder(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("Course/exam.md"), "exam");
+    let event = |uid: &str, link: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261120T120000Z\r\n\
+             DTSTART:20261125T100000\r\nSUMMARY:{uid}\r\nX-SIC-LINK:{link}\r\nEND:VEVENT\r\n"
+        )
+    };
+    write(
+        &temp.path().join("calendar/one.ics"),
+        &format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n{}{}END:VCALENDAR\r\n",
+            event("note", "Course/exam.md"),
+            event("folder", "Course")
+        ),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("Course/exam.md", "final", window, cx);
+            shell.rename_entry("Course", "Algorithms", window, cx);
+        });
+    })
+    .expect("rename the note, then its folder");
+    cx.run_until_parked();
+
+    let ics = fs::read_to_string(temp.path().join("calendar/one.ics")).expect("ics");
+    assert!(ics.contains("X-SIC-LINK:Algorithms/final.md"), "{ics}");
+    assert!(ics.contains("X-SIC-LINK:Algorithms\r\n"), "{ics}");
+}
+
+#[gpui_kit::test]
 fn rename_is_refused_when_a_linking_note_is_dirty(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "alpha");

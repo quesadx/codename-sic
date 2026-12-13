@@ -25,7 +25,7 @@ kept calendar event links stale by design.
   collision would redirect them, the full new path is written instead.
 - A moved note's relative Markdown links are re-based on its new folder even when their
   target did not move.
-- Event `X-SIC-LINK` paths are not rewritten; D-0040 still governs them.
+- Event `X-SIC-LINK` paths are rewritten too (D-0052).
 
 ## Consequences
 

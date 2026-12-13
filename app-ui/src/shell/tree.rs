@@ -1172,6 +1172,16 @@ impl Shell {
         if let Err(error) = app_projects::retarget(vault.root(), from, to) {
             failures.push(format!(".ksic/projects.json: {error}"));
         }
+        // Event links follow the move too (D-0052); a vault without a calendar has none.
+        match CalendarStore::open(vault.root().join(CALENDAR_DIR)) {
+            Ok(store) => {
+                if let Err(error) = store.retarget_links(from, to) {
+                    failures.push(format!("calendar: {error}"));
+                }
+            }
+            Err(StoreError::FolderNotFound(_)) => {}
+            Err(error) => failures.push(format!("calendar: {error}")),
+        }
         for rewrite in rewrites {
             match vault.write_note(&rewrite.path, &rewrite.text) {
                 Ok(hash) => self.apply_tab_text(
@@ -1188,6 +1198,9 @@ impl Shell {
         }
         self.entry_message = None;
         self.reload_tree();
+        if self.calendar_selected() {
+            self.load_calendar(window, cx);
+        }
         if self.project_folder().is_some() || self.tasks_selected() {
             self.load_projects(window, cx);
         }

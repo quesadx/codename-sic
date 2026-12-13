@@ -12,8 +12,8 @@ use jiff::civil::{Date, Time, Weekday};
 use jiff::{Span, Timestamp};
 
 use crate::{
-    CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, LINK_PROPERTY,
-    date_partial, encode_link, text, utc_partial,
+    CalendarEvent, CalendarFile, Error, EventEnd, EventTime, EventZone, LINK_PROPERTY, custom_text,
+    date_partial, decode_link, encode_link, text, utc_partial,
 };
 
 const PRODID: &str = "-//ksic//calendar//EN";
@@ -110,6 +110,29 @@ impl CalendarFile {
             1,
         );
         Self::parse(&text)
+    }
+
+    /// Point every event link at `to` when it names `from` or something inside it (D-0052).
+    /// Returns how many links changed; a trailing slash on a folder link is kept.
+    pub fn retarget_links(&mut self, from: &str, to: &str) -> usize {
+        let mut changed = 0;
+        for component in &mut self.inner.components {
+            if component.component_type != ICalendarComponentType::VEvent {
+                continue;
+            }
+            let Some(link) = custom_text(component, LINK_PROPERTY).map(decode_link) else {
+                continue;
+            };
+            let bare = link.trim_end_matches('/');
+            if let Some(rest) = bare.strip_prefix(from)
+                && (rest.is_empty() || rest.starts_with('/'))
+            {
+                let moved = format!("{to}{rest}{}", &link[bare.len()..]);
+                set_link(component, Some(&moved));
+                changed += 1;
+            }
+        }
+        changed
     }
 
     /// Replace SUMMARY and DTSTART of the VEVENT with `uid`.
@@ -400,6 +423,38 @@ mod tests {
             .next()
             .expect("event")
             .expect("valid")
+    }
+
+    #[test]
+    fn retargeting_moves_exact_and_nested_links_only() {
+        let event = |uid: &str, link: &str| {
+            format!(
+                "BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20261120T120000Z\r\n\
+                 DTSTART:20261125T100000\r\nX-SIC-LINK:{link}\r\nEND:VEVENT\r\n"
+            )
+        };
+        let text = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//t//EN\r\n{}{}{}{}END:VCALENDAR\r\n",
+            event("a", "Uni/CS101/exam.md"),
+            event("b", "Uni/CS101/"),
+            event("c", "Uni/CS1010"),
+            event("d", "Uni/CS101"),
+        );
+        let mut file = CalendarFile::parse(&text).expect("parse");
+        assert_eq!(file.retarget_links("Uni/CS101", "Uni/Algorithms"), 3);
+        let links: Vec<_> = file
+            .events()
+            .map(|event| event.expect("event").link.expect("link"))
+            .collect();
+        assert_eq!(
+            links,
+            [
+                "Uni/Algorithms/exam.md",
+                "Uni/Algorithms/",
+                "Uni/CS1010",
+                "Uni/Algorithms"
+            ]
+        );
     }
 
     #[test]

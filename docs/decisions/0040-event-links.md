@@ -38,7 +38,7 @@ already say.
 - The event's project is the nearest project folder containing its link. An event without
   a link belongs to no project. One link is deliberate: an event spanning two courses can
   link one and name the other in its title.
-- Links are not rewritten on rename or move, matching wikilinks today. A stale link is
+- (Amended by D-0052: links now follow renames.) Links are not rewritten on rename or move, matching wikilinks today. A stale link is
   visible and recoverable, not silently redirected.
 
 ## Consequences
