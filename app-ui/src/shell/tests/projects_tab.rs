@@ -485,6 +485,43 @@ fn new_project_registers_the_folder_and_writes_no_marker(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn a_timetable_line_in_new_project_makes_a_course_with_a_linked_weekly_event(
+    cx: &mut TestAppContext,
+) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
+        });
+        window.render_frame(cx);
+        window.input("Algorithms mon,wed 10:00-11:30 until 2099-05-30", cx);
+        window.press("enter", cx);
+    })
+    .expect("create a course");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("Projects/Algorithms").is_dir());
+    assert_eq!(registry_paths(temp.path()), ["Projects/Algorithms"]);
+    let events: Vec<_> = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("ics"))
+        .collect();
+    assert_eq!(events.len(), 1);
+    for part in [
+        "SUMMARY:Algorithms",
+        "X-SIC-LINK:Projects/Algorithms",
+        "BYDAY=MO,WE",
+        "UNTIL=20990530T235959",
+    ] {
+        assert!(events[0].contains(part), "{part} in {}", events[0]);
+    }
+}
+
+#[gpui_kit::test]
 fn use_folder_as_project_registers_in_place_and_refuses_a_project(cx: &mut TestAppContext) {
     let temp = project_fixture();
     fs::create_dir_all(temp.path().join("Notes")).expect("folder");

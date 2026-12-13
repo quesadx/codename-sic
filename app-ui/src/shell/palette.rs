@@ -652,9 +652,11 @@ impl Shell {
                 };
                 prompt_command(&palette.state, placeholder, "Create folder")
             }
-            PaletteMode::NewProject => {
-                prompt_command(&palette.state, "New project name", "Create project")
-            }
+            PaletteMode::NewProject => prompt_command(
+                &palette.state,
+                "Project name, or Course mon,wed 10:00-11:30 until 2027-05-30",
+                "Create project",
+            ),
             PaletteMode::UseFolder => prompt_command(
                 &palette.state,
                 "Vault folder path to use as a project",

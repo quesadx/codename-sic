@@ -154,8 +154,30 @@ impl Shell {
             cx.notify();
             return;
         }
+        // `Algorithms mon,wed 10:00-11:30 until 2027-05-30` names a course and its weekly
+        // lectures; any other text is the project name as typed.
+        let timetable = app_core::capture::parse(name, jiff::ZonedDateTime::now().date());
+        let timetable = (timetable.repeat.is_some() && timetable.time.is_some())
+            .then_some(timetable)
+            .filter(|capture| valid_entry_name(&capture.title));
+        let name = timetable.as_ref().map_or(name, |capture| &capture.title);
         let folder = format!("{PROJECTS_DIR}/{name}");
-        self.add_project(window, cx, |vault| app_projects::create(vault, &folder));
+        let Some(created) =
+            self.add_project(window, cx, |vault| app_projects::create(vault, &folder))
+        else {
+            return;
+        };
+        if let Some(capture) = timetable {
+            match self.store_capture_event(&capture, Some(&created)) {
+                Ok(()) => self.load_calendar(window, cx),
+                Err(error) => self.show_notice(
+                    Notice::danger(format!(
+                        "Created {created}, but the timetable was not saved: {error}"
+                    )),
+                    cx,
+                ),
+            }
+        }
     }
 
     /// Register an existing vault folder as a project and open its hub.
@@ -181,15 +203,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
         add: impl FnOnce(&Vault) -> Result<String, app_projects::CreateError>,
-    ) {
+    ) -> Option<String> {
         if let Some(issue) = self.prompt_guard() {
             self.entry_message = Some(issue);
             cx.notify();
-            return;
+            return None;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             self.close_palette(window, cx);
-            return;
+            return None;
         };
         match add(&vault) {
             Ok(folder) => {
@@ -197,10 +219,12 @@ impl Shell {
                 self.close_palette(window, cx);
                 self.reload_tree();
                 self.open_project_folder(&folder, window, cx);
+                Some(folder)
             }
             Err(error) => {
                 self.entry_message = Some(error.to_string());
                 cx.notify();
+                None
             }
         }
     }

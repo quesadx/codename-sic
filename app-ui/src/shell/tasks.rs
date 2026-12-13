@@ -533,31 +533,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (Some(time), Some(date)) = (&capture.time, capture.due) else {
+        if capture.time.is_none() || capture.due.is_none() {
             return;
-        };
+        }
         let anchor = self.selected_project().map(str::to_owned).or_else(|| {
             let tab = self.tabs.get(self.selected?)?;
             Some(tab.as_note()?.path.clone())
         });
-        let fields = EventFields {
-            summary: capture.title.clone(),
-            date,
-            time: Some(time.start),
-            end: time.end_or_hour(),
-            // An anchor the vault does not list stays unlinked rather than failing.
-            link: anchor.and_then(|anchor| self.event_link(&anchor).ok().flatten()),
-            categories: Vec::new(),
-        };
-        let uid = calendar::new_event_uid();
-        let written = match &capture.repeat {
-            Some(repeat) => {
-                CalendarFile::from_weekly_event(&uid, &fields, &repeat.days, repeat.until)
-                    .map_err(|error| error.to_string())
-                    .and_then(|file| self.store_new_event(&uid, &file))
-            }
-            None => self.create_event(&uid, &fields),
-        };
+        let written = self.store_capture_event(capture, anchor.as_deref());
         match written {
             Ok(()) => {
                 self.capture_message = None;
@@ -569,6 +552,35 @@ impl Shell {
                 self.capture_message = Some(message);
                 cx.notify();
             }
+        }
+    }
+
+    /// Write a capture's event, one-off or weekly, linked to `anchor` when the vault lists it.
+    pub(super) fn store_capture_event(
+        &self,
+        capture: &app_core::capture::Capture,
+        anchor: Option<&str>,
+    ) -> Result<(), String> {
+        let (Some(time), Some(date)) = (&capture.time, capture.due) else {
+            return Err("An event needs a time.".to_owned());
+        };
+        let fields = EventFields {
+            summary: capture.title.clone(),
+            date,
+            time: Some(time.start),
+            end: time.end_or_hour(),
+            // An anchor the vault does not list stays unlinked rather than failing.
+            link: anchor.and_then(|anchor| self.event_link(anchor).ok().flatten()),
+            categories: Vec::new(),
+        };
+        let uid = calendar::new_event_uid();
+        match &capture.repeat {
+            Some(repeat) => {
+                CalendarFile::from_weekly_event(&uid, &fields, &repeat.days, repeat.until)
+                    .map_err(|error| error.to_string())
+                    .and_then(|file| self.store_new_event(&uid, &file))
+            }
+            None => self.create_event(&uid, &fields),
         }
     }
 
