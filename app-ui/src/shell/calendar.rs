@@ -796,8 +796,7 @@ impl Shell {
             .outline()
             .w_full()
             // Left-aligned like the Time input beside it and the Link select below.
-            .justify_start()
-            .label(date_text.clone())
+            .child(div().w_full().text_left().child(date_text.clone()))
             .accessibility_label(format!("Event date, {date_text}"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_event_date_picker(window, cx);
