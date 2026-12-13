@@ -1,7 +1,6 @@
 # ksic — development plan
 
-Status: M15 overhaul in progress (M15-001…M15-009 done), D-0046 accepted, D-0045/D-0047/D-0048 proposed and awaiting acceptance (tasks
-M15-010…M15-011 are `todo`; plan in [plans/overhaul.md](plans/overhaul.md)); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 still `proposed`, awaiting acceptance); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -16,8 +15,8 @@ M9-011 made first-run setup one decision on 2026-12-12; M14 garden view done
 (M13-001, 2026-12-10); M6 done
 (M6-001–M6-006, gate met 2026-11-26), M5 done (M5-001–M5-005, gate met 2026-11-26;
 board/timeline and forge follow-ups superseded by M10), M4 done (M4-001–M4-009, gate met
-2026-11-25). Projects are folders with one optional repo path and Open, and events can
-link to one vault path (D-0040, D-0041).
+2026-11-25). Projects are registry or `.git` folders with a hub, and events can
+link to one vault path (D-0040, D-0046).
 Remote sync (WebDAV/Nextcloud, Google Drive and CalDAV) is disabled in the app and
 deferred post-v1 (D-0034); its code stays dormant in the workspace. Product:
 [PRODUCT.md](PRODUCT.md). Stack: [../stack_revision_2.md](../stack_revision_2.md).
@@ -381,7 +380,7 @@ note, and the status line carries name, references and last edit. Reuses the ind
 
 ## M15 — Overhaul
 
-Gate: not met (M15-001…M15-009 done). The sidebar navigates and the main area shows: everything in the main area
+Gate: **met on 2026-12-12 (M15-001…M15-011 done).** The sidebar navigates and the main area shows: everything in the main area
 is a tab (D-0045). A project is a registry entry or a `.git` folder with a hub, and ksic
 writes no marker in project folders (D-0046). Tasks and events share one input, date
 picker and row (D-0047). Everything ksic remembers lives in `.ksic/`, and capture routes
@@ -405,8 +404,7 @@ gate walkthrough is in [plans/overhaul.md](plans/overhaul.md) and M15-011.
 
 Each of 004, 006 and 007 removes one sidebar pane so every merge leaves the app coherent;
 008 is isolated behind 007; 009 lands last because it needs every view to exist. D-0046
-amends D-0041 (repository state returns, read-only). The M15 amendments to DESIGN land
-in M15-011; until then DESIGN describes the shipped app.
+amends D-0041 (repository state returns, read-only). DESIGN, PRODUCT and README describe the overhauled app (M15-011).
 
 ## M9 — Live Preview (post-release, spike-gated)
 

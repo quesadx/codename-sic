@@ -82,67 +82,65 @@ so zoom scales the whole app.
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): the six pane options (Notes,
-  Tasks, Calendar, Projects, Links, Garden) as 32px square cells at the top, then a
-  hairline, the Hide/Show sidebar cell, a hairline, and New note and New folder pinned
-  to the bottom. The active option is filled, the others take a hover fill, and every
-  cell has a tooltip naming the pane and what it holds. The rail stays when the sidebar
-  hides, so its toggle, a pane cell or the View menu brings the sidebar back. The rail
-  shares the sidebar fill and is cut from the pane body by a hairline.
-- Everything in the main area is a tab (D-0045): a note is one tab per file, Calendar
-  and Garden are one tab each, and a project page is one tab per project folder.
-  Opening what is already open selects its tab, and the strip keeps the order tabs were
-  opened in; the open tabs, their order and the selected tab persist in
-  `.ksic/workspace.json`. The sidebar panes (Notes, Tasks, Projects, Links) only choose
-  what the sidebar lists: selecting one may load data and move focus, but it never
-  changes the selected tab. The Calendar and Garden rail cells and a project row open or
-  select their tab and leave the others in the strip. A tab's close control, `ctrl-w` or
-  (Calendar) `ctrl-shift-c` closes it, and the main area returns to the note you were
-  in, else the nearest tab. When a view is selected, choosing Notes focuses the tree and
-  Escape from a pane returns to Notes without closing the view.
+  follows the sidebar when View moves it to the right): five 32px square cells at the
+  top (Notes toggles the sidebar; Home, Tasks, Calendar and Projects open their tabs), a
+  hairline, and New note and New folder pinned to the bottom. The active cell is filled,
+  the others take a hover fill, and every cell has a tooltip. Garden is reachable from
+  the palette and Home only. The rail shares the sidebar fill and is cut from the
+  content by a hairline. The sidebar navigates, the main area shows, and everything in
+  the main area is a tab (D-0045).
+- Tabs: a note is one tab per file, each view (Home, Tasks, Calendar, Projects, Garden)
+  is a singleton and a project hub is one tab per project folder. Opening what is
+  already open selects its tab; the strip keeps the order tabs were opened in, and the
+  open tabs, their order and the selected tab persist in `.ksic/workspace.json`. Closing
+  a tab returns to the note you were in, else the nearest tab.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
-  (clamped to 160–480px, double-click the edge to reset), holding a flush 24px-row
-  list. Notes is a folder tree, folders before notes at every level, 12px of indent
-  per level, a chevron that folds a folder (the folded set persists in the workspace
-  state) and the Markdown suffix hidden. A note row is its name only; folders and notes
-  share one text column so the eye scans one edge. A project folder carries one muted
-  14px mark after its name: the GitHub or GitLab brand for a repository hosted there,
-  a git branch for another or remote-less repository, and a folder for a project with
-  no repository linked yet. The `_project.md` marker is plumbing, not a tree row: the
-  project page title opens it. A project row in the Projects pane shows its open task
-  count at the trailing edge when it has any, and the folder path only when titles
-  collide. Tasks and Projects pin one primary action at the
-  bottom of the list (Capture task, New project); the Calendar Day list has none.
-  Right-click a note for Open / Open in new tab / Rename / Reveal / Move to trash, a
-  folder for Open project (when marked) / New note / New folder / Use as project /
-  Rename / Reveal / Move to trash, and the empty list for the two create actions; the
-  File menu repeats them for keyboard users. Moving to trash renames the entry into
-  `.trash/` in the vault and closes its
-  tabs; a dirty buffer refuses it. The rail's Hide/Show cell or the View menu hides
-  the sidebar, which can also move to the right edge; the choice persists. The status
-  bar counts the active pane; the rail's filled cell marks which one.
-- Tasks is one pane with a 24px **By project** / **By due** header. By project is the
-  inventory: every task grouped by project folder, closed rows muted. By due is the plan:
-  open tasks in Overdue / Today / Tomorrow / each date / No due date. The header stays
-  visible in the empty and error states; By due's empty state offers **Show all tasks**
-  when closed tasks exist. The grouping persists in `.ksic/workspace.json`.
+  (clamped to 160-480px, double-click the edge to reset). It is the Notes tree only: a
+  flush 24px-row list, folders before notes at every level, 12px of indent per level, a
+  chevron that folds a folder (the folded set persists in the workspace state) and the
+  Markdown suffix hidden. Selecting a folder or note never opens another view. A project
+  folder (a registry entry or a `.git` folder) carries one muted 14px mark after its
+  name: the GitHub or GitLab brand for a repository hosted there, a git branch for
+  another or remote-less repository, and a folder otherwise. `calendar/` and `.ksic/` are
+  not tree rows, Garden plants, search hits or tab titles. Right-click a note for Open /
+  Open in new tab / Rename / Reveal / Move to trash, a folder for Open project (when it
+  is one) / New note / New folder / Use folder as project / Rename / Reveal / Move to
+  trash, and the empty list for the two create actions; the File menu repeats them for
+  keyboard users. Moving to trash renames the entry into `.trash/` in the vault and
+  closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
+  hides the sidebar, which can also move to the right edge; the choice persists.
+- Right panel: Backlinks and Outline for the active note, toggled from the View menu or
+  the palette. It exists only while a note tab is active, and keeps its open or closed
+  state while a view tab is selected.
+- Home answers "what now?": Today (tasks due or overdue and today's events), the Inbox
+  card (open undated vault-inbox items with toggle, date picker and open source), recent
+  projects, recent notes and a quiet Garden link. With no restored tabs the app opens
+  Home.
+- Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done, a
+  project chip and a By project toggle; the filter and group persist in
+  `.ksic/workspace.json`. Rows are the shared item row: marker (checkbox, or time for an
+  event), the whole title, `project - note`, date; the metadata wraps under the title
+  when narrow. `d` opens the due-date picker (Today / Tomorrow / Next week / Pick / No
+  date), `shift-d` clears it.
+- Capture is one prompt for tasks and events: `Call mom fri !high` is a task, `Exam fri
+  14:00-16:00` an event. A live line names the kind and date before Enter, `\` escapes the
+  parse, and the target line reads `Add to <note>`: the note you are in, else the vault
+  inbox (`inbox` in `.ksic/settings.json`, default `Inbox.md`).
 - Calendar: a 32px header with previous/title/next, Today, a category filter when the
-  loaded events define categories, New event, Month/Week and close; the grid fills the
-  pane. The sidebar's Calendar pane is the Day list: open tasks due the selected day,
-  then all-day events, then timed events by time. Event rows show their categories as
-  muted text beside the title. A task marker toggles in place and stops the row click;
-  the row opens the source note; an event row opens the editor. The day header
-  counts open tasks and events, and "Nothing on this day" appears only when both are
-  empty. The month grid marks a day with open due tasks with a 4px accent square. The
-  empty calendar says No events yet and offers New event; saving creates `calendar/`.
+  loaded events define categories, New event and Month/Week; the grid fills the tab and
+  the Day panel is its right column (under the grid when narrow). A month cell lists up
+  to three items, events then due tasks, then `+n`; today stays accent. The Day panel
+  lists open tasks due that day, then all-day events, then timed events, as shared item
+  rows; a task marker toggles in place, an event row opens the editor. The empty
+  calendar says No events yet and offers New event; saving creates `calendar/`.
 - Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
   directory and file name, or the full path when those collide. There is no second
-  header row under the tabs. The open calendar or project is the last tab, named
-  Calendar or the project title: it stays in the strip while a note is active, clicking
-  it returns to that surface, and its close control closes the view.
+  header row under the tabs. View tabs (Home, Tasks, Calendar, Projects, Garden, a
+  project hub) sit in the same strip, named for the view or the project, and their close
+  control closes the view.
 - Editor: the buffer starts directly under the tab strip. Readable line width (View
   menu, on by default) centers note text in a 672px column with side padding; with it
   off the buffer uses the full pane width. The reading view shares the same measure,
@@ -162,26 +160,26 @@ so zoom scales the whole app.
   or its name, or Enter, opens the note. The status bar carries the name, reference
   count and last edit, and the empty garden offers New note. The content scrolls
   vertically and uses only theme colours and 1px lines.
-- Project page: a 32px header that wraps when narrow, with back, the folder-name title
-  (opens the project note), the muted folder path when it adds a parent (a top-level
-  project repeats its title and omits it), New note, New task, New event and close; the
-  header takes the content fill so it joins the project tab, as the calendar does. Under
-  it, one repository line: a branch mark, the declared path and an **Open** action, or a
-  single **Link repository** action when none is linked. Then the project's open tasks
-  under a `Tasks - n open` heading in the Tasks group-header style, the closed-task count
-  trailing on that same line, and the linked upcoming events under an Events heading when
-  any exist; an empty Events section is omitted instead of holding an empty line. Closed
-  tasks are not rows and there is no notes list: the tree is the index. Escape returns to
-  the previous note; back returns to the project list. There is no status, board,
-  timeline, milestones or owners surface.
+- Project hub: a 32px header that wraps when narrow, with the project name, the muted
+  folder path when it adds a parent, New note, New task, New event and close; it takes the
+  content fill so it joins its tab. One scrolling column follows: Overview (the registry
+  description, edited in place, then the folder's `README.md` read-only), Progress (`n of
+  m done`, next due), Open tasks, Events, Recent notes (last 8 edited) and Repository
+  (path, Open, branch, changed count, ahead/behind, last 3 commits from a background
+  read-only snapshot). A repository project hides Open tasks and Progress, because ksic
+  never writes inside a repo; its New task goes to the vault inbox and says so. A folder
+  that no longer exists shows as missing with a Remove project action. The Projects tab
+  lists one row per project (open tasks, next due, last activity, repository mark),
+  newest first, with a search box and an empty state offering New project and Use folder
+  as project. Escape returns to the previous note.
 - Toolbars, pane headers and the top bar share the sidebar fill, except the calendar and
-  project headers, which take the content fill so they join their dashboard tabs; the
+  hub headers, which take the content fill so they join their view tabs; the
   status bar uses the darker chrome fill. Both are cut by a hairline. The status bar is one 24px line of
-  12px metadata carrying the active pane's count and the note's word count on the left,
+  12px metadata carrying the active tab's count and the note's word count on the left,
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. The command palette lists notes, search, capture, every pane, Tasks by due,
+  backdrop. The command palette lists notes, search, capture, every view (Garden included), Open inbox, Tasks by due,
   both task groupings, New calendar event, ICS and quit. The event form has categories
   and a grouped Link select; both show their values as one line. A recurring event's
   editor shows a muted "Series - only the stored occurrence is shown" line; a short
@@ -207,8 +205,17 @@ so zoom scales the whole app.
 - The workspace window has a 640×480 minimum. The setup window opens at 720×600 as a
   dialog, resizes down to 560×480, and keeps its form in a centred 480px column: a
   window manager that gives it more room adds background rather than wider fields.
-  Calendar and project headers wrap to a second row instead of clipping when the
+  Calendar and hub headers wrap to a second row instead of clipping when the
   content pane is narrow.
+
+## Storage
+
+Everything ksic remembers about a vault is JSON in `<vault>/.ksic/` (D-0048):
+`settings.json`, `keymap.json` and `projects.json` are durable and commit with the vault;
+only `workspace.json` (tabs, filters, layout) is disposable, so delete that one file to
+reset the layout. ksic writes `.ksic/.gitignore` listing `workspace.json`. A vault
+without its own `settings.json` or `keymap.json` reads the config-directory file. ksic
+writes no marker or metadata inside a project folder, and never creates a file in a repo.
 
 ## Motion
 

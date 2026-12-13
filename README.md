@@ -3,7 +3,7 @@
 A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
 and projects. Built in Rust on GPUI, aimed at developers.
 
-**Status:** M7 editor v1 in progress: installable build, full-text search, wikilinks.
+**Status:** M15 overhaul: tab-based navigation, project hubs, one capture prompt. See [docs/PLAN.md](docs/PLAN.md).
 
 ## Development
 
@@ -76,8 +76,10 @@ The vault argument is optional; without it the app uses `settings.json`.
 
 ## Configuration
 
-The desktop app reads optional `settings.json` and `keymap.json` from the `ksic`
-config directory (`$XDG_CONFIG_HOME/ksic` on Linux, or `$KSIC_CONFIG_DIR` when set).
+The desktop app reads optional `settings.json` and `keymap.json` from `<vault>/.ksic/`,
+falling back to the `ksic` config directory (`$XDG_CONFIG_HOME/ksic` on Linux, or
+`$KSIC_CONFIG_DIR` when set). `.ksic/projects.json` holds the project registry and
+`.ksic/workspace.json` the open tabs; only `workspace.json` is disposable.
 The files support JSONC comments and trailing commas. Missing or broken files fall
 back to defaults; the app never creates or rewrites them.
 
@@ -137,14 +139,14 @@ Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. 
 zoom is kept in the app state directory, not in `settings.json`.
 
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
-`.ics` file per event) and lives in the Calendar pane next to Notes, Tasks, Projects and
-Links; `ctrl-shift-c` opens or closes it. The pane lists the selected day's events
-beside the month or week grid, and its New event action creates the folder on first
-save. An event can link to one project folder, folder or note; the Day list shows a
-clickable leaf and the project page lists that project's upcoming linked events. The
-project page's repository row is the path with Open, not a git status view. See
-[D-0021](docs/decisions/0021-calendar-views.md) and
-[D-0040](docs/decisions/0040-event-links.md).
+`.ics` file per event); it opens as a tab from the rail, and `ctrl-shift-c` toggles it.
+The tab shows the month or week grid with the selected day's events and due tasks beside
+it; New event creates the folder on first save. An event can link to one project folder,
+folder or note, and that project's hub lists it. A project is a folder in
+`.ksic/projects.json` or holding a `.git`; its hub shows repository state read-only. See
+[D-0021](docs/decisions/0021-calendar-views.md),
+[D-0040](docs/decisions/0040-event-links.md) and
+[D-0046](docs/decisions/0046-project-hub-registry.md).
 
 ## Docs
 

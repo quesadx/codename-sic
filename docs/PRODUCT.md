@@ -33,7 +33,7 @@ in a project folder with an optional repository link.
 - **v0.3:** M5 — linked repositories, then M10 rebuilds projects as vault folders
   before the first public release.
 - **v1.0:** M7 + M10 + M11 + M12 — installable editor with search and wikilinks, folder
-  projects, one Tasks pane with By project / By due, a Calendar Day list on the same date
+  projects, one Tasks view, a Calendar with a Day panel on the same date
   axis, and a course workspace where events link to a vault path. Live Preview (M9) is
   post-release; exports, updater, extra packaging and remote sync are post-v1.
 
@@ -54,9 +54,9 @@ when the code does not move.
 
 Developers work in existing git repositories of `.md` files, often created in Obsidian
 (`.obsidian/` preserved but ignored). A vault is a folder created or chosen in the
-first-run setup, passed as the first argument, or set in `settings.json`; config lives
-in `$XDG_CONFIG_HOME/ksic` (`$KSIC_CONFIG_DIR` overrides), and `keymap.json` rebinds
-actions. The calendar reads a
+first-run setup, passed as the first argument, or set in `settings.json`; per-vault
+settings and `keymap.json` live in `<vault>/.ksic/`, with the config directory
+(`$XDG_CONFIG_HOME/ksic`, `$KSIC_CONFIG_DIR` overrides) as fallback. The calendar reads a
 vault `calendar/` folder as a vdir collection of `.ics` files. Development and primary
 verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu,
 macOS and Windows. GNOME blocks screenshots on the Wayland host, so UI evidence is
@@ -71,27 +71,34 @@ captured under X11.
 - **Editor:** raw/code mode and an Obsidian-style live preview; quick, no webview.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
+- **Navigation:** the sidebar is the Notes tree; everything else opens as a tab (Home,
+  Tasks, Calendar, Projects, Garden, a project hub). The rail has five cells; the tabs
+  restore on reopen. Home answers "what now?": today's tasks and events, the inbox, recent
+  projects and notes.
 - **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority); one
-  pane grouped by project folder or by due date; due-date editing; VTODO mapping.
-- **Calendar:** local vdir `.ics` calendars, month and week grids, a Day list that pairs
-  events with open tasks due that day, multi-day events, reminders while the app runs,
-  ICS import/export. An event may link to one project folder, folder or note through a
-  grouped picker; the Day list shows the link's leaf and opens the note or project.
-  Events carry free-text categories, and the calendar filters by them. Recurrence is
-  marked, not expanded: only the stored occurrence is shown. CalDAV sync is deferred
-  (D-0034).
-- **Projects:** a vault folder with a `_project.md` marker and one optional `repo:`
-  path; the page is the folder's work surface — upcoming linked events, open tasks, a
-  closed-task count, the repository path with Open, and the actions to add work. A
-  semester is a plain folder containing course project folders. The Notes tree is the
-  index and marks project folders.
+  Tasks tab with Today / Upcoming / Overdue / No date / Done filters and a project chip;
+  hand-typed `due:` dates are read. Capture is one prompt: `Call mom fri !high` writes a
+  task to the note you are in, else the vault inbox; `Exam fri 14:00-16:00` writes a
+  linked event instead. VTODO mapping.
+- **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
+  Day panel beside them (events and open tasks due that day), multi-day events,
+  reminders while the app runs, ICS import/export. An event may link to one project
+  folder, folder or note through a grouped picker. Events carry free-text categories,
+  and the calendar filters by them. Recurrence is marked, not expanded. CalDAV sync is
+  deferred (D-0034).
+- **Projects:** a folder listed in `.ksic/projects.json` or holding a `.git`; ksic writes
+  nothing inside it. Each has a hub tab: description, README, progress, open tasks,
+  events, recent notes and read-only repository state. A semester is a plain folder
+  containing course project folders.
 - **Command palette:** every command reachable by keyboard.
 
 ### Data rules
 
-- Markdown and iCalendar files are the truth; the SQLite index is disposable.
+- Markdown and iCalendar files are the truth; the SQLite index is disposable. Other
+  state is JSON in the vault's `.ksic/`; only `workspace.json` is disposable.
 - Tasks and project membership live in the files, not only in the database; a project
-  is a folder, so moving a note changes its project.
+  is a folder, so moving a note changes its project. A task or event belongs to the
+  project containing its note or link.
 - An event's optional link is one vault-relative path stored in its `.ics`; the event
   belongs to the nearest project folder containing that path. Renaming a target leaves a
   recoverable stale link rather than rewriting the calendar behind the user's back.

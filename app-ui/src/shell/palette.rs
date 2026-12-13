@@ -637,7 +637,7 @@ impl Shell {
             PaletteMode::UseFolder => prompt_command(
                 &palette.state,
                 "Vault folder path to use as a project",
-                "Use as project",
+                "Use folder as project",
             ),
             PaletteMode::ProjectDescription => prompt_command(
                 &palette.state,

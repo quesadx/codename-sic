@@ -676,14 +676,14 @@ fn folder_menu(
         );
     }
     if can_mark {
-        menu = menu.item(
-            PopupMenuItem::new("Use as project").on_click(move |_, window, cx| {
+        menu = menu.item(PopupMenuItem::new("Use folder as project").on_click(
+            move |_, window, cx| {
                 let folder = mark_path.to_string();
                 let _ = mark.update(cx, |this, cx| {
                     this.use_folder_as_project(&folder, window, cx)
                 });
-            }),
-        );
+            },
+        ));
     }
     menu.item(
         PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {

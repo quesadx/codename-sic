@@ -210,7 +210,7 @@ impl Shell {
         self.project_folders().iter().any(|known| known == folder)
     }
 
-    /// Whether the folder menu should offer Use as project: a real folder that is
+    /// Whether the folder menu should offer Use folder as project: a real folder that is
     /// not a project yet.
     pub(super) fn can_use_as_project(&self, folder: &str) -> bool {
         self.vault.as_ref().is_some_and(|view| {

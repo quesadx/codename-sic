@@ -874,7 +874,10 @@ fn project_folders_carry_a_tree_marker_and_open_from_the_menu(cx: &mut TestAppCo
         window.render_frame(cx);
         let rows = menu_rows(window);
         assert!(rows.contains(&"Open project".to_owned()), "{rows:?}");
-        assert!(!rows.contains(&"Use as project".to_owned()), "{rows:?}");
+        assert!(
+            !rows.contains(&"Use folder as project".to_owned()),
+            "{rows:?}"
+        );
         let mut menu = window.within("folder-Projects/Sic");
         let open = menu
             .find_all_by_role(Role::MenuItem)

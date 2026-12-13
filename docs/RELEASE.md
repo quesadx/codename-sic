@@ -1,3 +1,19 @@
+# Release note — M15 overhaul
+
+- Tasks, Calendar, Projects, Home and Garden are tabs; the sidebar is the Notes tree and
+  the rail has five cells.
+- **`_project.md` is no longer a project marker.** A folder is a project if it holds a
+  `.git` or is in `.ksic/projects.json`. A non-repository folder that was a project only
+  through its marker must be re-added once with **Use folder as project**; the note stays
+  as an ordinary note and nothing is deleted.
+- **`.ksic/` now holds durable files:** `settings.json`, `keymap.json` and `projects.json`
+  commit with the vault; only `workspace.json` is disposable. ksic writes
+  `.ksic/.gitignore` for it. Vaults without their own settings or keymap still read the
+  config-directory files.
+- Capture is one prompt for tasks and events, and goes to the note you are in, else the
+  vault inbox. ksic no longer creates a per-folder `Inbox.md` or writes inside a repo.
+- Keymap action names are unchanged, so existing bindings keep working.
+
 # Release note — one task pane, a shared date axis and project folders
 
 This release simplifies the task and date surfaces: Tasks is one pane, the Calendar Day
