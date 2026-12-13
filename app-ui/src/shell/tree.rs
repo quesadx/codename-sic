@@ -920,6 +920,7 @@ impl Shell {
         &mut self,
         title: &str,
         folder: Option<&str>,
+        template: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -941,7 +942,12 @@ impl Shell {
                 self.close_palette(window, cx);
                 return;
             };
-            match view.vault.create_note(&relative, "") {
+            let text = template
+                .and_then(|path| view.vault.read_note(path).ok())
+                .map_or_else(String::new, |note| {
+                    fill_template(&note.text, title, jiff::ZonedDateTime::now().date())
+                });
+            match view.vault.create_note(&relative, &text) {
                 Ok(_) => Ok(()),
                 // Existing notes are opened, never overwritten.
                 Err(VaultError::AlreadyExists(_)) => Ok(()),
@@ -964,6 +970,33 @@ impl Shell {
                 cx.notify();
             }
         }
+    }
+
+    /// `New note from template`: pick a note from `Templates/`, then name the new one.
+    pub(super) fn new_from_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.template_choices().is_empty() {
+            self.close_palette(window, cx);
+            self.show_notice(
+                Notice::danger("No templates: add notes to a Templates folder.".to_owned()),
+                cx,
+            );
+            return;
+        }
+        self.open_palette(PaletteMode::Templates, window, cx);
+    }
+
+    /// The notes in the vault's top-level `Templates` folder.
+    pub(super) fn template_choices(&self) -> Vec<String> {
+        self.vault.as_ref().map_or_else(Vec::new, |view| {
+            view.notes
+                .iter()
+                .filter(|path| {
+                    path.strip_prefix("Templates/")
+                        .is_some_and(|rest| !rest.contains('/'))
+                })
+                .cloned()
+                .collect()
+        })
     }
 
     /// Create a folder at the prompt's parent; it opens folded.
@@ -1413,6 +1446,14 @@ pub(super) fn join_path(parent: Option<&str>, name: &str) -> String {
         Some(parent) => format!("{parent}/{name}"),
         None => name.to_owned(),
     }
+}
+
+/// Fill a template: `{{title}}` is the new note's name, `{{date}}` today.
+// shortcut: two fixed variables and no escaping, upgrade when templates need more.
+fn fill_template(text: &str, title: &str, today: jiff::civil::Date) -> String {
+    let name = title.rsplit('/').next().unwrap_or(title);
+    text.replace("{{title}}", name)
+        .replace("{{date}}", &today.to_string())
 }
 
 #[cfg(test)]

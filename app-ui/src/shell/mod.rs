@@ -102,7 +102,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 26] = [
+const COMMANDS: [(&str, CommandId); 27] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -129,6 +129,7 @@ const COMMANDS: [(&str, CommandId); 26] = [
     ("Import ICS", CommandId::ImportIcs),
     ("Export ICS", CommandId::ExportIcs),
     ("Open daily note", CommandId::OpenDailyNote),
+    ("New note from template", CommandId::NewFromTemplate),
     ("Set repositories folder", CommandId::SetReposRoot),
     ("Quit", CommandId::Quit),
 ];
@@ -161,6 +162,7 @@ enum CommandId {
     CaptureTask,
     OpenInbox,
     OpenDailyNote,
+    NewFromTemplate,
     SetDueDate,
     ClearDueDate,
     NewEvent,
@@ -986,6 +988,8 @@ struct Palette {
     target: Option<String>,
     /// Capture only: why the target is the inbox instead of the note you are in.
     hint: Option<String>,
+    /// New note only: the template whose text the note starts from.
+    template: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1005,6 +1009,8 @@ enum PaletteMode {
     ExportIcs,
     /// Pick one repository under `repos_root` for the open project.
     Repos,
+    /// Pick a note from `Templates/` before the new-note prompt.
+    Templates,
 }
 
 impl Shell {

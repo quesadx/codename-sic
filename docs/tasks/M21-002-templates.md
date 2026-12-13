@@ -2,7 +2,7 @@
 id: M21-002
 title: Notes from templates
 phase: M21
-status: doing
+status: done
 depends_on: []
 branch: task/M21-002-templates
 ---
@@ -21,11 +21,21 @@ folder (YAGNI until someone keeps templates elsewhere), applying one to the dail
 
 ## Acceptance criteria
 
-- [ ] The command lists `Templates/*.md`; with none it says where to put them.
-- [ ] Choosing one opens the new-note prompt; Enter writes the note with the variables
+- [x] The command lists `Templates/*.md`; with none it says where to put them.
+- [x] Choosing one opens the new-note prompt; Enter writes the note with the variables
       replaced and opens it. An existing note is opened, never overwritten.
-- [ ] `./scripts/check.sh` green.
+- [x] `./scripts/check.sh` green.
 
 ## Log
 
 - 2026-12-13 agent: started.
+- 2026-12-13 agent: `PaletteMode::Templates` lists top-level `Templates/*.md`; choosing one
+  opens the ordinary new-note prompt with `Palette.template` set (it dies with the palette,
+  so nothing stale), and `create_note` fills `{{title}}`/`{{date}}`. Tests:
+  `a_note_from_a_template_fills_title_and_date_and_never_overwrites`,
+  `new_from_template_without_templates_says_where_to_put_them`. `./scripts/check.sh` green.
+
+## Result
+
+`New note from template` works from the palette. Shortcut (commented in `tree.rs`): two
+fixed variables, no escaping.

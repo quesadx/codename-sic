@@ -931,7 +931,7 @@ fn creating_a_note_in_a_folded_folder_unfolds_it(cx: &mut TestAppContext) {
         window.render_frame(cx);
         shell.update(cx, |shell, cx| {
             shell.toggle_folder("folder", cx);
-            shell.create_note("gamma", Some("folder"), window, cx);
+            shell.create_note("gamma", Some("folder"), None, window, cx);
         });
         window.render_frame(cx);
         assert_eq!(window.find("note-2").label(), Some("folder/gamma.md"));
@@ -1131,4 +1131,80 @@ fn an_unreadable_vault_file_warns_and_is_left_alone(cx: &mut TestAppContext) {
         fs::read_to_string(vault.path().join(".ksic/settings.json")).expect("settings"),
         broken
     );
+}
+
+#[gpui_kit::test]
+fn a_note_from_a_template_fills_title_and_date_and_never_overwrites(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("Templates/Lecture.md"),
+        "# {{title}}\n\nDate: {{date}}\n",
+    );
+    write(&temp.path().join("Uni/Week 2.md"), "kept");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let today = jiff::ZonedDateTime::now().date();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.new_from_template(window, cx));
+        assert_eq!(
+            shell
+                .read(cx)
+                .palette
+                .as_ref()
+                .map(|palette| palette.ranked.clone()),
+            Some(vec!["Templates/Lecture.md".to_owned()])
+        );
+        shell.update(cx, |shell, cx| {
+            shell.confirm_palette(IndexPath::default().row(0), window, cx)
+        });
+        window.render_frame(cx);
+        window.input("Week 3", cx);
+        window.press("enter", cx);
+    })
+    .expect("create from the template");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Week 3.md")).expect("note"),
+        format!("# Week 3\n\nDate: {today}\n")
+    );
+
+    // An existing note is opened as it is, never replaced by the template.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.create_note("Uni/Week 2", None, Some("Templates/Lecture.md"), window, cx)
+        });
+    })
+    .expect("create over an existing note");
+    cx.run_until_parked();
+    assert_eq!(
+        fs::read_to_string(temp.path().join("Uni/Week 2.md")).expect("note"),
+        "kept"
+    );
+}
+
+#[gpui_kit::test]
+fn new_from_template_without_templates_says_where_to_put_them(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.new_from_template(window, cx));
+    })
+    .expect("no templates");
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(shell.palette.is_none());
+        assert!(
+            shell
+                .notes_notice
+                .as_ref()
+                .is_some_and(|notice| notice.message.contains("Templates folder"))
+        );
+    });
 }

@@ -31,6 +31,7 @@ impl Shell {
                 vault.notes.iter().take(PALETTE_ROWS).cloned().collect()
             }
             (PaletteMode::Repos, _) => self.repo_choices(),
+            (PaletteMode::Templates, _) => self.template_choices(),
             _ => Vec::new(),
         };
         // Opening another palette mode from a command in the palette keeps the
@@ -50,6 +51,7 @@ impl Shell {
             return_to_editor,
             target: None,
             hint: None,
+            template: None,
         });
         cx.notify();
     }
@@ -268,6 +270,7 @@ impl Shell {
         let mode = palette.mode;
         let state = palette.state.clone();
         let target = palette.target.clone();
+        let template = palette.template.clone();
         let path = palette.ranked.get(index.row).cloned();
         let hit = palette.hits.get(index.row).cloned();
         match mode {
@@ -398,6 +401,7 @@ impl Shell {
                     CommandId::CaptureTask => self.open_capture_prompt(window, cx),
                     CommandId::OpenInbox => self.open_inbox(window, cx),
                     CommandId::OpenDailyNote => self.open_daily_note(window, cx),
+                    CommandId::NewFromTemplate => self.new_from_template(window, cx),
                     CommandId::NewEvent => {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);
@@ -427,6 +431,16 @@ impl Shell {
                     }
                 }
             }
+            PaletteMode::Templates => {
+                let Some(path) = path else {
+                    return;
+                };
+                self.close_palette(window, cx);
+                self.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
+                if let Some(palette) = &mut self.palette {
+                    palette.template = Some(path);
+                }
+            }
             PaletteMode::Repos => {
                 let Some(path) = path else {
                     return;
@@ -452,7 +466,7 @@ impl Shell {
             }
             PaletteMode::NewNote => {
                 let title = state.read(cx).query(cx).to_string();
-                self.create_note(&title, target.as_deref(), window, cx);
+                self.create_note(&title, target.as_deref(), template.as_deref(), window, cx);
             }
             PaletteMode::NewFolder => {
                 let name = state.read(cx).query(cx).to_string();
@@ -633,6 +647,13 @@ impl Shell {
                         .chain(self.task_commands())
                         .map(|(label, _)| CommandItem::new().label(label)),
                 ),
+            PaletteMode::Templates => Command::new(&palette.state)
+                .placeholder("Choose a template")
+                .items(palette.ranked.iter().map(|path| {
+                    CommandItem::new().label(super::tree::display_name(
+                        path.rsplit('/').next().unwrap_or(path),
+                    ))
+                })),
             PaletteMode::Repos => Command::new(&palette.state)
                 .placeholder("Link a repository")
                 .items(palette.ranked.iter().map(|path| {
