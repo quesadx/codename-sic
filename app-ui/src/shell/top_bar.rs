@@ -705,7 +705,11 @@ impl Shell {
             "left" | "right" => {
                 let order = [TopMenu::File, TopMenu::View, TopMenu::Settings];
                 let at = order.iter().position(|m| *m == menu).unwrap_or(0);
-                let next = if key == "right" { at + 1 } else { at + order.len() - 1 };
+                let next = if key == "right" {
+                    at + 1
+                } else {
+                    at + order.len() - 1
+                };
                 self.open_menu = Some(order[next % order.len()]);
                 self.menu_cursor = Some(0);
             }
