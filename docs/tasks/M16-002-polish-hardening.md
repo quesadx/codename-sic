@@ -2,7 +2,7 @@
 id: M16-002
 title: Polish and hardening round
 phase: M16
-status: doing
+status: done
 depends_on: [M15-011]
 branch: task/M16-002-polish-hardening
 ---
@@ -32,7 +32,7 @@ Out: new features, file watching (M16-001), remote sync, stack changes.
 
 - [x] The rail ends with a hairline, Hide/Show sidebar, then New note and New folder.
 - [x] Audit findings are fixed or listed under Result with the reason they were not.
-- [ ] `nix develop -c ./scripts/check.sh` passes.
+- [x] `nix develop -c ./scripts/check.sh` passes.
 - [x] Xephyr screenshots of each view are recorded in the log, or the skip is.
 
 ## Log
@@ -66,6 +66,8 @@ Out: new features, file watching (M16-001), remote sync, stack changes.
   every view). In Xephyr (no window manager) the window does not repaint after a
   background load until input arrives, so one shot caught `Loading calendar…`; a mouse
   move showed the grid. That is the harness, not the app.
+
+- 2026-12-13 agent: `nix develop -c ./scripts/check.sh` passed (all checks).
 
 ## Result
 
