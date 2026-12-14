@@ -912,10 +912,7 @@ mod tests {
         );
         let file = CalendarFile::parse(&calendar(&format!("{endless}{short}"))).expect("parse");
         let occurrences = file.occurrences();
-        assert_eq!(
-            occurrences.iter().filter(|o| o.uid == "short").count(),
-            3
-        );
+        assert_eq!(occurrences.iter().filter(|o| o.uid == "short").count(), 3);
         assert_eq!(
             occurrences.iter().filter(|o| o.uid == "endless").count(),
             OCCURRENCE_LIMIT

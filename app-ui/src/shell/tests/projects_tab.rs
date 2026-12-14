@@ -1067,7 +1067,10 @@ fn the_rail_opens_the_list_and_the_sidebar_pane_is_gone(cx: &mut TestAppContext)
     .expect("escape");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(!shell.read(cx).projects_selected(), "Escape closes the list");
+        assert!(
+            !shell.read(cx).projects_selected(),
+            "Escape closes the list"
+        );
     })
     .expect("notes");
 }

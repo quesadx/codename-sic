@@ -411,8 +411,16 @@ fn external_change_refuses_save_and_reload_takes_the_disk_version(cx: &mut TestA
         );
         // The bar's buttons are palette commands too, so no pointer is needed.
         let commands = shell.read(cx).command_list();
-        assert!(commands.iter().any(|(_, id)| *id == CommandId::ReloadFromDisk));
-        assert!(commands.iter().any(|(_, id)| *id == CommandId::OverwriteDisk));
+        assert!(
+            commands
+                .iter()
+                .any(|(_, id)| *id == CommandId::ReloadFromDisk)
+        );
+        assert!(
+            commands
+                .iter()
+                .any(|(_, id)| *id == CommandId::OverwriteDisk)
+        );
     })
     .expect("conflict shown");
 

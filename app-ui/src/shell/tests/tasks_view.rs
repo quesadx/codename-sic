@@ -1932,7 +1932,10 @@ fn the_selection_follows_its_task_when_a_reload_re_sorts(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn opening_a_task_skips_a_heading_with_the_same_words(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("calls.md"), "# Call mom notes\n- [ ] Call mom\n");
+    write(
+        &temp.path().join("calls.md"),
+        "# Call mom notes\n- [ ] Call mom\n",
+    );
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);

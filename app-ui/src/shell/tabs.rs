@@ -427,7 +427,10 @@ impl Shell {
                 NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query)
                     .map(|offset| {
                         // A task needle's anchor is not part of the text the caret marks.
-                        offset + query.strip_prefix(TASK_CARET_ANCHOR).map_or(0, |_| TASK_CARET_ANCHOR.len())
+                        offset
+                            + query
+                                .strip_prefix(TASK_CARET_ANCHOR)
+                                .map_or(0, |_| TASK_CARET_ANCHOR.len())
                     }),
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,

@@ -870,8 +870,11 @@ mod tests {
 
     #[test]
     fn retarget_follows_a_linked_repository_inside_the_vault() {
-        let (directory, vault, _index) = indexed(&[("Course/n.md", "# N
-")]);
+        let (directory, vault, _index) = indexed(&[(
+            "Course/n.md",
+            "# N
+",
+        )]);
         let root = directory.path();
         register(&vault, "Course").expect("register");
         set_repo(root, "Course", Some("code/algo")).expect("link");
@@ -885,7 +888,10 @@ mod tests {
         let (directory, vault, _index) = indexed(&[("a.md", "# A\n")]);
         create(&vault, "Projects/foo").expect("create");
         fs::remove_dir(directory.path().join("Projects/foo")).expect("delete outside");
-        assert_eq!(create(&vault, "Projects/foo").expect("again"), "Projects/foo");
+        assert_eq!(
+            create(&vault, "Projects/foo").expect("again"),
+            "Projects/foo"
+        );
         assert!(directory.path().join("Projects/foo").is_dir());
         assert!(matches!(
             create(&vault, "Projects/foo"),

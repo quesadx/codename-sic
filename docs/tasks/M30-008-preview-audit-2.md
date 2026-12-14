@@ -29,7 +29,7 @@ occurrence, nested-repo task ownership redesign — listed as known limits or fo
 ## Acceptance criteria
 
 - [x] Every fixed item has a test or is a one-line guard/label named in the Log.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 

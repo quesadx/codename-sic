@@ -207,9 +207,11 @@ impl Shell {
                                         .px_2()
                                         .cursor_pointer()
                                         .hover(move |button| button.bg(hover))
-                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                            this.reload_note(window, cx);
-                                        }))
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.reload_note(window, cx);
+                                            },
+                                        ))
                                         .child("Reload"),
                                 )
                                 .child(
@@ -224,9 +226,11 @@ impl Shell {
                                         .px_2()
                                         .cursor_pointer()
                                         .hover(move |button| button.bg(hover))
-                                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                            this.overwrite_note(window, cx);
-                                        }))
+                                        .on_click(cx.listener(
+                                            |this, _: &ClickEvent, window, cx| {
+                                                this.overwrite_note(window, cx);
+                                            },
+                                        ))
                                         .child("Overwrite"),
                                 ),
                         );

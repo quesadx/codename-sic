@@ -290,7 +290,9 @@ impl Task {
                 if let Some((before, id)) = kept.rsplit_once(' ')
                     && id.len() > 1
                     && id.starts_with('^')
-                    && id[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                    && id[1..]
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-')
                 {
                     kept = before.trim_end_matches([' ', '\t']);
                 }
@@ -640,7 +642,10 @@ mod tests {
     #[test]
     fn old_project_fields_mid_title_are_words() {
         for (line, title) in [
-            ("- [ ] Ask about project: Apollo timeline\n", "Ask about project: Apollo timeline"),
+            (
+                "- [ ] Ask about project: Apollo timeline\n",
+                "Ask about project: Apollo timeline",
+            ),
             ("- [ ] Update repo: rename it\n", "Update repo: rename it"),
             ("- [ ] Reply 📅 2026-12-01 project: m3\n", "Reply"),
         ] {
@@ -903,7 +908,10 @@ mod tests {
             .set_due(text, Some(Date::constant(2026, 12, 1)))
             .expect("set");
         assert_eq!(set, "- [ ] Write intro 📅 2026-12-01 ^intro-1\n");
-        assert_eq!(parse(&set)[0].metadata.due.as_ref().map(|d| d.value), Some(Date::constant(2026, 12, 1)));
+        assert_eq!(
+            parse(&set)[0].metadata.due.as_ref().map(|d| d.value),
+            Some(Date::constant(2026, 12, 1))
+        );
     }
 
     #[test]

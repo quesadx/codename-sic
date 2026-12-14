@@ -130,7 +130,10 @@ impl CalendarData {
         let started = |item: &CalendarItem| {
             item.recurring
                 && item.start == today
-                && item.time.as_deref().is_some_and(|time| time < clock.as_str())
+                && item
+                    .time
+                    .as_deref()
+                    .is_some_and(|time| time < clock.as_str())
         };
         let later: BTreeSet<_> = self
             .items
@@ -793,8 +796,14 @@ mod tests {
         );
         let data = load(&root).expect("load");
         let at = |hour| date(2026, 11, 26).at(hour, 0, 0, 0);
-        assert_eq!(data.next_per_event(at(8), |_| true)[0].start, date(2026, 11, 26));
-        assert_eq!(data.next_per_event(at(15), |_| true)[0].start, date(2026, 11, 27));
+        assert_eq!(
+            data.next_per_event(at(8), |_| true)[0].start,
+            date(2026, 11, 26)
+        );
+        assert_eq!(
+            data.next_per_event(at(15), |_| true)[0].start,
+            date(2026, 11, 27)
+        );
     }
 
     #[test]

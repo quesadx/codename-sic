@@ -93,7 +93,9 @@ impl Shell {
             _ => None,
         };
         let row = if self.tasks_selected() {
-            self.task_visible.iter().position(|&index| index == self.task_selected)
+            self.task_visible
+                .iter()
+                .position(|&index| index == self.task_selected)
         } else {
             self.project_task_indices()
                 .iter()

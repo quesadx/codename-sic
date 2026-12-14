@@ -301,7 +301,10 @@ impl Shell {
     /// Link a repository to the open project: from the repositories folder when one is
     /// set, else straight through the native folder picker.
     pub(super) fn link_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.open_project_ref().is_none_or(|project| project.is_repo) {
+        if self
+            .open_project_ref()
+            .is_none_or(|project| project.is_repo)
+        {
             self.repo_message = Some("Open a project that is not a repository first.".to_owned());
             cx.notify();
             return;

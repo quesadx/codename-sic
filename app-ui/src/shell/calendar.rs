@@ -758,15 +758,15 @@ impl Shell {
         let end = match typed_end.filter(|_| !untouched) {
             None => None,
             Some(end) => {
-            // An end before the start is the next day's (overnight), so only an equal
-            // one is a mistake.
-            match time {
-                None => return Err("An end needs a start time.".to_string()),
-                Some(start) if end == start => {
-                    return Err("The end must differ from the start.".to_string());
+                // An end before the start is the next day's (overnight), so only an equal
+                // one is a mistake.
+                match time {
+                    None => return Err("An end needs a start time.".to_string()),
+                    Some(start) if end == start => {
+                        return Err("The end must differ from the start.".to_string());
+                    }
+                    Some(_) => Some(end),
                 }
-                Some(_) => Some(end),
-            }
             }
         };
         // All-day alarms do not fire yet (D-0023), so a reminder would never ring,
@@ -915,9 +915,11 @@ impl Shell {
     /// The form's Delete on a series: the same prompt a series row opens. The form stays
     /// open behind it, so Cancel leaves the draft as it was.
     fn delete_calendar_series_from_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((name, uid)) = self.calendar_editor.as_ref().and_then(|editor| {
-            Some((editor.source.as_ref()?.name.clone(), editor.uid.clone()))
-        }) else {
+        let Some((name, uid)) = self
+            .calendar_editor
+            .as_ref()
+            .and_then(|editor| Some((editor.source.as_ref()?.name.clone(), editor.uid.clone())))
+        else {
             return;
         };
         self.open_delete_series_prompt(&name, &uid, window, cx);
@@ -943,7 +945,11 @@ impl Shell {
         match result {
             Ok(summary) => {
                 // Confirmed from the form: the edited series is gone, so is its form.
-                if self.calendar_editor.as_ref().is_some_and(|editor| editor.uid == uid) {
+                if self
+                    .calendar_editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.uid == uid)
+                {
                     self.calendar_editor = None;
                     window.focus(&self.focus, cx);
                 }

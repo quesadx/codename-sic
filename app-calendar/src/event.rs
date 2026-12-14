@@ -1248,7 +1248,11 @@ mod tests {
         // Monday 10:00 to Tuesday 11:00: Wednesday stays skipped, at the new hour.
         file.update_event(
             "lab",
-            &fields("Lab", date(2026, 12, 15), Some(Time::new(11, 0, 0, 0).expect("time"))),
+            &fields(
+                "Lab",
+                date(2026, 12, 15),
+                Some(Time::new(11, 0, 0, 0).expect("time")),
+            ),
             &TimeZone::UTC,
         )
         .expect("move");
