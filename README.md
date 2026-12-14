@@ -42,8 +42,8 @@ Every number, method and change is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md)
 ## Install (Linux, Nix)
 
 ```sh
-nix run github:quesadx/codename-sic -- ~/notes   # try it without installing
-nix profile add github:quesadx/codename-sic      # install `ksic`
+nix run github:quesadx/ksic -- ~/notes   # try it without installing
+nix profile add github:quesadx/ksic      # install `ksic`
 ksic ~/notes
 ```
 
