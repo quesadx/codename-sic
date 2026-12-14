@@ -35,6 +35,14 @@ struct Bed {
     folder: String,
     start: usize,
     len: usize,
+    /// From the folder name, so a bed keeps its shape as it fills.
+    seed: u64,
+}
+
+fn name_seed(name: &str) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&blake3::hash(name.as_bytes()).as_bytes()[..8]);
+    u64::from_le_bytes(bytes)
 }
 
 #[derive(Clone)]
@@ -103,17 +111,15 @@ impl Garden {
                 .rsplit_once('/')
                 .map_or(note.path.as_str(), |(_, name)| name)
                 .to_owned();
-            let mut seed_bytes = [0u8; 8];
-            seed_bytes.copy_from_slice(&blake3::hash(note.path.as_bytes()).as_bytes()[..8]);
             folders.entry(folder).or_default().push(Plant {
                 in_refs: in_refs.get(note.path.as_str()).copied().unwrap_or(0),
+                seed: name_seed(&note.path),
                 path: note.path,
                 title: note.title,
                 name,
                 size: note.size,
                 mtime_ns: note.mtime_ns,
                 created: note.created,
-                seed: u64::from_le_bytes(seed_bytes),
             });
         }
 
@@ -124,7 +130,13 @@ impl Garden {
             let start = plants.len();
             let len = bed.len();
             plants.extend(bed);
-            beds.push(Bed { folder, start, len });
+            let seed = name_seed(&folder);
+            beds.push(Bed {
+                folder,
+                start,
+                len,
+                seed,
+            });
         }
 
         // Resolve edges to display order, not the index's note order.
@@ -187,11 +199,13 @@ struct BedLabel {
 
 struct Spot {
     index: usize,
+    /// Where the plant stands: its cell, nudged by its own hash so no row is ruled.
     x: f32,
     top: f32,
     base: f32,
-    /// Half the nameplate's estimated text width, for hit testing.
-    plate: f32,
+    /// The cell's centre, so arrow keys walk the grid, not the nudges.
+    cx: f32,
+    cy: f32,
     col: usize,
     row: usize,
     plot: usize,
@@ -207,6 +221,9 @@ struct Chunk {
     /// How far the tallest stem rises above the plot's top corner.
     headroom: f32,
     cell: f32,
+    seed: u64,
+    /// How far this plot sits below its shelf's top line, so shelves stagger.
+    drop: f32,
 }
 
 /// One folder bed as a rhombus slab: `top_x/top_y` is its top corner, and the
@@ -216,6 +233,32 @@ struct Plot {
     top_y: f32,
     cols: usize,
     rows: usize,
+    /// Plants on this plot, which sets how much grows around them.
+    count: usize,
+    seed: u64,
+}
+
+impl Plot {
+    /// A point on the slab in plot coordinates (`u` along columns, `v` along rows).
+    fn at(&self, u: f32, v: f32, dx: f32, dy: f32) -> (f32, f32) {
+        (self.top_x + (u - v) * dx, self.top_y + (u + v) * dy)
+    }
+
+    /// Top, right, bottom, left. Each corner is pushed out a little by the bed's
+    /// seed, so no bed is a perfect rhombus; the pushes stay inside the gaps.
+    fn corners(&self, dx: f32, dy: f32) -> [(f32, f32); 4] {
+        let (cols, rows) = (self.cols as f32, self.rows as f32);
+        let by = |lane: u32, span: f32| (jitter(self.seed, lane) - 0.5) * span;
+        let out = |lane: u32, span: f32| jitter(self.seed, lane) * span;
+        let (top, right) = (self.at(0., 0., dx, dy), self.at(cols, 0., dx, dy));
+        let (bottom, left) = (self.at(cols, rows, dx, dy), self.at(0., rows, dx, dy));
+        [
+            (top.0 + by(10, dx * 0.3), top.1 - out(11, dy * 0.4)),
+            (right.0 + out(12, dx * 0.15), right.1 + by(13, dy * 0.4)),
+            (bottom.0 + by(14, dx * 0.3), bottom.1 + out(15, dy * 0.3)),
+            (left.0 - out(16, dx * 0.15), left.1 + by(17, dy * 0.4)),
+        ]
+    }
 }
 
 impl Layout {
@@ -231,9 +274,10 @@ impl Layout {
         let dy = rem * scale::ISO_DY;
         let bed_label = rem * scale::X6;
         let skirt = rem * scale::X2;
-        let gap = rem * scale::X5;
-        // The flower sits just above the stem tip.
-        let tip = rem * scale::X2;
+        // Wider than a corner's push (0.15 DX), so neighbouring beds never merge.
+        let gap = rem * scale::X4;
+        // A bloom sits above the stem tip, and a nudged plant can stand half a tile back.
+        let tip = rem * scale::X5 + dy * 0.5;
         let available = (width - pad * 2.).max(dx * 2.);
         // A plot is `(cols + rows) * DX` wide, so the budget is on that sum.
         let max_sum = ((available / dx).floor() as usize).max(2);
@@ -268,6 +312,8 @@ impl Layout {
                     headroom,
                     // A one-plant bed still leaves room for its folder label.
                     cell: ((cols + rows) as f32 * dx).max(3. * dx).min(available),
+                    seed: bed.seed.wrapping_add(offset as u64),
+                    drop: jitter(bed.seed.wrapping_add(offset as u64), 7) * rem * scale::X7,
                 });
                 offset += count;
             }
@@ -277,8 +323,8 @@ impl Layout {
             width,
             ..Layout::default()
         };
-        // One dashboard inset above the first shelf, on the size scale.
-        let mut y = rem * scale::X6;
+        // Room above the first shelf for the selection's name chip.
+        let mut y = rem * scale::X8;
         let mut rest = &chunks[..];
         while !rest.is_empty() {
             let mut used = rest[0].cell;
@@ -289,20 +335,22 @@ impl Layout {
             }
             let (shelf, next) = rest.split_at(count);
             rest = next;
-            // Plots on a shelf share their top line, so their labels line up.
+            // Plots on a shelf start on one line but sit a little lower by turns, and
+            // each label hugs its own plot, so the shelf reads as a bed, not a table.
             let headroom = shelf.iter().map(|chunk| chunk.headroom).fold(0., f32::max);
             let depth = shelf
                 .iter()
-                .map(|chunk| (chunk.cols + chunk.rows) as f32 * dy)
+                .map(|chunk| chunk.drop + (chunk.cols + chunk.rows) as f32 * dy)
                 .fold(0., f32::max);
-            let top_y = y + bed_label + headroom;
+            let shelf_top = y + bed_label + headroom;
             let mut x = pad;
             for chunk in shelf {
+                let top_y = shelf_top + chunk.drop;
                 if let Some(text) = &chunk.label {
                     layout.labels.push(BedLabel {
                         text: text.clone(),
                         x,
-                        y,
+                        y: top_y - chunk.headroom - bed_label,
                         width: chunk.cell,
                     });
                 }
@@ -315,18 +363,27 @@ impl Layout {
                     top_y,
                     cols: chunk.cols,
                     rows: chunk.rows,
+                    count: chunk.count,
+                    seed: chunk.seed,
                 });
                 for k in 0..chunk.count {
                     let index = chunk.start + k;
                     let plant = &garden.plants[index];
                     let (col, row) = (k % chunk.cols, k / chunk.cols);
-                    let base = top_y + (col + row + 1) as f32 * dy;
+                    // The cell's centre, then a nudge of up to a quarter cell each way.
+                    let (u, v) = (col as f32 + 0.5, row as f32 + 0.5);
+                    let (nu, nv) = (
+                        u + (jitter(plant.seed, 1) - 0.5) * 0.5,
+                        v + (jitter(plant.seed, 2) - 0.5) * 0.5,
+                    );
+                    let base = top_y + (nu + nv) * dy;
                     layout.spots.push(Spot {
                         index,
-                        x: top_x + (col as f32 - row as f32) * dx,
+                        x: top_x + (nu - nv) * dx,
                         top: base - stem_height(plant.size, rem),
                         base,
-                        plate: plate_half(&plant.title, rem),
+                        cx: top_x + (u - v) * dx,
+                        cy: top_y + (u + v) * dy,
                         col,
                         row,
                         plot,
@@ -334,12 +391,16 @@ impl Layout {
                 }
                 x += chunk.cell + gap;
             }
-            y = top_y + depth + skirt + gap;
+            // The bottom corner may be pushed 0.3 DY past the slab, under the skirt.
+            y = shelf_top + depth + dy * 0.3 + skirt + gap;
         }
         let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
-        paint_order.sort_by_key(|&position| {
-            let spot = &layout.spots[position];
-            (spot.plot, spot.col + spot.row, spot.row)
+        // Back to front by where each plant really stands, nudges included.
+        paint_order.sort_by(|&a, &b| {
+            let (a, b) = (&layout.spots[a], &layout.spots[b]);
+            (a.plot.cmp(&b.plot))
+                .then(a.base.total_cmp(&b.base))
+                .then(a.x.total_cmp(&b.x))
         });
         layout.paint_order = paint_order;
         // The last shelf's gap is scroll space nobody can see.
@@ -380,7 +441,7 @@ impl Layout {
             "up" => (0., -1.),
             _ => return None,
         };
-        let (hx, hy) = (here.x, here.base);
+        let (hx, hy) = (here.cx, here.cy);
         // Score in the direction half-plane; on a tie both iso axes descend, so
         // the axis preference keeps the four keys pointing at different plants.
         let axis_pref = |spot: &Spot| match key {
@@ -393,7 +454,7 @@ impl Layout {
             .iter()
             .filter(|spot| spot.index != current)
             .filter_map(|spot| {
-                let (dx, dy) = (spot.x - hx, spot.base - hy);
+                let (dx, dy) = (spot.cx - hx, spot.cy - hy);
                 let primary = dx * dir_x + dy * dir_y;
                 (primary > 0.).then_some((
                     (dx * dir_y - dy * dir_x).abs() * 2. + primary,
@@ -410,29 +471,9 @@ impl Layout {
             .map_or(Some(current), |best| Some(best.3))
     }
 
-    /// The selection's nameplate is the wide one, drawn above every other name.
-    fn selected_plate(&self, spot: &Spot, rem: f32) -> f32 {
-        (2. * spot.x.min(self.width - spot.x)).max(plate_max(rem))
-    }
-
-    /// The plant under the point: a nameplate first, because names paint above
-    /// every plant, then the front-most tile diamond or stem column.
-    fn hit(&self, x: f32, y: f32, rem: f32, selected: Option<usize>) -> Option<usize> {
+    /// The plant under the point: the front-most tile diamond or stem column.
+    fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
         let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
-        let below = |spot: &Spot| y - spot.base;
-        let on_plate = |spot: &Spot, half: f32| {
-            (x - spot.x).abs() <= half && below(spot) >= rem * scale::X2 && below(spot) <= rem * 1.6
-        };
-        let selection = selected
-            .and_then(|index| self.spot(index))
-            .filter(|spot| on_plate(spot, self.selected_plate(spot, rem) / 2.));
-        if let Some(spot) = selection {
-            return Some(spot.index);
-        }
-        let plate = self.spots.iter().find(|spot| on_plate(spot, spot.plate));
-        if let Some(spot) = plate {
-            return Some(spot.index);
-        }
         self.paint_order.iter().rev().find_map(|&position| {
             let spot = &self.spots[position];
             let (dx, below) = (x - spot.x, y - spot.base);
@@ -443,31 +484,21 @@ impl Layout {
     }
 }
 
-/// Nameplates may span two tiles: plants on one screen row stand 2 DX apart,
-/// and the rows in front sit a DY lower, under the plate.
-fn plate_max(rem: f32) -> f32 {
-    rem * (2. * scale::ISO_DX - scale::X4)
-}
-
-/// Half a nameplate's width for hit testing.
-///
-/// shortcut: estimates 12px Plex Sans at 0.44rem a character, upgrade when the
-/// hit test can read the laid-out text width.
-fn plate_half(title: &str, rem: f32) -> f32 {
-    (title.chars().count() as f32 * 0.22 * rem + rem * scale::X1).min(plate_max(rem) / 2.)
-}
-
 /// A note's length sets the stem on a log scale, so a 200-byte note and a
 /// 10 KB note are visibly different without one huge file owning the bed.
 fn stem_height(size: u64, rem: f32) -> f32 {
     let growth = ((size as f32).ln_1p() / (16. * 1024f32).ln_1p()).clamp(0., 1.);
-    // Capped at X16 so a tall plant cannot swallow the row behind it.
-    rem * (scale::X5 + growth * (scale::X16 - scale::X5))
+    // Capped at X12, two rows, so a tall plant cannot swallow the rows behind it.
+    rem * (scale::X5 + growth * (scale::X12 - scale::X5))
 }
 
-/// Deterministic 0..1 variation from the path hash, so plants keep their shape.
+/// Deterministic 0..1 from a seed and a lane (a splitmix64 finaliser), so every
+/// plant, bed and tuft keeps its place across frames and reloads.
 fn jitter(seed: u64, lane: u32) -> f32 {
-    ((seed >> (lane % 32)) & 0xff) as f32 / 255.
+    let mut z = seed.wrapping_add((u64::from(lane) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
 }
 
 #[derive(Clone, Copy)]
@@ -625,11 +656,7 @@ impl Shell {
                         }
                     }))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        let selected = this
-                            .garden_view()
-                            .and_then(|view| view.hover.or(view.focus));
-                        let hit =
-                            garden_hit(&hover_bounds, &hover_layout, event.position, rem, selected);
+                        let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
                         if let Some(view) = this.garden_view_mut()
                             && view.hover != hit
                         {
@@ -649,16 +676,9 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            let selected = this
-                                .garden_view()
-                                .and_then(|view| view.hover.or(view.focus));
-                            let Some(hit) = garden_hit(
-                                &click_bounds,
-                                &click_layout,
-                                event.position,
-                                rem,
-                                selected,
-                            ) else {
+                            let Some(hit) =
+                                garden_hit(&click_bounds, &click_layout, event.position, rem)
+                            else {
                                 return;
                             };
                             let path = this.garden_view_mut().and_then(|view| {
@@ -714,54 +734,47 @@ impl Shell {
                                 .max_w(px(label.width))
                                 .truncate()
                                 .text_xs()
-                                // Like a nameplate: roots pass under the label.
+                                // Roots pass under the label.
                                 .bg(theme.background)
                                 .text_color(muted)
                                 .child(label.text.clone()),
                         );
                     }
-                    let linked = selected.map(|index| &garden.adjacency[index]);
-                    let plate = |x: f32, base: f32, width: f32, title: &str, color: Hsla| {
-                        // The wrapper centres the name on the stem; only the name
-                        // itself is filled, so the soil shows around short names.
-                        div()
-                            .absolute()
-                            .left(px(x - width / 2.))
-                            .top(px(base + rem * scale::X2))
-                            .w(px(width))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .px_1()
-                                    .truncate()
-                                    .text_xs()
-                                    // The fill masks the roots, so they pass under the name.
-                                    .bg(theme.background)
-                                    .text_color(color)
-                                    .child(title.to_owned()),
-                            )
-                    };
-                    for spot in &layout.spots {
-                        if selected == Some(spot.index) {
-                            continue;
-                        }
-                        let color = if linked.is_some_and(|linked| linked.contains(&spot.index)) {
-                            foreground
-                        } else {
-                            muted
-                        };
-                        let title = &garden.plants[spot.index].title;
-                        content =
-                            content.child(plate(spot.x, spot.base, plate_max(rem), title, color));
-                    }
-                    // The selection's name is whole and on top, as wide as the pane
-                    // allows around its stem.
+                    // Only the selection is named, in a chip above its tip, so no
+                    // resting text paints over a plant; the status bar says it too.
+                    // The wrapper centres the chip on the stem, as wide as the pane
+                    // allows around it.
                     if let Some(spot) = selected.and_then(|index| layout.spot(index)) {
-                        let width = layout.selected_plate(spot, rem);
-                        let title = &garden.plants[spot.index].title;
-                        content = content.child(plate(spot.x, spot.base, width, title, foreground));
+                        let width =
+                            (2. * spot.x.min(layout.width - spot.x)).min(rem * scale::X32 * 2.5);
+                        content = content.child(
+                            div()
+                                .absolute()
+                                .left(px(spot.x - width / 2.))
+                                .top(px((spot.top - rem * (scale::X6 + scale::X3)).max(0.)))
+                                .w(px(width))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .h(px(rem * scale::X6))
+                                        .px_2()
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .bg(theme.popover)
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .text_color(foreground)
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .child(garden.plants[spot.index].title.clone()),
+                                        ),
+                                ),
+                        );
                     }
                 }
                 div()
@@ -931,13 +944,12 @@ fn garden_hit(
     layout: &Rc<RefCell<Layout>>,
     position: Point<Pixels>,
     rem: f32,
-    selected: Option<usize>,
 ) -> Option<usize> {
     let bounds = *bounds.borrow();
     let bounds = bounds?;
     let x = f32::from(position.x - bounds.origin.x);
     let y = f32::from(position.y - bounds.origin.y);
-    layout.borrow().hit(x, y, rem, selected)
+    layout.borrow().hit(x, y, rem)
 }
 
 fn folder_label(folder: &str) -> String {
@@ -1020,16 +1032,23 @@ fn paint(
     let mut left_faces = PathBuilder::fill();
     let mut right_faces = PathBuilder::fill();
     let mut outlines = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    // What grows on the soil, batched across every plot: it thickens with the bed.
+    let mut tufts = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    let mut pebbles = PathBuilder::fill();
+    let mut bush_body = PathBuilder::fill();
+    let mut bush_light = PathBuilder::fill();
+    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32| {
+        let ring: Vec<_> = (0..8)
+            .map(|k| {
+                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
+                p(x + rx * angle.cos(), y + ry * angle.sin())
+            })
+            .collect();
+        path.add_polygon(&ring, true);
+    };
     for plot in &layout.plots {
-        let (tx, ty) = (plot.top_x, plot.top_y);
-        let top = (tx, ty);
-        let right = (tx + plot.cols as f32 * dx, ty + plot.cols as f32 * dy);
-        let bottom = (
-            tx + (plot.cols as f32 - plot.rows as f32) * dx,
-            ty + (plot.cols + plot.rows) as f32 * dy,
-        );
-        let left = (tx - plot.rows as f32 * dx, ty + plot.rows as f32 * dy);
-        let corners = [top, right, bottom, left];
+        let corners = plot.corners(dx, dy);
+        let [top, right, bottom, left] = corners;
         tops.add_polygon(&corners.map(|(x, y)| p(x, y)), true);
         left_faces.add_polygon(
             &[
@@ -1053,6 +1072,53 @@ fn paint(
         for corner in [right, bottom, left, top] {
             outlines.line_to(p(corner.0, corner.1));
         }
+
+        let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+        let lane = |n: u32| jitter(plot.seed, 100 + n);
+        // Grass: a handful on a lone plant, two tufts per plant on a full bed.
+        for i in 0..(plot.count * 2).max(5) as u32 {
+            let (x, y) = plot.at(lane(i * 4) * cols, lane(i * 4 + 1) * rows, dx, dy);
+            let height = rem * (0.25 + lane(i * 4 + 2) * 0.25);
+            let lean = (lane(i * 4 + 3) - 0.5) * rem * 0.16;
+            for (side, tall) in [(-0.16, 0.6), (-0.05, 1.), (0.06, 0.8), (0.17, 0.55)] {
+                tufts.move_to(p(x + side * rem, y));
+                tufts.line_to(p(x + side * rem * 1.5 + lean, y - height * tall));
+            }
+        }
+        // Pebbles: flat diamonds, one per three plants.
+        for i in 0..(plot.count / 3) as u32 {
+            let (x, y) = plot.at(lane(1000 + i * 3) * cols, lane(1001 + i * 3) * rows, dx, dy);
+            let r = rem * (0.06 + lane(1002 + i * 3) * 0.06);
+            pebbles.add_polygon(
+                &[
+                    p(x, y - r * 0.5),
+                    p(x + r, y),
+                    p(x, y + r * 0.5),
+                    p(x - r, y),
+                ],
+                true,
+            );
+        }
+        // Bushes line the two back edges from three plants: one more per three, up
+        // to eight, so a full bed has a hedge and a new one is bare.
+        for i in 0..(plot.count / 3).min(8) as u32 {
+            let t = 0.1 + 0.8 * lane(2000 + i);
+            let (u, v) = if i % 2 == 0 {
+                (0.2, rows * t)
+            } else {
+                (cols * t, 0.2)
+            };
+            let (x, y) = plot.at(u, v, dx, dy);
+            let rx = rem * (0.4 + lane(3000 + i) * 0.3);
+            blob(&mut bush_body, x, y - rx * 0.3, rx, rx * 0.6);
+            blob(
+                &mut bush_light,
+                x - rx * 0.2,
+                y - rx * 0.45,
+                rx * 0.55,
+                rx * 0.35,
+            );
+        }
     }
     for (path, color) in [
         (tops, colors.border.opacity(0.25)),
@@ -1065,6 +1131,16 @@ fn paint(
     }
     if let Ok(path) = outlines.build() {
         window.paint_path(path, colors.border);
+    }
+    for (path, color) in [
+        (pebbles, colors.border),
+        (tufts, colors.green.opacity(0.55)),
+        (bush_body, colors.green.opacity(0.45)),
+        (bush_light, colors.green.opacity(0.85)),
+    ] {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
     }
 
     if let Some(selected) = selected
@@ -1100,9 +1176,11 @@ fn paint(
     // Batched by quantized age bucket (x dimmed), so the paint-call count is a
     // property of the code, not of the vault size. The selected plant is kept
     // apart and painted last, in the accent.
+    // Stems are plants, not UI lines, so they are a touch heavier than a hairline.
+    let stem_width = px(scale::HAIRLINE_PX * 1.5);
     let mut stems: BTreeMap<usize, PathBuilder> = BTreeMap::new();
     let mut leaves: BTreeMap<usize, PathBuilder> = BTreeMap::new();
-    let mut selected_stem = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    let mut selected_stem = PathBuilder::stroke(stem_width);
     let mut selected_leaves = PathBuilder::fill();
     for &position in &layout.paint_order {
         let spot = &layout.spots[position];
@@ -1115,7 +1193,7 @@ fn paint(
         } else {
             stems
                 .entry(bucket)
-                .or_insert_with(|| PathBuilder::stroke(px(scale::HAIRLINE_PX)))
+                .or_insert_with(|| PathBuilder::stroke(stem_width))
         };
         let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
         let height = spot.base - spot.top;
@@ -1166,15 +1244,22 @@ fn paint(
             );
         }
         let flower = (height * 0.08).clamp(rem * 0.12, rem * 0.22);
-        leaf_path.add_polygon(
-            &[
-                p(top_x, top_y - flower),
-                p(top_x + flower, top_y),
-                p(top_x, top_y + flower),
-                p(top_x - flower, top_y),
-            ],
-            true,
-        );
+        let diamond = |path: &mut PathBuilder, x: f32, y: f32, r: f32| {
+            path.add_polygon(&[p(x, y - r), p(x + r, y), p(x, y + r), p(x - r, y)], true);
+        };
+        // Three references open the bud into a bloom: four petals round the heart.
+        if plant.in_refs >= 3 {
+            let reach = flower * 1.7;
+            for (ox, oy) in [
+                (reach, 0.),
+                (-reach, 0.),
+                (0., -reach * 0.6),
+                (0., reach * 0.6),
+            ] {
+                diamond(leaf_path, top_x + ox, top_y + oy, flower * 0.8);
+            }
+        }
+        diamond(leaf_path, top_x, top_y, flower);
     }
     for (bucket, path) in stems {
         if let Ok(path) = path.build() {
@@ -1381,41 +1466,85 @@ mod tests {
     }
 
     #[test]
-    fn the_name_and_tile_under_a_plant_are_part_of_its_target() {
+    fn a_plants_tile_and_stem_are_its_target() {
         let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
         let layout = Layout::compute(&garden, 800., 14.);
         let (back, front) = (&layout.spots[0], &layout.spots[1]);
-        // The front plant's base sits on the shared edge of both diamonds; the
-        // front-most plant wins.
-        assert_eq!(layout.hit(front.x, front.base, 14., None), Some(1));
+        assert_eq!(layout.hit(front.x, front.base, 14.), Some(1));
+        // Up the stem, clear of the neighbour's tile.
         assert_eq!(
-            layout.hit(
-                (back.x + front.x) / 2.,
-                (back.base + front.base) / 2.,
-                14.,
-                None
-            ),
-            Some(1)
+            layout.hit(back.x, (back.top + back.base) / 2., 14.),
+            Some(0)
         );
-        // The nameplate under the base is part of the target, below it is not.
-        assert_eq!(layout.hit(back.x, back.base + 14., 14., None), Some(0));
-        assert_eq!(layout.hit(back.x, back.base + 40., 14., None), None);
+        assert_eq!(layout.hit(-50., -50., 14.), None);
     }
 
     #[test]
-    fn the_selections_wide_name_is_part_of_its_target_too() {
-        let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
-        let layout = Layout::compute(&garden, 800., 14.);
-        let (back, front) = (&layout.spots[0], &layout.spots[1]);
-        let rem = 14.;
-        // Far along the selected name, past the two-tile plate of a normal one.
-        let x = back.x - layout.selected_plate(back, rem) / 4.;
-        let y = back.base + 14.;
-        assert_eq!(layout.hit(x, y, rem, Some(back.index)), Some(back.index));
-        assert_eq!(layout.hit(x, y, rem, None), None);
-        assert_eq!(
-            layout.hit(front.x, front.base, rem, Some(back.index)),
-            Some(1)
+    fn plants_are_nudged_off_the_grid_but_stay_on_their_bed() {
+        let garden = Garden::build(
+            (0..20).map(|index| note(&format!("n{index}.md"))).collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 1200., 16.);
+        let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
+        let nudged = layout
+            .spots
+            .iter()
+            .filter(|spot| (spot.x - spot.cx).abs() > 0.5 || (spot.base - spot.cy).abs() > 0.5)
+            .count();
+        assert!(
+            nudged >= 18,
+            "only {nudged} of 20 plants left their cell centre"
+        );
+        for spot in &layout.spots {
+            // A quarter cell each way, so a nudge never reaches the next cell's centre.
+            assert!((spot.x - spot.cx).abs() <= dx * 0.5 + 0.01);
+            assert!((spot.base - spot.cy).abs() <= dy * 0.5 + 0.01);
+        }
+        // The same garden lays out the same way.
+        let again = Layout::compute(&garden, 1200., 16.);
+        assert!(
+            layout
+                .spots
+                .iter()
+                .zip(&again.spots)
+                .all(|(a, b)| a.x == b.x && a.base == b.base)
+        );
+    }
+
+    #[test]
+    fn jitter_is_stable_and_spread_over_zero_to_one() {
+        let samples: Vec<f32> = (0..256).map(|lane| jitter(42, lane)).collect();
+        assert!(samples.iter().all(|value| (0. ..1.).contains(value)));
+        assert_eq!(jitter(42, 7), jitter(42, 7));
+        assert_ne!(jitter(42, 7), jitter(43, 7));
+        let mean = samples.iter().sum::<f32>() / 256.;
+        assert!((0.4..0.6).contains(&mean), "mean {mean}");
+    }
+
+    #[test]
+    fn a_beds_corners_are_pushed_out_but_stay_clear_of_its_neighbours() {
+        let garden = Garden::build(
+            (0..8)
+                .map(|index| note(&format!("a/n{index}.md")))
+                .collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 1200., 16.);
+        let plot = &layout.plots[0];
+        let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
+        let [top, right, _, left] = plot.corners(dx, dy);
+        let ruled_top = plot.at(0., 0., dx, dy);
+        let ruled_right = plot.at(plot.cols as f32, 0., dx, dy);
+        let ruled_left = plot.at(0., plot.rows as f32, dx, dy);
+        // Out, never in, and by less than the gap between beds (X4 = 1rem here).
+        assert!(top.1 <= ruled_top.1);
+        assert!((0. ..=dx * 0.15 + 0.01).contains(&(right.0 - ruled_right.0)));
+        assert!((0. ..=dx * 0.15 + 0.01).contains(&(ruled_left.0 - left.0)));
+        assert!(dx * 0.15 < 16. * scale::X4);
+        assert!(
+            top != ruled_top,
+            "a bed that is a perfect rhombus is not a garden"
         );
     }
 
@@ -1487,12 +1616,14 @@ mod tests {
         let garden = Garden::build(notes, Vec::new());
         let layout = Layout::compute(&garden, 1200., 16.);
         assert_eq!(layout.plots.len(), 3);
-        // Three 2x2 plots fit one 1200px row.
+        // Three 2x2 plots fit one 1200px row: staggered by less than a plot's depth,
+        // not stacked.
+        let depth = 16. * scale::ISO_DY * 4.;
         assert!(
             layout
                 .plots
                 .iter()
-                .all(|plot| plot.top_y == layout.plots[0].top_y)
+                .all(|plot| (plot.top_y - layout.plots[0].top_y).abs() < depth)
         );
         for pair in layout.labels.windows(2) {
             assert!(pair[0].x + pair[0].width <= pair[1].x, "labels overlap");
@@ -1503,20 +1634,26 @@ mod tests {
     }
 
     #[test]
-    fn nameplates_on_one_screen_row_leave_a_gap() {
-        let garden = Garden::build(
-            (0..9)
-                .map(|index| note(&format!("{}.md", "a".repeat(40 + index))))
-                .collect(),
-            Vec::new(),
-        );
+    fn no_bed_label_lands_on_a_plant() {
+        // Each label sits above its own plot's tallest stem, whatever its stagger.
+        let notes = (0..30)
+            .map(|index| NoteSummary {
+                size: 20_000,
+                ..note(&format!("big/n{index}.md"))
+            })
+            .chain((0..3).map(|index| note(&format!("small/n{index}.md"))))
+            .collect();
+        let garden = Garden::build(notes, Vec::new());
         let layout = Layout::compute(&garden, 1200., 16.);
-        for a in &layout.spots {
-            for b in &layout.spots {
-                if a.index != b.index && a.base == b.base {
-                    let room = (a.x - b.x).abs() - plate_max(16.);
-                    assert!(room >= 16., "plates on one row touch: {room}");
-                }
+        for label in &layout.labels {
+            let bottom = label.y + 16. * scale::X6;
+            for spot in &layout.spots {
+                let tip = spot.top - 16. * scale::X2;
+                let beside = spot.x >= label.x && spot.x <= label.x + label.width;
+                // Plants on an earlier shelf end above the label; only a plant that
+                // reaches into its band can be covered.
+                let covered = beside && spot.base > label.y && tip < bottom;
+                assert!(!covered, "a label over plant {}", spot.index);
             }
         }
     }

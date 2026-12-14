@@ -169,23 +169,29 @@ so zoom scales the whole app.
   `folder - count` label above it and a hairline outline around the slab in border steps.
   Plots flow left to right in shelves and wrap below at the pane width, so a folder of a
   few notes stays next to its neighbours instead of taking a full row; a crowded plot
-  wraps into stacked plots under the same label. One plant per note on a 2:1 dimetric
-  grid (64px by 32px pitch), drawn in code with its name on a horizontal 12px marker
-  under its base. A marker is as wide as its name, up to two tiles, and masks the roots
-  behind it; the selection's name is whole, as wide as the pane allows, and drawn above
-  every other name. The stem scales with note length on a log curve
-  (capped at 4rem), leaves are flat diamonds along the stem and count incoming
-  references (at most 12, fewer on short stems), and the colour fades from success green
-  to muted gray over 30 days without an edit, batched into eight age buckets per frame.
-  The garden opens undimmed; hover, or the first arrow key, draws accent roots along
-  the plot axes to every connected plant, outlines the selection's tile with a 1px
-  accent diamond and dims the rest. Arrows move to the nearest plant on screen,
-  scrolling the selection into view; a click on a plant, its tile or its name, or
-  Enter, opens the note, and ctrl-click opens it in a new tab. A reload keeps the
-  keyboard selection on the same note, and a wheel turn drops the hover so the status
-  bar never names a plant that has left the pointer. The status bar carries the name,
-  reference count and last edit, and the empty garden offers New note. The content
-  scrolls vertically and uses only theme colours and 1px lines.
+  wraps into stacked plots under the same label. Beds sit close (1rem apart) and are
+  never perfect: each slab corner is pushed out a little by a hash of its folder, and
+  the plots on a shelf are staggered, each label over its own plot. One plant per note
+  on a 2:1 dimetric grid (96px by 48px tile), drawn in code and nudged up to a quarter
+  tile off its cell centre by a hash of its path, so no row is ruled and a note keeps
+  its place. Resting plants carry no text, so nothing paints over a plant; the hovered
+  or selected plant gets one name chip (popover fill, hairline) above its tip, as wide
+  as the pane allows around it. The stem scales with note length on a log curve (capped
+  at 3rem), leaves are flat diamonds along the stem and count incoming references (at
+  most 12, fewer on short stems), three references open the tip into a four-petal
+  bloom, and the colour fades from success green to muted gray over 30 days without an
+  edit, batched into eight age buckets per frame. The ground fills in as a bed fills:
+  grass tufts (two per plant), pebbles (one per three) and back-edge bushes (one per
+  three, up to eight), all placed by the bed's hash so they never shuffle. The garden
+  opens undimmed; hover, or the first arrow key, draws accent roots along the plot
+  axes to every connected plant, outlines the selection's tile with a 1px accent
+  diamond and dims the rest. Arrows walk the grid to the nearest plant on screen,
+  scrolling the selection into view; a click on a plant or its tile, or Enter, opens
+  the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
+  on the same note, and a wheel turn drops the hover so the status bar never names a
+  plant that has left the pointer. The status bar carries the name, reference count
+  and last edit, and the empty garden offers New note. The content scrolls vertically
+  and uses only theme colours; slab lines are 1px and stems 1.5px.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry

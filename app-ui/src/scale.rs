@@ -14,7 +14,7 @@ pub(crate) const X6: f32 = 1.5;
 pub(crate) const X7: f32 = 1.75;
 pub(crate) const X8: f32 = 2.0;
 pub(crate) const X10: f32 = 2.5;
-pub(crate) const X16: f32 = 4.0;
+pub(crate) const X12: f32 = 3.0;
 pub(crate) const X18: f32 = 4.5;
 pub(crate) const X32: f32 = 8.0;
 
@@ -29,10 +29,10 @@ pub(crate) const ICON_SM: f32 = 0.75;
 // Marks: accent squares, state dots and the draining notice bar.
 pub(crate) const MARK: f32 = X1;
 
-// The Garden's 2:1 dimetric pitch: one plant tile is DX wide and DY tall on
-// screen, so a nameplate under DY never reaches the plant in front of it.
-pub(crate) const ISO_DX: f32 = X16;
-pub(crate) const ISO_DY: f32 = X8;
+// The Garden's 2:1 dimetric pitch: one plant tile is DX half-wide and DY half-tall
+// on screen. Close enough that plants crowd like a bed, not a ruled grid.
+pub(crate) const ISO_DX: f32 = X12;
+pub(crate) const ISO_DY: f32 = X6;
 
 // A device hairline is one physical pixel, so it never thickens with zoom.
 pub(crate) const HAIRLINE_PX: f32 = 1.0;
@@ -113,7 +113,7 @@ mod tests {
             X7,
             X8,
             X10,
-            X16,
+            X12,
             X18,
             X32,
             ROW,
