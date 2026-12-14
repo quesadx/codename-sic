@@ -2,9 +2,9 @@
 id: M29-004
 title: Notes safety, links and live editor dead ends
 phase: M29
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M29-004-notes-safety"
 ---
 
 ## Goal
