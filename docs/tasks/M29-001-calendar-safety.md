@@ -2,9 +2,9 @@
 id: M29-001
 title: Calendar data safety and copy
 phase: M29
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M29-001-calendar-safety"
 ---
 
 ## Goal
