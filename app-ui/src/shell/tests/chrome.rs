@@ -577,19 +577,28 @@ fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
     // window whatever the stored layout says.
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    reveal_menu_bar(handle, cx);
+    let view_row = |row: &'static str, cx: &mut TestAppContext| {
+        reveal_menu_bar(handle, cx);
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("menu-view", cx);
+            window.render_frame(cx);
+            window.click(row, cx);
+            window.render_frame(cx);
+        })
+        .expect("run a View row");
+    };
 
+    view_row("menu-view-sidebar", cx);
     cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("menu-view", cx);
-        window.click("menu-view-sidebar", cx);
         window.render_frame(cx);
         assert!(!shell.read(cx).layout.sidebar);
         // The panel stays mounted for its collapse; the rail keeps the way back.
         assert!(window.try_find("sidebar-rail").is_some());
-
-        window.click("menu-view", cx);
-        window.click("menu-view-status", cx);
+    })
+    .expect("hide the sidebar");
+    view_row("menu-view-status", cx);
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("status").is_none());
         assert!(!shell.read(cx).layout.status_bar);
@@ -598,15 +607,15 @@ fn view_menu_hides_panels_and_moves_the_sidebar(cx: &mut TestAppContext) {
 
     cx.executor().advance_clock(motion::ENTER * 4);
     cx.run_until_parked();
-
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("sidebar").is_none());
+    })
+    .expect("sidebar gone");
 
-        window.click("menu-view", cx);
-        window.click("menu-view-sidebar", cx);
-        window.click("menu-view", cx);
-        window.click("menu-view-sidebar-right", cx);
+    view_row("menu-view-sidebar", cx);
+    view_row("menu-view-sidebar-right", cx);
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).layout.sidebar_side, SidebarSide::Right);
         assert!(window.try_find("sidebar").is_some());
@@ -796,4 +805,30 @@ fn a_stale_background_result_is_dropped(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(*landed.borrow(), vec![1]);
+}
+
+#[gpui_kit::test]
+fn a_click_outside_the_top_bar_folds_the_menu_strip(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("note-editor", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).menu_bar_open, "a bare strip folds");
+    })
+    .expect("fold a bare strip");
+
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-file", cx);
+        window.render_frame(cx);
+        window.click("note-editor", cx);
+        window.render_frame(cx);
+        let shell = shell.read(cx);
+        assert!(shell.open_menu.is_none() && !shell.menu_bar_open, "menu and strip fold together");
+    })
+    .expect("fold an open menu");
 }

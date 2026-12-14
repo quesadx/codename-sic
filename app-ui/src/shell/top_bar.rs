@@ -2,6 +2,7 @@
 
 use super::motion::{SETTLE_REMS, enter, overlay_enter};
 use super::*;
+use gpui_kit::MouseDownEvent;
 
 /// The top bar is one chrome bar high.
 const TOP_BAR_REMS: f32 = scale::BAR;
@@ -38,6 +39,13 @@ impl Shell {
                     .h_full()
                     .gap_1()
                     .child(top_menu_trigger(self.menu_bar_open, cx))
+                    // The strip is a transient menu bar: a click anywhere else folds it.
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        if this.menu_bar_open && this.open_menu.is_none() {
+                            this.menu_bar_open = false;
+                            cx.notify();
+                        }
+                    }))
                     .when(self.menu_bar_open, |left| {
                         // The strip is an overlay: sliding it out must not move the
                         // jump control off the window's midline.
@@ -191,8 +199,11 @@ impl Shell {
                 .border_r_1()
                 .border_b_1()
                 .border_color(border)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, window, cx| {
                     this.open_menu = None;
+                    if event.position.y > window.rem_size() * TOP_BAR_REMS {
+                        this.menu_bar_open = false;
+                    }
                     cx.notify();
                 }))
                 .children(rows),
@@ -703,6 +714,7 @@ impl Shell {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         action(this, window, cx);
                         this.open_menu = None;
+                        this.menu_bar_open = false;
                         cx.notify();
                     }))
             })
@@ -759,6 +771,7 @@ impl Shell {
                 let Some(action) = action else { return };
                 action(self, window, cx);
                 self.open_menu = None;
+                self.menu_bar_open = false;
             }
             _ => return,
         }
