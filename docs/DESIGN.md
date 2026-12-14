@@ -76,7 +76,11 @@ so zoom scales the whole app.
   slides File, View and Settings out from behind the trigger as one quiet row: no
   dividers, the same 12px leading inset and an even gap between labels, each the full
   bar height. The trigger turns into an X while the strip is out, and the open menu
-  takes the active fill. The strip is an overlay, so the vault name at the right (12px
+  takes the active fill. The strip is transient: running a row, or a click anywhere
+  outside the top bar, folds it back behind the trigger. File carries the create
+  actions (note, folder, project, from template, daily note, capture), the note
+  actions, then Go to note, Search notes, Find in note and Command palette, so every
+  keyboard entry point also has a pointer path. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
@@ -122,7 +126,8 @@ so zoom scales the whole app.
   card (open undated vault-inbox items with toggle, date picker and open source), recent
   projects, recent notes and a quiet Garden link. A vault with no notes adds a New note
   row. With no restored tabs the app opens Home.
-- Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done, a
+- Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done (Today
+  is due today or late, the same set Home lists; Overdue is only the late part), a
   project chip, a By project toggle and the Capture action (the one prompt for tasks and
   events); the filter and group persist in
   `.ksic/workspace.json`. Rows are the shared item row: marker (checkbox, or time for an
@@ -197,8 +202,11 @@ so zoom scales the whole app.
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. The command palette lists notes, search, `Capture task or event`, every view (Garden included), Open inbox, Tasks by due,
-  both task groupings, New calendar event, ICS and quit. The event form has Date, Time
+  backdrop. The command palette lists notes, search, `Capture task or event`, every view
+  as `Go to <view>` (Garden included), Open inbox, Tasks by due, both task groupings, New
+  calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
+  dark theme), Change vault folder and quit; while a note tab is in front it adds Find in
+  note, Toggle reading view, Rename note, Move note to trash and Close tab. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
   categories and a grouped Link select; both show their values as one line. A recurring event's
   editor shows a muted "Series - edits apply to every occurrence" line; a short

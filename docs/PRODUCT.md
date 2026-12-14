@@ -70,6 +70,7 @@ captured under X11.
 - **Vault and notes:** open any folder of `.md` files; wikilinks, embeds, callouts,
   tags, frontmatter, attachments; `.obsidian/` preserved but ignored.
 - **Editor:** raw/code mode and an Obsidian-style live preview; quick, no webview.
+  `ctrl-f` finds in the note; typing `[[` offers matching notes.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
 - **Navigation:** the sidebar is the Notes tree; everything else opens as a tab (Home,

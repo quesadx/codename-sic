@@ -1166,7 +1166,7 @@ fn typing_a_wikilink_offers_notes_and_enter_writes_the_link(cx: &mut TestAppCont
     })
     .expect("accept the link");
     cx.run_until_parked();
-    let text = shell.read_with(cx, |shell, cx| editor_value(shell, cx));
+    let text = shell.read_with(cx, editor_value);
     assert!(text.ends_with("See [[beta]]"), "{text:?}");
 
     // Escape leaves the typed text and keeps the list shut for that `[[`.
@@ -1180,6 +1180,6 @@ fn typing_a_wikilink_offers_notes_and_enter_writes_the_link(cx: &mut TestAppCont
         assert!(window.try_find("link-complete").is_none());
     })
     .expect("dismiss the list");
-    let text = shell.read_with(cx, |shell, cx| editor_value(shell, cx));
+    let text = shell.read_with(cx, editor_value);
     assert!(text.ends_with("See [[beta]]\n [[alp"), "{text:?}");
 }

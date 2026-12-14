@@ -101,6 +101,7 @@ back to defaults; the app never creates or rewrites them.
   "note::NewNote": "ctrl-shift-n",
   "note::SaveNote": "ctrl-s",
   "note::ToggleSource": "ctrl-shift-m",
+  "note::FindInNote": "ctrl-f",
   "note::OpenDailyNote": "ctrl-alt-d",
   "tasks::ToggleAgenda": "ctrl-g",
   "tasks::QuickCapture": "ctrl-n",
