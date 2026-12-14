@@ -91,5 +91,11 @@ mod tests {
 
         assert!(contents.contains("runtime-test-marker"), "log: {contents}");
         assert!(contents.contains("ksic starting"), "log: {contents}");
+
+        // A panic leaves a readable line in panic.log, written before any unwinding.
+        let _ = std::panic::catch_unwind(|| panic!("panic-test-marker"));
+        let _ = std::panic::take_hook();
+        let panic_log = std::fs::read_to_string(log_dir.join("panic.log")).expect("panic.log");
+        assert!(panic_log.contains("panic-test-marker"), "{panic_log}");
     }
 }

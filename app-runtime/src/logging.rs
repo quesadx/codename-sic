@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use tracing_appender::non_blocking::WorkerGuard;
@@ -41,7 +41,34 @@ pub fn init(log_dir: &Path) -> Result<LoggingGuard, RuntimeError> {
         .try_init()
         .map_err(|err| RuntimeError::Logging(err.to_string()))?;
 
+    install_panic_hook(log_dir);
     Ok(LoggingGuard { _guard: guard })
+}
+
+/// Record a panic in the log and, synchronously, in `panic.log`: the log file writer is
+/// non-blocking and a panic inside the UI loop can abort before it flushes, which would
+/// leave a desktop launch with no trace at all.
+fn install_panic_hook(log_dir: &Path) {
+    let panic_log = log_dir.join("panic.log");
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(%info, "panic");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&panic_log)
+        {
+            let since_epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            let _ = writeln!(
+                file,
+                "unix time {since_epoch}: {info}\n{}",
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
+        previous(info);
+    }));
 }
 
 fn env_filter(default: &str) -> EnvFilter {
