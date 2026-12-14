@@ -702,9 +702,11 @@ struct CalendarEditor {
     date: jiff::civil::Date,
     time: Entity<InputState>,
     /// Same-day or overnight end time. Empty keeps an end the form could not show
-    /// (multi-day or a duration) and clears one it did show (`had_end`).
+    /// (multi-day or a duration) and clears one it did show (`loaded_end`).
     end: Entity<InputState>,
-    had_end: bool,
+    /// The end the form showed on load. Left as is, the stored end keeps its length
+    /// from the start, so moving the start never turns the event inside out.
+    loaded_end: Option<jiff::civil::Time>,
     categories: Entity<InputState>,
     /// One line; empty clears `LOCATION`.
     location: Entity<InputState>,

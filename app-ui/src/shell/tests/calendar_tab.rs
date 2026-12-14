@@ -2655,3 +2655,98 @@ fn deleting_a_series_asks_first(cx: &mut TestAppContext) {
     assert!(!temp.path().join("calendar/weekly.ics").exists());
     assert!(temp.path().join(".trash/weekly.ics").exists());
 }
+
+#[gpui_kit::test]
+fn the_form_deletes_a_series_only_after_asking(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("calendar/weekly.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+         BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
+         DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("weekly.ics", "series".to_owned(), window, cx);
+        });
+        window.render_frame(cx);
+        window.click("calendar-editor-delete", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("delete-series-prompt").is_some());
+    })
+    .expect("asks");
+    cx.run_until_parked();
+    assert!(temp.path().join("calendar/weekly.ics").exists());
+
+    cx.update_window(handle, |_, window, cx| {
+        window.click("delete-series-confirm", cx);
+    })
+    .expect("confirm");
+    cx.run_until_parked();
+    assert!(temp.path().join(".trash/weekly.ics").exists());
+    cx.update(|cx| assert!(shell.read(cx).calendar_editor.is_none()));
+}
+
+#[gpui_kit::test]
+fn an_untouched_end_keeps_the_event_length(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let event = |uid: &str, start: &str, end: &str| {
+        format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:{start}\r\nDTEND:{end}\r\nSUMMARY:{uid}\r\nEND:VEVENT\r\n\
+             END:VCALENDAR\r\n"
+        )
+    };
+    write(
+        &temp.path().join("calendar/hour.ics"),
+        &event("hour", "20261214T090000", "20261214T100000"),
+    );
+    write(
+        &temp.path().join("calendar/day.ics"),
+        &event("day", "20261214T090000", "20261215T090000"),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    // Moving the start past an untouched end keeps the hour, not a 23-hour event.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("hour.ics", "hour".to_owned(), window, cx);
+            let editor = shell.calendar_editor.as_ref().expect("editor");
+            editor
+                .time
+                .update(cx, |state, cx| state.set_value("11:00", window, cx));
+        });
+        window.render_frame(cx);
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("moved start");
+    cx.run_until_parked();
+    let text = fs::read_to_string(temp.path().join("calendar/hour.ics")).expect("text");
+    assert!(text.contains("DTSTART:20261214T110000"), "{text}");
+    assert!(text.contains("DTEND:20261214T120000"), "{text}");
+
+    // A 24-hour event shows End equal to its start and still saves as it was.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("day.ics", "day".to_owned(), window, cx);
+            let editor = shell.calendar_editor.as_ref().expect("editor");
+            editor
+                .title
+                .update(cx, |state, cx| state.set_value("Whole day", window, cx));
+        });
+        window.render_frame(cx);
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("saved 24h");
+    cx.run_until_parked();
+    let text = fs::read_to_string(temp.path().join("calendar/day.ics")).expect("text");
+    assert!(text.contains("SUMMARY:Whole day"), "{text}");
+    assert!(text.contains("DTEND:20261215T090000"), "{text}");
+}

@@ -41,6 +41,9 @@ pub(crate) struct CalendarItem {
     pub time: Option<String>,
     pub summary: String,
     pub recurring: bool,
+    /// A moved occurrence (`RECURRENCE-ID`): it shares its file and UID with the series,
+    /// so deleting it deletes the series.
+    pub moved: bool,
     /// Vault-relative note or folder linked to the event (D-0040).
     pub link: Option<String>,
     /// Free-text categories from `CATEGORIES`.
@@ -112,17 +115,34 @@ impl CalendarData {
             .filter(move |item| item.start <= date && date <= item.last)
     }
 
-    /// The next occurrence of each event that has not ended by `today` and passes `keep`,
-    /// soonest first. A weekly lecture is one row, not one per week.
+    /// The next occurrence of each event that has not ended by `now` and passes `keep`,
+    /// soonest first. A weekly lecture is one row, not one per week, and once today's
+    /// lecture has started the row moves on to the next one.
     pub(crate) fn next_per_event(
         &self,
-        today: Date,
+        now: jiff::civil::DateTime,
         keep: impl Fn(&CalendarItem) -> bool,
     ) -> Vec<&CalendarItem> {
+        let today = now.date();
+        let clock = now.strftime("%H:%M").to_string();
+        // shortcut: "started" stands in for "ended", since rows carry no end time; upgrade
+        // when CalendarItem keeps its end.
+        let started = |item: &CalendarItem| {
+            item.recurring
+                && item.start == today
+                && item.time.as_deref().is_some_and(|time| time < clock.as_str())
+        };
+        let later: BTreeSet<_> = self
+            .items
+            .iter()
+            .filter(|item| item.start > today)
+            .map(|item| (&item.name, &item.uid))
+            .collect();
         let mut seen = BTreeSet::new();
         self.items
             .iter()
             .filter(|item| item.last >= today && keep(item))
+            .filter(|item| !(started(item) && later.contains(&(&item.name, &item.uid))))
             .filter(|item| seen.insert((&item.name, &item.uid)))
             .collect()
     }
@@ -257,6 +277,7 @@ fn collect(
         time,
         summary,
         recurring: event.recurring,
+        moved: event.recurrence_id.is_some(),
         link: event.link.clone(),
         categories: event.categories.clone(),
         location: event
@@ -487,6 +508,7 @@ mod tests {
                     time: None,
                     summary: "Release".to_owned(),
                     recurring: false,
+                    moved: false,
                     link: None,
                     categories: Vec::new(),
                     location: None,
@@ -500,6 +522,7 @@ mod tests {
                     time: Some("09:00".to_owned()),
                     summary: "Standup".to_owned(),
                     recurring: false,
+                    moved: false,
                     link: Some("Uni/CS101".to_owned()),
                     categories: Vec::new(),
                     location: None,
@@ -513,6 +536,7 @@ mod tests {
                     time: Some("10:00".to_owned()),
                     summary: "Weekly".to_owned(),
                     recurring: true,
+                    moved: false,
                     link: None,
                     categories: Vec::new(),
                     location: None,
@@ -601,6 +625,7 @@ mod tests {
             time: Some("09:05".to_owned()),
             summary: "Standup".to_owned(),
             recurring: true,
+            moved: false,
             link: None,
             categories: Vec::new(),
             location: None,
@@ -750,6 +775,58 @@ mod tests {
             date(2026, 11, 26),
             "P2D is exclusive"
         );
+    }
+
+    #[test]
+    fn next_skips_a_series_occurrence_that_started_earlier_today() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "daily.ics",
+            &calendar(&vevent(
+                "daily",
+                "20261125T090000",
+                "Lecture",
+                "RRULE:FREQ=DAILY;COUNT=5\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+        let at = |hour| date(2026, 11, 26).at(hour, 0, 0, 0);
+        assert_eq!(data.next_per_event(at(8), |_| true)[0].start, date(2026, 11, 26));
+        assert_eq!(data.next_per_event(at(15), |_| true)[0].start, date(2026, 11, 27));
+    }
+
+    #[test]
+    fn a_moved_occurrence_is_marked_so_deleting_it_asks_for_the_series() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "series.ics",
+            &calendar(&format!(
+                "{}{}",
+                vevent(
+                    "series",
+                    "20261125T100000",
+                    "Series",
+                    "RRULE:FREQ=WEEKLY;COUNT=3\r\n"
+                ),
+                vevent(
+                    "series",
+                    "20261203T100000",
+                    "Series",
+                    "RECURRENCE-ID:20261202T100000\r\n"
+                ),
+            )),
+        );
+        let data = load(&root).expect("load");
+        let moved = data
+            .items
+            .iter()
+            .find(|item| item.start == date(2026, 12, 3))
+            .expect("moved occurrence");
+        assert!(moved.moved && !moved.recurring);
     }
 
     #[test]

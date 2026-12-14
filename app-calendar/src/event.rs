@@ -368,9 +368,17 @@ impl CalendarFile {
                     .to_owned(),
             ));
         }
+        // A rule with BYDAY and the like keeps its days wherever DTSTART moves, so its
+        // skipped days keep theirs too and only follow a change of time.
+        let pinned = pins_days(&self.inner.components[index]);
         let exdate_shift = if moved {
             match (&old.start, &new_start) {
+                (EventTime::Date(_), EventTime::Date(_)) if pinned => None,
                 (EventTime::Date(old), EventTime::Date(new)) => Some(new.since(*old)),
+                (
+                    EventTime::DateTime { local: old, .. },
+                    EventTime::DateTime { local: new, .. },
+                ) if pinned => Some(new.time().since(old.time())),
                 (
                     EventTime::DateTime { local: old, .. },
                     EventTime::DateTime { local: new, .. },
@@ -464,6 +472,24 @@ fn has_recurrence_dates(components: &[ICalendarComponent], uid: &str) -> bool {
 
 fn has_property(component: &ICalendarComponent, property: ICalendarProperty) -> bool {
     component.entries.iter().any(|entry| entry.name == property)
+}
+
+/// The RRULE fixes which days occur (BYDAY, BYMONTHDAY, ...), not DTSTART alone.
+fn pins_days(component: &ICalendarComponent) -> bool {
+    component
+        .entries
+        .iter()
+        .filter(|entry| entry.name == ICalendarProperty::Rrule)
+        .flat_map(|entry| &entry.values)
+        .any(|value| {
+            matches!(value, ICalendarValue::RecurrenceRule(rule)
+                if !rule.byday.is_empty()
+                    || !rule.bymonthday.is_empty()
+                    || !rule.byyearday.is_empty()
+                    || !rule.byweekno.is_empty()
+                    || !rule.bymonth.is_empty()
+                    || !rule.bysetpos.is_empty())
+        })
 }
 
 /// Move every EXDATE by `delta`, so the skipped days follow a moved series.
@@ -1210,6 +1236,31 @@ mod tests {
         )
         .expect("moving a series with one skipped day");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261210"));
+    }
+
+    #[test]
+    fn a_weekday_series_keeps_its_skipped_days_on_their_weekday() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:lab\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261214T100000\r\nRRULE:FREQ=WEEKLY;BYDAY=MO,WE\r\n\
+             EXDATE:20261216T100000\r\nSUMMARY:Lab\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        // Monday 10:00 to Tuesday 11:00: Wednesday stays skipped, at the new hour.
+        file.update_event(
+            "lab",
+            &fields("Lab", date(2026, 12, 15), Some(Time::new(11, 0, 0, 0).expect("time"))),
+            &TimeZone::UTC,
+        )
+        .expect("move");
+        let text = file.to_ical();
+        assert!(text.contains("EXDATE:20261216T110000"), "{text}");
+        assert!(
+            !file
+                .occurrences()
+                .iter()
+                .any(|o| o.start.date() == date(2026, 12, 16)),
+            "{text}"
+        );
     }
 
     #[test]

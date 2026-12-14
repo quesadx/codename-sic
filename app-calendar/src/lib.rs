@@ -88,13 +88,42 @@ impl CalendarFile {
     /// Moved instances come back through [`events`](Self::events) instead. A rule
     /// `calcard` rejects yields its stored start, so the event still shows once; a
     /// series whose occurrences were all skipped yields nothing.
-    // shortcut: at most `OCCURRENCE_LIMIT` per file counted from DTSTART (a daily
-    // series runs ~27 years; import writes one file per series), upgrade to
-    // range-bounded expansion when calcard offers one.
+    // shortcut: at most `OCCURRENCE_LIMIT` per series counted from DTSTART (a daily
+    // series runs ~27 years), upgrade to range-bounded expansion when calcard offers one.
     pub fn occurrences(&self) -> Vec<Occurrence> {
-        let expanded = self
+        let series: std::collections::BTreeSet<&str> = self
             .inner
-            .expand_dates(calcard::common::timezone::Tz::Floating, OCCURRENCE_LIMIT);
+            .components
+            .iter()
+            .filter(|component| component.component_type == ICalendarComponentType::VEvent)
+            .filter(|component| entry(component, ICalendarProperty::Rrule).is_some())
+            .filter_map(|component| text(component, ICalendarProperty::Uid))
+            .collect();
+        if series.len() <= 1 {
+            return self.expand(&self.inner);
+        }
+        // calcard's limit is shared by the whole file, so an endless series would starve
+        // the ones after it: expand each series alone, the others hidden in a copy whose
+        // component indices still match `inner`.
+        series
+            .into_iter()
+            .flat_map(|uid| {
+                let mut alone = self.inner.clone();
+                for component in &mut alone.components {
+                    if component.component_type.has_time_ranges()
+                        && text(component, ICalendarProperty::Uid) != Some(uid)
+                    {
+                        component.component_type = ICalendarComponentType::VAlarm;
+                    }
+                }
+                self.expand(&alone)
+            })
+            .collect()
+    }
+
+    fn expand(&self, calendar: &ICalendar) -> Vec<Occurrence> {
+        let expanded =
+            calendar.expand_dates(calcard::common::timezone::Tz::Floating, OCCURRENCE_LIMIT);
         let rejected = expanded.errors.iter().filter_map(|error| {
             let component = self.inner.components.get(error.comp_id as usize)?;
             entry(component, ICalendarProperty::Rrule)?;
@@ -185,7 +214,7 @@ pub(crate) fn decode_link(value: &str) -> String {
     value.replace("%3B", ";").replace("%25", "%")
 }
 
-/// Occurrences produced per calendar file by [`CalendarFile::occurrences`].
+/// Occurrences produced per series by [`CalendarFile::occurrences`].
 const OCCURRENCE_LIMIT: usize = 10_000;
 
 /// One expanded instance of a recurring event.
@@ -870,6 +899,27 @@ mod tests {
             .collect();
         // 25 Nov, 16 Dec: 2 Dec is excluded and 9 Dec is the moved instance.
         assert_eq!(starts, ["2026-11-25T10:00:00", "2026-12-16T10:00:00"]);
+    }
+
+    #[test]
+    fn an_endless_series_does_not_starve_another_in_the_same_file() {
+        let endless = vevent(
+            "UID:endless\r\nDTSTART:20261125T100000\r\nRRULE:FREQ=DAILY\r\nSUMMARY:Daily\r\n",
+        );
+        let short = vevent(
+            "UID:short\r\nDTSTART:20261126T090000\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\n\
+             SUMMARY:Three\r\n",
+        );
+        let file = CalendarFile::parse(&calendar(&format!("{endless}{short}"))).expect("parse");
+        let occurrences = file.occurrences();
+        assert_eq!(
+            occurrences.iter().filter(|o| o.uid == "short").count(),
+            3
+        );
+        assert_eq!(
+            occurrences.iter().filter(|o| o.uid == "endless").count(),
+            OCCURRENCE_LIMIT
+        );
     }
 
     #[test]

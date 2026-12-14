@@ -744,11 +744,20 @@ impl Shell {
             })?)
         };
         let end_text = editor.end.read(cx).value().trim().to_string();
-        let end = if end_text.is_empty() {
+        let typed_end = if end_text.is_empty() {
             None
         } else {
-            let end = parse_clock(&end_text)
-                .ok_or("Use a time like 15:00 or 3pm for End, or leave it empty.")?;
+            Some(
+                parse_clock(&end_text)
+                    .ok_or("Use a time like 15:00 or 3pm for End, or leave it empty.")?,
+            )
+        };
+        // An untouched end is left to the store, which keeps the event's length: a
+        // zero-length or 24-hour event saves, and a start moved past it keeps its hour.
+        let untouched = time.is_some() && typed_end.is_some() && typed_end == editor.loaded_end;
+        let end = match typed_end.filter(|_| !untouched) {
+            None => None,
+            Some(end) => {
             // An end before the start is the next day's (overnight), so only an equal
             // one is a mistake.
             match time {
@@ -757,6 +766,7 @@ impl Shell {
                     return Err("The end must differ from the start.".to_string());
                 }
                 Some(_) => Some(end),
+            }
             }
         };
         // All-day alarms do not fire yet (D-0023), so a reminder would never ring,
@@ -768,7 +778,7 @@ impl Shell {
         let link_text = editor.link.read(cx).selected_value().cloned();
         let link = self.event_link(link_text.as_deref().unwrap_or(""))?;
         let categories = parse_categories(&editor.categories.read(cx).value());
-        let clear_end = editor.had_end && end.is_none();
+        let clear_end = editor.loaded_end.is_some() && typed_end.is_none();
         // Untrimmed, so an untouched value compares equal and is not rewritten.
         let text = |value: &str| Some(value.to_owned()).filter(|text| !text.trim().is_empty());
         let fields = EventFields {
@@ -902,6 +912,17 @@ impl Shell {
         cx.notify();
     }
 
+    /// The form's Delete on a series: the same prompt a series row opens. The form stays
+    /// open behind it, so Cancel leaves the draft as it was.
+    fn delete_calendar_series_from_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((name, uid)) = self.calendar_editor.as_ref().and_then(|editor| {
+            Some((editor.source.as_ref()?.name.clone(), editor.uid.clone()))
+        }) else {
+            return;
+        };
+        self.open_delete_series_prompt(&name, &uid, window, cx);
+    }
+
     /// An event row's Delete: the same trash move, reported as a notice.
     pub(super) fn delete_calendar_item(
         &mut self,
@@ -910,12 +931,22 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let result = match self.prompt_guard() {
+        // The form's own series delete passes; any other row waits for the draft.
+        let from_form = self
+            .calendar_editor
+            .as_ref()
+            .is_some_and(|editor| editor.uid == uid);
+        let result = match self.prompt_guard().filter(|_| !from_form) {
             Some(message) => Err(message),
             None => self.trash_calendar_resource(name, uid),
         };
         match result {
             Ok(summary) => {
+                // Confirmed from the form: the edited series is gone, so is its form.
+                if self.calendar_editor.as_ref().is_some_and(|editor| editor.uid == uid) {
+                    self.calendar_editor = None;
+                    window.focus(&self.focus, cx);
+                }
                 self.show_notice(Notice::info(format!("Moved {summary} to trash.")), cx);
                 self.load_calendar(window, cx);
             }
@@ -1081,12 +1112,18 @@ impl Shell {
                 this.open_event_date_picker(window, cx);
             }));
 
+        // A series deletes every occurrence, so it says so and asks first, as its row does.
+        let series = editor.recurring;
         let destructive = editor.source.as_ref().map(|_| {
             Button::new("calendar-editor-delete")
-                .label("Delete")
+                .label(if series { "Delete series…" } else { "Delete" })
                 .danger()
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.delete_calendar_event(window, cx);
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if series {
+                        this.delete_calendar_series_from_form(window, cx);
+                    } else {
+                        this.delete_calendar_event(window, cx);
+                    }
                 }))
                 .into_any_element()
         });
@@ -1850,6 +1887,7 @@ impl Shell {
         let menu_name = item.name.clone();
         let menu_uid = item.uid.clone();
         let skip = shown_occurrence(item);
+        let series = item.recurring || item.moved;
         let link = item.link.clone().map(|link| {
             let label = crate::calendar_view::link_label(&link);
             Button::new(format!("calendar-day-event-link-{position}"))
@@ -1898,6 +1936,7 @@ impl Shell {
                         menu_name.clone(),
                         menu_uid.clone(),
                         skip,
+                        series,
                     )
                 }
             },
@@ -2302,7 +2341,7 @@ pub(super) fn new_calendar_editor(
         title,
         date: fields.date,
         time,
-        had_end: fields.end.is_some(),
+        loaded_end: fields.end,
         end,
         categories,
         location,
@@ -2331,6 +2370,7 @@ fn event_menu(
     name: String,
     uid: String,
     occurrence: Option<jiff::civil::DateTime>,
+    series: bool,
 ) -> PopupMenu {
     let edit = shell.clone();
     let (edit_name, edit_uid) = (name.clone(), uid.clone());
@@ -2352,10 +2392,10 @@ fn event_menu(
             }),
         );
     }
-    // A series row deletes every occurrence, so it says so and asks first.
-    let series = occurrence.is_some();
+    // A series row (moved occurrences included) deletes every occurrence, so it says so
+    // and asks first.
     menu.separator().item(
-        PopupMenuItem::new(if series { "Delete series..." } else { "Delete" }).on_click(
+        PopupMenuItem::new(if series { "Delete series…" } else { "Delete" }).on_click(
             move |_, window, cx| {
                 let _ = shell.update(cx, |this, cx| {
                     if series {
@@ -2640,6 +2680,7 @@ pub(super) fn calendar_pill(
         .context_menu({
             let shell = cx.entity().downgrade();
             let skip = shown_occurrence(item);
+            let series = item.recurring || item.moved;
             move |menu, _, _| {
                 event_menu(
                     menu,
@@ -2647,6 +2688,7 @@ pub(super) fn calendar_pill(
                     menu_name.clone(),
                     menu_uid.clone(),
                     skip,
+                    series,
                 )
             }
         })

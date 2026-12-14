@@ -1458,7 +1458,6 @@ impl Shell {
     fn project_events(&self, project: &FolderProject, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let today = jiff::ZonedDateTime::now().date();
 
         match &self.calendar_data {
             CalendarLoad::Loading => Vec::new(),
@@ -1473,7 +1472,7 @@ impl Shell {
             ],
             CalendarLoad::Loaded(data) => {
                 let items: Vec<_> = data
-                    .next_per_event(today, |item| {
+                    .next_per_event(jiff::ZonedDateTime::now().datetime(), |item| {
                         item.link
                             .as_deref()
                             .is_some_and(|link| self.project_owns(project, link))

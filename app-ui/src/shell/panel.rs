@@ -127,7 +127,6 @@ impl Shell {
             .active_tab()
             .map(|note| note.path.clone())
             .unwrap_or_default();
-        let today = jiff::ZonedDateTime::now().date();
         let data = match &self.calendar_data {
             CalendarLoad::Loading => {
                 return centered_message("panel-loading", "Loading events…".to_owned(), muted)
@@ -141,7 +140,7 @@ impl Shell {
             CalendarLoad::Loaded(data) => data,
         };
         // A link covers the note when it is the note itself or a folder above it.
-        let items = data.next_per_event(today, |item| {
+        let items = data.next_per_event(jiff::ZonedDateTime::now().datetime(), |item| {
             item.link.as_deref().is_some_and(|link| {
                 let link = link.trim_end_matches('/');
                 note == link

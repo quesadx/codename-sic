@@ -217,7 +217,11 @@ impl Shell {
 
     fn file_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let has_vault = self.vault.is_some();
-        let note = self.active_tab().map(|tab| tab.path.clone());
+        // A view tab in front hides the last note, so note rows must not act on it.
+        let note = self
+            .active_tab()
+            .filter(|_| !self.view_selected())
+            .map(|tab| tab.path.clone());
         let has_note = note.is_some();
         let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-file-new-note",
@@ -325,7 +329,7 @@ impl Shell {
         rows.push(self.menu_item(
             "menu-file-find",
             "Find in note",
-            has_note && !self.view_selected(),
+            has_note,
             false,
             cx,
             |this, window, cx| this.open_find(&FindInNote, window, cx),

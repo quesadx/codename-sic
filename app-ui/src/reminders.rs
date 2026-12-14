@@ -217,8 +217,9 @@ fn instant(time: &EventTime) -> Option<Timestamp> {
     Some(zoned.timestamp())
 }
 
+/// The start on the viewer's clock, as the grid shows it (D-0055).
 fn start_label(time: &EventTime) -> String {
-    match time {
+    match time.to_viewer(&TimeZone::system()) {
         EventTime::Date(date) => date.strftime("%-d %b").to_string(),
         EventTime::DateTime { local, .. } => local.strftime("%H:%M").to_string(),
     }
@@ -237,6 +238,21 @@ fn notify(reminder: &DueReminder) -> Result<(), notify_rust::error::Error> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn the_start_in_a_reminder_is_on_the_viewers_clock() {
+        let utc = EventTime::DateTime {
+            local: jiff::civil::datetime(2026, 12, 14, 15, 0, 0, 0),
+            zone: EventZone::Utc,
+        };
+        let expected = jiff::civil::datetime(2026, 12, 14, 15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::UTC)
+            .expect("utc")
+            .with_time_zone(TimeZone::system())
+            .strftime("%H:%M")
+            .to_string();
+        assert_eq!(start_label(&utc), expected);
+    }
 
     fn write_event(root: &Path, name: &str, event: &str) {
         fs::create_dir_all(root).expect("calendar dir");
