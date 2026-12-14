@@ -2,9 +2,9 @@
 id: M29-006
 title: Palette key hints, window size, full screen and settings warnings
 phase: M29
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M29-006-shell-remaining"
 ---
 
 ## Goal
