@@ -55,7 +55,7 @@
         {
           default = pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
             pname = "ksic";
-            version = "0.0.0";
+            version = "0.1.0-preview";
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "app-ui" ];

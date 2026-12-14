@@ -10,7 +10,7 @@ zorite-editor = { path = "vendor/zorite-editor" }
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0-preview"
 edition = "2024"
 rust-version = "1.100"
 publish = false

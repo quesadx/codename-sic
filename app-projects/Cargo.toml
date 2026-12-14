@@ -9,8 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-app-core = { version = "0.0.0", path = "../app-core" }
-app-runtime = { version = "0.0.0", path = "../app-runtime" }
+app-core = { version = "=0.1.0-preview", path = "../app-core" }
+app-runtime = { version = "=0.1.0-preview", path = "../app-runtime" }
 serde = { version = "1", features = ["derive"] }
 serde_json_lenient = "0.2.4"
 thiserror = "2"

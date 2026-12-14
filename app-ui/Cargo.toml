@@ -9,11 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-app-calendar = { version = "0.0.0", path = "../app-calendar" }
-app-core = { version = "0.0.0", path = "../app-core" }
-app-git = { version = "0.0.0", path = "../app-git" }
-app-projects = { version = "0.0.0", path = "../app-projects" }
-app-runtime = { version = "0.0.0", path = "../app-runtime" }
+app-calendar = { version = "=0.1.0-preview", path = "../app-calendar" }
+app-core = { version = "=0.1.0-preview", path = "../app-core" }
+app-git = { version = "=0.1.0-preview", path = "../app-git" }
+app-projects = { version = "=0.1.0-preview", path = "../app-projects" }
+app-runtime = { version = "=0.1.0-preview", path = "../app-runtime" }
 blake3 = "1"
 gpui-kit = { version = "=0.13.0", features = ["syntect"] }
 jiff = "1"
