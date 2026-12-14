@@ -568,6 +568,11 @@ impl Shell {
         let mut commands = COMMANDS.to_vec();
         if self.active_tab().is_some() && !self.view_selected() {
             commands.extend(NOTE_COMMANDS);
+            // The "changed on disk" bar's two buttons, so a conflict needs no pointer.
+            if self.active_tab().is_some_and(|tab| tab.conflict) {
+                commands.push(("Reload note from disk", CommandId::ReloadFromDisk));
+                commands.push(("Overwrite file on disk", CommandId::OverwriteDisk));
+            }
         }
         let Some(project) = self.open_project_ref() else {
             return commands;

@@ -384,8 +384,8 @@ impl Shell {
                     .small()
                     .ghost()
                     .icon(Icon::default().path("icons/calendar.svg"))
-                    .accessibility_label("Set date")
-                    .tooltip("Set date")
+                    .accessibility_label("Set due date")
+                    .tooltip("Set due date")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         cx.stop_propagation();
                         this.open_due_prompt(index, window, cx);

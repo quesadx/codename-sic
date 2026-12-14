@@ -161,16 +161,20 @@ const COMMANDS: [(&str, CommandId); 37] = [
 ];
 
 /// Commands on the active note, listed only while a note tab is in front.
-const NOTE_COMMANDS: [(&str, CommandId); 5] = [
+const NOTE_COMMANDS: [(&str, CommandId); 6] = [
     ("Find in note", CommandId::FindInNote),
     ("Toggle reading view", CommandId::TogglePreview),
     ("Rename note", CommandId::RenameNote),
+    ("Move note to folder", CommandId::MoveNote),
     ("Move note to trash", CommandId::TrashNote),
     ("Close tab", CommandId::CloseTab),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CommandId {
+    MoveNote,
+    ReloadFromDisk,
+    OverwriteDisk,
     Notes,
     Home,
     ToggleRightPanel,

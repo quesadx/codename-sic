@@ -343,8 +343,18 @@ impl Shell {
         let Some(note) = self.note_mut(index) else {
             return;
         };
-        // A detected conflict stays until the user reloads or overwrites.
-        if note.conflict || note.saving {
+        // A detected conflict stays until the user reloads or overwrites; a save key
+        // says so instead of doing nothing.
+        if note.conflict {
+            self.show_notice(
+                Notice::info(
+                    "This note changed on disk. Reload it or overwrite the file first.".to_owned(),
+                ),
+                cx,
+            );
+            return;
+        }
+        if note.saving {
             return;
         }
         let (loaded_hash, text) = match &note.body {
@@ -441,12 +451,7 @@ impl Shell {
     }
 
     /// Take the on-disk version, dropping the buffer.
-    pub(super) fn reload_note(
-        &mut self,
-        _: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn reload_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -496,12 +501,7 @@ impl Shell {
     }
 
     /// Explicitly write the buffer over a newer on-disk version.
-    pub(super) fn overwrite_note(
-        &mut self,
-        _: &ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(super) fn overwrite_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };

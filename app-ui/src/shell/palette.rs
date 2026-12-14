@@ -475,6 +475,26 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_preview(&TogglePreview, window, cx);
                     }
+                    CommandId::MoveNote => {
+                        self.close_palette(window, cx);
+                        if let Some(path) = self.active_tab().map(|tab| tab.path.clone()) {
+                            self.open_entry_prompt(
+                                PaletteMode::MoveEntry,
+                                Some(path),
+                                None,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                    CommandId::ReloadFromDisk => {
+                        self.close_palette(window, cx);
+                        self.reload_note(window, cx);
+                    }
+                    CommandId::OverwriteDisk => {
+                        self.close_palette(window, cx);
+                        self.overwrite_note(window, cx);
+                    }
                     CommandId::RenameNote => {
                         self.close_palette(window, cx);
                         if let Some(path) = self.active_tab().map(|tab| tab.path.clone()) {
@@ -945,6 +965,8 @@ fn command_action(id: CommandId) -> Option<Box<dyn Action>> {
         CommandId::CaptureTask => Box::new(QuickCapture),
         CommandId::Calendar => Box::new(ToggleCalendar),
         CommandId::Tasks => Box::new(ToggleTasks),
+        // ctrl-g flips the grouping inside Tasks; the id predates the name.
+        CommandId::GroupByProject | CommandId::Ungroup => Box::new(ToggleAgenda),
         CommandId::Projects => Box::new(ToggleProjects),
         CommandId::OpenInNewTab => Box::new(OpenInNewTab),
         CommandId::ToggleSource => Box::new(ToggleSource),
