@@ -11,7 +11,8 @@ release. Remote sync stays dormant until after v1 (D-0034).
 ## Next
 
 1. [M30-005](tasks/M30-005-public-release.md) — tag and publish the preview (user go-ahead).
-2. [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
+2. [M32-003](tasks/M32-003-capture-backslash-round-trip.md) — capture title of a lone `\` does not read back.
+3. [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
    audit (calendar, tasks, projects, flow). Split it into tasks if one item grows.
 
 Backlog, unscheduled (each needs a task file before work starts):
@@ -70,6 +71,6 @@ Every phase below is done. The task files are the evidence.
 | M29 | Release completeness: data safety and dead ends across the app | 2026-12-14 |
 | M30 | Preview release: clean-vault walk, crash safety, odd vaults, Nix install, audits | 2026-12-14 (publish pending) |
 | M31 | Docs cleanup: one architecture doc, short plan, archive | 2026-12-14 |
-| M32 | Performance run 5: idle watcher loop fixed, watcher armed off the first frame | 2026-12-14 |
+| M32 | Performance run 5 and RAM run 2: idle loop fixed, faster first frame, in-use memory -45% | 2026-12-14 |
 
 Finished plans and spikes are in [archive/](archive/).

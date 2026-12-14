@@ -16,9 +16,13 @@ the 5,000-note vault:
 |---|---:|---:|---:|
 | `RssAnon`, in use (5,000 notes), RAM-005 | 52-60 MB | 32-33 MB | **-40%** |
 | `RssAnon`, idle, 5 notes, RAM-006 | 18.0 MB | 16.3 MB | -10% |
+| **Packaged build (`nix build`), idle, 5 notes** | 17.4 MB | 15.8 MB | **-9%** |
+| **Packaged build, idle, 5,000 notes** | 26.8-27.8 MB | 24.1-24.7 MB | **-11%** |
+| **Packaged build, in use, 5,000 notes** | 52-60 MB | 30.5 MB | **-45%** |
+| Process CPU over the in-use run (packaged) | 310-331 ticks | 232-252 ticks | lower |
 | `RssAnon`, idle, 5,000 notes | 26.8-27.8 MB | 25.8-26.7 MB | -1 MB |
 | `RssAnon`, idle, 5 notes | 17.4 MB | 17.2 MB | 0 |
-| `RssFile`, idle | 81 MB | 81 MB | 0 |
+| `RssFile`, idle | 81 MB | 79 MB | -2 MB |
 | Launch to first render (real GPU, 5,000 notes) | about 170 ms | about 170 ms | 0 |
 
 Idle grew since Run 1 (16.5 → 17.4 MB small, 24.3 → 27 MB big) with M18-M31's features;
