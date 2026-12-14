@@ -647,7 +647,7 @@ fn view_menu_readable_width_centers_notes_and_persists(cx: &mut TestAppContext) 
         let column = window.find("note-editor-column").bounds();
         assert_eq!(
             column.size.width,
-            px(42. * f32::from(window.rem_size())),
+            px(32. * f32::from(window.rem_size())),
             "{column:?}"
         );
         assert!(

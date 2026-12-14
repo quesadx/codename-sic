@@ -169,11 +169,9 @@ fn plant_order(a: &Plant, b: &Plant) -> std::cmp::Ordering {
 #[derive(Default)]
 struct Layout {
     spots: Vec<Spot>,
-    /// Plant indexes per wrapped row, in display order.
-    rows: Vec<Vec<usize>>,
-    /// Plant index to its row in `rows`.
-    row_of: Vec<usize>,
-    lines: Vec<f32>,
+    plots: Vec<Plot>,
+    /// Positions into `spots`, back rows first so front plants paint over back ones.
+    paint_order: Vec<usize>,
     labels: Vec<(String, f32)>,
     width: f32,
     height: f32,
@@ -185,69 +183,105 @@ struct Spot {
     top: f32,
     base: f32,
     slot: f32,
+    col: usize,
+    row: usize,
+    plot: usize,
+}
+
+/// One folder bed as a rhombus slab: `top_x/top_y` is its top corner, and the
+/// other corners follow from `cols`/`rows` at the ISO pitch.
+struct Plot {
+    top_x: f32,
+    top_y: f32,
+    cols: usize,
+    rows: usize,
 }
 
 impl Layout {
-    /// Lay out beds and wrapped rows for the current content width.
+    /// Lay out folder plots for the current content width: each bed is a
+    /// squarish grid in plot coordinates, projected 2:1, wrapping into stacked
+    /// plots when one bed outgrows the width budget.
+    ///
+    /// shortcut: plots are recomputed from the loaded garden on every render, upgrade when a profiled 1,000-note vault shows layout cost on the frame path.
     fn compute(garden: &Garden, width: f32, rem: f32) -> Self {
         let pad = rem * scale::X5;
-        // Beds with few plants spread out for a composed row; crowded beds keep
-        // the minimum room every nameplate needs.
-        let min_slot = rem * scale::X32;
+        let dx = rem * scale::ISO_DX;
+        let dy = rem * scale::ISO_DY;
         let bed_label = rem * scale::X6;
-        // Ground line to the next row's plant tops: nameplate plus breathing room.
-        let soil = rem * 2.35;
+        let skirt = rem * scale::X2;
         let gap = rem * scale::X5;
-        let available = (width - pad * 2.).max(min_slot);
-        let per_row = ((available / min_slot).floor() as usize).max(1);
-        let mut y = rem * 0.9;
+        let available = (width - pad * 2.).max(dx);
+        // A plot is `(cols + rows) * DX` wide, so the budget is on that sum.
+        let max_sum = ((available / dx).floor() as usize).max(1);
+        // One dashboard inset above the first bed label, on the size scale.
+        let mut y = rem * scale::X6;
         let mut layout = Layout {
             width,
-            row_of: vec![usize::MAX; garden.plants.len()],
             ..Layout::default()
         };
 
         for bed in &garden.beds {
-            let columns = bed.len.min(per_row).max(1);
-            let slot = available / columns as f32;
-            let mut label_y = Some(y);
-            for row in 0..bed.len.div_ceil(per_row) {
-                if let Some(top) = label_y.take() {
-                    layout
-                        .labels
-                        .push((format!("{} - {}", folder_label(&bed.folder), bed.len), top));
-                }
-                let start = bed.start + row * per_row;
-                let end = (start + per_row).min(bed.start + bed.len);
-                let row_index = layout.rows.len();
-                layout.rows.push((start..end).collect());
-                layout.row_of[start..end].fill(row_index);
-                // A row's ground sits just under its tallest plant, so short
-                // folders stay compact instead of reserving the global maximum.
-                let tallest = garden.plants[start..end]
+            if bed.len == 0 {
+                continue;
+            }
+            let cols = ((bed.len as f32).sqrt().ceil() as usize)
+                .min(max_sum.saturating_sub(1))
+                .max(1);
+            let rows_per_chunk = max_sum.saturating_sub(cols).max(1);
+            let capacity = cols * rows_per_chunk;
+            layout
+                .labels
+                .push((format!("{} - {}", folder_label(&bed.folder), bed.len), y));
+            y += bed_label;
+            let mut offset = 0;
+            while offset < bed.len {
+                let count = capacity.min(bed.len - offset);
+                let cols_used = cols.min(count).max(1);
+                let rows_used = count.div_ceil(cols_used);
+                let start = bed.start + offset;
+                let tallest = garden.plants[start..start + count]
                     .iter()
                     .map(|plant| stem_height(plant.size, rem))
                     .fold(0., f32::max);
-                let line_y = if row == 0 {
-                    y + bed_label + tallest
-                } else {
-                    y + tallest
-                };
-                layout.lines.push(line_y);
-                for (column, index) in (start..end).enumerate() {
+                // Centre the plot; the stem of the back plant rises `tallest`
+                // above the top corner, so that much headroom is reserved.
+                let top_x = pad
+                    + rows_used as f32 * dx
+                    + ((available - (cols_used + rows_used) as f32 * dx) / 2.).max(0.);
+                let top_y = y + tallest;
+                let plot = layout.plots.len();
+                layout.plots.push(Plot {
+                    top_x,
+                    top_y,
+                    cols: cols_used,
+                    rows: rows_used,
+                });
+                for (k, index) in (start..start + count).enumerate() {
+                    let (col, row) = (k % cols_used, k / cols_used);
                     let height = stem_height(garden.plants[index].size, rem);
+                    let base_x = top_x + (col as f32 - row as f32) * dx;
+                    let base_y = top_y + (col + row + 1) as f32 * dy;
                     layout.spots.push(Spot {
                         index,
-                        x: pad + slot * 0.5 + column as f32 * slot,
-                        top: line_y - height,
-                        base: line_y,
-                        slot,
+                        x: base_x,
+                        top: base_y - height,
+                        base: base_y,
+                        slot: dx,
+                        col,
+                        row,
+                        plot,
                     });
                 }
-                y = line_y + soil;
+                y = top_y + (cols_used + rows_used) as f32 * dy + skirt + gap;
+                offset += count;
             }
-            y += gap;
         }
+        let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
+        paint_order.sort_by_key(|&position| {
+            let spot = &layout.spots[position];
+            (spot.plot, spot.col + spot.row, spot.row)
+        });
+        layout.paint_order = paint_order;
         layout.height = y;
         layout
     }
@@ -256,8 +290,9 @@ impl Layout {
         self.spots.iter().find(|spot| spot.index == index)
     }
 
-    /// The plant in a direction: within a row for left/right, nearest column
-    /// for up/down. A first key press starts at the nearest end of the garden.
+    /// The plant in a direction: the nearest plant centre in that screen
+    /// direction, so arrows follow what is seen. A first key press starts at
+    /// the nearest end of the garden.
     fn step(&self, current: Option<usize>, key: &str, count: usize) -> Option<usize> {
         if count == 0 {
             return None;
@@ -270,54 +305,62 @@ impl Layout {
             };
         };
         let current = current.min(count - 1);
-        if self.rows.is_empty() {
+        let Some(here) = self.spot(current) else {
             return match key {
                 "left" | "up" => current.checked_sub(1),
                 "right" | "down" => Some((current + 1).min(count - 1)),
                 _ => None,
             };
-        }
-        let row = self.row_of.get(current).copied().unwrap_or(0);
-        let Some(plants) = self.rows.get(row) else {
-            return Some(current);
         };
-        let column = plants
+        let (dir_x, dir_y) = match key {
+            "right" => (1., 0.),
+            "left" => (-1., 0.),
+            "down" => (0., 1.),
+            "up" => (0., -1.),
+            _ => return None,
+        };
+        let (hx, hy) = (here.x, here.base);
+        // Score in the direction half-plane; on a tie both iso axes descend, so
+        // the axis preference keeps the four keys pointing at different plants.
+        let axis_pref = |spot: &Spot| match key {
+            "down" => spot.row as i32 - here.row as i32,
+            "up" => here.row as i32 - spot.row as i32,
+            "right" => spot.col as i32 - here.col as i32,
+            _ => here.col as i32 - spot.col as i32,
+        };
+        self.spots
             .iter()
-            .position(|&index| index == current)
-            .unwrap_or(0);
-        match key {
-            "left" => Some(plants[column.saturating_sub(1)]),
-            "right" => Some(plants[(column + 1).min(plants.len() - 1)]),
-            "up" | "down" => {
-                let target = match key {
-                    "up" => row.checked_sub(1),
-                    _ => (row + 1 < self.rows.len()).then_some(row + 1),
-                };
-                let Some(target) = target else {
-                    return Some(current);
-                };
-                let x = self.spot(current).map_or(0., |spot| spot.x);
-                self.rows[target]
-                    .iter()
-                    .copied()
-                    .min_by(|a, b| {
-                        let distance = |index: usize| {
-                            self.spot(index).map_or(f32::MAX, |spot| (spot.x - x).abs())
-                        };
-                        distance(*a).total_cmp(&distance(*b))
-                    })
-                    .or(Some(current))
-            }
-            _ => None,
-        }
+            .filter(|spot| spot.index != current)
+            .filter_map(|spot| {
+                let (dx, dy) = (spot.x - hx, spot.base - hy);
+                let primary = dx * dir_x + dy * dir_y;
+                (primary > 0.).then_some((
+                    (dx * dir_y - dy * dir_x).abs() * 2. + primary,
+                    primary,
+                    -axis_pref(spot),
+                    spot.index,
+                ))
+            })
+            .min_by(|a, b| {
+                a.0.total_cmp(&b.0)
+                    .then_with(|| a.1.total_cmp(&b.1))
+                    .then_with(|| a.2.cmp(&b.2))
+            })
+            .map_or(Some(current), |best| Some(best.3))
     }
 
+    /// Front-most plant under the point: its nameplate, its tile diamond or its
+    /// stem column.
     fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
-        self.spots.iter().find_map(|spot| {
-            // The name under the ground is part of the plant's target.
-            ((x - spot.x).abs() <= spot.slot * 0.46
-                && y >= spot.top - rem * 0.4
-                && y <= spot.base + rem * 1.6)
+        let dy = rem * scale::ISO_DY;
+        self.paint_order.iter().rev().find_map(|&position| {
+            let spot = &self.spots[position];
+            let dx = x - spot.x;
+            let below = y - spot.base;
+            let plate = (spot.slot - rem * scale::X2) / 2.;
+            ((dx.abs() / spot.slot + below.abs() / dy <= 1.)
+                || (dx.abs() <= plate && below >= rem * scale::X2 && below <= rem * 1.6)
+                || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
                 .then_some(spot.index)
         })
     }
@@ -326,8 +369,9 @@ impl Layout {
 /// A note's length sets the stem on a log scale, so a 200-byte note and a
 /// 10 KB note are visibly different without one huge file owning the bed.
 fn stem_height(size: u64, rem: f32) -> f32 {
-    let scale = ((size as f32).ln_1p() / (16. * 1024f32).ln_1p()).clamp(0., 1.);
-    rem * (1.25 + scale * 5.25)
+    let growth = ((size as f32).ln_1p() / (16. * 1024f32).ln_1p()).clamp(0., 1.);
+    // Capped at X16 so a tall plant cannot swallow the row behind it.
+    rem * (scale::X5 + growth * (scale::X16 - scale::X5))
 }
 
 /// Deterministic 0..1 variation from the path hash, so plants keep their shape.
@@ -611,8 +655,12 @@ impl Shell {
             return;
         };
         let count = garden.plants.len();
-        if count == 0 || key == "escape" {
+        if key == "escape" {
             self.close_garden(window, cx);
+            return;
+        }
+        // An empty garden has nowhere to move; arrows and Enter leave it open.
+        if count == 0 {
             return;
         }
         match key {
@@ -678,7 +726,7 @@ impl Shell {
     }
 
     /// Name, reference count and last edit for the hovered or focused plant.
-    pub(super) fn garden_status(&self) -> Option<Vec<String>> {
+    pub(super) fn garden_status(&self, window: &Window) -> Option<Vec<String>> {
         if !self.garden_selected() {
             return None;
         }
@@ -692,7 +740,7 @@ impl Shell {
             .and_then(|index| garden.plants.get(index));
         Some(match selected {
             Some(plant) => vec![
-                plant.title.clone(),
+                status_title(&plant.title, window),
                 count_label(plant.in_refs, "reference"),
                 edited_label(plant.mtime_ns),
             ],
@@ -753,14 +801,47 @@ fn folder_label(folder: &str) -> String {
     }
 }
 
+/// The status bar is one line: cap the name so the facts after it survive a narrow
+/// window, without hiding a title that fits a wide one.
+fn status_title(title: &str, window: &Window) -> String {
+    cap_title(title, status_title_max(window))
+}
+
+fn cap_title(title: &str, max: usize) -> String {
+    if title.chars().count() <= max {
+        return title.to_owned();
+    }
+    let mut capped: String = title.chars().take(max).collect();
+    capped.push('…');
+    capped
+}
+
+fn status_title_max(window: &Window) -> usize {
+    cap_for_bar(
+        f32::from(window.viewport_size().width),
+        f32::from(window.rem_size()),
+    )
+}
+
+/// The two facts, their cells and the zoom cell reserve about 17rem; at 12px a
+/// Latin character runs under 0.4rem, so 0.45rem leaves a margin.
+///
+/// shortcut: the cap counts characters, so a wide (CJK) title can still crowd the
+/// bar, upgrade when a width-aware measure is available.
+fn cap_for_bar(width: f32, rem: f32) -> usize {
+    let available = width - rem * 17.;
+    ((available / (rem * 0.45)) as usize).clamp(16, 140)
+}
+
 fn edited_label(mtime_ns: i64) -> String {
     jiff::Timestamp::from_nanosecond(mtime_ns as i128)
         .ok()
         .map(|time| {
+            // Day-first, like the project rows' `edited` fact.
             format!(
                 "edited {}",
                 time.to_zoned_datetime(jiff::tz::TimeZone::system())
-                    .strftime("%Y-%m-%d")
+                    .strftime("%-d %b")
             )
         })
         .unwrap_or_else(|| "edited unknown".to_owned())
@@ -781,6 +862,64 @@ fn paint(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos() as i64);
 
+    let dx = rem * scale::ISO_DX;
+    let dy = rem * scale::ISO_DY;
+    let skirt = rem * scale::X2;
+    let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
+
+    // Soil slabs: three flat steps of the border token, no tile edges (the
+    // outline alone reads cleaner at 1,000 notes).
+    let mut tops = PathBuilder::fill();
+    let mut left_faces = PathBuilder::fill();
+    let mut right_faces = PathBuilder::fill();
+    let mut outlines = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    for plot in &layout.plots {
+        let (tx, ty) = (plot.top_x, plot.top_y);
+        let top = (tx, ty);
+        let right = (tx + plot.cols as f32 * dx, ty + plot.cols as f32 * dy);
+        let bottom = (
+            tx + (plot.cols as f32 - plot.rows as f32) * dx,
+            ty + (plot.cols + plot.rows) as f32 * dy,
+        );
+        let left = (tx - plot.rows as f32 * dx, ty + plot.rows as f32 * dy);
+        let corners = [top, right, bottom, left];
+        tops.add_polygon(&corners.map(|(x, y)| p(x, y)), true);
+        left_faces.add_polygon(
+            &[
+                p(left.0, left.1),
+                p(bottom.0, bottom.1),
+                p(bottom.0, bottom.1 + skirt),
+                p(left.0, left.1 + skirt),
+            ],
+            true,
+        );
+        right_faces.add_polygon(
+            &[
+                p(bottom.0, bottom.1),
+                p(right.0, right.1),
+                p(right.0, right.1 + skirt),
+                p(bottom.0, bottom.1 + skirt),
+            ],
+            true,
+        );
+        outlines.move_to(p(top.0, top.1));
+        for corner in [right, bottom, left, top] {
+            outlines.line_to(p(corner.0, corner.1));
+        }
+    }
+    for (path, color) in [
+        (tops, colors.border.opacity(0.25)),
+        (right_faces, colors.border.opacity(0.45)),
+        (left_faces, colors.border.opacity(0.65)),
+    ] {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    }
+    if let Ok(path) = outlines.build() {
+        window.paint_path(path, colors.border);
+    }
+
     if let Some(selected) = selected
         && let Some(spot) = layout.spot(selected)
     {
@@ -789,150 +928,168 @@ fn paint(
             let Some(other) = layout.spot(neighbour) else {
                 continue;
             };
-            // Roots run under the nameplates, so the markers stay readable.
-            let sag = spot.base.max(other.base) + rem * 2.1 + oy;
-            roots.move_to(point(px(spot.x + ox), px(spot.base + oy)));
-            roots.cubic_bezier_to(
-                point(px(other.x + ox), px(other.base + oy)),
-                point(px(spot.x + ox + (other.x - spot.x) * 0.15), px(sag)),
-                point(px(other.x + ox - (other.x - spot.x) * 0.15), px(sag)),
-            );
+            roots.move_to(p(spot.x, spot.base));
+            if other.plot == spot.plot {
+                // Hug the slab: along the row to the other's column, then along it.
+                let corner = (
+                    other.x + (other.row as f32 - spot.row as f32) * dx,
+                    other.base + (spot.row as f32 - other.row as f32) * dy,
+                );
+                roots.line_to(p(corner.0, corner.1));
+            }
+            roots.line_to(p(other.x, other.base));
         }
         if let Ok(path) = roots.build() {
             window.paint_path(path, colors.accent.opacity(0.45));
         }
     }
 
-    let mut ground = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-    for line in &layout.lines {
-        ground.move_to(point(px(ox + rem * 1.25), px(*line + oy)));
-        ground.line_to(point(px(ox + layout.width - rem * 1.25), px(*line + oy)));
-    }
-    if let Ok(path) = ground.build() {
-        window.paint_path(path, colors.border);
-    }
-
     let mut connected = Vec::new();
     if let Some(selected) = selected {
         connected.extend(garden.adjacency[selected].iter().copied());
     }
-    for spot in &layout.spots {
+    // Batched by quantized age bucket (x dimmed), so the paint-call count is a
+    // property of the code, not of the vault size. The selected plant is kept
+    // apart and painted last, in the accent.
+    let mut stems: BTreeMap<usize, PathBuilder> = BTreeMap::new();
+    let mut leaves: BTreeMap<usize, PathBuilder> = BTreeMap::new();
+    let mut selected_stem = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    let mut selected_leaves = PathBuilder::fill();
+    for &position in &layout.paint_order {
+        let spot = &layout.spots[position];
         let plant = &garden.plants[spot.index];
-        let highlighted = selected.is_none() || selected == Some(spot.index);
-        let linked = connected.contains(&spot.index);
-        let opacity = if highlighted || linked { 1.0 } else { 0.35 };
-        // The selected plant carries the one accent on stem, leaves and flower.
-        let color = if selected == Some(spot.index) {
-            colors.accent
+        let is_selected = selected == Some(spot.index);
+        let dimmed = selected.is_some() && !is_selected && !connected.contains(&spot.index);
+        let bucket = age_bucket(plant, now) * 2 + dimmed as usize;
+        let stem = if is_selected {
+            &mut selected_stem
         } else {
-            plant_color(plant, now, colors).opacity(opacity)
+            stems
+                .entry(bucket)
+                .or_insert_with(|| PathBuilder::stroke(px(scale::HAIRLINE_PX)))
         };
         let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
         let height = spot.base - spot.top;
         let top_y = spot.top;
         let top_x = spot.x + lean;
 
-        let mut stem = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-        stem.move_to(point(px(spot.x + ox), px(spot.base + oy)));
+        stem.move_to(p(spot.x, spot.base));
         stem.curve_to(
-            point(px(top_x + ox), px(top_y + oy)),
-            point(
-                px(spot.x + ox + lean * 0.4),
-                px((spot.base + top_y) * 0.5 + oy),
-            ),
+            p(top_x, top_y),
+            p(spot.x + lean * 0.4, (spot.base + top_y) * 0.5),
         );
-        if let Ok(path) = stem.build() {
-            window.paint_path(path, color);
-        }
 
-        let leaves = plant.in_refs.min(12);
-        let mut leaf_path = PathBuilder::fill();
-        for leaf in 0..leaves {
-            let t = (leaf + 1) as f32 / (leaves + 1) as f32;
+        // shortcut: drawn leaves cap at stem spacing so short stems stay readable,
+        // upgrade when leaf count on tiny plants needs to stay exact.
+        let leaf_count = plant
+            .in_refs
+            .min(12)
+            .min(((height / (rem * 0.5)) as usize).max(1));
+        let leaf_path = if is_selected {
+            &mut selected_leaves
+        } else {
+            leaves.entry(bucket).or_insert_with(PathBuilder::fill)
+        };
+        for leaf in 0..leaf_count {
+            let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
             // Follow the stem's curve so leaves sit on it, not beside it.
             let attach_x = spot.x + lean * (0.8 * t * (1. - t) + t * t);
             let attach_y = spot.base - height * t;
-            let side = if jitter(plant.seed, leaf as u32 + 1) > 0.5 {
-                1.
-            } else {
-                -1.
-            };
-            let spacing = height / (leaves + 1) as f32;
-            let length = (spacing * 0.9).clamp(rem * 0.3, rem * 0.8)
+            // Flat diamonds along the plot axes, alternating sides up the stem.
+            let (axis_x, axis_y) = if leaf % 2 == 0 { (1., 0.5) } else { (-1., 0.5) };
+            let spacing = height / (leaf_count + 1) as f32;
+            let length = (spacing * 0.9).clamp(rem * 0.15, rem * 0.8)
                 * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2);
-            let tip_x = attach_x + side * length;
-            let tip_y = attach_y - length * (0.7 + jitter(plant.seed, leaf as u32 + 17) * 0.25);
             let width = (length * 0.24).clamp(rem * 0.07, rem * 0.12);
-            leaf_path.move_to(point(px(attach_x + ox), px(attach_y + oy - width)));
-            leaf_path.cubic_bezier_to(
-                point(px(tip_x + ox), px(tip_y + oy)),
-                point(
-                    px(attach_x + ox + side * length * 0.35),
-                    px(attach_y + oy - length * 0.15 - width * 0.3),
-                ),
-                point(
-                    px(tip_x + ox - side * length * 0.25),
-                    px(tip_y + oy - width),
-                ),
+            let (mid_x, mid_y) = (
+                attach_x + axis_x * length * 0.5,
+                attach_y + axis_y * length * 0.5,
             );
-            leaf_path.cubic_bezier_to(
-                point(px(attach_x + ox), px(attach_y + oy + width)),
-                point(
-                    px(tip_x + ox - side * length * 0.25),
-                    px(tip_y + oy + width),
-                ),
-                point(
-                    px(attach_x + ox + side * length * 0.35),
-                    px(attach_y + oy - length * 0.15 + width * 0.3),
-                ),
+            leaf_path.add_polygon(
+                &[
+                    p(attach_x, attach_y),
+                    p(mid_x - axis_y * width, mid_y + axis_x * width),
+                    p(attach_x + axis_x * length, attach_y + axis_y * length),
+                    p(mid_x + axis_y * width, mid_y - axis_x * width),
+                ],
+                true,
             );
         }
-        let flower = rem * (0.1 + jitter(plant.seed, 24) * 0.08);
+        let flower = (height * 0.08).clamp(rem * 0.12, rem * 0.22);
         leaf_path.add_polygon(
             &[
-                point(px(top_x + ox), px(top_y + oy - flower)),
-                point(px(top_x + ox + flower), px(top_y + oy)),
-                point(px(top_x + ox), px(top_y + oy + flower)),
-                point(px(top_x + ox - flower), px(top_y + oy)),
+                p(top_x, top_y - flower),
+                p(top_x + flower, top_y),
+                p(top_x, top_y + flower),
+                p(top_x - flower, top_y),
             ],
             true,
         );
-        if let Ok(path) = leaf_path.build() {
-            window.paint_path(path, color);
+    }
+    for (bucket, path) in stems {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, bucket_color(bucket, colors));
+        }
+    }
+    for (bucket, path) in leaves {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, bucket_color(bucket, colors));
+        }
+    }
+    if selected.is_some() {
+        if let Ok(path) = selected_stem.build() {
+            window.paint_path(path, colors.accent);
+        }
+        if let Ok(path) = selected_leaves.build() {
+            window.paint_path(path, colors.accent);
         }
     }
 
-    // A 4px accent square, the same mark the calendar uses for today, says
-    // which plant has the keyboard without adding a ring or a second accent.
+    // The selected tile outlined in accent: one marker, iso-native.
     if let Some(selected) = selected
         && let Some(spot) = layout.spot(selected)
     {
-        let half = rem * 0.14;
-        let mut marker = PathBuilder::fill();
-        marker.add_polygon(
-            &[
-                point(px(spot.x + ox - half), px(spot.base + oy - half)),
-                point(px(spot.x + ox + half), px(spot.base + oy - half)),
-                point(px(spot.x + ox + half), px(spot.base + oy + half)),
-                point(px(spot.x + ox - half), px(spot.base + oy + half)),
-            ],
-            true,
-        );
+        let mut marker = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+        let diamond = [
+            (spot.x, spot.base - dy),
+            (spot.x + dx, spot.base),
+            (spot.x, spot.base + dy),
+            (spot.x - dx, spot.base),
+            (spot.x, spot.base - dy),
+        ];
+        marker.move_to(p(diamond[0].0, diamond[0].1));
+        for (x, y) in diamond[1..].iter().copied() {
+            marker.line_to(p(x, y));
+        }
         if let Ok(path) = marker.build() {
             window.paint_path(path, colors.accent);
         }
     }
 }
 
-fn plant_color(plant: &Plant, now: i64, colors: PlantColors) -> Hsla {
+/// Age quantized to 8 steps between fresh and stale, for paint batching.
+fn age_bucket(plant: &Plant, now: i64) -> usize {
     let age = (now - plant.mtime_ns).max(0) as f32 / (30. * 86_400. * 1e9);
-    let t = age.clamp(0., 1.);
+    (age.clamp(0., 1.) * 8.) as usize % 8
+}
+
+fn bucket_color(bucket: usize, colors: PlantColors) -> Hsla {
+    fade(
+        (bucket / 2) as f32 / 7.,
+        colors,
+        if bucket % 2 == 1 { 0.35 } else { 1. },
+    )
+}
+
+/// Keep the green hue and only desaturate: mixing hue toward the blue-gray
+/// muted foreground passes through teal at mid-age.
+fn fade(t: f32, colors: PlantColors, alpha: f32) -> Hsla {
     let mix = |a: f32, b: f32| a + (b - a) * t;
     Hsla {
-        h: mix(colors.green.h, colors.gray.h),
+        h: colors.green.h,
         s: mix(colors.green.s, colors.gray.s),
         l: mix(colors.green.l, colors.gray.l),
-        a: 1.,
+        a: alpha,
     }
 }
 
@@ -993,33 +1150,135 @@ mod tests {
     }
 
     #[test]
-    fn arrows_move_spatially_between_wrapped_rows() {
+    fn arrows_move_to_the_nearest_plant_on_screen() {
         let garden = Garden::build(
             (0..5).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 400., 14.);
+        let layout = Layout::compute(&garden, 800., 16.);
         assert_eq!(layout.labels[0].0, "Vault root - 5");
-        assert_eq!(layout.rows.len(), 2);
-        assert_eq!(layout.rows[0].len(), 3);
-        // The nearest column is kept when moving between rows.
+        assert_eq!(layout.plots.len(), 1);
+        assert_eq!((layout.plots[0].cols, layout.plots[0].rows), (3, 2));
+        // Reading order is row-major in plot coordinates.
+        let at = |index: usize| {
+            let spot = layout.spot(index).expect("spot");
+            (spot.col, spot.row)
+        };
+        assert_eq!(at(0), (0, 0));
+        assert_eq!(at(3), (0, 1));
+        assert_eq!(at(4), (1, 1));
         assert_eq!(layout.step(None, "down", 5), Some(0));
         assert_eq!(layout.step(None, "up", 5), Some(4));
+        // Right follows +col; Down takes the plant straight below on screen,
+        // which from the corner is the (1, 1) diagonal.
+        assert_eq!(layout.step(Some(0), "right", 5), Some(1));
+        assert_eq!(layout.step(Some(0), "down", 5), Some(4));
         assert_eq!(layout.step(Some(1), "right", 5), Some(2));
         assert_eq!(layout.step(Some(1), "left", 5), Some(0));
-        assert_eq!(layout.step(Some(1), "down", 5), Some(4));
-        assert_eq!(layout.step(Some(4), "up", 5), Some(1));
+        // Nothing sits below the right corner on screen: (1, 1) is level with it.
+        assert_eq!(layout.step(Some(2), "down", 5), Some(2));
+        assert_eq!(layout.step(Some(4), "up", 5), Some(0));
         assert_eq!(layout.step(Some(0), "up", 5), Some(0));
         assert_eq!(layout.step(Some(4), "down", 5), Some(4));
     }
 
     #[test]
-    fn the_name_under_a_plant_is_part_of_its_target() {
-        let garden = Garden::build(vec![note("a.md")], Vec::new());
-        let layout = Layout::compute(&garden, 400., 14.);
-        let spot = &layout.spots[0];
-        assert_eq!(layout.hit(spot.x, spot.base + 14., 14.), Some(0));
-        assert_eq!(layout.hit(spot.x, spot.base + 40., 14.), None);
+    fn plots_fit_the_content_width_at_any_vault_size() {
+        for count in [0, 1, 12, 100, 1_000] {
+            let garden = Garden::build(
+                (0..count)
+                    .map(|index| note(&format!("n{index}.md")))
+                    .collect(),
+                Vec::new(),
+            );
+            for (width, rem) in [(640., 16.), (1200., 16.), (1200., 20.)] {
+                let layout = Layout::compute(&garden, width, rem);
+                assert_eq!(layout.spots.len(), count, "{count} notes at {width}px");
+                let dx = rem * scale::ISO_DX;
+                for plot in &layout.plots {
+                    assert!(
+                        plot.top_x - plot.rows as f32 * dx >= 0.,
+                        "{count} at {width}"
+                    );
+                    assert!(
+                        plot.top_x + plot.cols as f32 * dx <= width,
+                        "{count} at {width}"
+                    );
+                }
+                for spot in &layout.spots {
+                    assert!(spot.x >= 0. && spot.x <= width, "{count} at {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn painter_order_is_back_rows_first() {
+        let garden = Garden::build(
+            (0..12).map(|index| note(&format!("n{index}.md"))).collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 1200., 16.);
+        let sums: Vec<usize> = layout
+            .paint_order
+            .iter()
+            .map(|&position| {
+                let spot = &layout.spots[position];
+                spot.plot * 100 + spot.col + spot.row
+            })
+            .collect();
+        assert!(sums.windows(2).all(|pair| pair[0] <= pair[1]), "{sums:?}");
+    }
+
+    #[test]
+    fn the_name_and_tile_under_a_plant_are_part_of_its_target() {
+        let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
+        let layout = Layout::compute(&garden, 800., 14.);
+        let (back, front) = (&layout.spots[0], &layout.spots[1]);
+        // The front plant's base sits on the shared edge of both diamonds; the
+        // front-most plant wins.
+        assert_eq!(layout.hit(front.x, front.base, 14.), Some(1));
+        assert_eq!(
+            layout.hit((back.x + front.x) / 2., (back.base + front.base) / 2., 14.),
+            Some(1)
+        );
+        // The nameplate under the base is part of the target, below it is not.
+        assert_eq!(layout.hit(back.x, back.base + 14., 14.), Some(0));
+        assert_eq!(layout.hit(back.x, back.base + 40., 14.), None);
+    }
+
+    #[test]
+    fn the_status_name_is_capped_so_the_facts_after_it_stay_on_the_bar() {
+        assert_eq!(cap_title("Density", 56), "Density");
+        let capped = cap_title(&"a".repeat(80), 56);
+        assert_eq!(capped.chars().count(), 57);
+        assert!(capped.ends_with('…'));
+        // A narrow bar keeps room for the facts; a wide one does not cap needlessly.
+        assert_eq!(cap_for_bar(640., 16.), 51);
+        assert_eq!(cap_for_bar(1200., 16.), 128);
+    }
+
+    #[test]
+    fn fading_keeps_the_green_hue_so_mid_age_plants_turn_gray_not_teal() {
+        let colors = PlantColors {
+            green: Hsla {
+                h: 0.38,
+                s: 0.5,
+                l: 0.5,
+                a: 1.,
+            },
+            gray: Hsla {
+                h: 0.6,
+                s: 0.05,
+                l: 0.65,
+                a: 1.,
+            },
+            border: Hsla::default(),
+            accent: Hsla::default(),
+        };
+        let faded = fade(0.5, colors, 1.);
+        assert_eq!(faded.h, colors.green.h);
+        assert!((colors.gray.s..colors.green.s).contains(&faded.s));
     }
 
     #[test]

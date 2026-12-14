@@ -34,6 +34,35 @@ fn the_garden_has_no_rail_cell_and_opens_from_the_palette(cx: &mut TestAppContex
     .expect("garden open");
 }
 
+#[gpui_kit::test]
+fn an_empty_garden_ignores_the_arrows_and_escape_still_closes_it(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("empty vault");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("garden-empty").is_some());
+        window.press("down", cx);
+        assert!(
+            shell.read(cx).garden_selected(),
+            "an empty garden has nowhere to move, so an arrow must not close it"
+        );
+        window.press("escape", cx);
+        assert!(
+            !shell.read(cx).garden_selected(),
+            "Escape closes the garden"
+        );
+    })
+    .expect("empty garden keys");
+}
+
 #[test]
 fn the_garden_has_no_plumbing_plants() {
     let temp = plumbing_fixture();

@@ -3,10 +3,10 @@
 use super::*;
 
 impl Shell {
-    pub(super) fn status_bar(&self, cx: &App) -> impl IntoElement {
+    pub(super) fn status_bar(&self, window: &Window, cx: &App) -> impl IntoElement {
         // Each count already names its pane; repeating the pane label here would
         // say "Notes - 9 notes". The sidebar toolbar marks the active pane.
-        let mut cells = if let Some(cells) = self.garden_status() {
+        let mut cells = if let Some(cells) = self.garden_status(window) {
             cells
         } else if self.home_selected() {
             vec!["Home".to_owned()]

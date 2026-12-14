@@ -2,8 +2,19 @@
 //!
 //! It shows only while a note tab is selected. On a view tab it is hidden, not
 //! closed: `layout.right_panel` keeps the choice, so it returns when you do.
+//! It also yields to the note when the window is too narrow for both: the note
+//! keeps at least half of the content area, so a compact window trades the panel
+//! for a readable buffer instead of a sliver.
 
 use super::*;
+
+/// The note keeps at least this share of the content area beside the panel.
+const PANEL_NOTE_SHARE: f32 = 0.5;
+
+/// Whether a `content`-rem-wide pane, panel included, leaves the note half.
+fn panel_fits_content(content: f32) -> bool {
+    content - scale::SIDEBAR >= content * PANEL_NOTE_SHARE
+}
 
 /// A heading of the active note: its level, text and byte offset.
 #[derive(Debug, PartialEq, Eq)]
@@ -51,6 +62,21 @@ impl Shell {
             && self.vault.is_some()
             && !self.view_selected()
             && self.active_tab().is_some()
+    }
+
+    /// The window has room for the note and the panel side by side.
+    pub(super) fn panel_fits(&self, window: &Window) -> bool {
+        let rem = f32::from(window.rem_size());
+        if rem <= 0.0 {
+            return false;
+        }
+        let sidebar = if self.layout.sidebar {
+            self.sidebar_width
+        } else {
+            0.0
+        };
+        let content = f32::from(window.viewport_size().width) / rem - scale::BAR - sidebar;
+        panel_fits_content(content)
     }
 
     pub(super) fn set_panel_tab(
@@ -183,9 +209,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// The panel element, or None when it is closed or a view tab is selected.
-    pub(super) fn right_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.panel_visible() {
+    /// The panel element, or None when it is closed, a view tab is selected, or
+    /// the window cannot show it beside a readable note.
+    pub(super) fn right_panel(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.panel_visible() || !self.panel_fits(window) {
             return None;
         }
         let theme = cx.theme();
@@ -313,7 +344,13 @@ impl Shell {
                 .flex()
                 .flex_col()
                 .bg(background)
-                .border_l_1()
+                // The panel sits opposite the sidebar, so its seam faces the content.
+                .when(self.layout.sidebar_side == SidebarSide::Left, |panel| {
+                    panel.border_l_1()
+                })
+                .when(self.layout.sidebar_side == SidebarSide::Right, |panel| {
+                    panel.border_r_1()
+                })
                 .border_color(border)
                 .child(tab_bar)
                 .child(div().flex_1().min_h_0().flex().flex_col().child(body))
@@ -325,6 +362,17 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_yields_before_the_note_drops_below_half() {
+        // 800×600: 50 rem less the rail and sidebar leaves 32.5 rem for both.
+        assert!(panel_fits_content(32.5));
+        // 640×480 with the sidebar open: the note would keep only 7 rem.
+        assert!(!panel_fits_content(22.5));
+        // 640 with the sidebar hidden: the note keeps 22.5 of 38 rem.
+        assert!(panel_fits_content(38.0));
+        assert!(!panel_fits_content(0.0));
+    }
 
     #[test]
     fn outline_lists_headings_with_offsets_and_skips_code() {

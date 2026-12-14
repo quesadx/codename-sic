@@ -986,6 +986,10 @@ impl Shell {
                             .h(rems(scale::BAR))
                             .flex()
                             .items_center()
+                            // The seam rides the search edge so it disappears with the
+                            // wrap instead of standing alone at the actions' start.
+                            .border_r_1()
+                            .border_color(border)
                             .child(
                                 Input::new(&self.project_search)
                                     .appearance(false)
@@ -1003,8 +1007,6 @@ impl Shell {
                             .gap_1()
                             .px_2()
                             .ml_auto()
-                            .border_l_1()
-                            .border_color(border)
                             .child(
                                 Button::new("project-new")
                                     .ghost()

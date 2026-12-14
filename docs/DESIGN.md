@@ -49,9 +49,10 @@ appearance.
   12px muted: state, not title text.
 - Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
   modes never resizes a heading.
-- The reading view sets 1.5 line height and a 1rem paragraph gap; the editor keeps its
-  tighter leading. Project and calendar page titles take the 14px control size in the
-  primary text colour, so they lead without stepping up a size.
+- The reading view sets 1.6 line height at a 75-character measure and a 1rem
+  paragraph gap; the editor keeps the pinned renderer's tighter 1.45 leading.
+  Project and calendar page titles take the 14px control size in the primary
+  text colour, so they lead without stepping up a size.
 - Tab and panel titles are sentence case.
 
 ## Size scale
@@ -66,7 +67,7 @@ so zoom scales the whole app.
 - `MARK` 4px: accent squares, the unsaved dot and the notice time bar.
 - Hairlines are one physical pixel, never a rem.
 - Panel measures stay on the same rhythm: sidebar 248px (160-480), menus 240px, dialogs
-  512px, palette 600px, toast 320px, readable column 672px.
+  512px, palette 600px, toast 320px, readable column 512px (75 characters at 14px).
 
 ## Structure
 
@@ -114,7 +115,9 @@ so zoom scales the whole app.
   hides the sidebar, which can also move to the right edge; the choice persists.
 - Right panel: Backlinks, Outline and Events for the active note, toggled from the View menu or
   the palette. It exists only while a note tab is active, and keeps its open or closed
-  state while a view tab is selected.
+  state while a view tab is selected. The note keeps at least half of the content area:
+  when the window is too narrow for both, the panel hides and the toggle asks for a wider
+  window, so the buffer never becomes a sliver.
 - Home answers "what now?": Today (tasks due or overdue and today's events), the Inbox
   card (open undated vault-inbox items with toggle, date picker and open source), recent
   projects, recent notes and a quiet Garden link. A vault with no notes adds a New note
@@ -151,24 +154,27 @@ so zoom scales the whole app.
   project hub) sit in the same strip, named for the view or the project, and their close
   control closes the view.
 - Editor: the buffer starts directly under the tab strip. Readable line width (View
-  menu, on by default) centers note text in a 672px column with side padding; with it
+  menu, on by default) centers note text in a 512px column with side padding; with it
   off the buffer uses the full pane width. The reading view shares the same measure,
   so long lines stay readable. Live Preview renders Markdown as the buffer changes and
   reveals the caret's construct as source (formatting markers included); Source shows
   the same buffer plain; the mode is per tab and the reading view returns to whichever
   editing mode was active.
-- Garden: a dashboard tab with one horizontal bed per folder, a muted 12px
-  `folder - count` label and a 1px ground line. One plant per note, drawn in code with
-  its name on a 12px marker under the ground; beds with few notes spread their plants
-  across the pane, crowded beds wrap. The stem scales with note length on a log curve,
-  leaves count incoming references (at most 12), and the colour fades from success green
-  to muted gray over 30 days without an edit. The garden opens undimmed; hover, or the
-  first arrow key, draws accent roots under the nameplates to every connected plant,
-  marks the selection with a 4px accent square and dims the rest. Left/right move within
-  a row and up/down between rows, scrolling the selection into view; a click on a plant
-  or its name, or Enter, opens the note. The status bar carries the name, reference
-  count and last edit, and the empty garden offers New note. The content scrolls
-  vertically and uses only theme colours and 1px lines.
+- Garden: a dashboard tab with one isometric soil plot per folder, a muted 12px
+  `folder - count` label above it and a hairline outline around the slab in border steps.
+  One plant per note on a 2:1 dimetric grid (64px by 32px pitch), drawn in code with
+  its name on a horizontal 12px marker under its base; a crowded plot wraps into
+  stacked plots under the same label. The stem scales with note length on a log curve
+  (capped at 4rem), leaves are flat diamonds along the stem and count incoming
+  references (at most 12, fewer on short stems), and the colour fades from success green
+  to muted gray over 30 days without an edit, batched into eight age buckets per frame.
+  The garden opens undimmed; hover, or the first arrow key, draws accent roots along
+  the plot axes to every connected plant, outlines the selection's tile with a 1px
+  accent diamond and dims the rest. Arrows move to the nearest plant on screen,
+  scrolling the selection into view; a click on a plant, its tile or its name, or
+  Enter, opens the note. The status bar carries the name, reference count and last
+  edit, and the empty garden offers New note. The content scrolls vertically and
+  uses only theme colours and 1px lines.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry

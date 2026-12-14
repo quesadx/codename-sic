@@ -33,6 +33,11 @@ impl Shell {
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
         });
         window.set_rem_size(px(BASE_FONT_SIZE * zoom));
+        // Zoom changes the strip's item widths; the kit does not reveal again on a
+        // layout change, so ask before the next prepaint measures the new sizes.
+        if let Some(index) = self.selected {
+            self.tab_scroll.scroll_to_item(index);
+        }
         window.refresh();
         if let Some(path) = &self.zoom_path
             && let Err(error) = std::fs::write(path, format!("{zoom:.2}\n"))
@@ -237,6 +242,13 @@ impl Shell {
 
     /// Open or close the right panel. It loads what it shows when it opens.
     pub(super) fn toggle_right_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.layout.right_panel && !self.panel_fits(window) {
+            self.show_notice(
+                Notice::info("Widen the window to show Backlinks and outline."),
+                cx,
+            );
+            return;
+        }
         self.layout.right_panel = !self.layout.right_panel;
         self.layout.save(self.layout_path.as_deref());
         if self.panel == PanelTab::Backlinks {

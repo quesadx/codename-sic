@@ -29,6 +29,11 @@ pub(crate) const ICON_SM: f32 = 0.75;
 // Marks: accent squares, state dots and the draining notice bar.
 pub(crate) const MARK: f32 = X1;
 
+// The Garden's 2:1 dimetric pitch: one plant tile is DX wide and DY tall on
+// screen, so a nameplate under DY never reaches the plant in front of it.
+pub(crate) const ISO_DX: f32 = X16;
+pub(crate) const ISO_DY: f32 = X8;
+
 // A device hairline is one physical pixel, so it never thickens with zoom.
 pub(crate) const HAIRLINE_PX: f32 = 1.0;
 
@@ -50,9 +55,14 @@ pub(crate) const PALETTE_MAX_H: f32 = 20.0;
 pub(crate) const TOAST: f32 = 20.0;
 pub(crate) const FIELD: f32 = 14.5;
 pub(crate) const TAB_MAX: f32 = 15.0;
-pub(crate) const NOTE_MEASURE: f32 = 42.0;
+/// The prose measure: 14px IBM Plex Sans at 75 characters per line. Home shares
+/// it so the column does not change width between tabs.
+pub(crate) const NOTE_MEASURE: f32 = 32.0;
 pub(crate) const NOTE_PAD: f32 = X6;
 pub(crate) const NOTE_TEXT: f32 = 0.875;
+/// The reading view's leading, looser than the editor's 1.45 because a note is
+/// scanned line by line instead of typed with a caret.
+pub(crate) const READING_LEADING: f32 = 1.6;
 pub(crate) const PANEL_TOP: f32 = X18;
 pub(crate) const LOGO: f32 = 8.0;
 pub(crate) const TREE_INDENT: f32 = X3;
@@ -107,6 +117,8 @@ mod tests {
             ROW,
             BAR,
             MARK,
+            ISO_DX,
+            ISO_DY,
             SIDEBAR,
             SIDEBAR_MIN,
             SIDEBAR_MAX,

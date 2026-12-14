@@ -235,7 +235,9 @@ impl Onboarding {
                     .h(px(crate::scale::BAR_PX))
                     .border_1()
                     .border_color(theme.input)
-                    .bg(theme.background)
+                    // The same fill as the name input, so the two fields read as
+                    // one form rather than an input plus an outlined box.
+                    .bg(theme.input_background())
                     .child(
                         div()
                             .id("onboarding-parent")
@@ -259,6 +261,9 @@ impl Onboarding {
                     .child(
                         Button::new("onboarding-change-parent")
                             .label("Change…")
+                            // The visible label is an ellipsis word; name the
+                            // action for a screen reader.
+                            .accessibility_label("Change vault location")
                             .ghost()
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.choose_vault_parent(window, cx);

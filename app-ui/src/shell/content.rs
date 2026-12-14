@@ -114,9 +114,9 @@ impl Shell {
                                             .px(rems(scale::NOTE_PAD))
                                             .py_6()
                                     })
-                                    // Reading is scanned line by line, not edited;
-                                    // the editor's tighter leading stays for the buffer.
-                                    .line_height(relative(1.5))
+                                    // Reading is scanned line by line, not edited,
+                                    // so it takes its own leading.
+                                    .line_height(relative(scale::READING_LEADING))
                                     .when(!self.layout.readable_width, |column| {
                                         column.px_3().py_2()
                                     })

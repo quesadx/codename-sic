@@ -1242,6 +1242,15 @@ impl Shell {
         // A restored view tab loads its data like any other entry into it.
         shell.enter_selected_view(window, cx);
         shell.start_watch(window, cx);
+        // The strip reveals the selected tab on a click; a resize is not a click, so
+        // a narrower window would hide the tab you are in.
+        cx.observe_window_bounds(window, |this, _, cx| {
+            if let Some(index) = this.selected {
+                this.tab_scroll.scroll_to_item(index);
+                cx.notify();
+            }
+        })
+        .detach();
         shell
     }
 

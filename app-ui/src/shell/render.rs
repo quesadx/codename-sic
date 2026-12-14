@@ -154,7 +154,7 @@ impl Render for Shell {
                     body.child(self.content(window, cx))
                 } else {
                     let panel = self.sidebar_panel(cx);
-                    let right = self.right_panel(cx);
+                    let right = self.right_panel(window, cx);
                     if self.layout.sidebar_side == SidebarSide::Left {
                         // The rail sits on the window edge; the sidebar keeps the
                         // resizable edge the View menu can move to the right.
@@ -171,7 +171,7 @@ impl Render for Shell {
                 }
             })
             .when(self.layout.status_bar, |root| {
-                root.child(self.status_bar(cx))
+                root.child(self.status_bar(window, cx))
             })
             .when_some(self.notice_toast(cx), |root, toast| root.child(toast))
             .when_some(self.open_menu, |root, menu| {
