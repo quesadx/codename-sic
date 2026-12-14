@@ -596,6 +596,8 @@ pub struct Shell {
     index_rescanning: bool,
     /// Keeps the vault watcher alive; the flag is set when files changed outside.
     watch: Option<(app_runtime::VaultWatcher, Arc<AtomicBool>)>,
+    /// Incremented per watcher start so a stale background start is dropped.
+    watch_id: u64,
     /// Incremented per search query so a stale result cannot win.
     search_load_id: u64,
     /// Note path and query whose first match should get the caret after loading.
@@ -1326,6 +1328,7 @@ impl Shell {
             index_ready: false,
             index_rescanning: false,
             watch: None,
+            watch_id: 0,
             search_load_id: 0,
             pending_caret: None,
             backlinks: BacklinkLoad::Loaded(Vec::new()),
@@ -1412,24 +1415,38 @@ impl Shell {
     // the idle wake-ups show in a power profile.
     fn start_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch = None;
+        self.watch_id += 1;
+        let id = self.watch_id;
         let (Some(view), Some(index_path)) = (&self.vault, &self.index_path) else {
             return;
         };
+        let (vault, index_path) = (view.vault.clone(), index_path.clone());
         let changed = Arc::new(AtomicBool::new(false));
         let flag = changed.clone();
-        let started = app_runtime::VaultWatcher::start_notify(&view.vault, index_path, move || {
-            flag.store(true, Ordering::Release);
-        });
-        let watcher = match started {
-            Ok(watcher) => watcher,
-            Err(error) => {
-                tracing::warn!(%error, "not watching the vault; use reload to refresh");
+        let weak = Arc::downgrade(&changed);
+        cx.spawn_in(window, async move |this, cx| {
+            // Arming walks every folder and opens the index: about 100 ms on a
+            // 5,000-note vault, so it stays off the first frame.
+            let started = cx
+                .background_spawn(async move {
+                    app_runtime::VaultWatcher::start_notify(&vault, &index_path, move || {
+                        flag.store(true, Ordering::Release);
+                    })
+                })
+                .await;
+            let watcher = match started {
+                Ok(watcher) => watcher,
+                Err(error) => {
+                    tracing::warn!(%error, "not watching the vault; use reload to refresh");
+                    return;
+                }
+            };
+            let current = this.update(cx, |shell, _| {
+                (shell.watch_id == id).then(|| shell.watch = Some((watcher, changed)))
+            });
+            if !matches!(current, Ok(Some(()))) {
                 return;
             }
-        };
-        let weak = Arc::downgrade(&changed);
-        self.watch = Some((watcher, changed));
-        cx.spawn_in(window, async move |this, cx| {
             // The weak flag dies with the watcher, which ends the loop.
             while let Some(flag) = weak.upgrade() {
                 cx.background_executor().timer(WATCH_POLL).await;
