@@ -14,7 +14,8 @@ the 5,000-note vault:
 
 | Metric | Before | After | Change |
 |---|---:|---:|---:|
-| `RssAnon`, in use (5,000 notes) | 52-60 MB | 32-33 MB | **-40%** |
+| `RssAnon`, in use (5,000 notes), RAM-005 | 52-60 MB | 32-33 MB | **-40%** |
+| `RssAnon`, idle, 5 notes, RAM-006 | 18.0 MB | 16.3 MB | -10% |
 | `RssAnon`, idle, 5,000 notes | 26.8-27.8 MB | 25.8-26.7 MB | -1 MB |
 | `RssAnon`, idle, 5 notes | 17.4 MB | 17.2 MB | 0 |
 | `RssFile`, idle | 81 MB | 81 MB | 0 |
@@ -66,11 +67,15 @@ On the 5,000-note vault the live heap adds about 5 MB: the 10,000-task list Home
 - **Where:** `flake.nix`, [D-0056](decisions/0056-one-malloc-arena.md).
 - **Limit:** a binary started without the wrapper (`cargo run`) keeps glibc's default.
 
-### Measured, waiting on a decision
+#### RAM-006 - Vulkan command buffers in batches of 2 (D-0057)
 
-| Idea | Result | What it needs |
-|---|---|---|
-| wgpu-hal allocates Vulkan command buffers 2 at a time instead of 16 (`ALLOCATION_GRANULARITY`) | idle `RssAnon` 18.0 → 16.3 MB (-1.8 MB, -10%), 3 runs each | a third vendored crate (`wgpu-hal` 30.0.2) with a one-line patch; a stack change, so the user's go-ahead and an ADR |
+- **What:** vendored `wgpu-hal` 30.0.2 with `ALLOCATION_GRANULARITY` 2 instead of 16.
+  Each encoder allocated 16 command buffers up front; GPUI records one or two per frame,
+  and RADV keeps about 160 KB of heap per allocated buffer.
+- **Measured:** idle `RssAnon`, 5-note vault, 18.0 → 16.3 MB (-1.8 MB, -10%; non-LTO
+  builds, 3 runs each, real GPU).
+- **Where:** `vendor/wgpu-hal`, `[patch.crates-io]` in `Cargo.toml`,
+  `vendor/wgpu-hal/PATCH.md`.
 
 ### Tried and rejected
 

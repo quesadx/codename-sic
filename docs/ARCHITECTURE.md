@@ -98,8 +98,8 @@ surface.
   `zorite-editor =0.11.13`, `calcard =0.3.14`, `libdav =0.11.2`, `opendal-* =0.59.5`,
   keyring stores `=1.0.1`. GPUI has no current official crates.io release, so ksic
   rides Longbridge's `gpui-pre` snapshots; upgrades are dedicated tasks (D-0003, D-0035).
-- `vendor/zorite-editor/` and `vendor/gpui-pre-wgpu/` carry small ksic patches, each with
-  a `PATCH.md` to re-apply on a bump (D-0044, D-0050).
+- `vendor/zorite-editor/`, `vendor/gpui-pre-wgpu/` and `vendor/wgpu-hal/` carry small
+  ksic patches, each with a `PATCH.md` to re-apply on a bump (D-0044, D-0050, D-0057).
 - TLS is rustls with `ring` only; `scripts/check.sh` fails if `openssl-sys` or
   `aws-lc-sys` enter the tree. Licences and advisories are enforced by `deny.toml`.
 - Remote sync (CalDAV, WebDAV, Google Drive) is dormant (D-0034): compiled and tested

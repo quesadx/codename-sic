@@ -63,3 +63,4 @@ names the newer one.
 | [D-0054](0054-event-form-repeat-reminder.md) | Repeat and reminder in the event form | accepted |
 | [D-0055](0055-events-on-the-viewers-clock.md) | Events show and edit on the viewer's clock | accepted |
 | [D-0056](0056-one-malloc-arena.md) | One glibc malloc arena for the packaged app | accepted |
+| [D-0057](0057-vendored-wgpu-hal.md) | Vendored wgpu-hal with smaller command-buffer batches | accepted |

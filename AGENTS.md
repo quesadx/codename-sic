@@ -46,6 +46,8 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
 - `vendor/gpui-pre-wgpu/` is `gpui-pre-wgpu 0.3.16` with one patch: a Vulkan-only wgpu
   instance, GL only when Vulkan has no adapter (D-0050, `docs/RAM.md`). Re-apply its `PATCH.md`
   on a `gpui-kit` bump.
+- `vendor/wgpu-hal/` is `wgpu-hal 30.0.2` with one patch: Vulkan command buffers in
+  batches of 2, not 16 (D-0057). Re-apply its `PATCH.md` on a `gpui-kit` bump.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
   (`scripts/check.sh` enforces both).
 - Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,
