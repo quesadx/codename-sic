@@ -371,6 +371,15 @@ fn range(first: Clock, second: Clock) -> Option<(Time, Time)> {
     Some((to_time(&first, None)?, end_time))
 }
 
+/// A form's time field: `14:00`, `9:30`, `2pm`, `2:30 PM`, or a bare hour as 24-hour `9`.
+pub fn parse_clock(text: &str) -> Option<Time> {
+    let text = text.to_ascii_lowercase().replace(' ', "");
+    let mut clock = clock(&text, true)?;
+    // Alone in its own field a bare hour is not ambiguous, unlike `2` in `2-4pm`.
+    clock.bare = false;
+    to_time(&clock, None)
+}
+
 /// One clock face: `14:00`, `2pm`, `2:30pm`; a bare hour only when `allow_bare`.
 fn clock(text: &str, allow_bare: bool) -> Option<Clock> {
     let (body, meridiem) = if let Some(body) = text.strip_suffix("am") {
@@ -435,6 +444,26 @@ mod tests {
 
     /// A Friday, so weekday arithmetic is checked against a fixed calendar.
     const TODAY: Date = Date::constant(2026, 12, 11);
+
+    #[test]
+    fn form_clocks_read_the_ways_people_type_them() {
+        let at = |hour, minute| Time::new(hour, minute, 0, 0).ok();
+        for (text, want) in [
+            ("14:00", at(14, 0)),
+            ("9:30", at(9, 30)),
+            ("9", at(9, 0)),
+            ("2pm", at(14, 0)),
+            ("2:30 PM", at(14, 30)),
+            ("12am", at(0, 0)),
+            ("24:00", None),
+            ("13pm", None),
+            ("9:3", None),
+            ("noon", None),
+            ("", None),
+        ] {
+            assert_eq!(parse_clock(text), want, "{text}");
+        }
+    }
 
     fn parsed(input: &str) -> Capture {
         parse(input, TODAY)

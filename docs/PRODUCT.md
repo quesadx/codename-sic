@@ -85,7 +85,8 @@ captured under X11.
   one (in `New project` it also creates the course). VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (events and open tasks due that day), multi-day events,
-  reminders while the app runs, ICS import/export. An event may link to one project
+  reminders while the app runs, ICS import/export. The event form sets a repeat
+  (daily to yearly) and a reminder, and reads times like `2pm` (D-0054). An event may link to one project
   folder, folder or note through a grouped picker. Events carry free-text categories,
   and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
   deferred (D-0034) and not compiled by default (`caldav` feature).

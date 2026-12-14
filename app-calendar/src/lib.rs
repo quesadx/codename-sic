@@ -16,7 +16,7 @@ mod transfer;
 
 #[cfg(feature = "caldav")]
 pub use caldav::{CalDavConfig, CalendarCollection, SyncError, SyncReport, discover, sync};
-pub use event::EventFields;
+pub use event::{EventFields, Frequency};
 pub use store::{CalendarStore, StoreError, StoredCalendar};
 pub use todo::{CalendarTodo, TaskFields, TodoPriority, TodoStatus};
 pub use transfer::{ExportReport, ImportReport, TransferError, export_file, import_file};
@@ -190,6 +190,8 @@ pub struct CalendarEvent {
     pub end: Option<EventEnd>,
     pub recurrence_id: Option<EventTime>,
     pub recurring: bool,
+    /// The RRULE's `FREQ` when it is daily to yearly; finer rules read as `None`.
+    pub repeat: Option<Frequency>,
     /// Vault-relative note or folder linked to this event.
     pub link: Option<String>,
     /// Free-text `CATEGORIES` values; the calendar filter and Day list use them.
@@ -245,6 +247,12 @@ impl CalendarEvent {
             end,
             recurrence_id,
             recurring: entry(component, ICalendarProperty::Rrule).is_some(),
+            repeat: entry(component, ICalendarProperty::Rrule).and_then(|rule| {
+                match rule.values.first()? {
+                    ICalendarValue::RecurrenceRule(rule) => Frequency::from_ical(rule.freq),
+                    _ => None,
+                }
+            }),
             link: custom_text(component, LINK_PROPERTY)
                 .map(decode_link)
                 .filter(|link| !link.is_empty()),

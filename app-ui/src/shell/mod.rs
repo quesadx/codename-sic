@@ -14,8 +14,8 @@ use std::time::Duration;
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
 pub(super) use crate::scale;
 use app_calendar::{
-    CalendarFile, CalendarStore, EventEnd, EventFields, EventTime, StoreError, StoredCalendar,
-    export_file, import_file,
+    CalendarFile, CalendarStore, EventEnd, EventFields, EventTime, Frequency, StoreError,
+    StoredCalendar, export_file, import_file,
 };
 use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
 use app_core::task::TaskStatus;
@@ -671,12 +671,17 @@ struct CalendarEditor {
     /// Chosen in the shared date picker, so it is always a valid day.
     date: jiff::civil::Date,
     time: Entity<InputState>,
-    /// Same-day end time; empty keeps whatever end the event already has.
+    /// Same-day end time. Empty keeps an end the form could not show (multi-day or a
+    /// duration) and clears one it did show (`had_end`).
     end: Entity<InputState>,
+    had_end: bool,
     categories: Entity<InputState>,
     link: Entity<LinkSelect>,
     /// The edited event is a series; only its stored occurrence is shown.
     recurring: bool,
+    repeat: calendar::FormChoice<Option<Frequency>>,
+    /// Minutes before the start; `None` is no reminder.
+    reminder: calendar::FormChoice<Option<u32>>,
     message: Option<String>,
     /// Kept so replacing the editor removes the input observers.
     _events: Vec<Subscription>,

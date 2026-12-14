@@ -4,9 +4,12 @@
 //! one-VEVENT calendar; an edit mutates the matching parsed component, so properties the
 //! editor does not expose are preserved (D-0018).
 
+use std::time::Duration;
+
 use calcard::icalendar::{
-    ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarEntry, ICalendarParameter,
-    ICalendarParameterName, ICalendarProperty, ICalendarValue, ICalendarValueType,
+    ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarDuration,
+    ICalendarEntry, ICalendarFrequency, ICalendarParameter, ICalendarParameterName,
+    ICalendarProperty, ICalendarRecurrenceRule, ICalendarValue, ICalendarValueType,
 };
 use jiff::civil::{Date, Time, Weekday};
 use jiff::{Span, Timestamp};
@@ -25,8 +28,7 @@ pub struct EventFields {
     pub date: Date,
     pub time: Option<Time>,
     /// Same-day end of a timed event. `Some` sets it on create and replaces the stored
-    /// end on update; `None` keeps whatever is stored. shortcut: an update cannot clear
-    /// an end, upgrade when the form needs "no end" for a stored one.
+    /// end on update; `None` keeps whatever is stored ([`CalendarFile::clear_end`] drops it).
     pub end: Option<Time>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
@@ -34,7 +36,130 @@ pub struct EventFields {
     pub categories: Vec<String>,
 }
 
+/// The editor's repeat choices, each a plain `RRULE:FREQ=…`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+
+impl Frequency {
+    pub(crate) fn from_ical(freq: ICalendarFrequency) -> Option<Self> {
+        match freq {
+            ICalendarFrequency::Daily => Some(Self::Daily),
+            ICalendarFrequency::Weekly => Some(Self::Weekly),
+            ICalendarFrequency::Monthly => Some(Self::Monthly),
+            ICalendarFrequency::Yearly => Some(Self::Yearly),
+            _ => None,
+        }
+    }
+
+    fn to_ical(self) -> ICalendarFrequency {
+        match self {
+            Self::Daily => ICalendarFrequency::Daily,
+            Self::Weekly => ICalendarFrequency::Weekly,
+            Self::Monthly => ICalendarFrequency::Monthly,
+            Self::Yearly => ICalendarFrequency::Yearly,
+        }
+    }
+}
+
 impl CalendarFile {
+    /// Replace the event's RRULE with a plain `FREQ`, or remove it. EXDATEs stay: they
+    /// only ever remove occurrences, so a leftover one is harmless.
+    pub fn set_repeat(&mut self, uid: &str, repeat: Option<Frequency>) -> Result<(), Error> {
+        let event = self.event_mut(uid)?;
+        event
+            .entries
+            .retain(|entry| entry.name != ICalendarProperty::Rrule);
+        if let Some(repeat) = repeat {
+            event
+                .entries
+                .push(ICalendarEntry::new(ICalendarProperty::Rrule).with_value(
+                    ICalendarRecurrenceRule {
+                        freq: repeat.to_ical(),
+                        ..Default::default()
+                    },
+                ));
+        }
+        Ok(())
+    }
+
+    /// Replace every alarm of the event with one display alarm `before` its start, or
+    /// none. Callers only call this when the user changed the reminder, so alarms set by
+    /// other apps survive untouched edits.
+    pub fn set_reminder(&mut self, uid: &str, before: Option<Duration>) -> Result<(), Error> {
+        let index = self.event_index(uid)?;
+        let alarms: Vec<u32> = self.inner.components[index]
+            .component_ids
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.inner
+                    .components
+                    .get(*id as usize)
+                    .is_some_and(|child| child.component_type == ICalendarComponentType::VAlarm)
+            })
+            .collect();
+        // The writer walks component_ids, so an unlinked alarm is no longer written.
+        self.inner.components[index]
+            .component_ids
+            .retain(|id| !alarms.contains(id));
+        if let Some(before) = before {
+            let secs = before.as_secs();
+            let mut alarm = ICalendarComponent::new(ICalendarComponentType::VAlarm);
+            alarm.add_property(ICalendarProperty::Action, ICalendarAction::Display);
+            alarm.add_property(
+                ICalendarProperty::Trigger,
+                ICalendarDuration {
+                    neg: secs > 0,
+                    days: u32::try_from(secs / 86_400).unwrap_or(u32::MAX),
+                    hours: (secs % 86_400 / 3_600) as u32,
+                    minutes: (secs % 3_600 / 60) as u32,
+                    ..Default::default()
+                },
+            );
+            let summary = text(&self.inner.components[index], ICalendarProperty::Summary)
+                .unwrap_or("Event")
+                .to_owned();
+            alarm.add_property(ICalendarProperty::Description, summary);
+            let id = u32::try_from(self.inner.components.len())
+                .map_err(|_| Error::InvalidEvent("too many components".into()))?;
+            self.inner.components.push(alarm);
+            self.inner.components[index].component_ids.push(id);
+        }
+        Ok(())
+    }
+
+    /// Drop the event's DTEND or DURATION, so it ends when it starts.
+    pub fn clear_end(&mut self, uid: &str) -> Result<(), Error> {
+        self.event_mut(uid)?.entries.retain(|entry| {
+            !matches!(
+                entry.name,
+                ICalendarProperty::Dtend | ICalendarProperty::Duration
+            )
+        });
+        Ok(())
+    }
+
+    fn event_index(&self, uid: &str) -> Result<usize, Error> {
+        self.inner
+            .components
+            .iter()
+            .position(|component| {
+                component.component_type == ICalendarComponentType::VEvent
+                    && text(component, ICalendarProperty::Uid) == Some(uid)
+            })
+            .ok_or_else(|| Error::EventNotFound(uid.to_string()))
+    }
+
+    fn event_mut(&mut self, uid: &str) -> Result<&mut ICalendarComponent, Error> {
+        let index = self.event_index(uid)?;
+        Ok(&mut self.inner.components[index])
+    }
+
     /// Create a calendar holding one VEVENT. This is for new events only: there is no
     /// existing file whose unknown properties could be lost. The caller owns the UID.
     pub fn from_event(uid: &str, fields: &EventFields) -> Result<Self, Error> {
@@ -880,5 +1005,58 @@ mod tests {
             CalendarFile::from_event(" ", &fields("One", date(2026, 11, 25), None)),
             Err(Error::InvalidEvent(_))
         ));
+    }
+
+    #[test]
+    fn repeat_reminder_and_end_round_trip_and_clear() {
+        use crate::AlarmTrigger;
+        let uid = "one@example.com";
+        let mut start = fields("Lab", date(2026, 11, 25), Some(time(9, 0, 0, 0)));
+        start.end = Some(time(10, 0, 0, 0));
+        let mut file = CalendarFile::from_event(uid, &start).expect("create");
+        file.set_repeat(uid, Some(Frequency::Weekly))
+            .expect("repeat");
+        file.set_reminder(uid, Some(Duration::from_secs(90 * 60)))
+            .expect("reminder");
+        let text = file.to_ical();
+        assert!(text.contains("RRULE:FREQ=WEEKLY"), "{text}");
+        assert!(text.contains("TRIGGER:-PT1H30M"), "{text}");
+        let event = parse_event(&text);
+        assert_eq!(event.repeat, Some(Frequency::Weekly));
+        assert_eq!(
+            event.alarms[0].trigger,
+            AlarmTrigger::Before(Duration::from_secs(90 * 60))
+        );
+        assert_eq!(event.alarms.len(), 1);
+
+        // Replacing keeps one alarm; a day and at-start are written as such.
+        let mut file = CalendarFile::parse(&text).expect("parse");
+        file.set_reminder(uid, Some(Duration::from_secs(86_400)))
+            .expect("day");
+        assert!(
+            file.to_ical().contains("TRIGGER:-P1D"),
+            "{}",
+            file.to_ical()
+        );
+        file.set_reminder(uid, Some(Duration::ZERO)).expect("start");
+        let event = parse_event(&file.to_ical());
+        assert_eq!(event.alarms.len(), 1, "{}", file.to_ical());
+        assert!(matches!(
+            event.alarms[0].trigger,
+            AlarmTrigger::After(zero) | AlarmTrigger::Before(zero) if zero.is_zero()
+        ));
+
+        file.set_repeat(uid, None).expect("stop");
+        file.set_reminder(uid, None).expect("none");
+        file.clear_end(uid).expect("end");
+        let text = file.to_ical();
+        let event = parse_event(&text);
+        assert!(!event.recurring && event.repeat.is_none(), "{text}");
+        assert!(
+            event.alarms.is_empty() && !text.contains("VALARM"),
+            "{text}"
+        );
+        assert!(event.end.is_none() && !text.contains("DTEND"), "{text}");
+        assert!(file.set_repeat("other@example.com", None).is_err());
     }
 }

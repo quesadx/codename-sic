@@ -5,6 +5,9 @@ use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
 use std::path::{Component, Path};
+use std::time::Duration;
+
+use app_core::capture::parse_clock;
 
 use gpui_kit::component::menu::DropdownMenu;
 
@@ -556,7 +559,7 @@ impl Shell {
             link: event.link.clone(),
             categories: event.categories.clone(),
         };
-        self.calendar_editor = Some(new_calendar_editor(
+        let mut editor = new_calendar_editor(
             window,
             cx,
             Some(source),
@@ -564,7 +567,14 @@ impl Shell {
             fields,
             event.recurring,
             link_select,
-        ));
+        );
+        // A rule finer than the menu (hourly, RDATE only) shows as Custom.
+        editor.repeat.label = match event.repeat {
+            None if event.recurring => "Custom".to_owned(),
+            repeat => repeat_label(repeat),
+        };
+        editor.reminder.label = loaded_reminder(&event.alarms);
+        self.calendar_editor = Some(editor);
         cx.notify();
     }
 
@@ -707,19 +717,16 @@ impl Shell {
         let time = if time_text.is_empty() {
             None
         } else {
-            Some(
-                time_text
-                    .parse::<jiff::civil::Time>()
-                    .map_err(|_| "Time must be HH:MM or empty.".to_string())?,
-            )
+            Some(parse_clock(&time_text).ok_or_else(|| {
+                "Use a time like 14:00 or 2pm, or leave Time empty for all day.".to_string()
+            })?)
         };
         let end_text = editor.end.read(cx).value().trim().to_string();
         let end = if end_text.is_empty() {
             None
         } else {
-            let end = end_text
-                .parse::<jiff::civil::Time>()
-                .map_err(|_| "End must be HH:MM or empty.".to_string())?;
+            let end = parse_clock(&end_text)
+                .ok_or("Use a time like 15:00 or 3pm for End, or leave it empty.")?;
             match time {
                 None => return Err("An end needs a start time.".to_string()),
                 Some(start) if end <= start => {
@@ -728,9 +735,14 @@ impl Shell {
                 Some(_) => Some(end),
             }
         };
+        // All-day alarms do not fire yet (D-0023), so a new one would never ring.
+        if time.is_none() && matches!(editor.reminder.picked, Some(Some(_))) {
+            return Err("A reminder needs a start time.".to_string());
+        }
         let link_text = editor.link.read(cx).selected_value().cloned();
         let link = self.event_link(link_text.as_deref().unwrap_or(""))?;
         let categories = parse_categories(&editor.categories.read(cx).value());
+        let clear_end = editor.had_end && end.is_none();
         let fields = EventFields {
             summary,
             date,
@@ -739,6 +751,18 @@ impl Shell {
             link,
             categories,
         };
+        let (repeat, reminder) = (editor.repeat.picked, editor.reminder.picked);
+        let uid = editor.uid.clone();
+        let menus = |file: &mut CalendarFile| -> Result<(), app_calendar::Error> {
+            if let Some(repeat) = repeat {
+                file.set_repeat(&uid, repeat)?;
+            }
+            if let Some(minutes) = reminder {
+                let before = minutes.map(|minutes| Duration::from_secs(u64::from(minutes) * 60));
+                file.set_reminder(&uid, before)?;
+            }
+            Ok(())
+        };
         match &mut editor.source {
             Some(source) => {
                 let root = self.calendar_root()?;
@@ -746,6 +770,13 @@ impl Shell {
                 source
                     .calendar
                     .update_event(&editor.uid, &fields)
+                    .and_then(|()| menus(&mut source.calendar))
+                    .and_then(|()| {
+                        if clear_end {
+                            source.calendar.clear_end(&editor.uid)?;
+                        }
+                        Ok(())
+                    })
                     .map_err(|error| error.to_string())?;
                 store
                     .update_calendar(&source.name, &source.calendar, &source.hash)
@@ -757,7 +788,12 @@ impl Shell {
                         other => other.to_string(),
                     })?;
             }
-            None => self.create_event(&editor.uid, &fields)?,
+            None => {
+                let file = CalendarFile::from_event(&editor.uid, &fields)
+                    .and_then(|mut file| menus(&mut file).map(|()| file))
+                    .map_err(|error| error.to_string())?;
+                self.store_new_event(&editor.uid, &file)?;
+            }
         }
         Ok(())
     }
@@ -899,6 +935,26 @@ impl Shell {
         let Some(editor) = &self.calendar_editor else {
             return div().into_any_element();
         };
+        let repeat_menu = form_menu(
+            "calendar-editor-repeat-pick",
+            "Repeat",
+            editor.repeat.label.clone(),
+            REPEATS
+                .map(|repeat| (repeat, repeat_label(repeat)))
+                .to_vec(),
+            |editor| &mut editor.repeat,
+            cx,
+        );
+        let reminder_menu = form_menu(
+            "calendar-editor-reminder-pick",
+            "Reminder",
+            editor.reminder.label.clone(),
+            REMINDERS
+                .map(|minutes| (minutes, reminder_label(minutes)))
+                .to_vec(),
+            |editor| &mut editor.reminder,
+            cx,
+        );
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
@@ -1106,6 +1162,30 @@ impl Shell {
                                                                         ),
                                                                     ),
                                                                 ),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_wrap()
+                                                        .gap_2()
+                                                        .child(
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Repeat",
+                                                                    "calendar-editor-repeat",
+                                                                    repeat_menu,
+                                                                ),
+                                                            ),
+                                                        )
+                                                        .child(
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Reminder",
+                                                                    "calendar-editor-reminder",
+                                                                    reminder_menu,
+                                                                ),
+                                                            ),
                                                         ),
                                                 )
                                                 .child(
@@ -2129,10 +2209,13 @@ pub(super) fn new_calendar_editor(
         title,
         date: fields.date,
         time,
+        had_end: fields.end.is_some(),
         end,
         categories,
         link,
         recurring,
+        repeat: FormChoice::loaded(repeat_label(None)),
+        reminder: FormChoice::loaded(reminder_label(None)),
         message: None,
         _events: events,
     }
@@ -2178,6 +2261,139 @@ pub(super) fn calendar_category_filter(
                             let value = value.clone();
                             let _ = item
                                 .update(cx, |this, cx| this.set_calendar_category(Some(value), cx));
+                        }),
+                );
+            }
+            menu
+        })
+        .into_any_element()
+}
+
+/// A form menu. `picked` stays `None` until the user chooses, so an untouched form
+/// leaves the file's own rule or alarms alone; `label` is what the menu shows.
+pub(super) struct FormChoice<T> {
+    pub(super) picked: Option<T>,
+    pub(super) label: String,
+}
+
+impl<T> FormChoice<T> {
+    fn loaded(label: String) -> Self {
+        Self {
+            picked: None,
+            label,
+        }
+    }
+}
+
+const REPEATS: [Option<Frequency>; 5] = [
+    None,
+    Some(Frequency::Daily),
+    Some(Frequency::Weekly),
+    Some(Frequency::Monthly),
+    Some(Frequency::Yearly),
+];
+
+fn repeat_label(repeat: Option<Frequency>) -> String {
+    match repeat {
+        None => "Does not repeat",
+        Some(Frequency::Daily) => "Every day",
+        Some(Frequency::Weekly) => "Every week",
+        Some(Frequency::Monthly) => "Every month",
+        Some(Frequency::Yearly) => "Every year",
+    }
+    .to_owned()
+}
+
+/// Reminder presets in minutes before the start.
+const REMINDERS: [Option<u32>; 8] = [
+    None,
+    Some(0),
+    Some(5),
+    Some(10),
+    Some(15),
+    Some(30),
+    Some(60),
+    Some(1_440),
+];
+
+fn reminder_label(minutes: Option<u32>) -> String {
+    match minutes {
+        None => "No reminder".to_owned(),
+        Some(0) => "At start".to_owned(),
+        Some(60) => "1 hour before".to_owned(),
+        Some(1_440) => "1 day before".to_owned(),
+        Some(minutes) => format!("{minutes} min before"),
+    }
+}
+
+/// What the Reminder menu shows for a loaded event: a preset, or `Custom` for alarms it
+/// cannot name (several, absolute, odd offsets).
+fn loaded_reminder(alarms: &[app_calendar::Alarm]) -> String {
+    use app_calendar::AlarmTrigger;
+    let minutes = match alarms {
+        [] => return reminder_label(None),
+        [alarm] => match alarm.trigger {
+            AlarmTrigger::Before(offset) => Some(offset.as_secs()),
+            AlarmTrigger::After(offset) if offset.is_zero() => Some(0),
+            _ => None,
+        },
+        _ => None,
+    };
+    minutes
+        .filter(|seconds| seconds % 60 == 0)
+        .and_then(|seconds| u32::try_from(seconds / 60).ok())
+        .filter(|minutes| REMINDERS.contains(&Some(*minutes)))
+        .map_or_else(
+            || "Custom".to_owned(),
+            |minutes| reminder_label(Some(minutes)),
+        )
+}
+
+/// A form field that opens a menu of `choices`, shaped like the Date field.
+fn form_menu<T: Copy + 'static>(
+    id: &'static str,
+    name: &'static str,
+    label: String,
+    choices: Vec<(T, String)>,
+    field: fn(&mut CalendarEditor) -> &mut FormChoice<T>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let shell = cx.entity().downgrade();
+    let muted = cx.theme().muted_foreground;
+    Button::new(id)
+        .outline()
+        .w_full()
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(div().min_w_0().truncate().text_left().child(label.clone()))
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(rems(scale::ICON))
+                        .text_color(muted),
+                ),
+        )
+        .accessibility_label(format!("{name}, {label}"))
+        .dropdown_menu(move |mut menu, _, _| {
+            for (value, text) in &choices {
+                let (shell, value, text) = (shell.clone(), *value, text.clone());
+                menu = menu.item(
+                    PopupMenuItem::new(text.clone())
+                        .checked(text == label)
+                        .on_click(move |_, _, cx| {
+                            let _ = shell.update(cx, |this, cx| {
+                                if let Some(editor) = this.calendar_editor.as_mut() {
+                                    let choice = field(editor);
+                                    choice.picked = Some(value);
+                                    choice.label = text.clone();
+                                }
+                                cx.notify();
+                            });
                         }),
                 );
             }

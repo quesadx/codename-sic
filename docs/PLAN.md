@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: M26-001 finish pass done 2026-12-14 (find in note, `[[` completion, menu/palette coverage); M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 (M18-004/005 and M21-003 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) done 2026-12-13; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: M27-001 calendar release pass done 2026-12-14 (event repeat, reminder, spoken times; D-0054); M26-001 finish pass done 2026-12-14 (find in note, `[[` completion, menu/palette coverage); M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 (M18-004/005 and M21-003 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) done 2026-12-13; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -448,6 +448,15 @@ a transient menu strip, and one Today set across Home and Tasks.
 | Task | Title |
 |---|---|
 | [M26-001](tasks/M26-001-find-and-consistency.md) | Find in note, [[ completion and a UI consistency pass |
+
+## M27 — Calendar release pass
+
+Done 2026-12-14 (M27-001). The event form sets repeat and reminder, reads spoken times
+and clears an end (D-0054).
+
+| Task | Title |
+|---|---|
+| [M27-001](tasks/M27-001-event-form-repeat-reminder.md) | Event form repeat, reminder and forgiving times |
 
 ## M9 — Live Preview (post-release, spike-gated)
 

@@ -1099,6 +1099,146 @@ fn calendar_editor_validates_and_saves_an_end_time(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn calendar_editor_sets_and_clears_repeat_reminder_and_end(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    let saved = || {
+        fs::read_dir(temp.path().join("calendar"))
+            .expect("calendar dir")
+            .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("event text"))
+            .find(|text| text.contains("SUMMARY:Lab"))
+            .expect("saved event")
+    };
+    let set = |time: &'static str, end: &'static str, repeat, reminder| {
+        let shell = shell.clone();
+        move |window: &mut Window, cx: &mut App| {
+            shell.update(cx, |shell, cx| {
+                let editor = shell.calendar_editor.as_mut().expect("editor");
+                editor
+                    .time
+                    .update(cx, |state, cx| state.set_value(time, window, cx));
+                editor
+                    .end
+                    .update(cx, |state, cx| state.set_value(end, window, cx));
+                // What a menu row does when clicked.
+                editor.repeat.picked = Some(repeat);
+                editor.reminder.picked = Some(reminder);
+            });
+        }
+    };
+
+    // An all-day event cannot take a reminder: it would never fire.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Lab", cx);
+        set("", "", None, Some(15))(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("all-day reminder");
+    cx.update(|cx| {
+        let editor = shell.read(cx).calendar_editor.as_ref().expect("form stays");
+        assert_eq!(
+            editor.message.as_deref(),
+            Some("A reminder needs a start time.")
+        );
+    });
+
+    // Spoken times, a weekly repeat and a reminder land in the file.
+    cx.update_window(handle, |_, window, cx| {
+        set("2pm", "3:30 PM", Some(Frequency::Weekly), Some(15))(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("saved");
+    cx.run_until_parked();
+    let text = saved();
+    assert!(
+        text.contains("T140000") && text.contains("T153000"),
+        "{text}"
+    );
+    assert!(text.contains("RRULE:FREQ=WEEKLY"), "{text}");
+    assert!(text.contains("TRIGGER:-PT15M"), "{text}");
+
+    // Reopened, the menus name what the file holds.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-editor-repeat-pick").label(),
+            Some("Repeat, Every week")
+        );
+        assert_eq!(
+            window.find("calendar-editor-reminder-pick").label(),
+            Some("Reminder, 15 min before")
+        );
+        set("14:00", "", None, None)(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("cleared");
+    cx.run_until_parked();
+    let text = saved();
+    assert!(
+        !text.contains("RRULE") && !text.contains("VALARM"),
+        "{text}"
+    );
+    assert!(!text.contains("DTEND"), "{text}");
+}
+
+#[gpui_kit::test]
+fn an_untouched_form_keeps_foreign_alarms_and_rules(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let today = jiff::ZonedDateTime::now()
+        .date()
+        .strftime("%Y%m%d")
+        .to_string();
+    let original = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other//EN\r\nBEGIN:VEVENT\r\n\
+         UID:foreign@example.com\r\nDTSTAMP:20261120T120000Z\r\nDTSTART:{today}T090000\r\n\
+         SUMMARY:Lab\r\nRRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE\r\nBEGIN:VALARM\r\n\
+         ACTION:DISPLAY\r\nTRIGGER:-PT7M\r\nDESCRIPTION:Soon\r\nEND:VALARM\r\nBEGIN:VALARM\r\n\
+         ACTION:AUDIO\r\nTRIGGER:-PT1M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    write(&temp.path().join("calendar/foreign.ics"), &original);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let opened = shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("foreign.ics", "foreign@example.com".into(), window, cx);
+            shell.calendar_editor.is_some()
+        });
+        assert!(opened);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("calendar-editor-repeat-pick").label(),
+            Some("Repeat, Every week")
+        );
+        assert_eq!(
+            window.find("calendar-editor-reminder-pick").label(),
+            Some("Reminder, Custom")
+        );
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("saved untouched");
+    cx.run_until_parked();
+    let text = fs::read_to_string(temp.path().join("calendar/foreign.ics")).expect("text");
+    assert!(
+        text.contains("INTERVAL=2") && text.contains("BYDAY=MO,WE"),
+        "{text}"
+    );
+    assert!(
+        text.contains("TRIGGER:-PT7M") && text.contains("ACTION:AUDIO"),
+        "{text}"
+    );
+}
+
+#[gpui_kit::test]
 fn event_links_validate_against_vault_paths(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("Uni/CS101/lecture.md"), "# Lecture\n");
