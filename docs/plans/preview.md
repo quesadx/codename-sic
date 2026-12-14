@@ -1,6 +1,6 @@
 # Plan: ship a preview of ksic
 
-Status: proposed 2026-12-14. Nothing here changes the stack (AGENTS.md rules apply). Task files
+Status: done 2026-12-14 except publishing (M30-005 waits on the user's go-ahead). Was proposed 2026-12-14. Nothing here changes the stack (AGENTS.md rules apply). Task files
 are cut one phase ahead, per PLAN.md; this file fixes scope and order only.
 
 ## Goal

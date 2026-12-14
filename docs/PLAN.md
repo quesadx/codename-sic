@@ -1,6 +1,6 @@
 # ksic — development plan
 
-Status: preview push ([plans/preview.md](plans/preview.md)) in progress 2026-12-14: M29-001, M29-003, M29-004, M29-005 done; M29-002, M29-006, M28-002 and M30 open. M28-001 garden pass done 2026-12-14 (shelved plots, whole nameplates, ctrl-click tabs, selection across reloads); M27-001 calendar release pass done 2026-12-14 (event repeat, reminder, spoken times; D-0054); M26-001 finish pass done 2026-12-14 (find in note, `[[` completion, menu/palette coverage); M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 (M18-004/005 and M21-003 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) done 2026-12-13; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
+Status: preview push ([plans/preview.md](plans/preview.md)) done 2026-12-14 except publishing: M28-002, M29-001…M29-006 and M30-001…M30-004, M30-006, M30-007 done; version 0.1.0-preview; M30-005 waits on the user's go-ahead to tag and publish the GitHub release. M28-001 garden pass done 2026-12-14 (shelved plots, whole nameplates, ctrl-click tabs, selection across reloads); M27-001 calendar release pass done 2026-12-14 (event repeat, reminder, spoken times; D-0054); M26-001 finish pass done 2026-12-14 (find in note, `[[` completion, menu/palette coverage); M16-002 polish round, M16-003 backend hardening and M16-006 RAM diet (`RAM.md`, D-0050) done (rail actions restored, D-0049); student-fit plan ([plans/student-fit.md](plans/student-fit.md)) done through M22 (M18-004/005 and M21-003 landed 2026-12-13); hardening plan ([plans/hardening.md](plans/hardening.md)) done 2026-12-13; M15 overhaul done (M15-001…M15-011; plan in [plans/overhaul.md](plans/overhaul.md); D-0045/D-0047/D-0048 accepted 2026-12-13); M12 course workspace done (M12-001…M12-005, gate met 2026-12-10); M11
 markdown-first surfaces done (M11-001…M11-008, gate met 2026-12-10; M11-008 is the
 calendar categories and link-picker follow-up); M10
 folder projects and tasks done (M10-001…M10-008, gate
@@ -484,6 +484,23 @@ run in parallel worktrees.
 | [M29-004](tasks/M29-004-notes-safety.md) | Notes safety, links and live editor dead ends |
 | [M29-005](tasks/M29-005-shell-settings.md) | Settings, window and app basics |
 | [M29-006](tasks/M29-006-shell-remaining.md) | Palette key hints, window size, full screen and settings warnings |
+
+## M30 — Preview release
+
+Gate: the preview bar in [plans/preview.md](plans/preview.md) holds: no data loss, no
+dead ends, a clean first run, Nix install from a clean clone, honest README and release
+note, check green with a recorded Xephyr walk. Met 2026-12-14 except the publish step of
+M30-005, which needs the user's go-ahead.
+
+| Task | Title |
+|---|---|
+| [M30-001](tasks/M30-001-clean-vault-walk.md) | Clean-vault walk |
+| [M30-002](tasks/M30-002-crash-safety.md) | Crash and data-safety pass |
+| [M30-003](tasks/M30-003-odd-vaults.md) | Large and odd vaults |
+| [M30-004](tasks/M30-004-nix-install.md) | Nix install check |
+| [M30-005](tasks/M30-005-public-release.md) | Public preview release |
+| [M30-006](tasks/M30-006-logic-audit-fixes.md) | Calendar, tasks and projects logic fixes from the preview audit |
+| [M30-007](tasks/M30-007-palette-delete-alias.md) | Palette finds trash commands by "delete" |
 
 ## M9 — Live Preview (post-release, spike-gated)
 
