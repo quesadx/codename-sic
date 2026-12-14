@@ -3,6 +3,12 @@
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
+  # Prebuilt packages from CI (.github/workflows/cache.yml); Nix asks before using them.
+  nixConfig = {
+    extra-substituters = [ "https://ksic.cachix.org" ];
+    extra-trusted-public-keys = [ "ksic.cachix.org-1:Pw+xmlyL1s4Te9DmFLEWtgT0rzdspFQ3sx7AdOsQ3PU=" ];
+  };
+
   outputs =
     { self, nixpkgs }:
     let

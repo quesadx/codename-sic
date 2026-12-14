@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="resources/branding/ksic/original/vector/ksic_original.svg" alt="ksic icon" width="96">
+</p>
+
 # ksic
 
 A local-first, keyboard-driven desktop workspace where Markdown notes, tasks, calendar
@@ -46,6 +50,10 @@ nix run github:quesadx/ksic -- ~/notes   # try it without installing
 nix profile add github:quesadx/ksic      # install `ksic`
 ksic ~/notes
 ```
+
+Prebuilt packages live in the `ksic` Cachix cache. Nix asks before using a flake's cache:
+answer yes, pass `--accept-flake-config`, or run `cachix use ksic` once. Otherwise the
+first run compiles for about 15 minutes.
 
 From a clone, `./scripts/install.sh` builds and installs `ksic` into `~/.local/bin`
 with a desktop entry and icon (`update` and `uninstall` too); see
