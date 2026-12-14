@@ -300,10 +300,17 @@ pub(crate) fn atomic_create(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let (temp_path, file) = temp_file(path)?;
     let result = (|| {
-        write_synced(file, bytes)?;
         if let Ok(metadata) = fs::metadata(path) {
+            // A rename replaces a read-only file without asking.
+            if metadata.permissions().readonly() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "the file is read-only",
+                ));
+            }
             fs::set_permissions(&temp_path, metadata.permissions())?;
         }
+        write_synced(file, bytes)?;
         fs::rename(&temp_path, path)?;
         sync_parent(path)
     })();
@@ -349,7 +356,7 @@ pub enum StoreError {
     AlreadyExists(String),
     #[error("calendar file does not exist: {0:?}")]
     Missing(String),
-    #[error("calendar file is not valid UTF-8: {0}")]
+    #[error("{} is not UTF-8 text, so ksic leaves it untouched", .0.file_name().unwrap_or(.0.as_os_str()).to_string_lossy())]
     InvalidUtf8(PathBuf),
     #[error("calendar file {name:?} changed since it was read")]
     Conflict {
@@ -363,7 +370,7 @@ pub enum StoreError {
         #[source]
         source: crate::Error,
     },
-    #[error("failed to {action} {path}: {source}")]
+    #[error("could not {action} {}: {source}", .path.file_name().unwrap_or(.path.as_os_str()).to_string_lossy())]
     Io {
         action: &'static str,
         path: PathBuf,

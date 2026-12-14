@@ -522,14 +522,23 @@ fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 fn write_and_rename(path: &Path, temp_path: &Path, mut file: File, bytes: &[u8]) -> io::Result<()> {
-    file.write_all(bytes)?;
     if let Ok(metadata) = fs::metadata(path) {
+        // A rename replaces a read-only file without asking; the user marked it so
+        // ksic would not write it.
+        if metadata.permissions().readonly() {
+            return Err(read_only());
+        }
         fs::set_permissions(temp_path, metadata.permissions())?;
     }
+    file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp_path, path)?;
     sync_parent(path)
+}
+
+fn read_only() -> io::Error {
+    io::Error::new(io::ErrorKind::PermissionDenied, "the file is read-only")
 }
 
 /// Make the new directory entry durable; POSIX does not guarantee it with the file sync.
@@ -561,13 +570,14 @@ pub enum VaultError {
     OutsideVault(String),
     #[error("{0} already exists.")]
     AlreadyExists(String),
-    #[error("note is not valid UTF-8: {0}")]
+    // The file name only: these reach notices, where an absolute path is noise.
+    #[error("{} is not UTF-8 text, so ksic leaves it untouched", .0.file_name().unwrap_or_default().to_string_lossy())]
     InvalidUtf8(PathBuf),
-    #[error("note is too large to open ({size} bytes): {path}")]
+    #[error("{} is too large to open ({size} bytes)", .path.file_name().unwrap_or_default().to_string_lossy())]
     TooLarge { path: PathBuf, size: u64 },
     #[error("the trash already holds too many entries named like {0:?}")]
     TrashFull(String),
-    #[error("failed to {action} {path}: {source}")]
+    #[error("could not {action} {}: {source}", .path.file_name().unwrap_or(.path.as_os_str()).to_string_lossy())]
     Io {
         action: &'static str,
         path: PathBuf,

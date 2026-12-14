@@ -506,3 +506,24 @@ fn oversized_notes_are_rejected_with_a_typed_error() {
         Err(VaultError::TooLarge { .. })
     ));
 }
+
+#[test]
+fn a_read_only_note_is_never_replaced() {
+    let (_dir, vault) = fixture();
+    let path = vault.root().join("alpha.md");
+    let before = fs::read(&path).unwrap();
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+
+    let error = vault.write_note("alpha.md", "overwrite").unwrap_err();
+    assert!(error.to_string().contains("read-only"), "{error}");
+    assert_eq!(fs::read(&path).unwrap(), before);
+    // No temp file is left behind.
+    let leftovers: Vec<_> = fs::read_dir(vault.root())
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty());
+}
