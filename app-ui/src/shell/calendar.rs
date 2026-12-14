@@ -1847,7 +1847,15 @@ impl Shell {
             marker: cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.toggle_task(index, window, cx);
             }),
-            menu: task_context_menu(index, task.due.is_some(), cx.entity().downgrade()),
+            menu: task_context_menu(
+                DuePrompt {
+                    path: task.path.clone(),
+                    start: task.start,
+                    title: task.title.clone(),
+                },
+                task.due.is_some(),
+                cx.entity().downgrade(),
+            ),
         };
         item_row(spec, actions, cx).into_any_element()
     }

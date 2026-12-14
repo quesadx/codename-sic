@@ -188,10 +188,11 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
         taken[end - 1] = true;
         end -= 1;
     }
-    // `Dentist at 3pm`: the connector before a taken token goes with it.
+    // `Dentist at 3pm`: the connector before a taken token goes with it; `until` too,
+    // when no time made it a series and the date became the due date.
     if end >= 2
         && taken[end..].contains(&true)
-        && ["at", "on", "by"].contains(&words[end - 1].to_ascii_lowercase().as_str())
+        && ["at", "on", "by", "until"].contains(&words[end - 1].to_ascii_lowercase().as_str())
     {
         taken[end - 1] = true;
     }
@@ -810,6 +811,9 @@ mod tests {
         // Connectors go with the token they introduce.
         assert_eq!(parsed("Dentist at 3pm").title, "Dentist");
         assert_eq!(parsed("Call mom by fri").title, "Call mom");
+        let capture = parsed("Finish report until 2027-01-01");
+        assert_eq!(capture.title, "Finish report");
+        assert_eq!(capture.due, Some(Date::constant(2027, 1, 1)));
         assert_eq!(
             parsed("Meet on sun").due,
             Some(Date::constant(2026, 12, 13))

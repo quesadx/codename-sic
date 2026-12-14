@@ -152,6 +152,16 @@ impl Shell {
         }) else {
             return;
         };
+        // A scheduled-only task shows "sched", which this key does not touch; say so.
+        if task.due.is_none() {
+            let message = if task.scheduled.is_some() {
+                "This task has a scheduled date, not a due date. Edit ⏳ in its note."
+            } else {
+                "This task has no due date."
+            };
+            self.show_notice(Notice::info(message.to_owned()), cx);
+            return;
+        }
         let prompt = DuePrompt {
             path: task.path.clone(),
             start: task.start,
@@ -173,6 +183,11 @@ impl Shell {
             self.refuse_due(UNSAVED_DUE.to_owned(), in_prompt, cx);
             return;
         }
+        // A toggle writing in the background would overwrite this edit, or this its.
+        if self.task_toggle_busy {
+            self.refuse_due(TOGGLE_BUSY.to_owned(), in_prompt, cx);
+            return;
+        }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -183,7 +198,7 @@ impl Shell {
                 return;
             }
         };
-        let task = app_core::task::parse(&disk.text)
+        let task = app_core::task::parse_note(&disk.text)
             .into_iter()
             .find(|task| task.range.start == prompt.start && task.title == prompt.title);
         let Some(task) = task else {
@@ -231,6 +246,17 @@ impl Shell {
         .then_some(self.task_selected)
     }
 
+    /// Where a task a menu or the selection captured sits now, after a reload re-sorted
+    /// the list; `None` once it is gone or changed.
+    pub(super) fn task_index_of(&self, task: &DuePrompt) -> Option<usize> {
+        let TaskList::Loaded(tasks) = &self.tasks else {
+            return None;
+        };
+        tasks.iter().position(|record| {
+            record.path == task.path && record.start == task.start && record.title == task.title
+        })
+    }
+
     /// Task indices the Tasks view lists, in rendered order.
     pub(super) fn visible_task_indices(&self) -> Vec<usize> {
         match &self.tasks {
@@ -256,9 +282,15 @@ impl Shell {
         } else {
             return;
         };
+        let hint = self.task_row_hint.take();
         if visible.is_empty() {
             self.task_selected = 0;
         } else if !visible.contains(&self.task_selected) {
+            // A toggled task that left the list hands its row to the one shown after it.
+            if let Some(row) = hint {
+                self.task_selected = visible[row.min(visible.len() - 1)];
+                return;
+            }
             self.task_selected = visible
                 .iter()
                 .copied()
@@ -279,15 +311,20 @@ impl Shell {
         let (path, title) = (task.path.clone(), task.title.clone());
         // A clicked row is the selection when the user comes back to the pane.
         self.task_selected = index;
-        // The caret lands on the task's own text, the same way a search hit does.
+        // The caret lands on the task's own text, the same way a search hit does. The
+        // needle starts at the checkbox's `] `, so a heading with the same words is not
+        // the hit.
         if !title.is_empty() {
-            self.pending_caret = Some((path.clone(), title));
+            self.pending_caret = Some((path.clone(), format!("{TASK_CARET_ANCHOR}{title}")));
         }
         if !self.open_vault_note(&path, window, cx) {
             self.pending_caret = None;
             self.task_message = Some(format!("{path} is not in the notes list any more."));
             cx.notify();
+            return;
         }
+        // A note already open in a tab has no load to apply the caret after.
+        self.apply_pending_caret(window, cx);
     }
 
     /// Space: flip the selected task's checkbox in its source note.
@@ -316,7 +353,7 @@ impl Shell {
         // A second toggle while one is running would rewrite from stale bytes; say so
         // instead of dropping the key silently.
         if self.task_toggle_busy {
-            self.task_message = Some("Saving the last toggle…".to_owned());
+            self.task_message = Some(TOGGLE_BUSY.to_owned());
             cx.notify();
             return;
         }
@@ -448,6 +485,11 @@ impl Shell {
         }
         if capture.time.is_some() {
             self.capture_event(&capture, window, cx);
+            return;
+        }
+        if self.task_toggle_busy {
+            self.capture_message = Some(TOGGLE_BUSY.to_owned());
+            cx.notify();
             return;
         }
         let title = capture.task_text();
@@ -678,6 +720,9 @@ pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<S
     Some(parts.join(" - "))
 }
 
+/// Any task write waits for a background toggle, which rewrites the whole note.
+const TOGGLE_BUSY: &str = "Saving the last toggle… try again in a moment.";
+
 /// Why a background toggle did not write.
 enum ToggleError {
     /// The task is gone or moved since the index row was read.
@@ -690,7 +735,7 @@ fn toggle_on_disk(vault: &Vault, record: &TaskRecord) -> Result<NoteContent, Tog
     let disk = vault
         .read_note(&record.path)
         .map_err(|error| ToggleError::Io(error.to_string()))?;
-    let task = app_core::task::parse(&disk.text)
+    let task = app_core::task::parse_note(&disk.text)
         .into_iter()
         .find(|task| task.range.start == record.start && task.title == record.title)
         .ok_or(ToggleError::Stale)?;

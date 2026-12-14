@@ -174,6 +174,13 @@ fn parse_body(text: &str, facts: &MarkdownFacts, fact_base: usize) -> Vec<Task> 
     tasks
 }
 
+/// Parse a whole note's tasks the way the index does: the body only, so a fence or a
+/// checkbox inside frontmatter never hides or adds a task. Offsets are the note's.
+pub fn parse_note(text: &str) -> Vec<Task> {
+    let split = crate::frontmatter::split(text);
+    parse_at(split.body, split.body_offset)
+}
+
 /// Parse tasks in `text`, shifting every offset by `base`.
 pub fn parse_at(text: &str, base: usize) -> Vec<Task> {
     let mut tasks = parse(text);
@@ -278,8 +285,16 @@ impl Task {
             }
             (None, Some(date)) => {
                 let content = text.get(self.title_range.clone())?;
-                let end =
-                    self.title_range.start + content.trim_end_matches([' ', '\t', '\r']).len();
+                let mut kept = content.trim_end_matches([' ', '\t', '\r']);
+                // An Obsidian block ID (`^abc`) must stay last on the line to keep working.
+                if let Some((before, id)) = kept.rsplit_once(' ')
+                    && id.len() > 1
+                    && id.starts_with('^')
+                    && id[1..].chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                {
+                    kept = before.trim_end_matches([' ', '\t']);
+                }
+                let end = self.title_range.start + kept.len();
                 Some(splice(text, end..end, &format!(" 📅 {date}")))
             }
             (None, None) => Some(text.to_owned()),
@@ -405,14 +420,23 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
     // already read.
     let mut scan = content.len();
     let mut limit = content.len();
+    // Old `project:`/`repo:`/`follow-up:` tokens go only from the trailing run (D-0037):
+    // before a title word they are prose, as in "Ask about project: Apollo timeline".
+    // `plain` holds the starts of words read so far that no field has taken.
+    let mut plain: Vec<usize> = Vec::new();
     // shortcut: only the last 8 metadata fields are read; older ones stay in the title,
     // upgrade when a real line carries more.
     while removed.len() < MAX_TRAILING_TOKENS {
         let Some(start) = word_start(content, scan) else {
             break;
         };
-        match field_at(content, start).filter(|(_, field_end)| *field_end <= limit) {
+        match field_at(content, start).filter(|(field, field_end)| {
+            *field_end <= limit
+                && !(matches!(field, ParsedField::Ignored)
+                    && plain.iter().any(|word| *word >= *field_end))
+        }) {
             Some((field, field_end)) => {
+                plain.retain(|word| *word < start || *word >= field_end);
                 let range = base + start..base + field_end;
                 match field {
                     ParsedField::Scheduled(value) => {
@@ -429,7 +453,10 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
                 limit = remove_start;
                 scan = remove_start;
             }
-            None => scan = start,
+            None => {
+                plain.push(start);
+                scan = start;
+            }
         }
     }
     let mut title = String::with_capacity(content.len());
@@ -608,6 +635,26 @@ mod tests {
             valid(text, &task.metadata.due);
             valid(text, &task.metadata.priority);
         }
+    }
+
+    #[test]
+    fn old_project_fields_mid_title_are_words() {
+        for (line, title) in [
+            ("- [ ] Ask about project: Apollo timeline\n", "Ask about project: Apollo timeline"),
+            ("- [ ] Update repo: rename it\n", "Update repo: rename it"),
+            ("- [ ] Reply 📅 2026-12-01 project: m3\n", "Reply"),
+        ] {
+            assert_eq!(parse(line)[0].title, title, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_fence_in_frontmatter_does_not_hide_the_body_tasks() {
+        let text = "---\nsnippet: |\n  ```\n  code\n---\n- [ ] Real task\n";
+        let tasks = parse_note(text);
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].title, "Real task");
+        assert_eq!(&text[tasks[0].state_range.clone()], " ");
     }
 
     #[test]
@@ -847,6 +894,16 @@ mod tests {
         // Offsets from another note must not rewrite this one.
         assert_eq!(tasks[0].set_status("ab", TaskStatus::Done), None);
         assert_eq!(parse("- [ ] a\n")[0].set_status("", TaskStatus::Done), None);
+    }
+
+    #[test]
+    fn a_new_due_date_goes_before_a_block_id() {
+        let text = "- [ ] Write intro ^intro-1\n";
+        let set = parse(text)[0]
+            .set_due(text, Some(Date::constant(2026, 12, 1)))
+            .expect("set");
+        assert_eq!(set, "- [ ] Write intro 📅 2026-12-01 ^intro-1\n");
+        assert_eq!(parse(&set)[0].metadata.due.as_ref().map(|d| d.value), Some(Date::constant(2026, 12, 1)));
     }
 
     #[test]

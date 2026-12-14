@@ -1890,3 +1890,58 @@ fn an_inbox_in_a_missing_folder_creates_its_folders(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(vault.path().join("Inbox/2026/inbox.md").is_file());
 }
+
+#[gpui_kit::test]
+fn the_selection_follows_its_task_when_a_reload_re_sorts(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("a.md"), "- [ ] first\n");
+    write(&temp.path().join("b.md"), "- [ ] second\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    let selected_title = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let shell = shell.read(cx);
+            let TaskList::Loaded(tasks) = &shell.tasks else {
+                panic!("tasks loaded");
+            };
+            tasks[shell.task_selected].title.clone()
+        })
+    };
+    shell.update(cx, |shell, _| {
+        let TaskList::Loaded(tasks) = &shell.tasks else {
+            panic!("tasks loaded");
+        };
+        shell.task_selected = tasks
+            .iter()
+            .position(|task| task.title == "second")
+            .expect("second");
+    });
+    assert_eq!(selected_title(cx), "second");
+
+    // Another app closes "first", which sorts it after "second".
+    write(&temp.path().join("a.md"), "- [x] first\n");
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.load_tasks(window, cx));
+    })
+    .expect("reload");
+    cx.run_until_parked();
+    assert_eq!(selected_title(cx), "second");
+}
+
+#[gpui_kit::test]
+fn opening_a_task_skips_a_heading_with_the_same_words(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("calls.md"), "# Call mom notes\n- [ ] Call mom\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("task-0", cx);
+    })
+    .expect("open task");
+    cx.run_until_parked();
+    let caret = shell.read_with(cx, |shell, cx| active_editor(shell).read(cx).cursor());
+    assert_eq!(caret, "# Call mom notes\n- [ ] ".len());
+}

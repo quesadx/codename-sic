@@ -424,7 +424,11 @@ impl Shell {
             match &tab.body {
                 // Match the visible buffer, not `saved`: a dirty tab may have
                 // moved the hit, and a saved offset can be past its end.
-                NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query),
+                NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query)
+                    .map(|offset| {
+                        // A task needle's anchor is not part of the text the caret marks.
+                        offset + query.strip_prefix(TASK_CARET_ANCHOR).map_or(0, |_| TASK_CARET_ANCHOR.len())
+                    }),
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,
                 NoteBody::Error(_) => None,

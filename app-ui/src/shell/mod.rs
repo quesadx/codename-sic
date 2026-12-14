@@ -542,6 +542,8 @@ pub struct Shell {
     /// The window title last handed to the platform, so it is set only on a change.
     window_title: String,
     task_selected: usize,
+    /// The rendered row of a selected task that a reload dropped; the clamp's pick.
+    task_row_hint: Option<usize>,
     /// Inline task-pane error or refusal, cleared on the next successful toggle.
     task_message: Option<String>,
     /// Like `load_id`, but for the task query.
@@ -668,6 +670,9 @@ pub struct ShellPaths {
     /// Config and data directories; without them the shell cannot switch vaults.
     pub app: Option<AppPaths>,
 }
+
+/// Prefix of a task's caret needle: the end of its checkbox, `- [ ] `.
+const TASK_CARET_ANCHOR: &str = "] ";
 
 #[derive(Clone)]
 struct DuePrompt {
@@ -1266,6 +1271,7 @@ impl Shell {
             tasks_day: None,
             window_title: String::new(),
             task_selected: 0,
+            task_row_hint: None,
             task_message: None,
             task_load_id: 0,
             task_visible: Vec::new(),

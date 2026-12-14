@@ -3,40 +3,31 @@
 use super::*;
 
 /// The task actions shared by the Tasks view and the calendar Day list, so the
-/// same task offers the same menu wherever it is a row.
+/// same task offers the same menu wherever it is a row. The menu keeps the task itself,
+/// not its row: a reload can re-sort the list while the menu is open.
 pub(super) fn task_context_menu(
-    index: usize,
+    task: DuePrompt,
     has_due: bool,
     shell: WeakEntity<Shell>,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
     move |menu, _, _| {
-        let open = shell.clone();
-        let toggle = shell.clone();
-        let due = shell.clone();
-        let clear = shell.clone();
+        let act = |action: fn(&mut Shell, usize, &mut Window, &mut Context<Shell>)| {
+            let (shell, task) = (shell.clone(), task.clone());
+            move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                let _ = shell.update(cx, |this, cx| {
+                    if let Some(index) = this.task_index_of(&task) {
+                        action(this, index, window, cx);
+                    }
+                });
+            }
+        };
         let menu = menu
-            .item(
-                PopupMenuItem::new("Open note").on_click(move |_, window, cx| {
-                    let _ = open.update(cx, |this, cx| this.open_task(index, window, cx));
-                }),
-            )
-            .item(
-                PopupMenuItem::new("Toggle task").on_click(move |_, window, cx| {
-                    let _ = toggle.update(cx, |this, cx| this.toggle_task(index, window, cx));
-                }),
-            )
+            .item(PopupMenuItem::new("Open note").on_click(act(Shell::open_task)))
+            .item(PopupMenuItem::new("Toggle task").on_click(act(Shell::toggle_task)))
             .separator()
-            .item(
-                PopupMenuItem::new("Set due date…").on_click(move |_, window, cx| {
-                    let _ = due.update(cx, |this, cx| this.open_due_prompt(index, window, cx));
-                }),
-            );
+            .item(PopupMenuItem::new("Set due date…").on_click(act(Shell::open_due_prompt)));
         if has_due {
-            menu.item(
-                PopupMenuItem::new("Clear due date").on_click(move |_, window, cx| {
-                    let _ = clear.update(cx, |this, cx| this.clear_task_due(index, window, cx));
-                }),
-            )
+            menu.item(PopupMenuItem::new("Clear due date").on_click(act(Shell::clear_task_due)))
         } else {
             menu
         }

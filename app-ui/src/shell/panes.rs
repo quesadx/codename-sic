@@ -66,13 +66,10 @@ impl Shell {
                 if shell.task_load_id != load_id {
                     return;
                 }
-                shell.tasks = match result {
-                    Ok(mut tasks) => {
-                        sort_tasks(&mut tasks);
-                        TaskList::Loaded(tasks)
-                    }
-                    Err(error) => TaskList::Error(error.to_string()),
-                };
+                match result {
+                    Ok(tasks) => shell.replace_tasks(tasks),
+                    Err(error) => shell.tasks = TaskList::Error(error.to_string()),
+                }
                 shell.rebuild_task_view();
                 shell.clamp_task_selection();
                 cx.notify();
@@ -80,6 +77,33 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Swap in reloaded tasks with the selection on the same task, not the same index:
+    /// a toggle or a date change re-sorts the list. A task that is no longer listed (gone,
+    /// or done under a filter that hides it) hands its rendered row to the clamp.
+    fn replace_tasks(&mut self, mut tasks: Vec<TaskRecord>) {
+        sort_tasks(&mut tasks);
+        let selected = match &self.tasks {
+            TaskList::Loaded(old) => old.get(self.task_selected).map(|task| DuePrompt {
+                path: task.path.clone(),
+                start: task.start,
+                title: task.title.clone(),
+            }),
+            _ => None,
+        };
+        let row = if self.tasks_selected() {
+            self.task_visible.iter().position(|&index| index == self.task_selected)
+        } else {
+            self.project_task_indices()
+                .iter()
+                .position(|&index| index == self.task_selected)
+        };
+        self.tasks = TaskList::Loaded(tasks);
+        if let Some(index) = selected.and_then(|task| self.task_index_of(&task)) {
+            self.task_selected = index;
+        }
+        self.task_row_hint = row;
     }
 
     /// Recompute what the Tasks view lists from the tasks, the projects, the filter,
@@ -233,14 +257,10 @@ impl Shell {
                     shell.refresh_repo_status(window, cx);
                 }
                 if shell.task_load_id == task_id {
-                    shell.tasks = match tasks {
-                        Ok(mut tasks) => {
-                            sort_tasks(&mut tasks);
-                            TaskList::Loaded(tasks)
-                        }
-                        Err(error) => TaskList::Error(error),
-                    };
-                    shell.clamp_task_selection();
+                    match tasks {
+                        Ok(tasks) => shell.replace_tasks(tasks),
+                        Err(error) => shell.tasks = TaskList::Error(error),
+                    }
                 }
                 shell.rebuild_task_view();
                 shell.clamp_task_selection();
