@@ -80,7 +80,7 @@ nix develop -c ./scripts/check.sh
   `at`/`on`/`by` goes with its token; bare `sun` is a word unless after `on` or before
   a taken token. (15) Home's "more events" opens the calendar on today.
 - 2026-12-14: tests: `a_repository_inside_a_repository_can_be_added`, the registry
-  round-trip in `registry_rejects_paths_outside_the_vault` (app-projects);
+  round-trip in `entries_with_unsafe_paths_are_skipped_and_kept` (app-projects);
   `audit_cases_read_the_way_people_mean_them` and updated next-week/weekday tests
   (app-core); `an_old_daily_series_still_shows_today`,
   `a_series_with_every_day_skipped_shows_nothing`,

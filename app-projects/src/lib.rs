@@ -579,7 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn entries_with_unsafe_paths_are_dropped_on_load() {
+    fn entries_with_unsafe_paths_are_skipped_and_kept() {
         let (directory, _vault, _index) = indexed(&[("a.md", "# A\n")]);
         let root = directory.path();
         fs::create_dir_all(root.join(".ksic")).expect("dir");
