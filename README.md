@@ -52,11 +52,12 @@ The flake builds a release binary with its runtime libraries, desktop entry and 
 
 ```sh
 nix run .# -- ~/notes      # build and launch with a vault
-nix profile install .#     # install `ksic` into the current profile
+nix profile add .#         # install `ksic` (older Nix: `nix profile install`)
 ksic ~/notes
 ```
 
-Or use the installer script, which puts `ksic` in `~/.local/bin` (or `$XDG_BIN_HOME`):
+Or use the installer script, which puts `ksic` in `~/.local/bin` (or `$XDG_BIN_HOME`) and
+its desktop entry and icon under `~/.local/share`:
 
 ```sh
 ./scripts/install.sh            # build and install
