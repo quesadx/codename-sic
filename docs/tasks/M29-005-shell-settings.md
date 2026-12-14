@@ -2,9 +2,9 @@
 id: M29-005
 title: Settings, window and app basics
 phase: M29
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M29-005-shell-settings"
 ---
 
 ## Goal
