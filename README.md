@@ -43,9 +43,15 @@ with a desktop entry and icon (`update` and `uninstall` too); see
 - No HTML/ICS-per-note/CSV/PDF/DOCX export, no updater, no AppImage or platform
   installers: Nix on Linux only. macOS and Windows build in CI but are untested.
 - Repeating tasks (`🔁`) are not repeated; completing one just closes it. Imported
-  calendar tasks (VTODO) are kept but not shown.
+  calendar tasks (VTODO) are kept but not shown. Of the Obsidian Tasks fields only `📅`,
+  `⏳` and priorities are read: `✅`, `🛫` and `➕` stay in the title, completing a task
+  writes no `✅` date, and only `[ ]`, `[x]` and `[-]` count as tasks.
 - Editing one occurrence of a repeating event is not supported yet (skip it, or edit the
-  whole series). New events are in floating local time; there is no time-zone picker.
+  whole series). A series with moved occurrences, common in Google and Outlook exports,
+  cannot be edited at all yet, only skipped or deleted. Repeating events show up to two
+  years either side of today. New events are in floating local time; there is no
+  time-zone picker, and Windows zone names (`W. Europe Standard Time`) show as written
+  and do not remind.
 - Notes must be UTF-8; other encodings open read-only with an error.
 - The note editor exposes no text to screen readers; no editor splits, graph view,
   plugins or mobile app.
