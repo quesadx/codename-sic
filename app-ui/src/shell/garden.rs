@@ -410,22 +410,35 @@ impl Layout {
             .map_or(Some(current), |best| Some(best.3))
     }
 
+    /// The selection's nameplate is the wide one, drawn above every other name.
+    fn selected_plate(&self, spot: &Spot, rem: f32) -> f32 {
+        (2. * spot.x.min(self.width - spot.x)).max(plate_max(rem))
+    }
+
     /// The plant under the point: a nameplate first, because names paint above
     /// every plant, then the front-most tile diamond or stem column.
-    fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
+    fn hit(&self, x: f32, y: f32, rem: f32, selected: Option<usize>) -> Option<usize> {
         let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
-        let plate = self.spots.iter().find(|spot| {
-            let below = y - spot.base;
-            (x - spot.x).abs() <= spot.plate && below >= rem * scale::X2 && below <= rem * 1.6
-        });
-        plate.map(|spot| spot.index).or_else(|| {
-            self.paint_order.iter().rev().find_map(|&position| {
-                let spot = &self.spots[position];
-                let (dx, below) = (x - spot.x, y - spot.base);
-                ((dx.abs() / slot + below.abs() / dy <= 1.)
-                    || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
-                    .then_some(spot.index)
-            })
+        let below = |spot: &Spot| y - spot.base;
+        let on_plate = |spot: &Spot, half: f32| {
+            (x - spot.x).abs() <= half && below(spot) >= rem * scale::X2 && below(spot) <= rem * 1.6
+        };
+        let selection = selected
+            .and_then(|index| self.spot(index))
+            .filter(|spot| on_plate(spot, self.selected_plate(spot, rem) / 2.));
+        if let Some(spot) = selection {
+            return Some(spot.index);
+        }
+        let plate = self.spots.iter().find(|spot| on_plate(spot, spot.plate));
+        if let Some(spot) = plate {
+            return Some(spot.index);
+        }
+        self.paint_order.iter().rev().find_map(|&position| {
+            let spot = &self.spots[position];
+            let (dx, below) = (x - spot.x, y - spot.base);
+            ((dx.abs() / slot + below.abs() / dy <= 1.)
+                || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
+                .then_some(spot.index)
         })
     }
 }
@@ -611,7 +624,11 @@ impl Shell {
                         }
                     }))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
+                        let selected = this
+                            .garden_view()
+                            .and_then(|view| view.hover.or(view.focus));
+                        let hit =
+                            garden_hit(&hover_bounds, &hover_layout, event.position, rem, selected);
                         if let Some(view) = this.garden_view_mut()
                             && view.hover != hit
                         {
@@ -631,9 +648,16 @@ impl Shell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            let Some(hit) =
-                                garden_hit(&click_bounds, &click_layout, event.position, rem)
-                            else {
+                            let selected = this
+                                .garden_view()
+                                .and_then(|view| view.hover.or(view.focus));
+                            let Some(hit) = garden_hit(
+                                &click_bounds,
+                                &click_layout,
+                                event.position,
+                                rem,
+                                selected,
+                            ) else {
                                 return;
                             };
                             let path = this.garden_view_mut().and_then(|view| {
@@ -734,15 +758,9 @@ impl Shell {
                     // The selection's name is whole and on top, as wide as the pane
                     // allows around its stem.
                     if let Some(spot) = selected.and_then(|index| layout.spot(index)) {
-                        let width = 2. * spot.x.min(layout.width - spot.x);
+                        let width = layout.selected_plate(spot, rem);
                         let title = &garden.plants[spot.index].title;
-                        content = content.child(plate(
-                            spot.x,
-                            spot.base,
-                            width.max(plate_max(rem)),
-                            title,
-                            foreground,
-                        ));
+                        content = content.child(plate(spot.x, spot.base, width, title, foreground));
                     }
                 }
                 div()
@@ -911,12 +929,13 @@ fn garden_hit(
     layout: &Rc<RefCell<Layout>>,
     position: Point<Pixels>,
     rem: f32,
+    selected: Option<usize>,
 ) -> Option<usize> {
     let bounds = *bounds.borrow();
     let bounds = bounds?;
     let x = f32::from(position.x - bounds.origin.x);
     let y = f32::from(position.y - bounds.origin.y);
-    layout.borrow().hit(x, y, rem)
+    layout.borrow().hit(x, y, rem, selected)
 }
 
 fn folder_label(folder: &str) -> String {
@@ -1366,14 +1385,36 @@ mod tests {
         let (back, front) = (&layout.spots[0], &layout.spots[1]);
         // The front plant's base sits on the shared edge of both diamonds; the
         // front-most plant wins.
-        assert_eq!(layout.hit(front.x, front.base, 14.), Some(1));
+        assert_eq!(layout.hit(front.x, front.base, 14., None), Some(1));
         assert_eq!(
-            layout.hit((back.x + front.x) / 2., (back.base + front.base) / 2., 14.),
+            layout.hit(
+                (back.x + front.x) / 2.,
+                (back.base + front.base) / 2.,
+                14.,
+                None
+            ),
             Some(1)
         );
         // The nameplate under the base is part of the target, below it is not.
-        assert_eq!(layout.hit(back.x, back.base + 14., 14.), Some(0));
-        assert_eq!(layout.hit(back.x, back.base + 40., 14.), None);
+        assert_eq!(layout.hit(back.x, back.base + 14., 14., None), Some(0));
+        assert_eq!(layout.hit(back.x, back.base + 40., 14., None), None);
+    }
+
+    #[test]
+    fn the_selections_wide_name_is_part_of_its_target_too() {
+        let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
+        let layout = Layout::compute(&garden, 800., 14.);
+        let (back, front) = (&layout.spots[0], &layout.spots[1]);
+        let rem = 14.;
+        // Far along the selected name, past the two-tile plate of a normal one.
+        let x = back.x - layout.selected_plate(back, rem) / 4.;
+        let y = back.base + 14.;
+        assert_eq!(layout.hit(x, y, rem, Some(back.index)), Some(back.index));
+        assert_eq!(layout.hit(x, y, rem, None), None);
+        assert_eq!(
+            layout.hit(front.x, front.base, rem, Some(back.index)),
+            Some(1)
+        );
     }
 
     #[test]

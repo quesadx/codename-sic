@@ -84,6 +84,8 @@ nix develop -c ./scripts/check.sh
 - 2026-12-14: seen once, not reproduced: after opening a note from the Garden on a
   cold start, the Backlinks panel showed its empty state until the Backlinks tab was
   clicked again. Filed as M28-002, outside this task.
+- 2026-12-14: the selection's wide nameplate is part of its click target
+  (`Layout::selected_plate`, test `the_selections_wide_name_is_part_of_its_target_too`).
 - 2026-12-14: `nix develop -c ./scripts/check.sh` green.
 
 ## Result
