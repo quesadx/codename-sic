@@ -28,7 +28,7 @@ use calcard::common::PartialDateTime;
 use calcard::icalendar::{
     ICalendar, ICalendarAction, ICalendarComponent, ICalendarComponentType, ICalendarDuration,
     ICalendarEntry, ICalendarParameterName, ICalendarParameterValue, ICalendarProperty,
-    ICalendarRelated, ICalendarStatus, ICalendarValue, ICalendarValueType,
+    ICalendarRecurrenceRule, ICalendarRelated, ICalendarStatus, ICalendarValue, ICalendarValueType,
 };
 use jiff::civil::{Date, DateTime};
 use jiff::{Span, Timestamp, ZonedDateTime};
@@ -190,7 +190,7 @@ pub struct CalendarEvent {
     pub end: Option<EventEnd>,
     pub recurrence_id: Option<EventTime>,
     pub recurring: bool,
-    /// The RRULE's `FREQ` when it is daily to yearly; finer rules read as `None`.
+    /// The RRULE when it is a bare daily to yearly `FREQ`; any other rule reads as `None`.
     pub repeat: Option<Frequency>,
     /// Vault-relative note or folder linked to this event.
     pub link: Option<String>,
@@ -247,9 +247,13 @@ impl CalendarEvent {
             end,
             recurrence_id,
             recurring: entry(component, ICalendarProperty::Rrule).is_some(),
+            // Only a bare `FREQ` is a menu choice; anything more (BYDAY, UNTIL, an
+            // interval) reads as Custom so the form never rewrites it.
             repeat: entry(component, ICalendarProperty::Rrule).and_then(|rule| {
                 match rule.values.first()? {
-                    ICalendarValue::RecurrenceRule(rule) => Frequency::from_ical(rule.freq),
+                    ICalendarValue::RecurrenceRule(rule) if bare_frequency(rule) => {
+                        Frequency::from_ical(rule.freq)
+                    }
                     _ => None,
                 }
             }),
@@ -555,6 +559,15 @@ fn civil_datetime(value: &PartialDateTime, field: &'static str) -> Result<DateTi
         0,
     )
     .map_err(|err| format!("{field} date-time: {err}"))
+}
+
+/// The rule carries nothing but its `FREQ`, so a menu choice can replace it.
+fn bare_frequency(rule: &ICalendarRecurrenceRule) -> bool {
+    *rule
+        == ICalendarRecurrenceRule {
+            freq: rule.freq,
+            ..Default::default()
+        }
 }
 
 fn parse_time(entry: &ICalendarEntry, field: &'static str) -> Result<EventTime, String> {

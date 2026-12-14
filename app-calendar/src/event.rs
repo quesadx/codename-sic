@@ -27,8 +27,9 @@ pub struct EventFields {
     pub summary: String,
     pub date: Date,
     pub time: Option<Time>,
-    /// Same-day end of a timed event. `Some` sets it on create and replaces the stored
-    /// end on update; `None` keeps whatever is stored ([`CalendarFile::clear_end`] drops it).
+    /// End of a timed event, on the same day or, when not after the start, the next
+    /// (overnight). `Some` sets it on create and replaces the stored end on update; `None`
+    /// keeps whatever is stored ([`CalendarFile::clear_end`] drops it).
     pub end: Option<Time>,
     /// Vault-relative note or folder; empty means no link.
     pub link: Option<String>,
@@ -121,10 +122,8 @@ impl CalendarFile {
                     ..Default::default()
                 },
             );
-            let summary = text(&self.inner.components[index], ICalendarProperty::Summary)
-                .unwrap_or("Event")
-                .to_owned();
-            alarm.add_property(ICalendarProperty::Description, summary);
+            // No DESCRIPTION: the notification title is the event's summary, and a
+            // copy here would go stale the moment the event is renamed.
             let id = u32::try_from(self.inner.components.len())
                 .map_err(|_| Error::InvalidEvent("too many components".into()))?;
             self.inner.components.push(alarm);
@@ -176,11 +175,11 @@ impl CalendarFile {
         event.add_dtstamp(utc_partial(Timestamp::now()));
         event.add_property(ICalendarProperty::Summary, fields.summary.as_str());
         set_start(&mut event, &start(fields, EventZone::Floating));
-        if let (Some(end), true) = (fields.end, fields.time.is_some()) {
+        if let (Some(end), Some(time)) = (fields.end, fields.time) {
             set_end(
                 &mut event,
                 &EventEnd::DateTime {
-                    local: fields.date.to_datetime(end),
+                    local: timed_end(fields.date, time, end),
                     zone: EventZone::Floating,
                 },
             )?;
@@ -320,16 +319,40 @@ impl CalendarFile {
             EventTime::Date(_) => EventZone::Floating,
         };
         let new_start = start(fields, zone.clone());
-        // Moving the start would leave EXDATE/RDATE and exception RECURRENCE-IDs at the
-        // old time; recurrence editing is out of scope (D-0022).
-        if old.start != new_start && has_recurrence_dates(&self.inner.components, uid) {
+        // Skipped days (EXDATE) move with the series. RDATEs and moved instances
+        // (RECURRENCE-ID) would stay at the old time, so those series keep their start.
+        let moved = old.start != new_start;
+        if moved && has_recurrence_dates(&self.inner.components, uid) {
             return Err(Error::InvalidEvent(
-                "cannot move an event with recurrence dates; edit the .ics directly".to_owned(),
+                "This series has extra or moved occurrences, so its date and time cannot \
+                 change here."
+                    .to_owned(),
             ));
         }
+        let exdate_shift = if moved {
+            match (&old.start, &new_start) {
+                (EventTime::Date(old), EventTime::Date(new)) => Some(new.since(*old)),
+                (
+                    EventTime::DateTime { local: old, .. },
+                    EventTime::DateTime { local: new, .. },
+                ) => Some(new.since(*old)),
+                // An EXDATE must keep DTSTART's value type, which this change flips.
+                _ if has_property(&self.inner.components[index], ICalendarProperty::Exdate) => {
+                    return Err(Error::InvalidEvent(
+                        "A series with skipped days cannot switch between all-day and timed."
+                            .to_owned(),
+                    ));
+                }
+                _ => None,
+            }
+            .transpose()
+            .map_err(|err| Error::InvalidEvent(format!("cannot shift skipped days: {err}")))?
+        } else {
+            None
+        };
         let new_end = match (fields.end, fields.time) {
-            (Some(end), Some(_)) => EndUpdate::Set(EventEnd::DateTime {
-                local: fields.date.to_datetime(end),
+            (Some(end), Some(time)) => EndUpdate::Set(EventEnd::DateTime {
+                local: timed_end(fields.date, time, end),
                 zone,
             }),
             _ => shifted_end(&old, &new_start)?,
@@ -338,6 +361,9 @@ impl CalendarFile {
 
         set_text(event, ICalendarProperty::Summary, &fields.summary);
         set_start(event, &new_start);
+        if let Some(delta) = exdate_shift {
+            shift_exdates(event, delta)?;
+        }
         set_link(event, fields.link.as_deref());
         set_categories(event, &fields.categories);
         match new_end {
@@ -368,19 +394,63 @@ impl CalendarFile {
     }
 }
 
+/// RDATEs or moved instances on any VEVENT with this UID.
 fn has_recurrence_dates(components: &[ICalendarComponent], uid: &str) -> bool {
     components.iter().any(|component| {
         component.component_type == ICalendarComponentType::VEvent
             && text(component, ICalendarProperty::Uid) == Some(uid)
-            && component.entries.iter().any(|entry| {
-                matches!(
-                    entry.name,
-                    ICalendarProperty::Exdate
-                        | ICalendarProperty::Rdate
-                        | ICalendarProperty::RecurrenceId
-                )
-            })
+            && (has_property(component, ICalendarProperty::Rdate)
+                || has_property(component, ICalendarProperty::RecurrenceId))
     })
+}
+
+fn has_property(component: &ICalendarComponent, property: ICalendarProperty) -> bool {
+    component.entries.iter().any(|entry| entry.name == property)
+}
+
+/// Move every EXDATE by `delta`, so the skipped days follow a moved series.
+fn shift_exdates(component: &mut ICalendarComponent, delta: Span) -> Result<(), Error> {
+    let invalid = |err: String| Error::InvalidEvent(format!("cannot shift skipped days: {err}"));
+    for entry in &mut component.entries {
+        if entry.name != ICalendarProperty::Exdate {
+            continue;
+        }
+        for value in &mut entry.values {
+            let ICalendarValue::PartialDateTime(value) = value else {
+                continue;
+            };
+            if value.hour.is_none() {
+                let moved = crate::civil_date(value, "EXDATE")
+                    .map_err(invalid)?
+                    .checked_add(delta)
+                    .map_err(|err| invalid(err.to_string()))?;
+                **value = date_partial(moved);
+                continue;
+            }
+            let moved = crate::civil_datetime(value, "EXDATE")
+                .map_err(invalid)?
+                .checked_add(delta)
+                .map_err(|err| invalid(err.to_string()))?;
+            // A UTC or TZID'd EXDATE keeps its own marker; only the wall time moves.
+            value.year = Some(moved.year() as u16);
+            value.month = Some(moved.month() as u8);
+            value.day = Some(moved.day() as u8);
+            value.hour = Some(moved.hour() as u8);
+            value.minute = Some(moved.minute() as u8);
+            value.second = Some(moved.second() as u8);
+        }
+    }
+    Ok(())
+}
+
+/// The end on the start's day, or the next day's when it is not after the start.
+fn timed_end(date: Date, start: Time, end: Time) -> jiff::civil::DateTime {
+    let day = if end <= start {
+        date.tomorrow().unwrap_or(date)
+    } else {
+        date
+    };
+    day.to_datetime(end)
 }
 
 fn start(fields: &EventFields, zone: EventZone) -> EventTime {
@@ -868,6 +938,47 @@ mod tests {
     }
 
     #[test]
+    fn an_end_before_the_start_lands_on_the_next_day() {
+        let mut edited = fields("Night shift", date(2026, 11, 25), Some(time(22, 0, 0, 0)));
+        edited.end = Some(time(1, 0, 0, 0));
+        let file = CalendarFile::from_event("night@example.com", &edited).expect("create");
+        let written = file.to_ical();
+        assert!(written.contains("DTSTART:20261125T220000"), "{written}");
+        assert!(written.contains("DTEND:20261126T010000"), "{written}");
+
+        // Reopening the form shows the same overnight end, not an absent one.
+        let event = file.events().next().expect("event").expect("decode");
+        assert_eq!(
+            event.end,
+            Some(EventEnd::DateTime {
+                local: jiff::civil::datetime(2026, 11, 26, 1, 0, 0, 0),
+                zone: EventZone::Floating,
+            })
+        );
+    }
+
+    #[test]
+    fn only_a_bare_frequency_names_a_repeat_choice() {
+        use crate::{CalendarFile, Frequency};
+        for (rule, repeat) in [
+            ("FREQ=WEEKLY", Some(Frequency::Weekly)),
+            ("FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20270530T235959", None),
+            ("FREQ=DAILY;INTERVAL=2", None),
+            ("FREQ=HOURLY", None),
+        ] {
+            let input = format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+                 BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+                 DTSTART:20261125T100000\r\nRRULE:{rule}\r\nSUMMARY:Series\r\n\
+                 END:VEVENT\r\nEND:VCALENDAR\r\n"
+            );
+            let file = CalendarFile::parse(&input).expect("parse");
+            let event = file.events().next().expect("event").expect("decode");
+            assert_eq!(event.repeat, repeat, "{rule}");
+        }
+    }
+
+    #[test]
     fn switching_between_all_day_and_timed_drops_the_old_end() {
         let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
              BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
@@ -942,11 +1053,29 @@ mod tests {
             .expect("summary-only edit");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
 
+        // A moved series takes its skipped days with it.
+        file.update_event("one@example.com", &fields("New", date(2026, 11, 26), None))
+            .expect("moving a series with one skipped day");
+        assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261210"));
+    }
+
+    #[test]
+    fn a_series_with_a_moved_instance_still_refuses_to_move() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART;VALUE=DATE:20261125\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Old\r\n\
+             END:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             RECURRENCE-ID;VALUE=DATE:20261202\r\nDTSTART;VALUE=DATE:20261203\r\n\
+             SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut file = CalendarFile::parse(input).expect("parse");
+        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
+            .expect("summary-only edit");
         let error = file
             .update_event("one@example.com", &fields("New", date(2026, 11, 26), None))
-            .expect_err("moving recurrence dates");
-        assert!(error.to_string().contains("recurrence dates"), "{error}");
-        assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
+            .expect_err("moving a series with a moved instance");
+        assert!(error.to_string().contains("moved occurrences"), "{error}");
+        assert!(file.to_ical().contains("DTSTART;VALUE=DATE:20261125"));
     }
 
     #[test]

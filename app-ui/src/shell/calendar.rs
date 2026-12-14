@@ -527,13 +527,15 @@ impl Shell {
                 .filter_map(Result::ok)
                 .filter(|event| event.uid == uid);
             let Some(event) = matching.next() else {
-                self.set_calendar_message(format!("{uid} is no longer in {name}"), cx);
+                self.set_calendar_message(
+                    "This event is no longer in the calendar file.".to_owned(),
+                    cx,
+                );
                 return;
             };
             if matching.next().is_some() {
                 self.set_calendar_message(
-                    "This event has recurrence exceptions; editing them is not supported yet."
-                        .to_owned(),
+                    "This event has moved occurrences, which cannot be edited here yet.".to_owned(),
                     cx,
                 );
                 return;
@@ -549,9 +551,13 @@ impl Shell {
             summary: event.summary.clone(),
             date,
             time,
-            // Only a same-day timed end fits the form's one End field.
-            end: match &event.end {
-                Some(EventEnd::DateTime { local, .. }) if local.date() == date => {
+            // Only a same-day or overnight timed end fits the form's one End field.
+            end: match (&event.end, time) {
+                (Some(EventEnd::DateTime { local, .. }), Some(start))
+                    if local.date() == date
+                        || (date.tomorrow().ok() == Some(local.date())
+                            && local.time() <= start) =>
+                {
                     Some(local.time())
                 }
                 _ => None,
@@ -574,6 +580,7 @@ impl Shell {
             repeat => repeat_label(repeat),
         };
         editor.reminder.label = loaded_reminder(&event.alarms);
+        editor.timed_reminder = time.is_some() && !event.alarms.is_empty();
         self.calendar_editor = Some(editor);
         cx.notify();
     }
@@ -727,16 +734,20 @@ impl Shell {
         } else {
             let end = parse_clock(&end_text)
                 .ok_or("Use a time like 15:00 or 3pm for End, or leave it empty.")?;
+            // An end before the start is the next day's (overnight), so only an equal
+            // one is a mistake.
             match time {
                 None => return Err("An end needs a start time.".to_string()),
-                Some(start) if end <= start => {
-                    return Err("The end must be after the start.".to_string());
+                Some(start) if end == start => {
+                    return Err("The end must differ from the start.".to_string());
                 }
                 Some(_) => Some(end),
             }
         };
-        // All-day alarms do not fire yet (D-0023), so a new one would never ring.
-        if time.is_none() && matches!(editor.reminder.picked, Some(Some(_))) {
+        // All-day alarms do not fire yet (D-0023), so a reminder would never ring,
+        // whether it is picked now or kept from a timed event whose Time was cleared.
+        let reminder_kept = editor.reminder.picked.is_none() && editor.timed_reminder;
+        if time.is_none() && (matches!(editor.reminder.picked, Some(Some(_))) || reminder_kept) {
             return Err("A reminder needs a start time.".to_string());
         }
         let link_text = editor.link.read(cx).selected_value().cloned();
@@ -777,7 +788,7 @@ impl Shell {
                         }
                         Ok(())
                     })
-                    .map_err(|error| error.to_string())?;
+                    .map_err(event_error)?;
                 store
                     .update_calendar(&source.name, &source.calendar, &source.hash)
                     .map_err(|error| match error {
@@ -791,7 +802,7 @@ impl Shell {
             None => {
                 let file = CalendarFile::from_event(&editor.uid, &fields)
                     .and_then(|mut file| menus(&mut file).map(|()| file))
-                    .map_err(|error| error.to_string())?;
+                    .map_err(event_error)?;
                 self.store_new_event(&editor.uid, &file)?;
             }
         }
@@ -807,7 +818,7 @@ impl Shell {
 
     /// Write a new one-event `.ics`; the form's Save and the capture prompt both end here.
     pub(super) fn create_event(&self, uid: &str, fields: &EventFields) -> Result<(), String> {
-        let calendar = CalendarFile::from_event(uid, fields).map_err(|error| error.to_string())?;
+        let calendar = CalendarFile::from_event(uid, fields).map_err(event_error)?;
         self.store_new_event(uid, &calendar)
     }
 
@@ -837,7 +848,7 @@ impl Shell {
             stored
                 .calendar
                 .skip_occurrence(uid, occurrence)
-                .map_err(|error| error.to_string())?;
+                .map_err(event_error)?;
             store
                 .update_calendar(name, &stored.calendar, &stored.hash)
                 .map_err(|error| error.to_string())
@@ -848,48 +859,87 @@ impl Shell {
         }
     }
 
-    /// Delete the edited event's resource after the store's hash check.
+    /// The form's Delete: the edited event goes to the trash and the form closes.
     pub(super) fn delete_calendar_event(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(mut editor) = self.calendar_editor.take() else {
+        let Some((name, uid)) = self.calendar_editor.as_ref().and_then(|editor| {
+            let source = editor.source.as_ref()?;
+            Some((source.name.clone(), editor.uid.clone()))
+        }) else {
             return;
         };
-        let Some(source) = &editor.source else {
-            self.calendar_editor = Some(editor);
-            return;
-        };
-        if source.calendar.component_count() != 1 {
-            editor.message = Some(
-                "This .ics file holds more than one event or task; deleting it would remove \
-                 them all. Edit the file directly."
-                    .to_owned(),
-            );
-            self.calendar_editor = Some(editor);
-            cx.notify();
-            return;
-        }
-        let result = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().join(CALENDAR_DIR))
-            .ok_or_else(|| "No vault is open.".to_string())
-            .and_then(|root| CalendarStore::open(root).map_err(|error| error.to_string()))
-            .and_then(|store| {
-                store
-                    .delete_calendar(&source.name, &source.hash)
-                    .map_err(|error| error.to_string())
-            });
-        match result {
-            Ok(()) => {
+        match self.trash_calendar_resource(&name, &uid) {
+            Ok(summary) => {
+                self.calendar_editor = None;
                 window.focus(&self.focus, cx);
+                self.show_notice(Notice::info(format!("Moved {summary} to trash.")), cx);
                 self.load_calendar(window, cx);
-                cx.notify();
             }
             Err(message) => {
-                editor.message = Some(message);
-                self.calendar_editor = Some(editor);
-                cx.notify();
+                if let Some(editor) = self.calendar_editor.as_mut() {
+                    editor.message = Some(message);
+                }
             }
         }
+        cx.notify();
+    }
+
+    /// An event row's Delete: the same trash move, reported as a notice.
+    pub(super) fn delete_calendar_item(
+        &mut self,
+        name: &str,
+        uid: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let result = match self.prompt_guard() {
+            Some(message) => Err(message),
+            None => self.trash_calendar_resource(name, uid),
+        };
+        match result {
+            Ok(summary) => {
+                self.show_notice(Notice::info(format!("Moved {summary} to trash.")), cx);
+                self.load_calendar(window, cx);
+            }
+            Err(message) => self.show_notice(Notice::danger(message), cx),
+        }
+        cx.notify();
+    }
+
+    /// Move the event's `.ics` to the vault's `.trash/`, as a note would go, and return
+    /// its title. A file that also holds other events or tasks stays, because moving it
+    /// would take them too.
+    fn trash_calendar_resource(&self, name: &str, uid: &str) -> Result<String, String> {
+        let store =
+            CalendarStore::open(self.calendar_root()?).map_err(|error| error.to_string())?;
+        let stored = store
+            .read_calendar(name)
+            .map_err(|error| error.to_string())?;
+        let calendar = &stored.calendar;
+        let only_this = calendar.todos().next().is_none()
+            && calendar
+                .events()
+                .all(|event| event.is_ok_and(|event| event.uid == uid));
+        if !only_this {
+            return Err(
+                "This event shares its file with other events or tasks, so it cannot be \
+                 deleted on its own."
+                    .to_owned(),
+            );
+        }
+        let summary = calendar
+            .events()
+            .find_map(Result::ok)
+            .map(|event| event.summary)
+            .filter(|summary| !summary.is_empty())
+            .unwrap_or_else(|| "the event".to_owned());
+        let view = self.vault.as_ref().ok_or("No vault is open.")?;
+        view.vault
+            .trash(&format!("{CALENDAR_DIR}/{name}"))
+            .map_err(|error| {
+                tracing::warn!(%error, name, "could not trash a calendar file");
+                format!("Could not move {summary} to trash.")
+            })?;
+        Ok(summary)
     }
 
     pub(super) fn close_calendar_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1759,15 +1809,7 @@ impl Shell {
         let uid = item.uid.clone();
         let menu_name = item.name.clone();
         let menu_uid = item.uid.clone();
-        // The occurrence this row shows; all-day ones are stored at midnight.
-        let skip = item.recurring.then(|| {
-            let time = item
-                .time
-                .as_deref()
-                .and_then(|time| time.parse::<jiff::civil::Time>().ok())
-                .unwrap_or_default();
-            item.start.to_datetime(time)
-        });
+        let skip = shown_occurrence(item);
         let link = item.link.clone().map(|link| {
             let label = crate::calendar_view::link_label(&link);
             Button::new(format!("calendar-day-event-link-{position}"))
@@ -1810,26 +1852,12 @@ impl Shell {
             menu: {
                 let shell = cx.entity().downgrade();
                 move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-                    let shell = shell.clone();
-                    let name = menu_name.clone();
-                    let uid = menu_uid.clone();
-                    let edit = menu.item(PopupMenuItem::new("Edit event").on_click({
-                        let (shell, name, uid) = (shell.clone(), name.clone(), uid.clone());
-                        move |_, window, cx| {
-                            let _ = shell.update(cx, |this, cx| {
-                                this.edit_calendar_event(&name, uid.clone(), window, cx);
-                            });
-                        }
-                    }));
-                    let Some(occurrence) = skip else {
-                        return edit;
-                    };
-                    edit.item(
-                        PopupMenuItem::new("Skip this one").on_click(move |_, window, cx| {
-                            let _ = shell.update(cx, |this, cx| {
-                                this.skip_calendar_occurrence(&name, &uid, occurrence, window, cx);
-                            });
-                        }),
+                    event_menu(
+                        menu,
+                        shell.clone(),
+                        menu_name.clone(),
+                        menu_uid.clone(),
+                        skip,
                     )
                 }
             },
@@ -2161,6 +2189,14 @@ impl Shell {
     }
 }
 
+/// An event edit's error as the user reads it: the "invalid event: " prefix is ours.
+fn event_error(error: app_calendar::Error) -> String {
+    let text = error.to_string();
+    text.strip_prefix("invalid event: ")
+        .unwrap_or(&text)
+        .to_owned()
+}
+
 pub(super) fn new_calendar_editor(
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -2186,7 +2222,7 @@ pub(super) fn new_calendar_editor(
         .unwrap_or_default();
     let end = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("HH:MM")
+            .placeholder("No end")
             .default_value(end)
     });
     let categories =
@@ -2216,9 +2252,60 @@ pub(super) fn new_calendar_editor(
         recurring,
         repeat: FormChoice::loaded(repeat_label(None)),
         reminder: FormChoice::loaded(reminder_label(None)),
+        timed_reminder: false,
         message: None,
         _events: events,
     }
+}
+
+/// The occurrence a row shows, as a datetime; all-day ones are stored at midnight.
+/// `None` for a non-recurring event, where "Skip this one" makes no sense.
+fn shown_occurrence(item: &crate::calendar_view::CalendarItem) -> Option<jiff::civil::DateTime> {
+    item.recurring.then(|| {
+        let time = item
+            .time
+            .as_deref()
+            .and_then(|time| time.parse::<jiff::civil::Time>().ok())
+            .unwrap_or_default();
+        item.start.to_datetime(time)
+    })
+}
+
+/// Edit, Skip this one and Delete: the one menu the Day row, the grid pill and the
+/// form's context rows share.
+fn event_menu(
+    menu: PopupMenu,
+    shell: WeakEntity<Shell>,
+    name: String,
+    uid: String,
+    occurrence: Option<jiff::civil::DateTime>,
+) -> PopupMenu {
+    let edit = shell.clone();
+    let (edit_name, edit_uid) = (name.clone(), uid.clone());
+    let mut menu = menu.item(
+        PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
+            let _ = edit.update(cx, |this, cx| {
+                this.edit_calendar_event(&edit_name, edit_uid.clone(), window, cx);
+            });
+        }),
+    );
+    if let Some(occurrence) = occurrence {
+        let skip = shell.clone();
+        let (skip_name, skip_uid) = (name.clone(), uid.clone());
+        menu = menu.item(
+            PopupMenuItem::new("Skip this one").on_click(move |_, window, cx| {
+                let _ = skip.update(cx, |this, cx| {
+                    this.skip_calendar_occurrence(&skip_name, &skip_uid, occurrence, window, cx);
+                });
+            }),
+        );
+    }
+    menu.separator()
+        .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                this.delete_calendar_item(&name, &uid, window, cx);
+            });
+        }))
 }
 
 /// The category filter button: one menu item per category from the loaded events.
@@ -2389,8 +2476,12 @@ fn form_menu<T: Copy + 'static>(
                             let _ = shell.update(cx, |this, cx| {
                                 if let Some(editor) = this.calendar_editor.as_mut() {
                                     let choice = field(editor);
-                                    choice.picked = Some(value);
-                                    choice.label = text.clone();
+                                    // Re-picking what is shown is not a change, so a
+                                    // loaded rule or alarm is never rewritten by it.
+                                    if choice.label != text {
+                                        choice.picked = Some(value);
+                                        choice.label = text.clone();
+                                    }
                                 }
                                 cx.notify();
                             });
@@ -2487,16 +2578,14 @@ pub(super) fn calendar_pill(
         }))
         .context_menu({
             let shell = cx.entity().downgrade();
+            let skip = shown_occurrence(item);
             move |menu, _, _| {
-                let edit = shell.clone();
-                let name = menu_name.clone();
-                let uid = menu_uid.clone();
-                menu.item(
-                    PopupMenuItem::new("Edit event").on_click(move |_, window, cx| {
-                        let _ = edit.update(cx, |this, cx| {
-                            this.edit_calendar_event(&name, uid.clone(), window, cx);
-                        });
-                    }),
+                event_menu(
+                    menu,
+                    shell.clone(),
+                    menu_name.clone(),
+                    menu_uid.clone(),
+                    skip,
                 )
             }
         })

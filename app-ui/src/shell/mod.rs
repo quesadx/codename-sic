@@ -671,8 +671,8 @@ struct CalendarEditor {
     /// Chosen in the shared date picker, so it is always a valid day.
     date: jiff::civil::Date,
     time: Entity<InputState>,
-    /// Same-day end time. Empty keeps an end the form could not show (multi-day or a
-    /// duration) and clears one it did show (`had_end`).
+    /// Same-day or overnight end time. Empty keeps an end the form could not show
+    /// (multi-day or a duration) and clears one it did show (`had_end`).
     end: Entity<InputState>,
     had_end: bool,
     categories: Entity<InputState>,
@@ -682,6 +682,8 @@ struct CalendarEditor {
     repeat: calendar::FormChoice<Option<Frequency>>,
     /// Minutes before the start; `None` is no reminder.
     reminder: calendar::FormChoice<Option<u32>>,
+    /// The loaded event is timed and has alarms, which clearing Time would silence.
+    timed_reminder: bool,
     message: Option<String>,
     /// Kept so replacing the editor removes the input observers.
     _events: Vec<Subscription>,

@@ -86,7 +86,9 @@ captured under X11.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (events and open tasks due that day), multi-day events,
   reminders while the app runs, ICS import/export. The event form sets a repeat
-  (daily to yearly) and a reminder, and reads times like `2pm` (D-0054). An event may link to one project
+  (daily to yearly; a rule it cannot name shows as Custom and is left untouched) and a
+  reminder, reads times like `2pm`, and an end before the start means the next day.
+  Deleting an event moves its file to the vault trash. An event may link to one project
   folder, folder or note through a grouped picker. Events carry free-text categories,
   and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
   deferred (D-0034) and not compiled by default (`caldav` feature).

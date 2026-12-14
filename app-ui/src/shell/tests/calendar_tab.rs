@@ -1025,7 +1025,13 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
     })
     .expect("delete event");
     cx.run_until_parked();
+    // Delete is recoverable: the file moves to the trash, as notes do.
     assert!(!created.exists());
+    let trashed = temp
+        .path()
+        .join(".trash")
+        .join(created.file_name().expect("file name"));
+    assert!(trashed.exists(), "{}", trashed.display());
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1061,13 +1067,13 @@ fn calendar_editor_validates_and_saves_an_end_time(cx: &mut TestAppContext) {
         }
     };
 
-    // An end that does not follow the start keeps the form open with the reason.
+    // An end equal to the start keeps the form open with the reason.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("n", cx);
         window.render_frame(cx);
         window.input("Standup", cx);
-        set_times("09:00", "08:00")(window, cx);
+        set_times("09:00", "09:00")(window, cx);
         window.press("enter", cx);
     })
     .expect("refused end");
@@ -1075,7 +1081,7 @@ fn calendar_editor_validates_and_saves_an_end_time(cx: &mut TestAppContext) {
         let editor = shell.read(cx).calendar_editor.as_ref().expect("form stays");
         assert_eq!(
             editor.message.as_deref(),
-            Some("The end must be after the start.")
+            Some("The end must differ from the start.")
         );
     });
 
@@ -1094,6 +1100,35 @@ fn calendar_editor_validates_and_saves_an_end_time(cx: &mut TestAppContext) {
     assert!(saved.contains("T090000"), "{saved}");
     assert!(
         saved.contains("DTEND:") && saved.contains("T094500"),
+        "{saved}"
+    );
+
+    // An end before the start is the next day's, so 22:00-01:00 is overnight.
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.input("Night shift", cx);
+        set_times("22:00", "01:00")(window, cx);
+        window.press("enter", cx);
+    })
+    .expect("saved overnight end");
+    cx.run_until_parked();
+    let saved = fs::read_dir(temp.path().join("calendar"))
+        .expect("calendar dir")
+        .map(|entry| fs::read_to_string(entry.expect("entry").path()).expect("event text"))
+        .find(|text| text.contains("SUMMARY:Night shift"))
+        .expect("saved overnight event");
+    assert!(
+        saved.contains("DTSTART:") && saved.contains("T220000"),
+        "{saved}"
+    );
+    assert!(
+        saved.contains("DTEND:")
+            && saved
+                .split("DTEND:")
+                .nth(1)
+                .is_some_and(|end| end.contains("T010000")),
         "{saved}"
     );
 }
@@ -1215,9 +1250,11 @@ fn an_untouched_form_keeps_foreign_alarms_and_rules(cx: &mut TestAppContext) {
         });
         assert!(opened);
         window.render_frame(cx);
+        // A weekday set and interval is no menu choice: the form names it Custom and
+        // leaves it untouched.
         assert_eq!(
             window.find("calendar-editor-repeat-pick").label(),
-            Some("Repeat, Every week")
+            Some("Repeat, Custom")
         );
         assert_eq!(
             window.find("calendar-editor-reminder-pick").label(),
@@ -1882,6 +1919,46 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn deleting_an_event_from_its_row_moves_it_to_the_trash(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    write(
+        &temp.path().join("calendar/standup.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+         BEGIN:VEVENT\r\nUID:standup@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+         DTSTART:20261125T090000\r\nSUMMARY:Standup\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.delete_calendar_item("standup.ics", "standup@example.com", window, cx);
+        });
+    })
+    .expect("row delete");
+    cx.run_until_parked();
+
+    assert!(!temp.path().join("calendar/standup.ics").exists());
+    assert!(temp.path().join(".trash/standup.ics").exists());
+    cx.update(|cx| {
+        let message = shell
+            .read(cx)
+            .notes_notice
+            .clone()
+            .expect("trash notice")
+            .message;
+        assert!(
+            message.contains("Standup") && message.contains("trash"),
+            "{message}"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn deleting_a_multi_event_resource_is_refused(cx: &mut TestAppContext) {
     let (temp, _, _) = calendar_fixture();
     let (handle, _shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -1901,10 +1978,7 @@ fn deleting_a_multi_event_resource_is_refused(cx: &mut TestAppContext) {
             .label()
             .expect("delete refusal")
             .to_owned();
-        assert!(
-            message.contains("more than one event or task"),
-            "{message:?}"
-        );
+        assert!(message.contains("shares its file"), "{message:?}");
     })
     .expect("refused delete");
     cx.run_until_parked();
@@ -1947,7 +2021,7 @@ fn editing_a_recurrence_exception_is_refused(cx: &mut TestAppContext) {
             .and_then(|view| view.message.clone())
             .expect("edit refusal")
     });
-    assert!(message.contains("recurrence exceptions"), "{message:?}");
+    assert!(message.contains("moved occurrences"), "{message:?}");
 }
 
 #[gpui_kit::test]
