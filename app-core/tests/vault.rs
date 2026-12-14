@@ -230,6 +230,18 @@ fn rename_moves_notes_and_folders() {
 }
 
 #[test]
+fn a_case_only_rename_keeps_the_note() {
+    let (_temp, vault) = fixture();
+    vault.rename("alpha.md", "Alpha.md").unwrap();
+    assert_eq!(vault.read_note("Alpha.md").unwrap().text, "alpha");
+    // A different note with that name is still refused.
+    assert!(matches!(
+        vault.rename("folder/beta.md", "Alpha.md"),
+        Err(VaultError::AlreadyExists(_))
+    ));
+}
+
+#[test]
 fn trash_moves_an_entry_into_a_vault_local_bin() {
     let (_temp, vault) = fixture();
     assert_eq!(vault.trash("alpha.md").unwrap(), ".trash/alpha.md");

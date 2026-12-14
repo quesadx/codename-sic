@@ -675,7 +675,7 @@ fn preview_refuses_a_note_over_the_line_limit(cx: &mut TestAppContext) {
         let message = window.find("note-message");
         let message = message.label().expect("message");
         assert!(
-            message.contains("Preview is limited"),
+            message.contains("Reading view is limited"),
             "unexpected message: {message:?}"
         );
     })
@@ -714,7 +714,7 @@ fn a_preview_that_reloads_over_the_line_limit_returns_to_raw(cx: &mut TestAppCon
         assert!(
             message
                 .label()
-                .is_some_and(|message| message.contains("Preview is limited")),
+                .is_some_and(|message| message.contains("Reading view is limited")),
             "preview was not refused after reload"
         );
     })
@@ -997,7 +997,7 @@ fn an_external_write_refuses_an_over_limit_preview_and_clears_conflict(cx: &mut 
             .label()
             .expect("limit message")
             .to_owned();
-        assert!(message.contains("Preview is limited"), "{message:?}");
+        assert!(message.contains("Reading view is limited"), "{message:?}");
     })
     .expect("external write");
 }

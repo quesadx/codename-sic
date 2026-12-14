@@ -70,6 +70,21 @@ impl Shell {
         self.rescan_index(window, cx);
     }
 
+    /// Open the search palette with `query` already typed, for a tag click.
+    pub(super) fn open_search_for(
+        &mut self,
+        query: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_search(&OpenSearch, window, cx);
+        let Some(state) = self.palette.as_ref().map(|palette| palette.state.clone()) else {
+            return;
+        };
+        let query = query.to_owned();
+        state.update(cx, |state, cx| state.set_query(query, window, cx));
+    }
+
     /// Rebuild or refresh the persistent index without blocking the UI thread.
     pub(super) fn rescan_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.index_rescanning {
@@ -364,6 +379,9 @@ impl Shell {
                     }
                     CommandId::ProjectNewTask => self.open_capture_prompt(window, cx),
                     CommandId::ProjectDescription => {
+                        // The prompt is a palette too, so this one has to close first
+                        // or the open check refuses the switch.
+                        self.close_palette(window, cx);
                         let folder = self
                             .open_project_ref()
                             .map(|project| (project.folder.clone(), project.description.clone()));
@@ -446,6 +464,7 @@ impl Shell {
                         self.toggle_preview(&TogglePreview, window, cx);
                     }
                     CommandId::RenameNote => {
+                        self.close_palette(window, cx);
                         if let Some(path) = self.active_tab().map(|tab| tab.path.clone()) {
                             self.rename_prompt(&path, window, cx);
                         }

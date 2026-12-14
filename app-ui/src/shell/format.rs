@@ -26,7 +26,7 @@ pub(super) fn preview_line_count(text: &str) -> usize {
 /// The inline notice shown when a note is too large to render as Markdown.
 pub(super) fn preview_limit_message(lines: usize) -> String {
     format!(
-        "Preview is limited to {PREVIEW_MAX_LINES} lines (this note has {lines}); edit it in Source."
+        "Reading view is limited to {PREVIEW_MAX_LINES} lines (this note has {lines}); edit it in Source."
     )
 }
 

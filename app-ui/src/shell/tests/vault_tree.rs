@@ -1240,3 +1240,54 @@ fn a_second_rename_waits_for_the_running_one(cx: &mut TestAppContext) {
     assert!(temp.path().join("a2.md").is_file());
     assert!(temp.path().join("b.md").is_file(), "the second was refused");
 }
+
+#[gpui_kit::test]
+fn note_names_refuse_the_characters_that_break_a_wikilink(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    for name in ["C# basics", "a|b", "x^y", "[odd]"] {
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            shell.update(cx, |shell, cx| {
+                shell.create_note(name, None, None, window, cx)
+            });
+        })
+        .expect("refused name");
+        assert!(
+            !temp.path().join(format!("{name}.md")).exists(),
+            "{name} was created"
+        );
+        cx.update(|cx| {
+            let message = shell.read(cx).entry_message.clone().expect("refusal");
+            assert!(message.contains("# | ^ [ ]"), "{message}");
+        });
+    }
+}
+
+#[gpui_kit::test]
+fn the_palette_rename_command_opens_the_rename_prompt(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_palette(PaletteMode::Commands, window, cx);
+            let row = shell
+                .command_list()
+                .iter()
+                .position(|(label, _)| *label == "Rename note")
+                .expect("rename command");
+            shell.confirm_palette(IndexPath::default().row(row), window, cx);
+        });
+    })
+    .expect("run the command");
+
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode)),
+        Some(PaletteMode::RenameNote)
+    );
+}

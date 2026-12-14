@@ -14,6 +14,9 @@ Deltas:
 - **Caret blink.** `src/lib.rs`: 500 ms visible/hidden phases while focused,
   reset to visible on every edit or caret move, stopped on blur (also from
   `src/element.rs`'s paint gate). Upstream 0.11.13 paints a steady caret.
+- **Tag clicks.** `src/lib.rs`: a left-click on a `#tag` (which `zorite-markdown`'s
+  `links` reports as `LinkHit::Page("tag")`) emits `OpenWikiLink("#tag")`, so the host
+  can tell a tag from a `[[note]]` click and open a search instead of a note.
 - **Formatting marker reveal.** `src/markdown_syntax.rs`: the `Style::always_hide`
   flag is now `formatting`, and `hidden_runs` no longer exempts formatting markers
   from the caret's construct reveal, so `**`, `*`, `~~`, `` ` ``, `<u>` and `<mark>`

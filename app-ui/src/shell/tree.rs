@@ -1039,8 +1039,9 @@ impl Shell {
     ) {
         let title = title.trim();
         if !valid_entry_name(title) {
-            self.entry_message =
-                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            self.entry_message = Some(
+                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
+            );
             cx.notify();
             return;
         }
@@ -1061,16 +1062,22 @@ impl Shell {
                     fill_template(&note.text, title, jiff::ZonedDateTime::now().date())
                 });
             match view.vault.create_note(&relative, &text) {
-                Ok(_) => Ok(()),
+                Ok(_) => Ok(false),
                 // Existing notes are opened, never overwritten.
-                Err(VaultError::AlreadyExists(_)) => Ok(()),
+                Err(VaultError::AlreadyExists(_)) => Ok(true),
                 Err(error) => Err(error.to_string()),
             }
         };
         match result {
-            Ok(()) => {
+            Ok(existed) => {
                 self.entry_message = None;
                 self.close_palette(window, cx);
+                if existed {
+                    self.show_notice(
+                        Notice::info(format!("{relative} already exists, so it was opened.")),
+                        cx,
+                    );
+                }
                 self.reload_tree();
                 // A note created inside a folded folder would open in a tab the
                 // tree does not show; unfold its ancestors first.
@@ -1122,8 +1129,9 @@ impl Shell {
     ) {
         let name = name.trim().trim_end_matches('/');
         if !valid_entry_name(name) {
-            self.entry_message =
-                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            self.entry_message = Some(
+                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
+            );
             cx.notify();
             return;
         }
@@ -1195,8 +1203,9 @@ impl Shell {
     ) {
         let title = title.trim();
         if !valid_entry_name(title) {
-            self.entry_message =
-                Some("Use a name without empty or dot-prefixed path segments.".to_owned());
+            self.entry_message = Some(
+                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
+            );
             cx.notify();
             return;
         }
@@ -1364,7 +1373,8 @@ impl Shell {
         self.remap_entry_paths(from, to);
         for (path, content) in written {
             // A buffer typed into while the work ran keeps its text; its next save
-            // finds the changed bytes and writes a conflict copy rather than losing it.
+            // refuses the changed bytes and offers overwrite or reload, so nothing is
+            // lost silently.
             if self.dirty_tab(&path, cx).is_none() {
                 self.apply_tab_text(&path, content, window, cx);
             }
@@ -1528,11 +1538,11 @@ pub(super) fn in_entry(path: &str, entry: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// A name the vault accepts: no separators other than `/`, no empty segments and no
-/// dot-prefixed ones.
+/// A name the vault accepts: no separators other than `/`, no empty segments, no
+/// dot-prefixed ones and none of the characters that break a `[[wikilink]]`.
 pub(super) fn valid_entry_name(name: &str) -> bool {
     !name.is_empty()
-        && !name.contains('\\')
+        && !name.contains(['\\', '#', '|', '^', '[', ']'])
         && !name
             .split('/')
             .any(|part| part.is_empty() || part.starts_with('.'))

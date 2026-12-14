@@ -1179,6 +1179,36 @@ fn external_change_adds_new_files_and_keeps_a_dirty_buffer(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn external_change_reloads_a_clean_tab_but_not_a_dirty_one(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    fs::write(temp.path().join("alpha.md"), "# Alpha pulled\n").expect("outside edit");
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.external_change(window, cx));
+    })
+    .expect("external change");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let shell = shell.read(cx);
+        assert_eq!(editor_value(shell, cx), "# Alpha pulled\n");
+        assert!(!tab_dirty(window, shell, cx), "the reload is not an edit");
+    })
+    .expect("clean tab followed the disk");
+
+    append_to_editor(handle, " mine", cx);
+    fs::write(temp.path().join("alpha.md"), "# Alpha again\n").expect("second outside edit");
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.external_change(window, cx));
+    })
+    .expect("external change");
+    cx.run_until_parked();
+    cx.update(|cx| assert!(editor_value(shell.read(cx), cx).ends_with(" mine")));
+}
+
+#[gpui_kit::test]
 fn a_saved_workspace_restores_tabs_and_folded_folders(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     write(

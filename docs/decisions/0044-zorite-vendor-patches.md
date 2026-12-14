@@ -48,3 +48,10 @@ this release. Future zorite upgrades must re-apply the three small deltas (see
 `vendor/zorite-editor/PATCH.md`) or drop them once upstream ships equivalents.
 The vendored source still goes through `cargo deny`, clippy and the licence
 checks like the registry copy.
+
+## Update 2026-12-14 (M29-004)
+
+A fourth patch: a left-click on a `#tag` emits `OpenWikiLink("#tag")` instead of
+`OpenWikiLink("tag")`, so ksic can open a tag search and no longer creates `tag.md`.
+Recorded in `vendor/zorite-editor/PATCH.md`; drop it when upstream distinguishes tag
+clicks.

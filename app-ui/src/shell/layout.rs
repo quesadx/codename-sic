@@ -244,7 +244,7 @@ impl Shell {
     pub(super) fn toggle_right_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.layout.right_panel && !self.panel_fits(window) {
             self.show_notice(
-                Notice::info("Widen the window to show Backlinks and outline."),
+                Notice::info("Widen the window to show the right panel."),
                 cx,
             );
             return;

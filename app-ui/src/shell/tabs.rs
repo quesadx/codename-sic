@@ -954,6 +954,14 @@ impl Shell {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.activate_tab(index, window, cx);
                     }))
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                            if this.selected != Some(index) {
+                                this.activate_tab(index, window, cx);
+                            }
+                        }),
+                    )
                     .suffix(
                         div()
                             .opacity(0.)
@@ -995,7 +1003,17 @@ impl Shell {
                 .selected(Some(index) == selected)
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.activate_tab(index, window, cx);
-                }));
+                }))
+                // The strip's one menu acts on the selected tab, so a right-click
+                // selects the tab under the pointer first.
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Right,
+                    cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                        if this.selected != Some(index) {
+                            this.activate_tab(index, window, cx);
+                        }
+                    }),
+                );
             if dirty {
                 // The kit pads the label 12px inside; pull it back so the dot
                 // sits beside the title instead of hanging off the tab's edge.
@@ -1094,8 +1112,8 @@ impl Shell {
         // Save and Preview act on a note, so they are meaningless while a view tab
         // is the selected one.
         let view_selected = self.view_selected();
-        // shortcut: one menu for the strip, acting on the active tab; the kit
-        // TabBar only accepts Tab children, upgrade when per-tab menus matter.
+        // One menu for the strip: the kit TabBar only accepts Tab children. A right-click
+        // selects its tab first and the rows read the selection when they run.
         div()
             .id("tab-strip")
             .test_support()
@@ -1127,9 +1145,9 @@ impl Shell {
             .context_menu({
                 let shell = cx.entity().downgrade();
                 move |menu, _, _| {
-                    let Some(index) = selected else {
+                    if selected.is_none() {
                         return menu;
-                    };
+                    }
                     let save = shell.clone();
                     let close = shell.clone();
                     let preview_shell = shell.clone();
@@ -1143,13 +1161,15 @@ impl Shell {
                     .item(
                         PopupMenuItem::new("Close tab").on_click(move |_, window, cx| {
                             let _ = close.update(cx, |this, cx| {
-                                this.close_tab(index, window, cx);
+                                if let Some(selected) = this.selected {
+                                    this.close_tab(selected, window, cx);
+                                }
                             });
                         }),
                     )
                     .separator()
                     .item(
-                        PopupMenuItem::new("Preview")
+                        PopupMenuItem::new("Reading view")
                             .disabled(view_selected)
                             .checked(preview)
                             .on_click(move |_, window, cx| {

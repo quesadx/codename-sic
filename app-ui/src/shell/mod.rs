@@ -135,7 +135,10 @@ const COMMANDS: [(&str, CommandId); 36] = [
     ("Ungroup tasks", CommandId::Ungroup),
     ("Go to projects", CommandId::Projects),
     ("Go to garden", CommandId::Garden),
-    ("Toggle backlinks and outline", CommandId::ToggleRightPanel),
+    (
+        "Toggle backlinks, outline and events",
+        CommandId::ToggleRightPanel,
+    ),
     ("Open in new tab", CommandId::OpenInNewTab),
     ("Toggle source mode", CommandId::ToggleSource),
     ("Reload notes", CommandId::ReloadNotes),
@@ -992,7 +995,14 @@ impl NoteView {
                             EditorEvent::OpenLink(target) => {
                                 shell.open_markdown_link(target, window, cx)
                             }
-                            // Structural editors (math, properties, embeds) stay off.
+                            // ksic has no structural math or property editor, and the
+                            // widget would otherwise stop the caret dead. Step it past
+                            // the construct in the direction it was moving.
+                            EditorEvent::EditMath { range, at_end, .. }
+                            | EditorEvent::EditProperties { range, at_end, .. } => {
+                                let offset = if *at_end { range.start } else { range.end };
+                                editor.update(cx, |editor, cx| editor.set_cursor(offset, cx));
+                            }
                             _ => return,
                         }
                         cx.notify();

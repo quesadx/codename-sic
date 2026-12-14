@@ -496,3 +496,51 @@ fn a_stale_backlink_context_menu_opens_the_note_it_shows(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
 }
+
+#[gpui_kit::test]
+fn a_tag_click_searches_instead_of_creating_a_note(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("first frame");
+
+    emit_editor_event(&shell, EditorEvent::OpenWikiLink("#school".into()), cx);
+    cx.run_until_parked();
+
+    assert!(!temp.path().join("school.md").exists());
+    assert!(!temp.path().join("#school.md").exists());
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode)),
+        Some(PaletteMode::Search)
+    );
+}
+
+#[gpui_kit::test]
+fn a_heading_link_opens_the_note_with_the_caret_on_the_heading(cx: &mut TestAppContext) {
+    let temp = link_fixture();
+    write(
+        &temp.path().join("folder/beta.md"),
+        "Intro line\n\n## Details\n\nmore\n",
+    );
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("first frame");
+
+    emit_editor_event(
+        &shell,
+        EditorEvent::OpenWikiLink("folder/beta#Details".into()),
+        cx,
+    );
+    cx.run_until_parked();
+
+    let (path, caret) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        (loaded_note(shell).0, active_editor(shell).read(cx).cursor())
+    });
+    assert_eq!(path, "folder/beta.md");
+    assert!(caret >= "Intro line\n\n".len(), "caret at {caret}");
+}

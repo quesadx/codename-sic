@@ -105,6 +105,9 @@ impl Shell {
 
     /// Resolve a wikilink target through the vault and open it, creating a
     /// missing note once. Shared by ctrl-enter and a Live-mode link click.
+    ///
+    /// A `#tag` click searches for the tag instead of creating `tag.md`, `#^block` moves
+    /// to that block in the open note, and `Note#Heading` opens the note at the heading.
     pub(super) fn follow_wikilink(
         &mut self,
         target: &str,
@@ -116,15 +119,26 @@ impl Shell {
             self.set_active_message("Reference lists are not supported.".to_owned(), cx);
             return;
         }
-        let Some(name) = target
-            .split(['#', '^'])
-            .next()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-        else {
-            self.set_active_message("Link has no note target.".to_owned(), cx);
+        if let Some(rest) = target.strip_prefix('#') {
+            if let Some(block) = rest.strip_prefix('^') {
+                self.caret_at(&format!("^{block}"), window, cx);
+            } else {
+                self.open_search_for(&format!("#{rest}"), window, cx);
+            }
             return;
+        }
+        let (name, anchor) = match target.split_once('#') {
+            Some((name, anchor)) if !anchor.trim().is_empty() => (name.trim(), Some(anchor.trim())),
+            _ => (target.trim(), None),
         };
+        // `[[#Heading]]` points into the note you are in.
+        if name.is_empty() {
+            match anchor {
+                Some(anchor) => self.caret_at(anchor, window, cx),
+                None => self.set_active_message("Link has no note target.".to_owned(), cx),
+            }
+            return;
+        }
 
         let resolved = self.vault.as_ref().and_then(|vault| {
             Resolver::new(&vault.notes)
@@ -160,8 +174,25 @@ impl Shell {
             vault.notes.sort();
             self.rebuild_tree();
         }
+        if let Some(anchor) = anchor {
+            self.pending_caret = Some((path.clone(), anchor.to_owned()));
+        }
         let mode = if created { OpenMode::NewTab } else { mode };
         self.open_note(path, mode, window, cx);
+    }
+
+    /// Put the caret on `needle` in the note already in front.
+    fn caret_at(&mut self, needle: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .selected
+            .and_then(|index| self.tabs.get(index))
+            .and_then(Tab::as_note)
+            .map(|note| note.path.clone())
+        else {
+            return;
+        };
+        self.pending_caret = Some((path, needle.to_owned()));
+        self.apply_pending_caret(window, cx);
     }
 
     /// A Live-mode `[text](target)` click: `http(s)` opens externally, a local

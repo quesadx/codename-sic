@@ -335,7 +335,7 @@ impl Shell {
                     Ok(content) => {
                         shell.task_message = None;
                         // A buffer typed into while this ran keeps its text; its
-                        // next save hits the hash guard and writes a conflict copy.
+                        // next save hits the hash guard and offers overwrite or reload.
                         if shell.dirty_tab(&path, cx).is_none() {
                             shell.apply_tab_text(&path, content, window, cx);
                         }

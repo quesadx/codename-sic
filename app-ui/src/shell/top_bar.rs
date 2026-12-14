@@ -429,7 +429,7 @@ impl Shell {
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-right-panel",
-            "Backlinks and outline",
+            "Backlinks, outline and events",
             self.vault.is_some(),
             self.layout.right_panel,
             cx,

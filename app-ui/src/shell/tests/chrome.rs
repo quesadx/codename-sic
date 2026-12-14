@@ -548,7 +548,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Projects",
                 "Reading view",
                 "Readable line width",
-                "Backlinks and outline",
+                "Backlinks, outline and events",
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",

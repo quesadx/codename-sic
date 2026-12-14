@@ -47,7 +47,7 @@ impl Shell {
                     centered_hint_message(
                         "content",
                         "No vault open".to_owned(),
-                        "Open a folder of Markdown notes from the File menu.".to_owned(),
+                        "Choose a folder of Markdown notes from the Settings menu.".to_owned(),
                         cx,
                         actions,
                     )

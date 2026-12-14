@@ -40,11 +40,11 @@ Out: find-and-replace, a trash browser, keyboard navigation inside the right pan
 
 ## Acceptance criteria
 
-- [ ] Arrow keys and clicks move through `$x$` and `key:: value` lines in Live mode.
-- [ ] A `#tag` click creates no file.
-- [ ] An external edit to a clean open note shows in its tab without a prompt.
-- [ ] Palette Rename note opens the rename prompt.
-- [ ] `./scripts/check.sh` passes.
+- [x] Arrow keys and clicks move through `$x$` and `key:: value` lines in Live mode.
+- [x] A `#tag` click creates no file.
+- [x] An external edit to a clean open note shows in its tab without a prompt.
+- [x] Palette Rename note opens the rename prompt.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -55,4 +55,32 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-14 agent: started; branch created.
+- 2026-12-14: Live editor: `EditMath`/`EditProperties` now move the caret past the
+  construct instead of being dropped. `#tag` click emits `#tag` (vendor patch, PATCH.md,
+  D-0044) and opens a tag search; `#^block` moves the caret; `[[Note#Heading]]` and
+  `[[#Heading]]` open at the heading through `pending_caret`.
+- 2026-12-14: a clean open tab re-reads on an external change (`refresh_open_notes`); a
+  dirty one keeps its buffer. Misleading "conflict copy" comments corrected.
+- 2026-12-14: palette Rename note / Edit project description close the palette first.
+  The tab strip's right-click selects its tab first, and the menu rows read the
+  selection when run. Note names refuse `# | ^ [ ]`; a new note whose name exists says
+  so; `%20` links resolve and keep their form on rename; a case-only rename is allowed
+  on case-insensitive file systems (not testable on this Linux host, so the Linux test
+  only covers the ordinary path). Copy: Reading view, the Settings menu hint, the right
+  panel's three tabs.
+- 2026-12-14: tests: `a_tag_click_searches_instead_of_creating_a_note`,
+  `a_heading_link_opens_the_note_with_the_caret_on_the_heading`,
+  `external_change_reloads_a_clean_tab_but_not_a_dirty_one`,
+  `note_names_refuse_the_characters_that_break_a_wikilink`,
+  `the_palette_rename_command_opens_the_rename_prompt`,
+  `percent_encoded_spaces_resolve_and_survive_a_rename`, `a_case_only_rename_keeps_the_note`.
+
 ## Result
+
+Done, except two items left out: the notice text no longer shows raw `os error` strings
+only for already-exists (other I/O errors keep their detail), and the search cap
+message was not added. The tab-strip menu fix, the math/property caret trap and the
+tag-click creation were not exercised in a real window (no Xephyr walk); they rest on
+the tests above. Follow-ups, not filed: show the 50-result search cap, replace raw
+I/O error text with short notices.

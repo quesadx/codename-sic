@@ -294,6 +294,21 @@ impl Vault {
     pub fn rename(&self, from: &str, to: &str) -> Result<(), VaultError> {
         let source = self.resolve(from)?;
         let target = self.resolve(to)?;
+        // On a case-insensitive file system `foo.md` -> `Foo.md` finds the target "existing"
+        // because it is the source itself; that rename is allowed and is a plain one.
+        let same_file = from != to
+            && from.eq_ignore_ascii_case(to)
+            && matches!(
+                (fs::canonicalize(&source), fs::canonicalize(&target)),
+                (Ok(a), Ok(b)) if a == b
+            );
+        if same_file {
+            return fs::rename(&source, &target).map_err(|source_error| VaultError::Io {
+                action: "rename",
+                path: source,
+                source: source_error,
+            });
+        }
         if fs::symlink_metadata(&target).is_ok() {
             return Err(VaultError::AlreadyExists(to.to_owned()));
         }
@@ -544,7 +559,7 @@ pub enum VaultError {
     InvalidPath(String),
     #[error("note path resolves outside the vault: {0:?}")]
     OutsideVault(String),
-    #[error("note already exists: {0:?}")]
+    #[error("{0} already exists.")]
     AlreadyExists(String),
     #[error("note is not valid UTF-8: {0}")]
     InvalidUtf8(PathBuf),

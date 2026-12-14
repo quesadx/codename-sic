@@ -547,6 +547,12 @@ impl Shell {
     // visible, and the calendar reloads only with a listing change, upgrade when
     // calendar files change under the app without a note moving.
     pub(super) fn external_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.is_none() {
+            return;
+        }
+        // A clean buffer follows the disk; a dirty one keeps its text and meets the
+        // conflict banner on save.
+        self.refresh_open_notes(window, cx);
         let Some(view) = &self.vault else {
             return;
         };
@@ -556,6 +562,29 @@ impl Shell {
             self.reload_view(window, cx);
         } else {
             self.refresh_tasks_if_visible(window, cx);
+        }
+    }
+
+    /// Re-read open notes whose file changed under the app, leaving dirty ones alone.
+    fn refresh_open_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let mut stale = Vec::new();
+        for tab in self.notes() {
+            let NoteBody::Loaded { hash, .. } = &tab.body else {
+                continue;
+            };
+            if tab.is_dirty(cx) {
+                continue;
+            }
+            match vault.read_note(&tab.path) {
+                Ok(content) if content.hash != *hash => stale.push((tab.path.clone(), content)),
+                _ => {}
+            }
+        }
+        for (path, content) in stale {
+            self.apply_tab_text(&path, content, window, cx);
         }
     }
 

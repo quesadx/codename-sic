@@ -3796,7 +3796,20 @@ impl EditorState {
             let line = &self.content[start..self.line_end(row)];
             match markdown_syntax::link_at(line, offset - start) {
                 Some(markdown_syntax::LinkHit::Page(title)) => {
-                    cx.emit(EditorEvent::OpenWikiLink(title.into()));
+                    // A `#tag` hit is the page `tag`; the host gets the `#` so it can
+                    // open a tag search instead of a note of that name (sic patch).
+                    let col = offset - start;
+                    let tag = markdown_syntax::links(line).into_iter().any(|(range, hit)| {
+                        range.contains(&col)
+                            && matches!(hit, markdown_syntax::LinkHit::Page(_))
+                            && line[range.start..].starts_with('#')
+                    });
+                    let target = if tag {
+                        format!("#{title}")
+                    } else {
+                        title
+                    };
+                    cx.emit(EditorEvent::OpenWikiLink(target.into()));
                     return;
                 }
                 Some(markdown_syntax::LinkHit::BlockRef(id)) => {

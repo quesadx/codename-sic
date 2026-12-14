@@ -1110,6 +1110,10 @@ impl Resolver {
         if destination.is_empty() || has_scheme(destination) {
             return None;
         }
+        // shortcut: only `%20` is decoded (what Obsidian writes for a space), upgrade
+        // when notes link with other percent escapes.
+        let decoded = destination.replace("%20", " ");
+        let destination = decoded.as_str();
         let joined = match destination.strip_prefix('/') {
             Some(absolute) => PathBuf::from(absolute),
             None => Path::new(source).parent().map_or_else(
@@ -1185,7 +1189,11 @@ impl Resolver {
                 continue;
             }
             let target = target.map_or(old, String::as_str);
-            let replacement = markdown_link_target(new_source, path, target);
+            let mut replacement = markdown_link_target(new_source, path, target);
+            // A link that spelled its spaces `%20` keeps doing so.
+            if path.contains("%20") {
+                replacement = replacement.replace(' ', "%20");
+            }
             if replacement == path {
                 continue;
             }
@@ -2191,6 +2199,25 @@ mod tests {
         assert_eq!(
             old.rewrite_links(&new, "gamma.md", "[[folder/beta]]", &renamed),
             None
+        );
+    }
+
+    #[test]
+    fn percent_encoded_spaces_resolve_and_survive_a_rename() {
+        let old = Resolver::new(&["My Note.md".to_owned(), "gamma.md".to_owned()]);
+        assert_eq!(old.markdown("gamma.md", "My%20Note.md"), Some("My Note.md"));
+        assert_eq!(
+            old.markdown("gamma.md", "My%20Note.md#Top"),
+            Some("My Note.md")
+        );
+
+        let mut renamed = BTreeMap::new();
+        renamed.insert("My Note.md".to_owned(), "Your Note.md".to_owned());
+        let new = Resolver::new(&["Your Note.md".to_owned(), "gamma.md".to_owned()]);
+        assert_eq!(
+            old.rewrite_links(&new, "gamma.md", "[x](My%20Note.md)", &renamed)
+                .as_deref(),
+            Some("[x](Your%20Note.md)")
         );
     }
 
