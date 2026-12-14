@@ -2532,3 +2532,85 @@ fn the_calendar_day_panel_works_by_keyboard(cx: &mut TestAppContext) {
         "still on the calendar"
     );
 }
+
+#[gpui_kit::test]
+fn utc_events_show_local_and_location_and_notes_round_trip(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let utc = jiff::civil::date(2026, 12, 14)
+        .at(15, 0, 0, 0)
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .expect("utc");
+    let local = utc.with_time_zone(jiff::tz::TimeZone::system()).datetime();
+    write(
+        &temp.path().join("calendar/call.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//other//EN\r\nBEGIN:VEVENT\r\n\
+         UID:call@example.com\r\nDTSTAMP:20261120T120000Z\r\nDTSTART:20261214T150000Z\r\n\
+         DTEND:20261214T160000Z\r\nSUMMARY:Call\r\nLOCATION:Room 4\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    // The grid shows the local wall time and the location.
+    cx.update(|cx| {
+        let CalendarLoad::Loaded(data) = &shell.read(cx).calendar_data else {
+            panic!("calendar not loaded");
+        };
+        let item = data
+            .events_on(local.date())
+            .next()
+            .expect("event on the local day");
+        assert_eq!(
+            item.time.as_deref(),
+            Some(&*local.strftime("%H:%M").to_string())
+        );
+        assert_eq!(item.location.as_deref(), Some("Room 4"));
+    });
+
+    // Untouched, the form keeps the UTC time byte-identical.
+    let edit = |window: &mut Window, cx: &mut App| {
+        shell.update(cx, |shell, cx| {
+            shell.edit_calendar_event("call.ics", "call@example.com".into(), window, cx);
+        });
+        window.render_frame(cx);
+    };
+    cx.update_window(handle, |_, window, cx| {
+        edit(window, cx);
+        shell.update(cx, |shell, cx| {
+            let editor = shell.calendar_editor.as_ref().expect("editor");
+            assert_eq!(
+                editor.time.read(cx).value(),
+                local.strftime("%H:%M").to_string()
+            );
+            assert_eq!(editor.location.read(cx).value(), "Room 4");
+        });
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("saved untouched");
+    cx.run_until_parked();
+    let text = fs::read_to_string(temp.path().join("calendar/call.ics")).expect("text");
+    assert!(text.contains("DTSTART:20261214T150000Z"), "{text}");
+    assert!(text.contains("DTEND:20261214T160000Z"), "{text}");
+
+    // Notes are written; an empty Location clears it.
+    cx.update_window(handle, |_, window, cx| {
+        edit(window, cx);
+        shell.update(cx, |shell, cx| {
+            let editor = shell.calendar_editor.as_ref().expect("editor");
+            editor
+                .location
+                .update(cx, |state, cx| state.set_value("", window, cx));
+            editor.notes.update(cx, |state, cx| {
+                state.set_value("Agenda:\nbudget", window, cx);
+            });
+        });
+        window.click("calendar-editor-save", cx);
+    })
+    .expect("saved notes");
+    cx.run_until_parked();
+    let text = fs::read_to_string(temp.path().join("calendar/call.ics")).expect("text");
+    assert!(!text.contains("LOCATION"), "{text}");
+    assert!(text.contains("DESCRIPTION:Agenda:\\nbudget"), "{text}");
+    assert!(text.contains("DTSTART:20261214T150000Z"), "{text}");
+}

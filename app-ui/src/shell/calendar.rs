@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use app_core::capture::parse_clock;
 
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu;
 
 /// Whether a stored link is a vault-relative path with no traversal.
@@ -455,6 +456,8 @@ impl Shell {
             end: None,
             link,
             categories: Vec::new(),
+            location: None,
+            description: None,
         };
         self.calendar_editor = Some(new_calendar_editor(
             window,
@@ -542,8 +545,10 @@ impl Shell {
             }
             event
         };
-        let (date, time) = match &event.start {
-            EventTime::Date(date) => (*date, None),
+        // The form edits on the viewer's clock, like the grid shows (D-0055).
+        let viewer = jiff::tz::TimeZone::system();
+        let (date, time) = match event.start.to_viewer(&viewer) {
+            EventTime::Date(date) => (date, None),
             EventTime::DateTime { local, .. } => (local.date(), Some(local.time())),
         };
         let link_select = self.link_select(event.link.as_deref(), window, cx);
@@ -552,7 +557,7 @@ impl Shell {
             date,
             time,
             // Only a same-day or overnight timed end fits the form's one End field.
-            end: match (&event.end, time) {
+            end: match (event.end.as_ref().map(|end| end.to_viewer(&viewer)), time) {
                 (Some(EventEnd::DateTime { local, .. }), Some(start))
                     if local.date() == date
                         || (date.tomorrow().ok() == Some(local.date())
@@ -564,6 +569,8 @@ impl Shell {
             },
             link: event.link.clone(),
             categories: event.categories.clone(),
+            location: event.location.clone(),
+            description: event.description.clone(),
         };
         let mut editor = new_calendar_editor(
             window,
@@ -754,6 +761,8 @@ impl Shell {
         let link = self.event_link(link_text.as_deref().unwrap_or(""))?;
         let categories = parse_categories(&editor.categories.read(cx).value());
         let clear_end = editor.had_end && end.is_none();
+        // Untrimmed, so an untouched value compares equal and is not rewritten.
+        let text = |value: &str| Some(value.to_owned()).filter(|text| !text.trim().is_empty());
         let fields = EventFields {
             summary,
             date,
@@ -761,6 +770,8 @@ impl Shell {
             end,
             link,
             categories,
+            location: text(&editor.location.read(cx).value()),
+            description: text(&editor.notes.read(cx).value()),
         };
         let (repeat, reminder) = (editor.repeat.picked, editor.reminder.picked);
         let uid = editor.uid.clone();
@@ -780,7 +791,7 @@ impl Shell {
                 let store = CalendarStore::open(root).map_err(|error| error.to_string())?;
                 source
                     .calendar
-                    .update_event(&editor.uid, &fields)
+                    .update_event(&editor.uid, &fields, &jiff::tz::TimeZone::system())
                     .and_then(|()| menus(&mut source.calendar))
                     .and_then(|()| {
                         if clear_end {
@@ -1284,6 +1295,22 @@ impl Shell {
                                                             )),
                                                         ),
                                                 )
+                                                .child(field(
+                                                    "Location",
+                                                    "calendar-editor-location",
+                                                    Input::new(&editor.location)
+                                                        .aria_label("Event location")
+                                                        .text_sm()
+                                                        .into_any_element(),
+                                                ))
+                                                .child(field(
+                                                    "Notes",
+                                                    "calendar-editor-notes",
+                                                    Textarea::new(&editor.notes)
+                                                        .aria_label("Event notes")
+                                                        .text_sm()
+                                                        .into_any_element(),
+                                                ))
                                                 .when(editor.recurring, |fields| {
                                                     fields.child(
                                             div()
@@ -1803,7 +1830,12 @@ impl Shell {
             .filter(|_| !marker.is_empty())
             .unwrap_or(&text)
             .to_owned();
-        let context = item.categories.join(", ");
+        let categories = item.categories.join(", ");
+        let context = match &item.location {
+            Some(location) if !categories.is_empty() => format!("{location} - {categories}"),
+            Some(location) => location.clone(),
+            None => categories,
+        };
         let meta = item_row::item_row_meta(&context, "");
         let name = item.name.clone();
         let uid = item.uid.clone();
@@ -2227,8 +2259,25 @@ pub(super) fn new_calendar_editor(
     });
     let categories =
         cx.new(|cx| InputState::new(window, cx).default_value(fields.categories.join(", ")));
-    let mut events = Vec::with_capacity(4);
-    for input in [&title, &time, &end, &categories] {
+    let location =
+        cx.new(|cx| InputState::new(window, cx).default_value(fields.location.unwrap_or_default()));
+    // Enter breaks the line in Notes; Ctrl+Enter still saves through PressEnter.
+    let notes = cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .auto_grow(2, 6)
+            .default_value(fields.description.unwrap_or_default())
+    });
+    let mut events = Vec::with_capacity(6);
+    events.push(cx.subscribe_in(
+        &notes,
+        window,
+        |shell, _, event: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = event {
+                shell.save_calendar_event(window, cx);
+            }
+        },
+    ));
+    for input in [&title, &time, &end, &categories, &location] {
         events.push(
             cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
                 // Typing repaints the input itself; only Enter saves.
@@ -2248,6 +2297,8 @@ pub(super) fn new_calendar_editor(
         had_end: fields.end.is_some(),
         end,
         categories,
+        location,
+        notes,
         link,
         recurring,
         repeat: FormChoice::loaded(repeat_label(None)),
@@ -2258,17 +2309,10 @@ pub(super) fn new_calendar_editor(
     }
 }
 
-/// The occurrence a row shows, as a datetime; all-day ones are stored at midnight.
+/// The occurrence a row shows, as written in the file; all-day ones are at midnight.
 /// `None` for a non-recurring event, where "Skip this one" makes no sense.
 fn shown_occurrence(item: &crate::calendar_view::CalendarItem) -> Option<jiff::civil::DateTime> {
-    item.recurring.then(|| {
-        let time = item
-            .time
-            .as_deref()
-            .and_then(|time| time.parse::<jiff::civil::Time>().ok())
-            .unwrap_or_default();
-        item.start.to_datetime(time)
-    })
+    item.recurring.then_some(item.occurrence)
 }
 
 /// Edit, Skip this one and Delete: the one menu the Day row, the grid pill and the

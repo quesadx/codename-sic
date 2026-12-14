@@ -577,6 +577,8 @@ impl Shell {
             // An anchor the vault does not list stays unlinked rather than failing.
             link: anchor.and_then(|anchor| self.event_link(anchor).ok().flatten()),
             categories: Vec::new(),
+            location: None,
+            description: None,
         };
         let uid = calendar::new_event_uid();
         match &capture.repeat {

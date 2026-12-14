@@ -11,7 +11,8 @@ use calcard::icalendar::{
     ICalendarEntry, ICalendarFrequency, ICalendarParameter, ICalendarParameterName,
     ICalendarProperty, ICalendarRecurrenceRule, ICalendarValue, ICalendarValueType,
 };
-use jiff::civil::{Date, Time, Weekday};
+use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp};
 
 use crate::{
@@ -21,7 +22,8 @@ use crate::{
 
 const PRODID: &str = "-//ksic//calendar//EN";
 
-/// The fields the event editor writes. No time means an all-day event.
+/// The fields the event editor writes. No time means an all-day event. On update the date
+/// and times are read on the viewer's clock (D-0055).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EventFields {
     pub summary: String,
@@ -35,6 +37,10 @@ pub struct EventFields {
     pub link: Option<String>,
     /// Free-text categories written as one `CATEGORIES` entry.
     pub categories: Vec<String>,
+    /// `LOCATION`; empty means none.
+    pub location: Option<String>,
+    /// `DESCRIPTION`, the form's Notes; empty means none.
+    pub description: Option<String>,
 }
 
 /// The editor's repeat choices, each a plain `RRULE:FREQ=…`.
@@ -186,6 +192,16 @@ impl CalendarFile {
         }
         set_link(&mut event, fields.link.as_deref());
         set_categories(&mut event, &fields.categories);
+        set_optional_text(
+            &mut event,
+            ICalendarProperty::Location,
+            fields.location.as_deref(),
+        );
+        set_optional_text(
+            &mut event,
+            ICalendarProperty::Description,
+            fields.description.as_deref(),
+        );
 
         root.component_ids.push(1);
         Ok(Self {
@@ -297,12 +313,19 @@ impl CalendarFile {
         Ok(())
     }
 
-    /// Replace SUMMARY and DTSTART of the VEVENT with `uid`.
+    /// Replace the editor's fields on the VEVENT with `uid`.
     ///
+    /// The fields' times are on `viewer`'s clock and are written back in the event's own
+    /// zone, so an unchanged UTC or TZID time stays byte-identical (D-0055).
     /// DTEND shifts by the start delta; a DURATION follows the start by definition. A
     /// change between an all-day and a timed start drops DTEND and DURATION, because the
     /// old end no longer has a valid value type.
-    pub fn update_event(&mut self, uid: &str, fields: &EventFields) -> Result<(), Error> {
+    pub fn update_event(
+        &mut self,
+        uid: &str,
+        fields: &EventFields,
+        viewer: &TimeZone,
+    ) -> Result<(), Error> {
         let index = self
             .inner
             .components
@@ -318,7 +341,23 @@ impl CalendarFile {
             EventTime::DateTime { zone, .. } => zone.clone(),
             EventTime::Date(_) => EventZone::Floating,
         };
-        let new_start = start(fields, zone.clone());
+        // Where the viewer's clock repeats or skips an hour the round trip is not exact, so
+        // a time the user left alone keeps the value written in the file.
+        let stored = |old: Option<DateTime>, shown: DateTime| match old {
+            Some(old) if zone.to_viewer(old, viewer) == shown => old,
+            _ => zone.from_viewer(shown, viewer),
+        };
+        let old_start = match &old.start {
+            EventTime::DateTime { local, .. } => Some(*local),
+            EventTime::Date(_) => None,
+        };
+        let new_start = match fields.time {
+            None => EventTime::Date(fields.date),
+            Some(time) => EventTime::DateTime {
+                local: stored(old_start, fields.date.to_datetime(time)),
+                zone: zone.clone(),
+            },
+        };
         // Skipped days (EXDATE) move with the series. RDATEs and moved instances
         // (RECURRENCE-ID) would stay at the old time, so those series keep their start.
         let moved = old.start != new_start;
@@ -351,10 +390,19 @@ impl CalendarFile {
             None
         };
         let new_end = match (fields.end, fields.time) {
-            (Some(end), Some(time)) => EndUpdate::Set(EventEnd::DateTime {
-                local: timed_end(fields.date, time, end),
-                zone,
-            }),
+            (Some(end), Some(time)) => {
+                let old_end = match &old.end {
+                    Some(EventEnd::DateTime {
+                        local,
+                        zone: end_zone,
+                    }) if *end_zone == zone => Some(*local),
+                    _ => None,
+                };
+                EndUpdate::Set(EventEnd::DateTime {
+                    local: stored(old_end, timed_end(fields.date, time, end)),
+                    zone,
+                })
+            }
             _ => shifted_end(&old, &new_start)?,
         };
         let event = &mut self.inner.components[index];
@@ -366,6 +414,16 @@ impl CalendarFile {
         }
         set_link(event, fields.link.as_deref());
         set_categories(event, &fields.categories);
+        set_optional_text(
+            event,
+            ICalendarProperty::Location,
+            fields.location.as_deref(),
+        );
+        set_optional_text(
+            event,
+            ICalendarProperty::Description,
+            fields.description.as_deref(),
+        );
         match new_end {
             EndUpdate::Keep => {}
             EndUpdate::Set(end) => set_end(event, &end)?,
@@ -513,6 +571,23 @@ fn set_text(component: &mut ICalendarComponent, property: ICalendarProperty, val
     component.add_property(property, value);
 }
 
+/// Set or remove a text property. An unchanged value stays where it is, keeping its
+/// parameters and the property order other apps wrote.
+fn set_optional_text(
+    component: &mut ICalendarComponent,
+    property: ICalendarProperty,
+    value: Option<&str>,
+) {
+    let value = value.filter(|value| !value.is_empty());
+    if text(component, property.clone()) == value {
+        return;
+    }
+    component.entries.retain(|entry| entry.name != property);
+    if let Some(value) = value {
+        component.add_property(property, value);
+    }
+}
+
 fn set_link(component: &mut ICalendarComponent, link: Option<&str>) {
     component
         .entries
@@ -646,7 +721,65 @@ mod tests {
             end: None,
             link: None,
             categories: Vec::new(),
+            location: None,
+            description: None,
         }
+    }
+
+    #[test]
+    fn utc_times_edit_on_the_viewers_clock_and_survive_untouched() {
+        let input = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+             BEGIN:VEVENT\r\nUID:one@example.com\r\nDTSTAMP:20260101T000000Z\r\n\
+             DTSTART:20261214T150000Z\r\nDTEND:20261214T160000Z\r\nSUMMARY:Call\r\n\
+             END:VEVENT\r\nEND:VCALENDAR\r\n";
+        let viewer = TimeZone::get("America/Costa_Rica").expect("zone");
+        let event = parse_event(input);
+        let shown = event.start.to_viewer(&viewer);
+        assert_eq!(shown.date(), date(2026, 12, 14));
+        let EventTime::DateTime { local, .. } = shown else {
+            panic!("timed");
+        };
+        assert_eq!(local.time(), time(9, 0, 0, 0));
+
+        // The form shows 09:00-10:00; saving it untouched keeps the UTC values.
+        let mut edited = fields("Call", date(2026, 12, 14), Some(time(9, 0, 0, 0)));
+        edited.end = Some(time(10, 0, 0, 0));
+        let mut file = CalendarFile::parse(input).expect("parse");
+        file.update_event("one@example.com", &edited, &viewer)
+            .expect("update");
+        let written = file.to_ical();
+        assert!(written.contains("DTSTART:20261214T150000Z"), "{written}");
+        assert!(written.contains("DTEND:20261214T160000Z"), "{written}");
+
+        // Moving it an hour later on the viewer's clock writes UTC 16:00.
+        edited.time = Some(time(10, 0, 0, 0));
+        edited.end = Some(time(11, 0, 0, 0));
+        file.update_event("one@example.com", &edited, &viewer)
+            .expect("move");
+        let written = file.to_ical();
+        assert!(written.contains("DTSTART:20261214T160000Z"), "{written}");
+        assert!(written.contains("DTEND:20261214T170000Z"), "{written}");
+    }
+
+    #[test]
+    fn location_and_notes_round_trip_and_clear() {
+        let mut with = fields("Lab", date(2026, 12, 14), None);
+        with.location = Some("Room 4; east wing".to_owned());
+        with.description = Some("Bring the kit.\nAsk about grades.".to_owned());
+        let mut file = CalendarFile::from_event("lab@example.com", &with).expect("create");
+        let event = parse_event(&file.to_ical());
+        assert_eq!(event.location.as_deref(), with.location.as_deref());
+        assert_eq!(event.description.as_deref(), with.description.as_deref());
+
+        file.update_event(
+            "lab@example.com",
+            &fields("Lab", date(2026, 12, 14), None),
+            &TimeZone::UTC,
+        )
+        .expect("clear");
+        let event = parse_event(&file.to_ical());
+        assert_eq!(event.location, None);
+        assert_eq!(event.description, None);
     }
 
     fn linked(mut fields: EventFields, link: &str) -> EventFields {
@@ -787,6 +920,7 @@ mod tests {
         file.update_event(
             "linked@example.com",
             &fields("Lecture", date(2026, 11, 25), None),
+            &TimeZone::UTC,
         )
         .expect("clear");
         let written = file.to_ical();
@@ -807,6 +941,7 @@ mod tests {
                 fields("New", date(2026, 11, 25), None),
                 "Uni/2026-fall/CS;101",
             ),
+            &TimeZone::UTC,
         )
         .expect("update");
         let written = file.to_ical();
@@ -827,6 +962,7 @@ mod tests {
                 fields("New", date(2026, 11, 25), None),
                 "Uni/2026-fall/CS%3B101",
             ),
+            &TimeZone::UTC,
         )
         .expect("update with a percent path");
         let written = file.to_ical();
@@ -865,6 +1001,7 @@ mod tests {
         file.update_event(
             "one@example.com",
             &categorized(fields("New", date(2026, 11, 25), None), &["created"]),
+            &TimeZone::UTC,
         )
         .expect("update");
         let written = file.to_ical();
@@ -872,8 +1009,12 @@ mod tests {
         assert!(!written.contains("CATEGORIES:old"), "{written}");
         assert!(written.contains("X-SIC-TEST:keep-me"), "{written}");
 
-        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
-            .expect("clear");
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 25), None),
+            &TimeZone::UTC,
+        )
+        .expect("clear");
         let written = file.to_ical();
         assert!(!written.contains("CATEGORIES"), "{written}");
     }
@@ -892,6 +1033,7 @@ mod tests {
         file.update_event(
             "one@example.com",
             &fields("New", date(2026, 11, 26), Some(time(11, 30, 0, 0))),
+            &TimeZone::get("Europe/Berlin").expect("zone"),
         )
         .expect("update");
         let written = file.to_ical();
@@ -929,7 +1071,7 @@ mod tests {
         let mut edited = fields("Workshop", date(2026, 11, 25), Some(time(9, 0, 0, 0)));
         edited.end = Some(time(11, 0, 0, 0));
 
-        file.update_event("one@example.com", &edited)
+        file.update_event("one@example.com", &edited, &TimeZone::UTC)
             .expect("update");
         let written = file.to_ical();
 
@@ -989,6 +1131,7 @@ mod tests {
         file.update_event(
             "one@example.com",
             &fields("Offsite", date(2026, 11, 26), Some(time(9, 0, 0, 0))),
+            &TimeZone::UTC,
         )
         .expect("update");
         let written = file.to_ical();
@@ -1009,6 +1152,7 @@ mod tests {
         file.update_event(
             "one@example.com",
             &fields("Workshop", date(2026, 11, 26), Some(time(10, 0, 0, 0))),
+            &TimeZone::UTC,
         )
         .expect("update");
         let written = file.to_ical();
@@ -1032,6 +1176,7 @@ mod tests {
         file.update_event(
             "one@example.com",
             &fields("Workshop", date(2026, 11, 26), None),
+            &TimeZone::UTC,
         )
         .expect("update");
         let written = file.to_ical();
@@ -1049,13 +1194,21 @@ mod tests {
              EXDATE;VALUE=DATE:20261209\r\nSUMMARY:Old\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let mut file = CalendarFile::parse(input).expect("parse");
 
-        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
-            .expect("summary-only edit");
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 25), None),
+            &TimeZone::UTC,
+        )
+        .expect("summary-only edit");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261209"));
 
         // A moved series takes its skipped days with it.
-        file.update_event("one@example.com", &fields("New", date(2026, 11, 26), None))
-            .expect("moving a series with one skipped day");
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 26), None),
+            &TimeZone::UTC,
+        )
+        .expect("moving a series with one skipped day");
         assert!(file.to_ical().contains("EXDATE;VALUE=DATE:20261210"));
     }
 
@@ -1069,10 +1222,18 @@ mod tests {
              RECURRENCE-ID;VALUE=DATE:20261202\r\nDTSTART;VALUE=DATE:20261203\r\n\
              SUMMARY:Moved\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
         let mut file = CalendarFile::parse(input).expect("parse");
-        file.update_event("one@example.com", &fields("New", date(2026, 11, 25), None))
-            .expect("summary-only edit");
+        file.update_event(
+            "one@example.com",
+            &fields("New", date(2026, 11, 25), None),
+            &TimeZone::UTC,
+        )
+        .expect("summary-only edit");
         let error = file
-            .update_event("one@example.com", &fields("New", date(2026, 11, 26), None))
+            .update_event(
+                "one@example.com",
+                &fields("New", date(2026, 11, 26), None),
+                &TimeZone::UTC,
+            )
             .expect_err("moving a series with a moved instance");
         assert!(error.to_string().contains("moved occurrences"), "{error}");
         assert!(file.to_ical().contains("DTSTART;VALUE=DATE:20261125"));
@@ -1126,8 +1287,7 @@ mod tests {
         assert!(matches!(
             file.update_event(
                 "other@example.com",
-                &fields("Other", date(2026, 11, 25), None)
-            ),
+                &fields("Other", date(2026, 11, 25), None), &TimeZone::UTC),
             Err(Error::EventNotFound(uid)) if uid == "other@example.com"
         ));
         assert!(matches!(

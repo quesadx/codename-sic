@@ -700,6 +700,10 @@ struct CalendarEditor {
     end: Entity<InputState>,
     had_end: bool,
     categories: Entity<InputState>,
+    /// One line; empty clears `LOCATION`.
+    location: Entity<InputState>,
+    /// Multi-line `DESCRIPTION`; empty clears it.
+    notes: Entity<gpui_kit::component::input::TextareaState>,
     link: Entity<LinkSelect>,
     /// The edited event is a series; only its stored occurrence is shown.
     recurring: bool,

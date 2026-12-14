@@ -11,6 +11,7 @@ use app_calendar::{
 };
 use jiff::Span;
 use jiff::civil::{Date, Time};
+use jiff::tz::TimeZone;
 
 /// Local calendar collection inside the vault.
 ///
@@ -29,7 +30,7 @@ pub(crate) struct CalendarItem {
     pub start: Date,
     /// The last day it covers; equal to `start` for a one-day event.
     pub last: Date,
-    /// `HH:MM` as written in the `.ics`; `None` for all-day events.
+    /// `HH:MM` on the viewer's clock; `None` for all-day events.
     pub time: Option<String>,
     pub summary: String,
     pub recurring: bool,
@@ -37,6 +38,11 @@ pub(crate) struct CalendarItem {
     pub link: Option<String>,
     /// Free-text categories from `CATEGORIES`.
     pub categories: Vec<String>,
+    /// `LOCATION`, shown beside the time in the Day list.
+    pub location: Option<String>,
+    /// This occurrence's start as written in the file (midnight for all-day), which
+    /// "Skip this one" writes as the EXDATE.
+    pub occurrence: jiff::civil::DateTime,
 }
 
 /// The leaf a link chip shows: a folder name or a note stem.
@@ -173,13 +179,14 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     };
     let names = store.list_calendars().map_err(|error| error.to_string())?;
     let mut data = CalendarData::default();
+    let viewer = TimeZone::system();
     for name in names {
         match store.read_calendar(&name) {
             Ok(stored) => {
                 let occurrences = stored.calendar.occurrences();
                 for event in stored.calendar.events() {
                     match event {
-                        Ok(event) => collect(&name, &event, &occurrences, &mut data),
+                        Ok(event) => collect(&name, &event, &occurrences, &viewer, &mut data),
                         Err(error) => data.warnings.push(format!("{name}: {error}")),
                     }
                 }
@@ -198,11 +205,24 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
 
 /// A recurring event becomes one item per occurrence, each keeping the stored span.
 /// If expansion yields none (a rule `calcard` rejects), the stored occurrence shows.
-fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: &mut CalendarData) {
+fn collect(
+    name: &str,
+    event: &CalendarEvent,
+    occurrences: &[Occurrence],
+    viewer: &TimeZone,
+    data: &mut CalendarData,
+) {
     if event.status == Some(EventStatus::Cancelled) {
         return;
     }
-    let (start, time) = match &event.start {
+    // UTC and TZID times show on the viewer's clock, as reminders fire (D-0055).
+    let shown_start = event.start.to_viewer(viewer);
+    let shown_end = event.end.as_ref().map(|end| end.to_viewer(viewer));
+    let zone = match &event.start {
+        EventTime::DateTime { zone, .. } => Some(zone),
+        EventTime::Date(_) => None,
+    };
+    let (start, time) = match &shown_start {
         EventTime::Date(date) => (*date, None),
         EventTime::DateTime { local, .. } => {
             (local.date(), Some(local.strftime("%H:%M").to_string()))
@@ -213,7 +233,7 @@ fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: 
     } else {
         event.summary.clone()
     };
-    let last = last_day(&event.start, event.end.as_ref());
+    let last = last_day(&shown_start, shown_end.as_ref());
     let item = CalendarItem {
         name: name.to_owned(),
         uid: event.uid.clone(),
@@ -224,6 +244,14 @@ fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: 
         recurring: event.recurring,
         link: event.link.clone(),
         categories: event.categories.clone(),
+        location: event
+            .location
+            .clone()
+            .filter(|text| !text.trim().is_empty()),
+        occurrence: match &event.start {
+            EventTime::Date(date) => date.to_datetime(Time::midnight()),
+            EventTime::DateTime { local, .. } => *local,
+        },
     };
     let span = last - start;
     let mut expanded = false;
@@ -231,7 +259,10 @@ fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: 
         .iter()
         .filter(|o| event.recurring && o.uid == event.uid)
     {
-        let first = occurrence.start.date();
+        let shown = zone.map_or(occurrence.start, |zone| {
+            zone.to_viewer(occurrence.start, viewer)
+        });
+        let first = shown.date();
         let Ok(last) = first.checked_add(span) else {
             continue;
         };
@@ -242,7 +273,8 @@ fn collect(name: &str, event: &CalendarEvent, occurrences: &[Occurrence], data: 
             time: item
                 .time
                 .as_ref()
-                .map(|_| occurrence.start.strftime("%H:%M").to_string()),
+                .map(|_| shown.strftime("%H:%M").to_string()),
+            occurrence: occurrence.start,
             ..item.clone()
         });
     }
@@ -440,6 +472,8 @@ mod tests {
                     recurring: false,
                     link: None,
                     categories: Vec::new(),
+                    location: None,
+                    occurrence: date(2026, 11, 25).to_datetime(Time::midnight()),
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -451,6 +485,8 @@ mod tests {
                     recurring: false,
                     link: Some("Uni/CS101".to_owned()),
                     categories: Vec::new(),
+                    location: None,
+                    occurrence: date(2026, 11, 25).at(9, 0, 0, 0),
                 },
                 CalendarItem {
                     name: "one.ics".to_owned(),
@@ -462,6 +498,8 @@ mod tests {
                     recurring: true,
                     link: None,
                     categories: Vec::new(),
+                    location: None,
+                    occurrence: date(2026, 11, 26).at(10, 0, 0, 0),
                 },
             ]
         );
@@ -548,6 +586,8 @@ mod tests {
             recurring: true,
             link: None,
             categories: Vec::new(),
+            location: None,
+            occurrence: date(2026, 11, 25).at(9, 5, 0, 0),
         };
         assert_eq!(item_text(&item), "09:05 ↻ Standup");
         assert_eq!(item.text_on(date(2026, 11, 25)), "09:05 ↻ Standup");

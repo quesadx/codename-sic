@@ -31,6 +31,7 @@ use calcard::icalendar::{
     ICalendarRecurrenceRule, ICalendarRelated, ICalendarStatus, ICalendarValue, ICalendarValueType,
 };
 use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ZonedDateTime};
 
 #[derive(Debug, thiserror::Error)]
@@ -388,6 +389,18 @@ impl EventTime {
             Self::DateTime { local, .. } => local.date(),
         }
     }
+
+    /// This time on the viewer's clock, as a floating value (D-0055). UTC and zoned times
+    /// convert; dates, floating times and unknown zones stay as written.
+    pub fn to_viewer(&self, viewer: &TimeZone) -> Self {
+        match self {
+            Self::Date(date) => Self::Date(*date),
+            Self::DateTime { local, zone } => Self::DateTime {
+                local: zone.to_viewer(*local, viewer),
+                zone: EventZone::Floating,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -395,6 +408,20 @@ pub enum EventEnd {
     Date(Date),
     DateTime { local: DateTime, zone: EventZone },
     Duration(Span),
+}
+
+impl EventEnd {
+    /// The end on the viewer's clock; see [`EventTime::to_viewer`]. A duration stays.
+    pub fn to_viewer(&self, viewer: &TimeZone) -> Self {
+        match self {
+            Self::Date(date) => Self::Date(*date),
+            Self::DateTime { local, zone } => Self::DateTime {
+                local: zone.to_viewer(*local, viewer),
+                zone: EventZone::Floating,
+            },
+            Self::Duration(span) => Self::Duration(*span),
+        }
+    }
 }
 
 impl From<EventTime> for EventEnd {
@@ -437,6 +464,40 @@ pub enum EventZone {
     Utc,
     Floating,
     Named(String),
+}
+
+impl EventZone {
+    /// The zone this value resolves in. Floating values have none, and neither has a
+    /// TZID jiff does not know, so such an event shows as written instead of failing.
+    // shortcut: custom VTIMEZONE definitions and Windows zone names are not resolved,
+    // upgrade when a real feed needs them.
+    fn time_zone(&self) -> Option<TimeZone> {
+        match self {
+            Self::Utc => Some(TimeZone::UTC),
+            Self::Named(name) => TimeZone::get(name).ok(),
+            Self::Floating => None,
+        }
+    }
+
+    /// The viewer's wall time for `local` written in this zone (D-0055).
+    pub fn to_viewer(&self, local: DateTime, viewer: &TimeZone) -> DateTime {
+        self.time_zone()
+            .and_then(|zone| local.to_zoned_datetime(zone).ok())
+            .map_or(local, |zoned| {
+                zoned.with_time_zone(viewer.clone()).datetime()
+            })
+    }
+
+    /// The inverse of [`to_viewer`](Self::to_viewer): `shown` on the viewer's clock,
+    /// written in this zone.
+    pub fn from_viewer(&self, shown: DateTime, viewer: &TimeZone) -> DateTime {
+        self.time_zone()
+            .and_then(|zone| {
+                let zoned = shown.to_zoned_datetime(viewer.clone()).ok()?;
+                Some(zoned.with_time_zone(zone).datetime())
+            })
+            .unwrap_or(shown)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
