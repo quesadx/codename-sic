@@ -64,6 +64,7 @@ gpui_kit::actions!(
         OpenLink,
         OpenInNewTab,
         OpenDailyNote,
+        FindInNote,
         CloseTab,
         NextTab,
         PreviousTab
@@ -102,7 +103,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 27] = [
+const COMMANDS: [(&str, CommandId); 32] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -121,7 +122,7 @@ const COMMANDS: [(&str, CommandId); 27] = [
     ("Group tasks by project", CommandId::GroupByProject),
     ("Ungroup tasks", CommandId::Ungroup),
     ("Go to projects", CommandId::Projects),
-    ("Open garden", CommandId::Garden),
+    ("Go to garden", CommandId::Garden),
     ("Toggle backlinks and outline", CommandId::ToggleRightPanel),
     ("Open in new tab", CommandId::OpenInNewTab),
     ("Toggle source mode", CommandId::ToggleSource),
@@ -131,7 +132,22 @@ const COMMANDS: [(&str, CommandId); 27] = [
     ("Open daily note", CommandId::OpenDailyNote),
     ("New note from template", CommandId::NewFromTemplate),
     ("Set repositories folder", CommandId::SetReposRoot),
+    // The View menu's toggles, so no layout choice needs the pointer.
+    ("Toggle sidebar", CommandId::ToggleSidebar),
+    ("Toggle status bar", CommandId::ToggleStatusBar),
+    ("Toggle readable line width", CommandId::ToggleReadableWidth),
+    ("Toggle dark theme", CommandId::ToggleTheme),
+    ("Change vault folder", CommandId::ChangeVault),
     ("Quit", CommandId::Quit),
+];
+
+/// Commands on the active note, listed only while a note tab is in front.
+const NOTE_COMMANDS: [(&str, CommandId); 5] = [
+    ("Find in note", CommandId::FindInNote),
+    ("Toggle reading view", CommandId::TogglePreview),
+    ("Rename note", CommandId::RenameNote),
+    ("Move note to trash", CommandId::TrashNote),
+    ("Close tab", CommandId::CloseTab),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +187,16 @@ enum CommandId {
     ReloadNotes,
     ImportIcs,
     ExportIcs,
+    FindInNote,
+    TogglePreview,
+    RenameNote,
+    TrashNote,
+    CloseTab,
+    ToggleSidebar,
+    ToggleStatusBar,
+    ToggleReadableWidth,
+    ToggleTheme,
+    ChangeVault,
     Quit,
 }
 
@@ -280,6 +306,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::ToggleSource",
         "ctrl-shift-m",
         ToggleSource,
+    ));
+    bindings.extend(bind_action(
+        cx,
+        keymap,
+        "note::FindInNote",
+        "ctrl-f",
+        FindInNote,
     ));
     bindings.extend(bind_action(
         cx,
@@ -587,6 +620,8 @@ pub struct Shell {
     /// The notes Home lists, newest edit first; read in the background on entry.
     home_recent: Vec<String>,
     home_load_id: u64,
+    /// ctrl-f's bar over one note editor.
+    find: Option<find::Find>,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -913,7 +948,10 @@ impl NoteView {
                     window,
                     |shell, editor, event: &EditorEvent, window, cx| {
                         match event {
-                            EditorEvent::Changed => shell.note_changed(editor, cx),
+                            EditorEvent::Changed => {
+                                shell.note_changed(editor, cx);
+                                shell.find_buffer_changed(editor, cx);
+                            }
                             EditorEvent::SelectionChanged => shell.note_caret_moved(editor),
                             EditorEvent::OpenWikiLink(target) => {
                                 shell.follow_wikilink(target, OpenMode::Replace, window, cx)
@@ -1234,6 +1272,7 @@ impl Shell {
             task_toggle_busy: false,
             home_recent: Vec::new(),
             home_load_id: 0,
+            find: None,
         };
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
@@ -1562,6 +1601,7 @@ mod content;
 mod date_picker;
 mod dialogs;
 mod editor;
+mod find;
 pub(crate) mod format;
 mod garden;
 mod home;

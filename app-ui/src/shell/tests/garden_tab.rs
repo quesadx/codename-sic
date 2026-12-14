@@ -18,7 +18,7 @@ fn the_garden_has_no_rail_cell_and_opens_from_the_palette(cx: &mut TestAppContex
             }
         });
         window.render_frame(cx);
-        assert_eq!(command_rows(window), ["Open garden"]);
+        assert_eq!(command_rows(window), ["Go to garden"]);
         window.press("enter", cx);
     })
     .expect("garden from the palette");

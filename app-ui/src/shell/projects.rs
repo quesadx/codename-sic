@@ -519,6 +519,9 @@ impl Shell {
     /// Every command, plus the actions the open project adds.
     pub(super) fn command_list(&self) -> Vec<(&'static str, CommandId)> {
         let mut commands = COMMANDS.to_vec();
+        if self.active_tab().is_some() && !self.view_selected() {
+            commands.extend(NOTE_COMMANDS);
+        }
         let Some(project) = self.open_project_ref() else {
             return commands;
         };

@@ -644,11 +644,16 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
                 "New note…",
                 "New folder…",
                 "New project…",
+                "New note from template…",
+                "Open daily note",
+                "Capture task or event…",
                 "Save",
                 "Rename note…",
                 "Move note to trash",
                 "Go to note",
                 "Search notes",
+                "Find in note",
+                "Command palette",
                 "Reload notes",
                 "Quit"
             ]

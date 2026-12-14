@@ -546,7 +546,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Tasks",
                 "Calendar",
                 "Projects",
-                "Toggle preview",
+                "Reading view",
                 "Readable line width",
                 "Backlinks and outline",
                 "Sidebar",

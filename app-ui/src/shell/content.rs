@@ -158,6 +158,11 @@ impl Shell {
                             .into_any_element(),
                     };
                     let mut pane = div().flex().flex_col().flex_1().min_h_0();
+                    if let NoteBody::Loaded { editor, .. } = &note.body
+                        && !note.preview
+                    {
+                        pane = pane.children(self.find_bar(editor, cx));
+                    }
                     if let Some(message) = message {
                         pane = pane.child(
                             div()

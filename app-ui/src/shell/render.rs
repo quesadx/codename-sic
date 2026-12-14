@@ -130,6 +130,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::new_note_prompt))
             .on_action(cx.listener(Self::save_note))
+            .on_action(cx.listener(Self::open_find))
             .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::open_in_new_tab))
             .on_action(cx.listener(Self::close_active_tab))

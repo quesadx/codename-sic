@@ -1098,3 +1098,50 @@ fn pasting_an_image_saves_an_attachment_and_embeds_it(cx: &mut TestAppContext) {
         "{text:?}"
     );
 }
+
+#[gpui_kit::test]
+fn find_in_note_steps_through_matches_and_closes(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-f", cx);
+        window.input("o", cx);
+        window.render_frame(cx);
+    })
+    .expect("type a query");
+    cx.run_until_parked();
+    // "# Alpha\n\n- one\n- two": the caret jumps to the first match after it.
+    let caret = |cx: &mut TestAppContext| shell.read_with(cx, |shell, cx| active_editor(shell).read(cx).cursor());
+    assert_eq!(caret(cx), 11);
+
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(window.find("find-count").label(), Some("1 of 2"));
+        window.press("enter", cx);
+    })
+    .expect("next match");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("find-count").label(), Some("2 of 2"));
+    })
+    .expect("count follows");
+    assert_eq!(caret(cx), 19);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("enter", cx);
+    })
+    .expect("wrap");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("find-bar").is_none(), "Escape closes the bar");
+    })
+    .expect("wrap and close");
+    assert_eq!(caret(cx), 11, "Enter wraps to the first match");
+    shell.read_with(cx, |shell, _| assert!(shell.find.is_none()));
+}

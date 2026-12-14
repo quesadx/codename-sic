@@ -425,6 +425,49 @@ impl Shell {
                     CommandId::ExportIcs => {
                         self.open_ics_prompt(PaletteMode::ExportIcs, window, cx);
                     }
+                    CommandId::FindInNote => {
+                        self.close_palette(window, cx);
+                        self.open_find(&FindInNote, window, cx);
+                    }
+                    CommandId::TogglePreview => {
+                        self.close_palette(window, cx);
+                        self.toggle_preview(&TogglePreview, window, cx);
+                    }
+                    CommandId::RenameNote => {
+                        if let Some(path) = self.active_tab().map(|tab| tab.path.clone()) {
+                            self.rename_prompt(&path, window, cx);
+                        }
+                    }
+                    CommandId::TrashNote => {
+                        self.close_palette(window, cx);
+                        if let Some(path) = self.active_tab().map(|tab| tab.path.clone()) {
+                            self.trash_entry(&path, window, cx);
+                        }
+                    }
+                    CommandId::CloseTab => {
+                        self.close_palette(window, cx);
+                        self.close_active_tab(&CloseTab, window, cx);
+                    }
+                    CommandId::ToggleSidebar => {
+                        self.close_palette(window, cx);
+                        self.toggle_sidebar(cx);
+                    }
+                    CommandId::ToggleStatusBar => {
+                        self.close_palette(window, cx);
+                        self.toggle_status_bar(cx);
+                    }
+                    CommandId::ToggleReadableWidth => {
+                        self.close_palette(window, cx);
+                        self.toggle_readable_width(cx);
+                    }
+                    CommandId::ToggleTheme => {
+                        self.close_palette(window, cx);
+                        self.toggle_theme(cx);
+                    }
+                    CommandId::ChangeVault => {
+                        self.close_palette(window, cx);
+                        self.choose_vault(window, cx);
+                    }
                     CommandId::Quit => {
                         self.close_palette(window, cx);
                         self.quit(window, cx);
@@ -532,7 +575,7 @@ impl Shell {
         let command = match palette.mode {
             PaletteMode::Notes => Command::new(&palette.state)
                 .filterable(false)
-                .placeholder("Go to a note")
+                .placeholder("Go to note")
                 .items(palette.ranked.iter().map(|path| {
                     let path = path.clone();
                     let leaf = path.rsplit('/').next().unwrap_or(&path);

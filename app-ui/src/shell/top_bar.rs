@@ -237,6 +237,31 @@ impl Shell {
             },
         ));
         rows.push(self.menu_item(
+            "menu-file-template",
+            "New note from template…",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.new_from_template(window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-file-daily",
+            "Open daily note",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.open_daily_note(window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-file-capture",
+            "Capture task or event…",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| this.open_capture_prompt(window, cx),
+        ));
+        rows.push(top_menu_separator(cx));
+        rows.push(self.menu_item(
             "menu-file-save",
             "Save",
             has_note,
@@ -285,6 +310,22 @@ impl Shell {
             false,
             cx,
             |this, window, cx| this.open_search(&OpenSearch, window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-file-find",
+            "Find in note",
+            has_note && !self.view_selected(),
+            false,
+            cx,
+            |this, window, cx| this.open_find(&FindInNote, window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-file-commands",
+            "Command palette",
+            true,
+            false,
+            cx,
+            |this, window, cx| this.open_palette(PaletteMode::Commands, window, cx),
         ));
         rows.push(self.menu_item(
             "menu-file-reload",
@@ -360,7 +401,7 @@ impl Shell {
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-preview",
-            "Toggle preview",
+            "Reading view",
             has_note,
             preview,
             cx,
