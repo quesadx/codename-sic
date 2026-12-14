@@ -1,3 +1,39 @@
+# Release note — 0.1.0-preview
+
+The first public preview. ksic is a local-first desktop workspace for Markdown notes,
+tasks, calendar and projects in one vault. It runs on Linux through Nix; see the
+README for install steps and the full list of known limits.
+
+## Safe with your files
+
+- Every write goes through a temp file, sync and rename; a crash leaves the old or the
+  new file, never half of one. A read-only note or calendar file is refused, not
+  replaced.
+- Deleted notes, folders and events move to the vault's `.trash/`. Closing, quitting or
+  switching away from unsaved changes asks Save / Discard / Cancel.
+- A note changed on disk reloads in a clean tab and keeps your buffer in a dirty one.
+- Hand-edited `.ksic/projects.json` entries ksic cannot use are kept as written.
+- A panic writes `panic.log` beside `ksic.log` in `~/.local/state/ksic/logs`.
+
+## What is in it
+
+- Notes: Live and Source editors, reading view, wikilinks with completion, backlinks,
+  link-rewriting renames, find in note, full-text search, daily notes and tabs.
+- Tasks: Obsidian Tasks syntax; Today, Upcoming, Overdue, No date and Done; a task's
+  day is its due date, else its scheduled date, on every surface; one capture prompt for
+  tasks and events.
+- Calendar: month and week grids with a Day list; repeat, reminder, location and notes;
+  UTC and time-zone events at local time (D-0055); skip one occurrence; ICS import and
+  export.
+- Projects: registry folders and git repositories, a hub with notes, tasks, linked
+  events and read-only git status; nested projects count each task once.
+
+## Not in this preview
+
+Remote sync, exports beyond ICS, an updater, installers other than Nix, repeating
+tasks, editing one occurrence of a series, screen-reader access to the editor, editor
+splits, a graph view, plugins and mobile.
+
 # Release note — M15 overhaul
 
 - Tasks, Calendar, Projects, Home and Garden are tabs; the sidebar is the Notes tree and

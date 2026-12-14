@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in ksic is broken or lost data.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying the preview. Please do not paste your notes or vault contents;
+        a minimal made-up example is enough.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `ksic --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and desktop
+      description: For example NixOS 26.11, GNOME on Wayland.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a vault with …
+        2. Press …
+        3. See …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines (optional)
+      description: |
+        From `ksic.log` or `panic.log` in the ksic log directory
+        (`~/.local/state/ksic/logs` on Linux). Remove anything private first.
+      render: text

@@ -1,9 +1,54 @@
 # ksic
 
-A local-first, keyboard-driven desktop workspace for Markdown notes, calendar, tasks
-and projects. Built in Rust on GPUI, aimed at developers.
+A local-first, keyboard-driven desktop workspace where Markdown notes, tasks, calendar
+and projects share one vault. Native Rust on GPUI: no web view, no account, no
+telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are plain
+`.ics` files; the SQLite index is disposable.
 
-**Status:** M15 overhaul: tab-based navigation, project hubs, one capture prompt. See [docs/PLAN.md](docs/PLAN.md).
+> **Preview.** This is an early public preview for Linux via Nix. It is safe with your
+> files (atomic writes, deletes go to the vault's `.trash/`, read-only files are left
+> alone), but it is not feature-complete. Back up your vault anyway, and please
+> [report what breaks](../../issues/new/choose).
+
+## What works
+
+- **Notes:** fuzzy jump (`ctrl-p`), Live and Source editors, reading view (`f5`),
+  `[[wikilinks]]` with completion and backlinks, renames that rewrite links, find in
+  note, full-text search, daily notes, tabs.
+- **Tasks:** Obsidian Tasks syntax (`- [ ] … 📅 2026-12-18 ⏫`). One Tasks tab with Today,
+  Upcoming, Overdue, No date and Done; toggle and set dates from the list; one capture
+  prompt (`ctrl-n`) that reads `Call mom fri`, `Lab wed 10:00-12:00`, `next week`.
+- **Calendar:** month and week grids with a Day list of events and due tasks; repeat
+  and reminder; location and notes; UTC and time-zone events show at your local time;
+  ICS import and export.
+- **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
+  hub lists its notes, tasks, linked events and read-only git status.
+
+## Install (Linux, Nix)
+
+```sh
+nix run github:quesadx/codename-sic -- ~/notes   # try it without installing
+nix profile install github:quesadx/codename-sic  # install `ksic`
+ksic ~/notes
+```
+
+From a clone, `./scripts/install.sh` builds and installs `ksic` into `~/.local/bin`
+with a desktop entry and icon (`update` and `uninstall` too); see
+[Run and install](#run-and-install).
+
+## Known limits
+
+- Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is off in this build
+  ([D-0034](docs/decisions/0034-remote-sync-dormant.md)).
+- No HTML/ICS-per-note/CSV/PDF/DOCX export, no updater, no AppImage or platform
+  installers: Nix on Linux only. macOS and Windows build in CI but are untested.
+- Repeating tasks (`🔁`) are not repeated; completing one just closes it. Imported
+  calendar tasks (VTODO) are kept but not shown.
+- Editing one occurrence of a repeating event is not supported yet (skip it, or edit the
+  whole series). New events are in floating local time; there is no time-zone picker.
+- Notes must be UTF-8; other encodings open read-only with an error.
+- The note editor exposes no text to screen readers; no editor splits, graph view,
+  plugins or mobile app.
 
 ## Development
 
@@ -33,9 +78,10 @@ point the app and every X11 tool at it:
 export DISPLAY=:$(( 100 + $$ % 100 ))   # private display, derived from this shell
 DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr "$DISPLAY" -screen 1440x900 -ac -noreset &
 env -u WAYLAND_DISPLAY nix develop -c cargo run -p app-ui -- /tmp/opencode/vault &
-WID=$(xdotool search --sync --name '^ksic$')
+WID=$(xdotool search --sync --name 'ksic$')   # title: <tab> - <vault> - ksic
 xdotool windowfocus --sync "$WID"       # Xephyr has no window manager
-xdotool key --window "$WID" ctrl+p
+xdotool mousemove 900 700 click 1     # focus, then type without --window
+xdotool key ctrl+p
 nix shell nixpkgs#imagemagick -c import -window "$WID" /tmp/opencode/ksic.png
 ```
 
@@ -124,7 +170,8 @@ caret's Markdown formatting markers reveal for editing and hide again outside th
 construct; View > Readable line width centers note text (on by default). The Live
 editor also uses `ctrl-b`/`ctrl-i`/`ctrl-u`/`ctrl-e` for bold, italic, underline
 and inline code, and `ctrl-shift-x`/`ctrl-shift-h` for strikethrough and highlight.
-Clicking a `[[wikilink]]` or `#tag` opens its note, creating it once when missing;
+Clicking a `[[wikilink]]` opens its note, creating it once when missing, and a `#tag`
+searches for the tag;
 `[text](url)` clicks open `http(s)` links externally and local `.md` links in the
 vault. `ctrl-enter` follows the link at the caret and `ctrl-shift-enter` opens the
 selected note in a new tab; an inline link click replaces the active tab because the
