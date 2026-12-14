@@ -622,6 +622,10 @@ pub struct Shell {
     home_load_id: u64,
     /// ctrl-f's bar over one note editor.
     find: Option<find::Find>,
+    /// The note list under an open `[[`, and the `[[` Escape dismissed.
+    link_complete: Option<link_complete::LinkComplete>,
+    link_dismissed: Option<usize>,
+    _link_keys: Subscription,
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -951,8 +955,12 @@ impl NoteView {
                             EditorEvent::Changed => {
                                 shell.note_changed(editor, cx);
                                 shell.find_buffer_changed(editor, cx);
+                                shell.link_complete_update(editor, cx);
                             }
-                            EditorEvent::SelectionChanged => shell.note_caret_moved(editor),
+                            EditorEvent::SelectionChanged => {
+                                shell.note_caret_moved(editor);
+                                shell.link_complete_update(editor, cx);
+                            }
                             EditorEvent::OpenWikiLink(target) => {
                                 shell.follow_wikilink(target, OpenMode::Replace, window, cx)
                             }
@@ -1273,6 +1281,9 @@ impl Shell {
             home_recent: Vec::new(),
             home_load_id: 0,
             find: None,
+            link_complete: None,
+            link_dismissed: None,
+            _link_keys: Self::link_complete_intercept(cx),
         };
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
@@ -1608,6 +1619,7 @@ mod home;
 mod images;
 mod item_row;
 mod layout;
+mod link_complete;
 mod motion;
 mod palette;
 mod panel;

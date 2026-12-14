@@ -178,6 +178,7 @@ impl Render for Shell {
             .when_some(self.open_menu, |root, menu| {
                 root.child(self.top_menu_panel(menu, cx))
             })
+            .children(self.link_complete_overlay(window, cx))
             .child(self.palette(cx))
             .children(self.date_picker_overlay(cx))
     }

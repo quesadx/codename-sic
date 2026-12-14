@@ -2086,7 +2086,10 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         // Picking another lens takes the check from the Tasks tab, which stays open.
         window.click("menu-view-projects", cx);
         window.render_frame(cx);
-        assert!(window.try_find("menu-view").is_none(), "running a row folds the strip");
+        assert!(
+            window.try_find("menu-view").is_none(),
+            "running a row folds the strip"
+        );
     })
     .expect("pick projects");
     reveal_menu_bar(handle, cx);

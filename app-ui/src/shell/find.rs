@@ -9,6 +9,8 @@ use super::*;
 
 /// The find bar of one note editor. It stays with that editor, so switching tabs
 /// hides it and coming back shows it again.
+// shortcut: closing the tab keeps its editor alive until find closes or reopens on
+// another note; one buffer at most, drop it in close_tab if that ever matters.
 pub(super) struct Find {
     pub(super) input: Entity<InputState>,
     pub(super) editor: Entity<EditorState>,
@@ -18,7 +20,12 @@ pub(super) struct Find {
 }
 
 impl Shell {
-    pub(super) fn open_find(&mut self, _: &FindInNote, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_find(
+        &mut self,
+        _: &FindInNote,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
             return;
         }
@@ -44,15 +51,18 @@ impl Shell {
         }
         self.close_find(window, cx);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Find in note"));
-        let events = cx.subscribe_in(&input, window, |shell, _, event: &InputEvent, _, cx| {
-            match event {
-                InputEvent::Change => shell.find_from_caret(cx),
-                InputEvent::PressEnter { shift, .. } => {
-                    shell.find_step(if *shift { -1 } else { 1 }, cx)
-                }
-                _ => {}
-            }
-        });
+        let events =
+            cx.subscribe_in(
+                &input,
+                window,
+                |shell, _, event: &InputEvent, _, cx| match event {
+                    InputEvent::Change => shell.find_from_caret(cx),
+                    InputEvent::PressEnter { shift, .. } => {
+                        shell.find_step(if *shift { -1 } else { 1 }, cx)
+                    }
+                    _ => {}
+                },
+            );
         input.update(cx, |state, cx| state.focus(window, cx));
         self.find = Some(Find {
             input,
@@ -70,7 +80,8 @@ impl Shell {
         let Some(find) = self.find.take() else {
             return;
         };
-        find.editor.update(cx, |editor, cx| editor.set_search(Vec::new(), None, cx));
+        find.editor
+            .update(cx, |editor, cx| editor.set_search(Vec::new(), None, cx));
         self.focus_active_note(window, cx);
         cx.notify();
     }
@@ -107,7 +118,11 @@ impl Shell {
     }
 
     /// An edit in the found note moves the ranges; repaint them without moving the caret.
-    pub(super) fn find_buffer_changed(&mut self, editor: &Entity<EditorState>, cx: &mut Context<Self>) {
+    pub(super) fn find_buffer_changed(
+        &mut self,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(find) = self.find.as_mut().filter(|find| &find.editor == editor) else {
             return;
         };
@@ -133,7 +148,11 @@ impl Shell {
     }
 
     /// The bar over the active note, when it belongs to that note's editor.
-    pub(super) fn find_bar(&self, editor: &Entity<EditorState>, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn find_bar(
+        &self,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let find = self.find.as_ref().filter(|find| &find.editor == editor)?;
         let theme = cx.theme();
         let has_query = !find.input.read(cx).value().is_empty();
@@ -190,7 +209,12 @@ impl Shell {
                         .text_color(theme.muted_foreground)
                         .child(count),
                 )
-                .child(step("find-previous", IconName::ChevronUp, "Previous match", -1))
+                .child(step(
+                    "find-previous",
+                    IconName::ChevronUp,
+                    "Previous match",
+                    -1,
+                ))
                 .child(step("find-next", IconName::ChevronDown, "Next match", 1))
                 .child(
                     Button::new("find-close")

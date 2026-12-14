@@ -42,7 +42,9 @@ pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
     let soft = |color: Hsla| color.opacity(0.35);
     zorite_editor::SyntaxStyle {
         marker: colors.muted_foreground,
-        code: colors.warning,
+        // Code reads on its tinted fill in both modes; a yellow text colour failed
+        // contrast on the light fill and was a second accent.
+        code: colors.foreground,
         code_bg: soft(colors.input),
         link: colors.link,
         tag: colors.success,

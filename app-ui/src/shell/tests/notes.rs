@@ -1114,7 +1114,9 @@ fn find_in_note_steps_through_matches_and_closes(cx: &mut TestAppContext) {
     .expect("type a query");
     cx.run_until_parked();
     // "# Alpha\n\n- one\n- two": the caret jumps to the first match after it.
-    let caret = |cx: &mut TestAppContext| shell.read_with(cx, |shell, cx| active_editor(shell).read(cx).cursor());
+    let caret = |cx: &mut TestAppContext| {
+        shell.read_with(cx, |shell, cx| active_editor(shell).read(cx).cursor())
+    };
     assert_eq!(caret(cx), 11);
 
     cx.update_window(handle, |_, window, cx| {
@@ -1139,9 +1141,45 @@ fn find_in_note_steps_through_matches_and_closes(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("escape", cx);
         window.render_frame(cx);
-        assert!(window.try_find("find-bar").is_none(), "Escape closes the bar");
+        assert!(
+            window.try_find("find-bar").is_none(),
+            "Escape closes the bar"
+        );
     })
     .expect("wrap and close");
     assert_eq!(caret(cx), 11, "Enter wraps to the first match");
     shell.read_with(cx, |shell, _| assert!(shell.find.is_none()));
+}
+
+#[gpui_kit::test]
+fn typing_a_wikilink_offers_notes_and_enter_writes_the_link(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    append_to_editor(handle, "\nSee [[be", cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find(("link-option", 0usize)).label(), Some("beta"));
+        window.press("enter", cx);
+    })
+    .expect("accept the link");
+    cx.run_until_parked();
+    let text = shell.read_with(cx, |shell, cx| editor_value(shell, cx));
+    assert!(text.ends_with("See [[beta]]"), "{text:?}");
+
+    // Escape leaves the typed text and keeps the list shut for that `[[`.
+    append_to_editor(handle, " [[al", cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.input("p", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("link-complete").is_none());
+    })
+    .expect("dismiss the list");
+    let text = shell.read_with(cx, |shell, cx| editor_value(shell, cx));
+    assert!(text.ends_with("See [[beta]]\n [[alp"), "{text:?}");
 }

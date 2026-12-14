@@ -828,7 +828,10 @@ fn a_click_outside_the_top_bar_folds_the_menu_strip(cx: &mut TestAppContext) {
         window.click("note-editor", cx);
         window.render_frame(cx);
         let shell = shell.read(cx);
-        assert!(shell.open_menu.is_none() && !shell.menu_bar_open, "menu and strip fold together");
+        assert!(
+            shell.open_menu.is_none() && !shell.menu_bar_open,
+            "menu and strip fold together"
+        );
     })
     .expect("fold an open menu");
 }
