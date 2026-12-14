@@ -2,6 +2,7 @@
 
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
+use gpui_kit::component::kbd::Kbd;
 
 impl Shell {
     pub(super) fn open_palette(
@@ -495,6 +496,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_theme(cx);
                     }
+                    CommandId::ToggleFullScreen => {
+                        self.close_palette(window, cx);
+                        window.toggle_fullscreen();
+                    }
                     CommandId::ChangeVault => {
                         self.close_palette(window, cx);
                         self.choose_vault(window, cx);
@@ -719,7 +724,7 @@ impl Shell {
                     self.command_list()
                         .into_iter()
                         .chain(self.task_commands())
-                        .map(|(label, _)| CommandItem::new().label(label)),
+                        .map(|(label, id)| command_item(label, id)),
                 ),
             PaletteMode::Templates => Command::new(&palette.state)
                 .placeholder("Choose a template")
@@ -910,4 +915,74 @@ fn prompt_command(
         .filterable(false)
         .placeholder(placeholder)
         .items([CommandItem::new().label(label)])
+}
+
+/// The bound action behind a palette command, for its key hint.
+fn command_action(id: CommandId) -> Option<Box<dyn Action>> {
+    Some(match id {
+        CommandId::Notes => Box::new(OpenNotes),
+        CommandId::SearchNotes => Box::new(OpenSearch),
+        CommandId::NewNote => Box::new(NewNote),
+        CommandId::CaptureTask => Box::new(QuickCapture),
+        CommandId::Calendar => Box::new(ToggleCalendar),
+        CommandId::Tasks => Box::new(ToggleTasks),
+        CommandId::Projects => Box::new(ToggleProjects),
+        CommandId::OpenInNewTab => Box::new(OpenInNewTab),
+        CommandId::ToggleSource => Box::new(ToggleSource),
+        CommandId::OpenDailyNote => Box::new(OpenDailyNote),
+        CommandId::FindInNote => Box::new(FindInNote),
+        CommandId::TogglePreview => Box::new(TogglePreview),
+        CommandId::CloseTab => Box::new(CloseTab),
+        CommandId::ToggleFullScreen => Box::new(ToggleFullScreen),
+        CommandId::Quit => Box::new(Quit),
+        _ => return None,
+    })
+}
+
+/// A command row; one whose action has a key shows it at the trailing edge, read
+/// from the live keymap. `CommandItem::action` would draw the hint too, but confirm
+/// would then dispatch the action as well as running the command.
+// shortcut: a row with a hint loses the kit's query highlight (not public in
+// gpui-kit 0.13), upgrade when the kit exposes it or a hint-only item option.
+fn command_item(label: &'static str, id: CommandId) -> CommandItem {
+    let item = CommandItem::new().label(label);
+    let Some(action) = command_action(id) else {
+        return item;
+    };
+    item.child(move |window, cx| {
+        let stroke = window
+            .highest_precedence_binding_for_action(action.as_ref())
+            .and_then(|binding| {
+                binding.keystrokes().first().map(|key| Keystroke {
+                    modifiers: *key.modifiers(),
+                    key: key.key().into(),
+                    key_char: None,
+                })
+            });
+        let mut row = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(cx.theme().foreground)
+                    .child(label),
+            );
+        if let Some(stroke) = stroke {
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("command-key-{label}")))
+                    .test_support()
+                    .aria_label(Kbd::format(&stroke))
+                    .flex_none()
+                    .child(Kbd::new(stroke)),
+            );
+        }
+        row.into_any_element()
+    })
 }

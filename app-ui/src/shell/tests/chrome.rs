@@ -553,6 +553,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Status bar",
                 "Sidebar on the right",
                 "Dark theme",
+                "Full screen",
                 "Zoom in",
                 "Zoom out",
                 "Reset zoom"
@@ -882,4 +883,73 @@ fn the_window_title_names_the_note_the_vault_and_unsaved_text(cx: &mut TestAppCo
         cx.update(|cx| shell.read(cx).title_text()),
         format!("* alpha - {vault} - ksic")
     );
+}
+
+#[gpui_kit::test]
+fn palette_commands_show_their_key(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        window.render_frame(cx);
+        let key = window
+            .find("command-key-Go to note")
+            .label()
+            .map(str::to_owned);
+        assert!(
+            key.as_deref().is_some_and(|key| key.ends_with('P')),
+            "{key:?}"
+        );
+        // A command without a key keeps the plain row.
+        assert!(window.try_find("command-key-New folder").is_none());
+        assert!(command_rows(window).contains(&"Go to note".to_owned()));
+    })
+    .expect("command palette");
+}
+
+#[gpui_kit::test]
+fn settings_and_keymap_mistakes_show_a_warning_toast(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    write(
+        &temp.path().join(".ksic/settings.json"),
+        r#"{"theme": "Light"}"#,
+    );
+    write(
+        &temp.path().join(".ksic/keymap.json"),
+        r#"{"palette::OpenNotez": "ctrl-k"}"#,
+    );
+    let config = tempfile::tempdir().expect("config dir");
+    let (_, shell) = open_shell_with_app_paths(temp.path(), config.path(), cx);
+    cx.run_until_parked();
+
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("a warning toast");
+    assert_eq!(notice.tone, NoticeTone::Danger);
+    assert!(notice.message.contains("theme"), "{}", notice.message);
+    assert!(notice.message.contains("(+1 more)"), "{}", notice.message);
+}
+
+#[gpui_kit::test]
+fn a_resized_window_saves_its_size(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let state = tempfile::tempdir().expect("state dir");
+    let (handle, _) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.update_window(handle, |_, window, cx| {
+        window.resize(size(px(1000.), px(700.)));
+        window.bounds_changed(cx);
+    })
+    .expect("resize");
+
+    let saved = fs::read_to_string(state.path().join("window")).expect("saved window");
+    assert!(saved.contains(" 1000 700"), "{saved}");
 }

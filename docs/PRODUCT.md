@@ -105,6 +105,9 @@ captured under X11.
 - **Command palette:** every command reachable by keyboard. Settings opens `settings.json`
   and `keymap.json`, creating a commented starter when missing; the window title names the
   open note, the vault and unsaved changes; `ksic --version` and `--help` print and exit.
+  Palette rows show their key; the window reopens at its size and place; `f11` toggles
+  full screen; settings and keymap mistakes show a warning. The `ksic` CLI uses the
+  configured vault when `--vault` is not given.
 
 ### Data rules
 

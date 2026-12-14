@@ -34,6 +34,10 @@ pub struct Onboarding {
     /// Inline refusals, one per path; the create one clears on the next edit.
     create_message: Option<String>,
     open_message: Option<String>,
+    /// A settings or keymap file that could not be read. A malformed settings.json
+    /// also loses the saved vault, so setup would come back on every launch without
+    /// saying why.
+    config_message: Option<String>,
     paths: AppPaths,
     /// None once the vault is chosen; the caller owns what happens next.
     on_open: Option<OnOpen>,
@@ -64,11 +68,17 @@ impl Onboarding {
             },
         )];
         name.update(cx, |input, cx| input.focus(window, cx));
+        let warnings = app_runtime::Config::load(&paths).warnings;
+        let config_message = warnings.first().map(|first| match warnings.len() {
+            1 => first.clone(),
+            more => format!("{first} (+{} more)", more - 1),
+        });
         Self {
             name,
             parent: app_runtime::home_dir(),
             create_message: None,
             open_message: None,
+            config_message,
             paths,
             on_open: Some(Box::new(on_open)),
             _events: events,
@@ -303,6 +313,9 @@ impl Onboarding {
         if let Some(message) = &self.open_message {
             actions = actions.child(refusal("onboarding-open-message", message, danger));
         }
+        if let Some(message) = &self.config_message {
+            actions = actions.child(refusal("onboarding-config-message", message, danger));
+        }
 
         let content = div()
             .w_full()
@@ -486,6 +499,19 @@ mod tests {
         AppPaths,
         tempfile::TempDir,
     ) {
+        open_with(cx, None)
+    }
+
+    fn open_with(
+        cx: &mut TestAppContext,
+        settings: Option<&str>,
+    ) -> (
+        AnyWindowHandle,
+        Entity<Onboarding>,
+        Chosen,
+        AppPaths,
+        tempfile::TempDir,
+    ) {
         cx.update(gpui_kit::init);
         cx.update(|cx| crate::theme::init(cx, app_runtime::Theme::Dark));
         let app = tempfile::tempdir().expect("app dirs");
@@ -495,6 +521,9 @@ mod tests {
             app.path().join("state"),
         );
         fs::create_dir_all(paths.config_dir()).expect("config dir");
+        if let Some(text) = settings {
+            fs::write(paths.config_dir().join("settings.json"), text).expect("settings");
+        }
         let chosen: Chosen = Rc::new(RefCell::new(None));
         let mut view = None;
         let window = cx.open_window(
@@ -676,5 +705,21 @@ mod tests {
             chosen.borrow().clone(),
             Some(fs::canonicalize(vault.path()).expect("canonical vault"))
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_malformed_settings_file_is_shown_instead_of_asking_silently(cx: &mut TestAppContext) {
+        let (handle, _, _, _, _app) = open_with(cx, Some(r#"{"vault": "/notes", "#));
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window.find("onboarding-config-message");
+            let label = message.label();
+            assert!(
+                label.is_some_and(|label| label.contains("settings.json")),
+                "{label:?}"
+            );
+        })
+        .expect("the setup window");
     }
 }

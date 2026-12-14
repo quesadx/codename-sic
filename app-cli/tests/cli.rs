@@ -138,7 +138,7 @@ fn secret_set_rejects_unknown_names() {
 #[test]
 fn startup_creates_a_log_file_under_the_state_directory() {
     let env = Env::new();
-    let output = env.base_command().arg("--version").output().unwrap();
+    let output = env.output(&["note", "ls"]);
     assert!(output.status.success());
 
     let logs = env.dir.path().join("state").join("logs");
@@ -147,6 +147,24 @@ fn startup_creates_a_log_file_under_the_state_directory() {
         .filter_map(Result::ok)
         .any(|entry| entry.file_name().to_string_lossy().starts_with("ksic.log"));
     assert!(has_log);
+}
+
+#[test]
+fn help_and_version_have_no_side_effects() {
+    let env = Env::new();
+    for flag in ["--help", "--version"] {
+        let output = env.base_command().arg(flag).output().unwrap();
+        assert!(output.status.success(), "{flag}");
+    }
+    let help = stdout(&env.base_command().arg("--help").output().unwrap());
+    assert!(!help.contains("secret"), "{help}");
+    for dir in ["config", "data", "state"] {
+        assert!(
+            !env.dir.path().join(dir).exists(),
+            "{flag} created {dir}",
+            flag = "--help"
+        );
+    }
 }
 
 #[test]

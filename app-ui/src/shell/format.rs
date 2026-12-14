@@ -203,10 +203,27 @@ impl Notice {
 /// The vault's settings and keymap, or defaults when there are no app directories
 /// (unit tests) or no vault.
 pub(super) fn vault_config(app: Option<&AppPaths>, root: Option<&Path>) -> app_runtime::Config {
-    match (app, root) {
-        (Some(paths), Some(root)) => app_runtime::Config::load_for(paths, Some(root)),
-        _ => app_runtime::Config::default(),
+    let (Some(paths), Some(root)) = (app, root) else {
+        return app_runtime::Config::default();
+    };
+    let mut config = app_runtime::Config::load_for(paths, Some(root));
+    // Only the shell knows which actions can be rebound, so it adds this warning.
+    let unknown: Vec<_> = config
+        .keymap
+        .bindings
+        .keys()
+        .filter(|action| !CONFIGURABLE_ACTIONS.contains(&action.as_str()))
+        .map(String::as_str)
+        .collect();
+    if !unknown.is_empty() {
+        let path = paths.vault_file(Some(root), "keymap.json");
+        config.warnings.push(format!(
+            "{}: ignoring unknown keymap actions: {}",
+            path.display(),
+            unknown.join(", ")
+        ));
     }
+    config
 }
 
 /// One toast for files that were unreadable and left alone: the first problem and a

@@ -1160,14 +1160,21 @@ impl Shell {
             }))
             .context_menu(move |menu, _, _| {
                 let open = shell.clone();
+                let reveal = shell.clone();
                 let remove = shell.clone();
                 let open_folder = menu_folder.clone();
+                let reveal_folder = menu_folder.clone();
                 let remove_folder = menu_folder.clone();
                 menu.item(
                     PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
                         let _ = open.update(cx, |this, cx| {
                             this.open_project_folder(&open_folder, window, cx);
                         });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
+                        let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_folder, cx));
                     }),
                 )
                 .item(
@@ -1617,6 +1624,7 @@ impl Shell {
         let folder = project.folder.clone();
         let note_target = Some(folder.clone());
         let event_folder = folder.clone();
+        let reveal_folder = folder.clone();
         let remove_folder = folder;
         let missing = project.missing;
 
@@ -1664,6 +1672,16 @@ impl Shell {
                         .label("New event")
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.new_project_event(event_folder.clone(), window, cx);
+                        })),
+                )
+                .child(
+                    Button::new("project-reveal")
+                        .ghost()
+                        .small()
+                        .label("Reveal")
+                        .accessibility_label("Reveal in file manager")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.reveal_entry(&reveal_folder, cx);
                         })),
                 );
         }

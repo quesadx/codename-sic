@@ -444,7 +444,9 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
 
 /// Start of the whitespace-delimited word that ends at `end`.
 fn word_start(content: &str, end: usize) -> Option<usize> {
-    let before = content.get(..end)?.trim_end_matches([' ', '\t']);
+    // Trim the same whitespace the split below uses; trimming only spaces and tabs let
+    // a trailing no-break space return `end` itself, and the caller looped forever.
+    let before = content.get(..end)?.trim_end_matches(char::is_whitespace);
     if before.is_empty() {
         return None;
     }
@@ -1044,6 +1046,18 @@ mod tests {
         let second = append_capture(&first, "second").expect("second line");
         assert_eq!(second, "- [ ] buy milk 📅 2026-12-01\n- [ ] second\n");
         assert_eq!(parse(&second).len(), 2);
+    }
+
+    #[test]
+    fn a_title_ending_in_unicode_whitespace_parses() {
+        for text in [
+            "- [ ] a\u{a0}\n",
+            "- [ ] a\u{3000}",
+            "- [ ] 📅 2026-12-14\u{2003}x\u{a0}",
+        ] {
+            let tasks = parse(text);
+            assert_eq!(tasks.len(), 1, "{text:?}");
+        }
     }
 
     fn arbitrary_text() -> impl Strategy<Value = String> {

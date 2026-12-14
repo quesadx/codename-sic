@@ -467,6 +467,14 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_theme(cx),
         ));
+        rows.push(self.menu_item(
+            "menu-view-full-screen",
+            "Full screen",
+            true,
+            false,
+            cx,
+            |_, window, _| window.toggle_fullscreen(),
+        ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-zoom-in",
@@ -527,6 +535,12 @@ impl Shell {
             .map(|paths| paths.save_theme(self.vault_root(), next))
         {
             tracing::warn!(%error, "theme changed, but settings.json was not updated");
+            self.show_notice(
+                Notice::danger(format!(
+                    "Theme changed for now, but settings.json was not updated: {error}"
+                )),
+                cx,
+            );
         }
         cx.notify();
     }

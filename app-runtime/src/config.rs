@@ -257,14 +257,15 @@ impl Config {
         // `vault` is only meaningful in the config directory: it is read before any
         // vault is open.
         let home = dirs::home_dir();
-        let configured = optional_field::<String>(&global, "vault", &global_path)
+        let configured = optional_field::<String>(&global, "vault", &global_path, &mut warnings)
             .as_deref()
             .and_then(|value| {
                 resolve_vault(value, config_dir, home.as_deref())
                     .map_err(|error| {
-                        tracing::warn!(
-                            path = %global_path.display(),
-                            "ignoring vault setting: {error}"
+                        warn(
+                            &mut warnings,
+                            &global_path,
+                            format!("ignoring vault {value:?}: {error}"),
                         );
                     })
                     .ok()
@@ -288,13 +289,10 @@ impl Config {
             .map(String::as_str)
             .collect();
         if !unknown.is_empty() {
-            tracing::warn!(
-                path = %settings_path.display(),
-                fields = %unknown.join(", "),
-                "ignoring unknown settings fields"
-            );
+            let message = format!("ignoring unknown settings: {}", unknown.join(", "));
+            warn(&mut warnings, &settings_path, message);
         }
-        let inbox = optional_field::<String>(&settings, "inbox", &settings_path)
+        let inbox = optional_field::<String>(&settings, "inbox", &settings_path, &mut warnings)
             .and_then(|value| {
                 let valid = valid_inbox(&value);
                 if !valid {
@@ -307,40 +305,43 @@ impl Config {
                 valid.then_some(value)
             })
             .unwrap_or_else(|| DEFAULT_INBOX.to_owned());
-        let daily_folder = optional_field::<String>(&settings, "daily_folder", &settings_path)
-            .and_then(|value| {
-                let valid = valid_folder(&value);
-                if !valid {
-                    warn(
-                        &mut warnings,
-                        &settings_path,
-                        format!("ignoring daily_folder {value:?}: use a vault-relative folder"),
-                    );
-                }
-                valid.then_some(value)
-            })
-            .unwrap_or_else(|| DEFAULT_DAILY_FOLDER.to_owned());
-        let repos_root = optional_field::<String>(&settings, "repos_root", &settings_path)
-            .and_then(|value| {
-                let path = expand_home(&value);
-                if path.is_none() {
-                    warn(
-                        &mut warnings,
-                        &settings_path,
-                        format!("ignoring repos_root {value:?}: use an absolute path or ~/…"),
-                    );
-                }
-                path
-            });
+        let daily_folder =
+            optional_field::<String>(&settings, "daily_folder", &settings_path, &mut warnings)
+                .and_then(|value| {
+                    let valid = valid_folder(&value);
+                    if !valid {
+                        warn(
+                            &mut warnings,
+                            &settings_path,
+                            format!("ignoring daily_folder {value:?}: use a vault-relative folder"),
+                        );
+                    }
+                    valid.then_some(value)
+                })
+                .unwrap_or_else(|| DEFAULT_DAILY_FOLDER.to_owned());
+        let repos_root =
+            optional_field::<String>(&settings, "repos_root", &settings_path, &mut warnings)
+                .and_then(|value| {
+                    let path = expand_home(&value);
+                    if path.is_none() {
+                        warn(
+                            &mut warnings,
+                            &settings_path,
+                            format!("ignoring repos_root {value:?}: use an absolute path or ~/…"),
+                        );
+                    }
+                    path
+                });
 
+        let theme = optional_field::<Theme>(&settings, "theme", &settings_path, &mut warnings)
+            .unwrap_or_default();
         let keymap_path = paths.vault_file(root.as_deref(), "keymap.json");
         let raw_keymap: KeymapFile =
             load_json(&keymap_path, "keymap", &mut warnings).unwrap_or_default();
         Self {
             settings: Settings {
                 vault: configured,
-                theme: optional_field::<Theme>(&settings, "theme", &settings_path)
-                    .unwrap_or_default(),
+                theme,
                 inbox,
                 daily_folder,
                 repos_root,
@@ -470,15 +471,16 @@ fn optional_field<T: DeserializeOwned>(
     settings: &Map<String, Value>,
     key: &str,
     path: &Path,
+    warnings: &mut Vec<String>,
 ) -> Option<T> {
     let value = settings.get(key)?;
     match serde_json_lenient::from_value::<Option<T>>(value.clone()) {
         Ok(value) => value,
         Err(error) => {
-            tracing::warn!(
-                path = %path.display(),
-                field = key,
-                "ignoring settings field; using its default: {error}"
+            warn(
+                warnings,
+                path,
+                format!("ignoring {key} {value}; using its default: {error}"),
             );
             None
         }
@@ -612,6 +614,30 @@ mod tests {
 
         assert_eq!(config.settings.theme, Theme::Light);
         assert_eq!(config.settings.vault, None);
+        assert_eq!(config.warnings.len(), 1, "{:?}", config.warnings);
+        assert!(config.warnings[0].contains("futureOption"));
+    }
+
+    #[test]
+    fn a_wrong_value_warns_and_keeps_the_default() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"theme":"Light","inbox":7}"#,
+        )
+        .expect("settings fixture");
+
+        let config = Config::load(&paths(temp.path()));
+
+        assert_eq!(config.settings.theme, Theme::Dark);
+        assert_eq!(config.settings.inbox, DEFAULT_INBOX);
+        assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
+        assert!(
+            config
+                .warnings
+                .iter()
+                .any(|w| w.contains("theme \"Light\""))
+        );
     }
 
     #[test]
@@ -627,6 +653,8 @@ mod tests {
 
         assert_eq!(config.settings.vault, Some(temp.path().join("vault")));
         assert_eq!(config.settings.theme, Theme::Dark);
+        // The bad theme and the dormant sync fields are reported, not fatal.
+        assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
     }
 
     #[test]

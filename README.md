@@ -82,7 +82,9 @@ falling back to the `ksic` config directory (`$XDG_CONFIG_HOME/ksic` on Linux, o
 `$KSIC_CONFIG_DIR` when set). `.ksic/projects.json` holds the project registry and
 `.ksic/workspace.json` the open tabs; only `workspace.json` is disposable.
 The files support JSONC comments and trailing commas. Missing or broken files fall
-back to defaults; the app never creates or rewrites them.
+back to defaults; a broken file, a wrong value, an unknown setting or keymap action shows
+a warning when the vault opens. The app only creates a file from Settings › Open, and
+never rewrites one it cannot parse.
 
 ```jsonc
 // settings.json

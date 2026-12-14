@@ -53,7 +53,10 @@ use zorite_editor::{EditorEvent, EditorState};
 gpui_kit::actions!(palette, [DismissPalette, OpenCommands, OpenNotes, Quit]);
 gpui_kit::actions!(search, [OpenSearch]);
 gpui_kit::actions!(vault, [ReloadNotes]);
-gpui_kit::actions!(view, [ShowNotes, ZoomIn, ZoomOut, ZoomReset]);
+gpui_kit::actions!(
+    view,
+    [ShowNotes, ZoomIn, ZoomOut, ZoomReset, ToggleFullScreen]
+);
 gpui_kit::actions!(
     note,
     [
@@ -111,7 +114,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 36] = [
+const COMMANDS: [(&str, CommandId); 37] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -152,6 +155,7 @@ const COMMANDS: [(&str, CommandId); 36] = [
     ("Toggle status bar", CommandId::ToggleStatusBar),
     ("Toggle readable line width", CommandId::ToggleReadableWidth),
     ("Toggle dark theme", CommandId::ToggleTheme),
+    ("Toggle full screen", CommandId::ToggleFullScreen),
     ("Change vault folder", CommandId::ChangeVault),
     ("Quit", CommandId::Quit),
 ];
@@ -215,6 +219,7 @@ enum CommandId {
     ToggleStatusBar,
     ToggleReadableWidth,
     ToggleTheme,
+    ToggleFullScreen,
     ChangeVault,
     Quit,
 }
@@ -262,6 +267,7 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
     zorite_editor::bind_keys(cx);
     let mut bindings = vec![
         KeyBinding::new("f5", TogglePreview, None),
+        KeyBinding::new("f11", ToggleFullScreen, None),
         KeyBinding::new("ctrl-enter", OpenLink, None),
         KeyBinding::new("ctrl-shift-enter", OpenInNewTab, None),
         KeyBinding::new("ctrl-w", CloseTab, None),
@@ -1338,7 +1344,18 @@ impl Shell {
         shell.start_watch(window, cx);
         // The strip reveals the selected tab on a click; a resize is not a click, so
         // a narrower window would hide the tab you are in.
-        cx.observe_window_bounds(window, |this, _, cx| {
+        let window_path = shell
+            .zoom_path
+            .as_ref()
+            .map(|path| path.with_file_name("window"));
+        cx.observe_window_bounds(window, move |this, window, cx| {
+            // shortcut: one small state write per resize or move event, debounce if a
+            // slow state directory makes it visible.
+            if let Some(path) = &window_path
+                && let Err(error) = std::fs::write(path, crate::window_text(window.window_bounds()))
+            {
+                tracing::warn!(%error, path = %path.display(), "could not save the window size");
+            }
             if let Some(index) = this.selected {
                 this.tab_scroll.scroll_to_item(index);
                 cx.notify();

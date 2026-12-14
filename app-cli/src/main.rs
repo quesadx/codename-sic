@@ -18,7 +18,7 @@ const SEARCH_LIMIT: usize = 20;
 #[derive(Parser)]
 #[command(name = "ksic", version, about, disable_help_subcommand = true)]
 struct Cli {
-    /// Vault folder; defaults to the current directory.
+    /// Vault folder; defaults to the vault in settings.json, else the current directory.
     #[arg(long, global = true, value_name = "DIR")]
     vault: Option<PathBuf>,
 
@@ -52,6 +52,8 @@ enum Command {
         command: IndexCommand,
     },
     /// Store, delete or inspect OS keyring secrets.
+    // Hidden while remote sync is dormant (D-0034); the commands still work.
+    #[command(hide = true)]
     Secret {
         #[command(subcommand)]
         command: SecretCommand,
@@ -117,6 +119,9 @@ fn parse_secret_kind(value: &str) -> Result<SecretKind, String> {
 }
 
 fn main() -> ExitCode {
+    // Parse first: `--help`, `--version` and usage errors exit before the runtime
+    // creates directories or log files.
+    let cli = Cli::parse();
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
         Err(err) => {
@@ -124,7 +129,6 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cli = Cli::parse();
 
     match run(&runtime.paths, &cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -148,12 +152,7 @@ fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
     if let Command::Secret { command } = &cli.command {
         return run_secret(command);
     }
-    let vault = match &cli.vault {
-        Some(path) => Vault::open(path)?,
-        None => {
-            Vault::open(std::env::current_dir().context("could not read the current directory")?)?
-        }
-    };
+    let vault = Vault::open(vault_dir(paths, cli)?)?;
     let index_path = paths.index_path(vault.root());
 
     match &cli.command {
@@ -171,6 +170,18 @@ fn run(paths: &AppPaths, cli: &Cli) -> anyhow::Result<()> {
             IndexCommand::Rebuild => rebuild(&vault, &index_path),
             IndexCommand::Rescan => rescan(&vault, &index_path),
         },
+    }
+}
+
+/// `--vault`, else the vault in settings.json, else the current directory.
+fn vault_dir(paths: &AppPaths, cli: &Cli) -> anyhow::Result<PathBuf> {
+    match cli
+        .vault
+        .clone()
+        .or_else(|| app_runtime::Config::load(paths).settings.vault)
+    {
+        Some(path) => Ok(path),
+        None => std::env::current_dir().context("could not read the current directory"),
     }
 }
 
@@ -347,6 +358,41 @@ fn one_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_hides_the_dormant_secret_commands() {
+        use clap::CommandFactory;
+        let help = Cli::command().render_long_help().to_string();
+        assert!(help.contains("search"), "{help}");
+        assert!(!help.contains("secret"), "{help}");
+        // Hidden, not removed.
+        assert!(Cli::try_parse_from(["ksic", "secret", "status"]).is_ok());
+    }
+
+    #[test]
+    fn the_configured_vault_is_the_default() {
+        let config = tempfile::tempdir().expect("config");
+        let vault = tempfile::tempdir().expect("vault");
+        std::fs::write(
+            config.path().join("settings.json"),
+            format!(r#"{{"vault":{:?}}}"#, vault.path().to_str().expect("utf-8")),
+        )
+        .expect("settings");
+        let paths = AppPaths::from_dirs(
+            config.path().to_path_buf(),
+            config.path().join("data"),
+            config.path().join("state"),
+        );
+        let cli = Cli::try_parse_from(["ksic", "note", "ls"]).expect("parse");
+        assert_eq!(vault_dir(&paths, &cli).expect("vault"), vault.path());
+        run(&paths, &cli).expect("lists the configured vault");
+        let cli =
+            Cli::try_parse_from(["ksic", "--vault", "/elsewhere", "note", "ls"]).expect("parse");
+        assert_eq!(
+            vault_dir(&paths, &cli).expect("vault"),
+            PathBuf::from("/elsewhere")
+        );
+    }
 
     #[test]
     fn secret_commands_round_trip_against_the_mock_store() {

@@ -15,8 +15,8 @@ use std::borrow::Cow;
 
 use app_runtime::AppPaths;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext, Bounds, Global, SharedString, TitlebarOptions, WindowBounds,
-    WindowKind, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext, Bounds, Global, Pixels, SharedString, TitlebarOptions,
+    WindowBounds, WindowKind, WindowOptions, point, px, size,
 };
 
 /// The kit's component icon subset plus the Lucide icons ksic's own panes use.
@@ -173,7 +173,10 @@ fn open_workspace(
     let index_path = Some(paths.index_path(&vault));
     let zoom_path = Some(paths.state_dir().join("zoom"));
     let sidebar_width_path = Some(paths.state_dir().join("sidebar-width"));
-    let opened = gpui_kit::open_window(workspace_options(cx), cx, move |window, cx| {
+    let saved = std::fs::read_to_string(paths.state_dir().join("window"))
+        .ok()
+        .and_then(|text| parse_window(&text));
+    let opened = gpui_kit::open_window(workspace_options(saved, cx), cx, move |window, cx| {
         let shell = cx.new(|cx| {
             shell::Shell::new(
                 Some(vault),
@@ -210,14 +213,23 @@ fn open_workspace(
     .detach();
 }
 
-fn workspace_options(cx: &mut App) -> WindowOptions {
-    let bounds = Bounds::centered(
-        None,
-        size(px(scale::WORKSPACE_W), px(scale::WORKSPACE_H)),
-        cx,
-    );
+fn workspace_options(saved: Option<WindowBounds>, cx: &mut App) -> WindowOptions {
+    let displays: Vec<_> = cx
+        .displays()
+        .iter()
+        .map(|display| display.bounds())
+        .collect();
+    let bounds = saved
+        .and_then(|saved| fitted(saved, &displays))
+        .unwrap_or_else(|| {
+            WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(scale::WORKSPACE_W), px(scale::WORKSPACE_H)),
+                cx,
+            ))
+        });
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_bounds: Some(bounds),
         // Below this the calendar and project headers wrap and the
         // sidebar can no longer show a readable list.
         window_min_size: Some(size(px(scale::WORKSPACE_MIN_W), px(scale::WORKSPACE_MIN_H))),
@@ -228,6 +240,57 @@ fn workspace_options(cx: &mut App) -> WindowOptions {
         app_id: Some("ksic".into()),
         ..Default::default()
     }
+}
+
+/// The workspace window as `<windowed|maximized> x y width height` in logical pixels.
+/// Full screen is saved as its windowed bounds, so the app never reopens covering
+/// the screen.
+pub(crate) fn window_text(bounds: WindowBounds) -> String {
+    let (kind, bounds) = match bounds {
+        WindowBounds::Maximized(bounds) => ("maximized", bounds),
+        WindowBounds::Windowed(bounds) | WindowBounds::Fullscreen(bounds) => ("windowed", bounds),
+    };
+    format!(
+        "{kind} {} {} {} {}\n",
+        f32::from(bounds.origin.x),
+        f32::from(bounds.origin.y),
+        f32::from(bounds.size.width),
+        f32::from(bounds.size.height)
+    )
+}
+
+fn parse_window(text: &str) -> Option<WindowBounds> {
+    let mut parts = text.split_whitespace();
+    let kind = parts.next()?;
+    let mut number = || {
+        parts
+            .next()?
+            .parse::<f32>()
+            .ok()
+            .filter(|value| value.is_finite())
+    };
+    let (x, y, width, height) = (number()?, number()?, number()?, number()?);
+    let bounds = Bounds::new(point(px(x), px(y)), size(px(width), px(height)));
+    match kind {
+        "windowed" => Some(WindowBounds::Windowed(bounds)),
+        "maximized" => Some(WindowBounds::Maximized(bounds)),
+        _ => None,
+    }
+}
+
+/// Saved bounds that still fit: at least the minimum size, starting on a display and
+/// no larger than it. A monitor that was unplugged or shrank falls back to the default.
+fn fitted(saved: WindowBounds, displays: &[Bounds<Pixels>]) -> Option<WindowBounds> {
+    let bounds = saved.get_bounds();
+    let min = size(px(scale::WORKSPACE_MIN_W), px(scale::WORKSPACE_MIN_H));
+    let fits = bounds.size.width >= min.width
+        && bounds.size.height >= min.height
+        && displays.iter().any(|display| {
+            display.contains(&bounds.origin)
+                && bounds.size.width <= display.size.width
+                && bounds.size.height <= display.size.height
+        });
+    fits.then_some(saved)
 }
 
 fn onboarding_options(cx: &mut App) -> WindowOptions {
@@ -266,6 +329,41 @@ mod tests {
         assert!(informational(Some(OsStr::new("-h"))).is_some_and(|text| text.contains("Usage")));
         assert_eq!(informational(Some(OsStr::new("/notes"))), None);
         assert_eq!(informational(None), None);
+    }
+
+    #[test]
+    fn a_saved_window_round_trips_and_restores_only_where_it_fits() {
+        let saved = WindowBounds::Windowed(Bounds::new(
+            point(px(100.), px(50.)),
+            size(px(1000.), px(700.)),
+        ));
+        assert_eq!(parse_window(&window_text(saved)), Some(saved));
+        let maximized = WindowBounds::Maximized(saved.get_bounds());
+        assert_eq!(parse_window(&window_text(maximized)), Some(maximized));
+        // Full screen comes back as a window.
+        let full = WindowBounds::Fullscreen(saved.get_bounds());
+        assert_eq!(parse_window(&window_text(full)), Some(saved));
+        assert_eq!(parse_window("windowed 1 2 three 4"), None);
+        assert_eq!(parse_window("windowed 1 2 NaN 4"), None);
+        assert_eq!(parse_window(""), None);
+
+        let display = Bounds::new(point(px(0.), px(0.)), size(px(1920.), px(1080.)));
+        assert_eq!(fitted(saved, &[display]), Some(saved));
+        // Off every display, too large for it, below the minimum, or no display.
+        let off = WindowBounds::Windowed(Bounds::new(
+            point(px(3000.), px(0.)),
+            size(px(1000.), px(700.)),
+        ));
+        assert_eq!(fitted(off, &[display]), None);
+        let large = WindowBounds::Windowed(Bounds::new(
+            point(px(0.), px(0.)),
+            size(px(2500.), px(700.)),
+        ));
+        assert_eq!(fitted(large, &[display]), None);
+        let tiny =
+            WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size(px(200.), px(100.))));
+        assert_eq!(fitted(tiny, &[display]), None);
+        assert_eq!(fitted(saved, &[]), None);
     }
 
     #[test]
