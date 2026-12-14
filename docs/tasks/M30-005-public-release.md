@@ -2,9 +2,9 @@
 id: M30-005
 title: Public preview release
 phase: M30
-status: todo
+status: doing
 depends_on: [M30-001, M30-002, M30-003, M30-004]
-branch: ""
+branch: "task/M30-005-public-release"
 ---
 
 ## Goal
