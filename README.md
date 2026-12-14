@@ -31,9 +31,9 @@ Lightweight and fast is a feature. Measured on a Ryzen 5 7530U, release build, a
 
 | | |
 |---|---:|
-| Launch to first frame (software GPU, so an upper bound) | 275 ms |
+| Launch to first frame | 170 ms |
 | Idle CPU | < 1% |
-| Private memory, idle (`RssAnon`) | 24 MB |
+| Private memory (`RssAnon`), idle / after switching views | 26 / 33 MB |
 | Frame time, 10 KB / 200 KB note | 0.8 / 7.4 ms |
 
 Every number, method and change is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and

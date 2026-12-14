@@ -5,6 +5,89 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 2 - 2026-12-14 (task M32-002)
+
+### Result
+
+Release (fat LTO), real GPU (RADV), 3 runs each; "in use" is six Tasks ↔ Home switches on
+the 5,000-note vault:
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| `RssAnon`, in use (5,000 notes) | 52-60 MB | 32-33 MB | **-40%** |
+| `RssAnon`, idle, 5,000 notes | 26.8-27.8 MB | 25.8-26.7 MB | -1 MB |
+| `RssAnon`, idle, 5 notes | 17.4 MB | 17.2 MB | 0 |
+| `RssFile`, idle | 81 MB | 81 MB | 0 |
+| Launch to first render (real GPU, 5,000 notes) | about 170 ms | about 170 ms | 0 |
+
+Idle grew since Run 1 (16.5 → 17.4 MB small, 24.3 → 27 MB big) with M18-M31's features;
+PERFORMANCE.md Run 5 also removed an idle watcher loop that held about 29 MB more under
+llvmpipe.
+
+### Environment and method
+
+- Same host as Run 1. The app runs on a private headless sway
+  (`WLR_BACKENDS=headless`), which uses the real GPU and never shows a window on the
+  desktop; `wtype` drives keys, `grim` takes screenshots, and `/proc/<pid>/status` gives
+  `RssAnon`/`RssFile`. Xephyr is not used: it forces llvmpipe (Run 1's note).
+- Heap: `heaptrack --record-only` (a vault holding a git repository cuts the trace short
+  when ksic spawns `git`, so the large fixture had no repository). Allocator questions:
+  `MALLOC_ARENA_MAX`, glibc tunables and a test-only `LD_PRELOAD` shim calling
+  `malloc_trim(0)`. GPU memory: `drm-total-*` in `/proc/<pid>/fdinfo`.
+- Run-to-run spread is about ±1 MB idle and several MB in use, so every row is 3 runs.
+
+### Where the memory is (idle, 5-note vault, 17-19 MB `RssAnon`)
+
+| Bucket | Size | Owner |
+|---|---:|---|
+| Live heap | ~9.7 MB | RADV command buffers 2.6, GPUI app state 2.1, naga shader IR 0.8, fonts 0.4, layout and paint ~1.5, software Vulkan ICD 0.3 |
+| Relocated data of the binary and libraries | ~6.4 MB | ksic 3.0 (PIE `.data.rel.ro`), `libLLVM` 2.1 (RADV links it), Vulkan ICDs 1.3 |
+| Thread stacks, arenas, driver mappings | the rest | 29 threads (12 GPUI workers) |
+
+GPU memory (not in `RssAnon`): about 50 MB VRAM and 10 MB GTT, the same for 5 or 5,000
+notes; swapchain, depth texture, atlases and the instance buffer at 1440×900.
+
+On the 5,000-note vault the live heap adds about 5 MB: the 10,000-task list Home reads
+(2.2 MB), the SQLite page cache (0.7 MB), note lists and layout.
+
+### Applied
+
+#### RAM-005 - one glibc malloc arena (D-0056)
+
+- **What:** the Nix wrapper sets `MALLOC_ARENA_MAX=1` (`--set-default`, so a user's own
+  value wins). It covers `nix run`, `nix profile` and `scripts/install.sh`.
+- **Why:** each background load (task list, index rescans, search) lands on one of GPUI's
+  worker threads, and glibc gives each thread its own arena. Each arena kept a peak-sized
+  copy: switching views crept 27 → 52-60 MB. A `malloc_trim` shim held the same run at
+  28-33 MB, so the growth was freed memory, not live data. One arena reuses it.
+- **Measured:** in use 52-60 → 32-33 MB; idle -1 MB on the big vault. Process CPU over the
+  switching run 310-331 → 333-367 ticks, inside the spread; `MALLOC_ARENA_MAX=2` measured
+  36-37 MB with the same CPU. First render unchanged (about 170 ms both ways, 10 runs).
+- **Where:** `flake.nix`, [D-0056](decisions/0056-one-malloc-arena.md).
+- **Limit:** a binary started without the wrapper (`cargo run`) keeps glibc's default.
+
+### Measured, waiting on a decision
+
+| Idea | Result | What it needs |
+|---|---|---|
+| wgpu-hal allocates Vulkan command buffers 2 at a time instead of 16 (`ALLOCATION_GRANULARITY`) | idle `RssAnon` 18.0 → 16.3 MB (-1.8 MB, -10%), 3 runs each | a third vendored crate (`wgpu-hal` 30.0.2) with a one-line patch; a stack change, so the user's go-ahead and an ADR |
+
+### Tried and rejected
+
+| Idea | Result | Why not |
+|---|---|---|
+| Call `malloc_trim(0)` after big loads | -0.8 MB idle; in use similar to RAM-005 | needs `unsafe` FFI (forbidden in our crates); the one-arena setting gets the same result without code |
+| `glibc.malloc.trim_threshold=0`, lower `mmap_threshold` | -0.9 MB idle | the growth is in other arenas, not the top of the main heap |
+| Closing tabs to free memory | closing 40 tabs left `RssAnon` higher | not a leak: a probe showed the closed editor and preview entities are dropped; the rise was arena retention (RAM-005) |
+| Load only the Vulkan ICD in use (`VK_LOADER_DRIVERS_SELECT`) | about 1 MB | `libLLVM` stays (RADV links it) and the software fallback is lost (Run 1) |
+| Non-PIE binary to skip 3 MB of relocations | not built | gives up ASLR for an app that parses untrusted files |
+| Fewer swapchain images (`desired_maximum_frame_latency: 1`) | not built | about 5 MB of GPU memory against frame pacing |
+
+### Not measured
+
+- Intel and NVIDIA drivers, macOS and Windows (as in Run 1).
+- Sessions longer than the scripted runs (minutes, not hours).
+
 ## Run 1 - 2026-12-13 (task M16-006)
 
 ### Result

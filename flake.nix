@@ -77,7 +77,10 @@
               install -Dm644 resources/ksic.desktop $out/share/applications/ksic.desktop
               install -Dm644 resources/branding/ksic/original/vector/ksic_original.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
 
+              # One glibc malloc arena: per-thread arenas each kept a peak copy of
+              # background loads (D-0056).
               wrapProgram $out/bin/ksic \
+                --set-default MALLOC_ARENA_MAX 1 \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath (runtimeLibs pkgs)} \
                 --run '${openglRun}'
             '';
