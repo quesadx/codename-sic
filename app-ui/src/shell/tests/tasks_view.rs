@@ -27,7 +27,8 @@ fn filters_select_tasks_by_status_and_due_date() {
             .collect()
     };
 
-    assert_eq!(listed(TaskFilter::Today), [2]);
+    // Today is due today or late, as on Home; Overdue is only the late part.
+    assert_eq!(listed(TaskFilter::Today), [0, 2]);
     assert_eq!(listed(TaskFilter::Upcoming), [3, 4]);
     assert_eq!(listed(TaskFilter::Overdue), [0]);
     assert_eq!(listed(TaskFilter::NoDate), [6]);
@@ -209,7 +210,7 @@ fn each_filter_lists_its_tasks_and_enter_opens_the_note(cx: &mut TestAppContext)
             window.find("task-1").label(),
             Some(format!("[ ] today task - alpha - {}", short(&today)).as_str())
         );
-        assert!(window.try_find("task-0").is_none(), "overdue is not today");
+        assert!(window.try_find("task-0").is_some(), "late work stays in Today");
         assert!(window.try_find("task-2").is_none(), "tomorrow is not today");
         let status = window.find("status-vault");
         let status = status.label().expect("status label");
@@ -1576,8 +1577,9 @@ fn due_commands_are_offered_only_with_a_listed_task_in_reach(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(cx.update(|cx| shell.read(cx).task_commands().is_empty()));
 
-    // Today lists nothing here, so there is no row for a command to act on.
+    // Upcoming lists nothing here, so there is no row for a command to act on.
     open_tasks_tab(handle, cx);
+    shell.update(cx, |shell, cx| shell.set_task_filter(TaskFilter::Upcoming, cx));
     assert!(cx.update(|cx| shell.read(cx).task_commands().is_empty()));
 
     shell.update(cx, |shell, cx| {

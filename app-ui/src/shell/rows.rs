@@ -105,7 +105,8 @@ pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -
     let open = task.status == TaskStatus::Todo.as_str();
     let due = task.due.as_deref();
     match filter {
-        TaskFilter::Today => open && due == Some(today),
+        // Today is what needs doing now, as on Home: due today or already late.
+        TaskFilter::Today => open && due.is_some_and(|due| due <= today),
         TaskFilter::Upcoming => open && due.is_some_and(|due| due > today),
         TaskFilter::Overdue => open && due.is_some_and(|due| due < today),
         TaskFilter::NoDate => open && due.is_none(),
