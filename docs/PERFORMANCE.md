@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work. This is Run 4 (2026-12-09); earlier
+Append-only record of measured performance work. This is Run 5 (2026-12-14); earlier
 run entries are kept below. Each run starts by re-measuring, verifies ideas against the
 current code, and never deletes an entry.
 
@@ -56,6 +56,9 @@ current code, and never deletes an entry.
 | App `RssAnon`, one 5 MB note tab (release) | — | 162.8 MB | 156.4 MB | −3.9% |
 | Preview, 280 KB / 10,000-item list note (release) | — | 493.1 MB | 43.8 MB | −91.1% |
 | Preview, 1.06 MB / 38,000-item list note (release) | — | 1764.6 MB | 53.3 MB | −97.0% |
+| Idle CPU, 5,000-note vault with a git repo (Run 5, Xephyr) | — | 425 ticks / 5 s | 3 ticks / 5 s | −99% |
+| Idle vault directory opens (Run 5) | — | ~800 / s | 0 | −100% |
+| Process start to first shell render (Run 5, Xephyr/llvmpipe) | — | 370 ms | 275 ms | −26% |
 
 Run 2 re-baselined the new metrics before changing code; for those rows the "Previous
 run" column holds the Run 2 starting measurement. Run 4 does the same for memory: the
@@ -224,6 +227,33 @@ Run 2 makes the word count and dirty reads O(1).
   reload tests pass.
 - **Commit:** working tree.
 
+### PERF-010 — the watcher ignores read events
+
+- **Run:** 5. **Area:** idle CPU, battery, background hitches.
+- **What:** `app_runtime::watch::collect` skips `EventKind::Access` events. `notify` 8
+  reports opens and closes, and the watcher counted them as changes: a folder opened by
+  the rescan's own walk asked for another rescan, and every batch also ran the shell's
+  `external_change` (a full vault walk plus a re-read of each open tab on the UI thread).
+  The loop never stopped while the app was open. Writes still arrive as `Modify`,
+  `Create`, `Remove` and renames.
+- **Files:** `app-runtime/src/watch.rs` (test `watch_ignores_reads`).
+- **Measured (release, Xephyr, 5,000 notes plus a cloned git repo, 20 s after start):**
+  idle CPU 425 → 3 ticks per 5 s (about 85% of a core → under 1%); `inotifywait` saw
+  about 800 directory opens per second in the vault before and none after; `RssAnon`
+  about 78 → 49 MB under llvmpipe.
+
+### PERF-011 — arm the vault watcher off the UI thread
+
+- **Run:** 5. **Area:** startup.
+- **What:** `Shell::start_watch` starts `VaultWatcher` (index open plus one inotify
+  watch per folder, hidden ones included) in `background_spawn` and installs it when it
+  is armed; a `watch_id` drops a start that a vault switch made stale. The worker's own
+  catch-up rescan already covers the gap before the watch is armed.
+- **Files:** `app-ui/src/shell/mod.rs`.
+- **Measured:** timing marks in `Shell::new`: 121 ms total, of which 97 ms was arming the
+  watcher (the vault walk was 12 ms). Process start to first shell render (log marks,
+  6 runs each, release without LTO, Xephyr): 350-382 ms → 262-289 ms.
+
 ## Tried and rejected
 
 | Idea | Run | Why not |
@@ -233,6 +263,7 @@ Run 2 makes the word count and dirty reads O(1).
 | Dirty flag fed by `InputEvent::Change` | 1 | Changes undo-to-clean semantics; M8-008 assigned that coordination to M8-002. The allocation-free rope compare keeps today's semantics. Run 2 revisited this as PERF-006 with an explicit undo/redo capture; the plain Change latch is still rejected. |
 | Cache the task list's `Rc<Vec<Size>>` between frames | 1 | Building 10,000 sizes per frame stayed inside the 11.8 ms total; extra state is not justified yet. |
 | Parallelize the parse phase of `Index::rebuild` | prior (M8-008) | The parse phase was 308 ms of a 2,212 ms rebuild; the ceiling is too low for the complexity. |
+| Cache word/char counts and dirty per edit instead of per frame | 5 | Release: 0.02 ms at 10 KB, 0.42 ms at 200 KB, 2.5 ms at 1 MB per frame, against 7.4 ms / 37 ms for the editor's own layout. Not worth the state. |
 | Clear the preview state when leaving preview | 4 | `set_text("")` freed the parsed document, but the allocator kept the blocks resident: 85.9 MB before and after leaving preview, and re-entry would reparse instead of hitting `set_text`'s unchanged-text early return. The line guard bounds the state instead. |
 
 ## Backlog
@@ -267,6 +298,17 @@ Run 2 makes the word count and dirty reads O(1).
 - **Revisit the preview line limit** when the pinned `TextView` stops costing about
   45 KB per block (a gpui-kit upgrade or a virtualized preview renderer). Then the
   guard can go or move much higher.
+
+- **Virtualize the outline panel.** Every heading builds a row each frame, about 11 µs
+  per heading (release): 300 headings ≈ 3 ms, 2,000 headings ≈ 21 ms. Use the tree's
+  `v_virtual_list` pattern if heading-heavy notes become common.
+- **Large-note frames are zorite's layout.** Release full frame 0.84 ms at 10 KB,
+  7.4 ms at 200 KB, 37 ms at 1 MB; the shell is under 5% of it. Needs a zorite change.
+- **`external_change` walks the vault and re-reads open tabs on the UI thread** (about
+  12 ms on 5,000 notes). Since PERF-010 it runs only on real outside edits; move the walk
+  to a background task if `git pull` on a large vault shows a hitch.
+- **GPU start.** Under Xephyr, adapter probing and pipeline setup take about 250 ms of
+  the 275 ms to first render (llvmpipe); not measured on the real GPU this run.
 
 ## Run log
 
@@ -350,3 +392,21 @@ Run 2 makes the word count and dirty reads O(1).
   per preview block) plus deliberate pane caches; both are in the backlog with measured
   ceilings.
 
+
+### Run 5 — 2026-12-14
+
+- **Starting state:** `main` at `b399881` (after M9-M31: zorite editor, garden, smooth
+  wheel scrolling).
+- **Method:** release under a private Xephyr (llvmpipe, so GPU numbers are high), a
+  5,000-note vault with a cloned git repo, per-thread CPU from `/proc/<pid>/task`,
+  `inotifywait` on the vault, temporary log marks for startup, and a throwaway headless
+  frame probe (release, no LTO; 10 KB / 200 KB / 1 MB notes). `perf` is blocked on this
+  host (`perf_event_paranoid=2`). Probes are not kept in the tree.
+- **Baseline measured:** idle CPU 85% of a core in `ksic-index-watch` plus the UI
+  thread; first render 370 ms, of which `Shell::new` 121 ms (watcher 97 ms).
+- **Applied:** PERF-010 (watcher read-event loop), PERF-011 (watcher off the UI thread).
+- **Verification:** `scripts/check.sh` green (795 tests); new test `watch_ignores_reads`;
+  the existing watcher tests still see creates, edits and renames.
+- **Why stop:** idle is now idle and startup's app-side work is about 25 ms. What is left
+  per frame is the pinned editor's layout for large notes and the outline row cost on
+  heading-heavy notes; both are in the backlog with numbers.

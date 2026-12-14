@@ -70,5 +70,6 @@ Every phase below is done. The task files are the evidence.
 | M29 | Release completeness: data safety and dead ends across the app | 2026-12-14 |
 | M30 | Preview release: clean-vault walk, crash safety, odd vaults, Nix install, audits | 2026-12-14 (publish pending) |
 | M31 | Docs cleanup: one architecture doc, short plan, archive | 2026-12-14 |
+| M32 | Performance run 5: idle watcher loop fixed, watcher armed off the first frame | 2026-12-14 |
 
 Finished plans and spikes are in [archive/](archive/).
