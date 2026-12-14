@@ -133,6 +133,8 @@ pub(super) struct Layout {
     pub(super) readable_width: bool,
     /// The right panel (Backlinks and Outline) is open; it still hides on a view tab.
     pub(super) right_panel: bool,
+    /// Mouse-wheel steps glide instead of jumping.
+    pub(super) smooth_scroll: bool,
 }
 
 impl Default for Layout {
@@ -143,6 +145,7 @@ impl Default for Layout {
             status_bar: true,
             readable_width: true,
             right_panel: false,
+            smooth_scroll: true,
         }
     }
 }
@@ -166,6 +169,7 @@ impl Layout {
                 ("status_bar", value) => layout.status_bar = value != "0",
                 ("readable_width", value) => layout.readable_width = value != "0",
                 ("right_panel", value) => layout.right_panel = value == "1",
+                ("smooth_scroll", value) => layout.smooth_scroll = value != "0",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
                 _ => {}
@@ -180,11 +184,12 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nsmooth_scroll={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
             u8::from(self.readable_width),
             u8::from(self.right_panel),
+            u8::from(self.smooth_scroll),
         )
     }
 
@@ -269,6 +274,13 @@ impl Shell {
         self.layout.save(self.layout_path.as_deref());
         cx.notify();
     }
+
+    /// Glide mouse-wheel steps, or let them jump.
+    pub(super) fn toggle_smooth_scroll(&mut self, cx: &mut Context<Self>) {
+        self.layout.smooth_scroll = !self.layout.smooth_scroll;
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
@@ -283,6 +295,7 @@ mod tests {
             status_bar: false,
             readable_width: false,
             right_panel: true,
+            smooth_scroll: false,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
         assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
@@ -291,5 +304,7 @@ mod tests {
         assert!(!Layout::parse("readable_width=0\n").readable_width);
         // The panel is opt-in: a file from before it keeps it closed.
         assert!(!Layout::parse("sidebar=1\n").right_panel);
+        // Smooth scrolling is opt-out: an older file keeps it on.
+        assert!(Layout::parse("sidebar=1\n").smooth_scroll);
     }
 }

@@ -548,6 +548,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Projects",
                 "Reading view",
                 "Readable line width",
+                "Smooth scrolling",
                 "Backlinks, outline and events",
                 "Sidebar",
                 "Status bar",
@@ -952,4 +953,46 @@ fn a_resized_window_saves_its_size(cx: &mut TestAppContext) {
 
     let saved = fs::read_to_string(state.path().join("window")).expect("saved window");
     assert!(saved.contains(" 1000 700"), "{saved}");
+}
+
+#[gpui_kit::test]
+fn wheel_steps_glide_unless_smooth_scrolling_is_off(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("long.md"), &"line\n\n".repeat(400));
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let wheel = gpui_kit::ScrollDelta::Lines(point(0., -3.));
+    let offset =
+        |cx: &mut TestAppContext| cx.update(|cx| shell.read(cx).note_at(0).scroll.offset().y);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll("note-editor", wheel, cx);
+    })
+    .expect("one wheel step");
+    // The jump is taken back and replayed over the entrance figure.
+    assert!(offset(cx) > px(-1.), "the step jumped: {:?}", offset(cx));
+    let mut settled = px(0.);
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(5));
+        cx.update_window(handle, |_, window, cx| {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        })
+        .expect("a glide frame");
+        settled = offset(cx);
+    }
+    assert!(settled < px(-20.), "the glide did not arrive: {settled:?}");
+
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_smooth_scroll(cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll("note-editor", wheel, cx);
+    })
+    .expect("a step with smooth scrolling off");
+    assert!(
+        offset(cx) < settled - px(20.),
+        "the step did not jump: {:?} from {settled:?}",
+        offset(cx)
+    );
 }

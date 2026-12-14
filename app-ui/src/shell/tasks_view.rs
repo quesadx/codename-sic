@@ -161,6 +161,9 @@ impl Shell {
                     this.set_task_grouping(next, cx);
                 },
             ))
+            // The create action sits at the trailing edge, as New event and New
+            // project do in their headers.
+            .child(div().flex_1())
             .child(
                 // One prompt takes tasks and events, so the label names neither.
                 Button::new("task-capture")
@@ -271,6 +274,9 @@ impl Shell {
                 let list_rows = rows.clone();
                 let list = div()
                     .id("task-list")
+                    .map(|list| {
+                        motion::smooth_wheel(list, &self.task_scroll, self.layout.smooth_scroll)
+                    })
                     .flex_1()
                     .min_h_0()
                     .flex()

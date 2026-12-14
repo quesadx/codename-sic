@@ -523,6 +523,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_readable_width(cx);
                     }
+                    CommandId::ToggleSmoothScroll => {
+                        self.close_palette(window, cx);
+                        self.toggle_smooth_scroll(cx);
+                    }
                     CommandId::ToggleTheme => {
                         self.close_palette(window, cx);
                         self.toggle_theme(cx);
@@ -780,43 +784,43 @@ impl Shell {
                 })),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {
-                    Some(folder) => format!("New note in {folder}"),
-                    None => "New note at the vault root".to_owned(),
+                    Some(folder) => format!("Note name - in {folder}"),
+                    None => "Note name - at the vault root".to_owned(),
                 };
                 prompt_command(&palette.state, placeholder, "Create note")
             }
             PaletteMode::NewFolder => {
                 let placeholder = match &palette.target {
-                    Some(folder) => format!("New folder in {folder}"),
-                    None => "New folder at the vault root".to_owned(),
+                    Some(folder) => format!("Folder name - in {folder}"),
+                    None => "Folder name - at the vault root".to_owned(),
                 };
                 prompt_command(&palette.state, placeholder, "Create folder")
             }
             PaletteMode::NewProject => prompt_command(
                 &palette.state,
-                "Project name, or Course mon,wed 10:00-11:30 until 2027-05-30",
+                "Project name - optionally mon,wed 10:00-11:30 until 2027-05-30",
                 "Create project",
             ),
             PaletteMode::UseFolder => prompt_command(
                 &palette.state,
-                "Vault folder path to use as a project",
+                "Folder path - inside this vault",
                 "Use folder as project",
             ),
             PaletteMode::ProjectDescription => prompt_command(
                 &palette.state,
-                "A short description of the project; empty clears it",
+                "Description - empty clears it",
                 "Save description",
             ),
             PaletteMode::MoveEntry => {
                 let placeholder = match &palette.target {
-                    Some(path) => format!("Move {path} to folder; empty for the vault root"),
-                    None => "Move to folder; empty for the vault root".to_owned(),
+                    Some(path) => format!("Folder path - empty moves {path} to the vault root"),
+                    None => "Folder path - empty for the vault root".to_owned(),
                 };
                 prompt_command(&palette.state, placeholder, "Move")
             }
             PaletteMode::RenameNote => {
                 let placeholder = match &palette.target {
-                    Some(path) => format!("New name for {path}"),
+                    Some(path) => format!("New name - for {path}"),
                     None => "New name".to_owned(),
                 };
                 prompt_command(&palette.state, placeholder, "Rename")
@@ -836,7 +840,7 @@ impl Shell {
                 };
                 prompt_command(
                     &palette.state,
-                    format!("Add a task or event to {name}"),
+                    format!("Task or event - added to {name}"),
                     action,
                 )
                 .on_query(move |_, _, cx| {
@@ -845,12 +849,12 @@ impl Shell {
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,
-                "Path to an .ics file to import",
+                "File path - the .ics to import",
                 "Import file",
             ),
             PaletteMode::ExportIcs => prompt_command(
                 &palette.state,
-                "Path for the exported .ics file",
+                "File path - where to save the .ics",
                 "Export calendar",
             ),
         };

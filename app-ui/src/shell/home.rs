@@ -278,7 +278,9 @@ impl Shell {
             .w_full()
             .max_w(rems(scale::NOTE_MEASURE))
             .mx_auto()
-            .px(rems(scale::NOTE_PAD))
+            // Rows pad their text by X3 for the hover fill; take it back here so
+            // Home's text lines up with a note's.
+            .px(rems(scale::NOTE_PAD - scale::X3))
             .py_6()
             .flex()
             .flex_col()
@@ -549,7 +551,7 @@ impl Shell {
             .test_support()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .map(|area| self.scroll_area(area, "home"))
             .child(column)
             .into_any_element()
     }

@@ -1308,7 +1308,7 @@ impl Shell {
                                                         .child(
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
-                                                                    "Categories (comma-separated)",
+                                                                    "Categories",
                                                                     "calendar-editor-categories",
                                                                     Input::new(&editor.categories)
                                                                         .aria_label(
@@ -1324,7 +1324,7 @@ impl Shell {
                                                                 .flex_1()
                                                                 .min_w(field_min)
                                                                 .child(field(
-                                                                "Link (project, note or folder)",
+                                                                "Link",
                                                                 "calendar-editor-link",
                                                                 Select::new(&editor.link)
                                                                     .w_full()
@@ -1336,7 +1336,7 @@ impl Shell {
                                                                     ))
                                                                     .placeholder("No link")
                                                                     .search_placeholder(
-                                                                        "Search projects and notes",
+                                                                        "Search projects, notes and folders",
                                                                     )
                                                                     .cleanable(true)
                                                                     .accessibility_label(
@@ -1807,7 +1807,7 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
+                    .map(|area| self.scroll_area(area, "calendar-day-list"))
                     .children(body),
             )
             .into_any_element()
@@ -2134,7 +2134,9 @@ impl Shell {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .overflow_y_scroll()
+                            .map(|area| {
+                                self.scroll_area(area, format!("calendar-week-events-{date}"))
+                            })
                             .children(children),
                     ),
             );
@@ -2303,7 +2305,11 @@ pub(super) fn new_calendar_editor(
         .time
         .map(|time| time.strftime("%H:%M").to_string())
         .unwrap_or_default();
-    let title = cx.new(|cx| InputState::new(window, cx).default_value(fields.summary));
+    let title = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("Required")
+            .default_value(fields.summary)
+    });
     let time = cx.new(|cx| {
         InputState::new(window, cx)
             .placeholder("All day")
@@ -2318,14 +2324,21 @@ pub(super) fn new_calendar_editor(
             .placeholder("No end")
             .default_value(end)
     });
-    let categories =
-        cx.new(|cx| InputState::new(window, cx).default_value(fields.categories.join(", ")));
-    let location =
-        cx.new(|cx| InputState::new(window, cx).default_value(fields.location.unwrap_or_default()));
+    let categories = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("None - separate with commas")
+            .default_value(fields.categories.join(", "))
+    });
+    let location = cx.new(|cx| {
+        InputState::new(window, cx)
+            .placeholder("None")
+            .default_value(fields.location.unwrap_or_default())
+    });
     // Enter breaks the line in Notes; Ctrl+Enter still saves through PressEnter.
     let notes = cx.new(|cx| {
         TextareaState::new(window, cx)
             .auto_grow(2, 6)
+            .placeholder("None")
             .default_value(fields.description.unwrap_or_default())
     });
     let mut events = Vec::with_capacity(6);

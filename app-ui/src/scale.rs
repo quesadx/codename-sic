@@ -75,6 +75,8 @@ pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS;
 pub(crate) const BASE_PX: f32 = 16.0;
 /// Marks and chrome bars as raw pixels, for the kit components that size in px.
 pub(crate) const BAR_PX: f32 = BAR * BASE_PX;
+/// The kit input's medium text inset, for a field drawn beside a kit input.
+pub(crate) const INPUT_PAD_PX: f32 = 10.0;
 pub(crate) const SIDEBAR_PX: f32 = SIDEBAR * BASE_PX;
 pub(crate) const LOGO_PX: f32 = LOGO * BASE_PX;
 /// The kit's mono token, at the one size the app reads text at: the editor's

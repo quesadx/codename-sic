@@ -606,6 +606,7 @@ impl Shell {
                 let click_layout = view.layout.clone();
                 let click_bounds = view.bounds.clone();
                 let scroll = view.scroll.clone();
+                let smooth = self.layout.smooth_scroll;
 
                 let mut content = div()
                     .id("garden")
@@ -769,6 +770,7 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&scroll)
+                    .map(|area| super::motion::smooth_wheel(area, &scroll, smooth))
                     .child(content)
                     .into_any_element()
             }

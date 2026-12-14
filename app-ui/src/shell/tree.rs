@@ -381,6 +381,9 @@ impl Shell {
             div()
                 .id("note-list")
                 .test_support()
+                .map(|list| {
+                    motion::smooth_wheel(list, &self.tree_scroll, self.layout.smooth_scroll)
+                })
                 .flex_1()
                 .min_h_0()
                 .flex()

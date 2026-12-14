@@ -266,6 +266,11 @@ figure lives in `app-ui/src/shell/motion.rs` and every transition calls it; ther
 no loops and no hover motion, and GPUI renders the settled frame when the platform
 asks for reduced motion.
 
+Mouse-wheel line steps glide on the same figure: GPUI's step is taken back and replayed
+over 150 ms, and steps add up. Touchpad pixel scrolling is already smooth and passes
+through. View > Smooth scrolling (persisted in the layout file) turns the glide off, as
+does reduced motion. The Reading view scrolls inside the kit's list and does not glide.
+
 ## Rules
 
 - No rounded corners, no pills, no gradients, no blur. A control is a rectangle.
@@ -309,6 +314,13 @@ asks for reduced motion.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own
   `icons/list-todo.svg` and `icons/folder-plus.svg`) at 14px; no Unicode glyphs as
   icons.
+- Placeholders say what goes in a field, in sentence case with no end punctuation, and
+  never repeat the field's label or show an example value that could pass for input.
+  Search and pick fields name the verb and scope (`Search notes`, `Go to note`,
+  `Find in note`, `Run a command`). One-line palette entries name the value, then ` - `
+  and where it goes or what empty does (`Note name - in Daily`, `Description - empty
+  clears it`). Labelled form fields say `Required`, or what an empty field means
+  (`All day`, `No end`, `No link`, `None`); a format hint follows ` - `.
 - Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
   from a menu or click path; no surface prints shortcut text or a hint line.
 - A surface header may wrap; it never clips. Narrow panes drop no action.

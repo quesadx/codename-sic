@@ -118,13 +118,16 @@ impl Shell {
                                     // so it takes its own leading.
                                     .line_height(relative(scale::READING_LEADING))
                                     .when(!self.layout.readable_width, |column| {
-                                        column.px_3().py_2()
+                                        column.px_3().py_6()
                                     })
                                     .child(
                                         TextView::new(&note.preview_state)
                                             .style(preview_style(
                                                 rems(scale::NOTE_TEXT).to_pixels(window.rem_size()),
                                             ))
+                                            // shortcut: Reading scrolls in the kit's list, which
+                                            // clamps each wheel step itself, so it does not glide;
+                                            // upgrade when the kit takes a smooth-scroll option.
                                             .scrollable(true),
                                     ),
                             )
@@ -137,6 +140,9 @@ impl Shell {
                             .min_w_0()
                             .overflow_y_scroll()
                             .track_scroll(&note.scroll)
+                            .map(|area| {
+                                motion::smooth_wheel(area, &note.scroll, self.layout.smooth_scroll)
+                            })
                             .child(
                                 div()
                                     .id("note-editor-column")
@@ -149,7 +155,9 @@ impl Shell {
                                             .px(rems(scale::NOTE_PAD))
                                     })
                                     .when(!self.layout.readable_width, |column| column.px_3())
-                                    .py_2()
+                                    // The same top inset as Reading and Home, so a mode
+                                    // or tab switch does not move the first line.
+                                    .py_6()
                                     // Zorite inherits the ambient text style; headings
                                     // scale from this size.
                                     .text_size(rems(scale::NOTE_TEXT))

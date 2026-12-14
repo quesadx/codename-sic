@@ -163,7 +163,7 @@ impl Shell {
             .min_h_0()
             .flex()
             .flex_col()
-            .overflow_y_scroll()
+            .map(|area| self.scroll_area(area, "event-list"))
             .children(items.into_iter().enumerate().map(|(index, item)| {
                 let label = format!(
                     "{} - {} - {}",
@@ -253,7 +253,7 @@ impl Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .overflow_y_scroll()
+                        .map(|area| self.scroll_area(area, "backlink-list"))
                         .children(rows)
                         .into_any_element()
                 }
@@ -274,7 +274,7 @@ impl Shell {
                         .min_h_0()
                         .flex()
                         .flex_col()
-                        .overflow_y_scroll()
+                        .map(|area| self.scroll_area(area, "outline-list"))
                         .children(entries.into_iter().enumerate().map(|(index, entry)| {
                             let offset = entry.offset;
                             div()

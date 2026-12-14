@@ -641,7 +641,7 @@ fn a_live_task_checkbox_dirties_the_buffer_and_saves_on_request(cx: &mut TestApp
         assert_eq!(window.find("note-mode").label(), Some(LIVE_MODE));
         // The painted checkbox sits at the left of the first line inside the
         // readable column.
-        window.click_at("note-editor-column", point(px(38.), px(16.)), cx);
+        window.click_at("note-editor-column", point(px(38.), px(32.)), cx);
         window.render_frame(cx);
         assert_eq!(editor_value(shell.read(cx), cx), "- [x] first task\n");
         assert!(tab_dirty(window, shell.read(cx), cx));

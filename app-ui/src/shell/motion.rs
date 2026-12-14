@@ -9,10 +9,13 @@
 //! the last click. GPUI renders the settled frame when the platform asks for
 //! reduced motion.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::base::animation::ease_out_cubic;
-use gpui_kit::{Animation, AnimationExt as _, ElementId, IntoElement, Rems, Styled, rems};
+use gpui_kit::{
+    Animation, AnimationExt as _, ElementId, InteractiveElement, IntoElement, Pixels, Rems,
+    ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
+};
 
 /// The app's one entrance timing: the kit's dropdown duration, long enough to
 /// read as motion and short enough that a keystroke never waits for it.
@@ -58,6 +61,49 @@ pub(super) fn overlay_enter<E: Styled + IntoElement + 'static>(
             .opacity(delta)
             .top(rems(rest.0 - travel.0 * (1.0 - delta)))
     })
+}
+
+/// Glide a mouse wheel's line steps on the one figure instead of jumping.
+///
+/// GPUI's own listener on the same element has already moved `handle` by the
+/// step; this one takes it back and replays it over [`ENTER`]. Each step glides
+/// on its own and they add up, so a fast wheel needs no shared target. Touchpad
+/// pixel deltas are already smooth and pass through, as does reduced motion.
+pub(super) fn smooth_wheel<E: InteractiveElement>(
+    element: E,
+    handle: &ScrollHandle,
+    on: bool,
+) -> E {
+    if !on {
+        return element;
+    }
+    let handle = handle.clone();
+    element.on_scroll(move |event: &ScrollEvent, window, cx| {
+        if event.delta.precise() || cx.reduce_motion() {
+            return;
+        }
+        let step = event.delta.pixel_delta(window.line_height()).y;
+        if step == px(0.) {
+            return;
+        }
+        let offset = handle.offset();
+        handle.set_offset(point(offset.x, offset.y - step));
+        glide(handle.clone(), step, Instant::now(), px(0.), window);
+    })
+}
+
+/// One frame of a wheel step: apply the eased share not yet applied. Layout
+/// clamps the offset, so a step past either end just stops there.
+fn glide(handle: ScrollHandle, step: Pixels, start: Instant, applied: Pixels, window: &mut Window) {
+    let t = (start.elapsed().as_secs_f32() / ENTER.as_secs_f32()).min(1.0);
+    let target = step * ease_out_cubic(t);
+    let offset = handle.offset();
+    handle.set_offset(point(offset.x, offset.y + (target - applied)));
+    // A refresh repaints cached views too, such as the editor's rows.
+    window.refresh();
+    if t < 1.0 {
+        window.on_next_frame(move |window, _| glide(handle, step, start, target, window));
+    }
 }
 
 /// Drop a row's content into its row on the one figure.

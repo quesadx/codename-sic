@@ -430,6 +430,14 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_readable_width(cx),
         ));
+        rows.push(self.menu_item(
+            "menu-view-smooth-scroll",
+            "Smooth scrolling",
+            true,
+            self.layout.smooth_scroll,
+            cx,
+            |this, _, cx| this.toggle_smooth_scroll(cx),
+        ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-right-panel",

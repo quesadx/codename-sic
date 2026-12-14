@@ -1014,7 +1014,7 @@ impl Shell {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .overflow_y_scroll()
+                    .map(|area| self.scroll_area(area, "project-list"))
                     .children(rows)
                     .into_any_element()
             }
@@ -1311,7 +1311,7 @@ impl Shell {
                     .flex_col()
                     .gap_3()
                     .py_3()
-                    .overflow_y_scroll()
+                    .map(|area| self.scroll_area(area, format!("project-body-{}", project.folder)))
                     .children(body),
             )
             .into_any_element()

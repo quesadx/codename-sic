@@ -114,7 +114,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 37] = [
+const COMMANDS: [(&str, CommandId); 38] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -154,6 +154,7 @@ const COMMANDS: [(&str, CommandId); 37] = [
     ("Toggle sidebar", CommandId::ToggleSidebar),
     ("Toggle status bar", CommandId::ToggleStatusBar),
     ("Toggle readable line width", CommandId::ToggleReadableWidth),
+    ("Toggle smooth scrolling", CommandId::ToggleSmoothScroll),
     ("Toggle dark theme", CommandId::ToggleTheme),
     ("Toggle full screen", CommandId::ToggleFullScreen),
     ("Change vault folder", CommandId::ChangeVault),
@@ -223,6 +224,7 @@ enum CommandId {
     ToggleSidebar,
     ToggleStatusBar,
     ToggleReadableWidth,
+    ToggleSmoothScroll,
     ToggleTheme,
     ToggleFullScreen,
     ChangeVault,
@@ -628,6 +630,8 @@ pub struct Shell {
     tree_scroll: VirtualListScrollHandle,
     /// The Tasks view renders only the rows in view, like the tree.
     task_scroll: VirtualListScrollHandle,
+    /// Scroll areas without a handle of their own, by element id; see `scroll_area`.
+    scrolls: std::cell::RefCell<BTreeMap<String, ScrollHandle>>,
     /// The Tasks view's filter and group-by; the last choices are saved with the
     /// workspace.
     task_filter: TaskFilter,
@@ -1171,6 +1175,26 @@ enum PaletteMode {
 }
 
 impl Shell {
+    /// A vertical scroll area named `key`, with wheel steps that follow
+    /// View > Smooth scrolling. The handle outlives the frame, as the element
+    /// state it replaces did.
+    // shortcut: handles are never dropped (one per area or week day seen), upgrade
+    // when a view mints keys without bound.
+    pub(super) fn scroll_area<E: StatefulInteractiveElement + Styled>(
+        &self,
+        element: E,
+        key: impl Into<String>,
+    ) -> E {
+        let handle = self
+            .scrolls
+            .borrow_mut()
+            .entry(key.into())
+            .or_default()
+            .clone();
+        let element = element.overflow_y_scroll().track_scroll(&handle);
+        motion::smooth_wheel(element, &handle, self.layout.smooth_scroll)
+    }
+
     pub fn new(
         vault: Option<PathBuf>,
         paths: ShellPaths,
@@ -1320,6 +1344,7 @@ impl Shell {
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
             task_scroll: VirtualListScrollHandle::new(),
+            scrolls: Default::default(),
             task_filter,
             task_grouping,
             projects: ProjectState::Loading,

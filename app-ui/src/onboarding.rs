@@ -13,8 +13,9 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable};
 use gpui_kit::{
-    AnyElement, AppContext, ClickEvent, Context, Entity, Hsla, IntoElement, ParentElement, Render,
-    Role, Styled, Subscription, TestSupportExt, Window, div, img, prelude::*, px, relative, rems,
+    AnyElement, AppContext, ClickEvent, Context, Entity, HighlightStyle, Hsla, IntoElement,
+    ParentElement, Render, Role, Styled, StyledText, Subscription, TestSupportExt, Window, div,
+    img, prelude::*, px, relative, rems,
 };
 
 /// Called with the canonical vault root once the user has chosen one.
@@ -52,7 +53,7 @@ impl Onboarding {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("My vault"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Required"));
         let events = vec![cx.subscribe_in(
             &name,
             window,
@@ -214,8 +215,13 @@ impl Onboarding {
         let foreground = theme.foreground;
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
-        let name_empty = self.name.read(cx).value().trim().is_empty();
-        let parent = self.parent.as_ref().map(|path| path.display().to_string());
+        let name = self.name.read(cx).value().trim().to_owned();
+        let name_empty = name.is_empty();
+        let parent = self.parent.as_deref().map(shown_path);
+        // The folder Create makes, shown after the parent so the result is visible
+        // before the click.
+        let suffix = (!name_empty && self.parent.is_some())
+            .then(|| format!("{}{name}", std::path::MAIN_SEPARATOR));
 
         // The form is the create path; the foot row offers the existing folder
         // beside the primary result, so the screen has one decision, not two.
@@ -252,10 +258,15 @@ impl Onboarding {
                         div()
                             .id("onboarding-parent")
                             .test_support()
-                            .aria_label(parent.clone().unwrap_or_default())
+                            .aria_label(match &suffix {
+                                Some(suffix) => {
+                                    format!("{}{suffix}", parent.clone().unwrap_or_default())
+                                }
+                                None => parent.clone().unwrap_or_default(),
+                            })
                             .flex_1()
                             .min_w_0()
-                            .px_2()
+                            .px(px(crate::scale::INPUT_PAD_PX))
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis_start()
@@ -266,7 +277,22 @@ impl Onboarding {
                             } else {
                                 muted
                             })
-                            .child(parent.unwrap_or_else(|| "Choose a folder".to_owned())),
+                            .child(match (parent, suffix) {
+                                // One run, so the start ellipsis keeps the new folder.
+                                (Some(parent), Some(suffix)) => {
+                                    let start = parent.len();
+                                    let text = format!("{parent}{suffix}");
+                                    let end = text.len();
+                                    StyledText::new(text)
+                                        .with_highlights([(
+                                            start..end,
+                                            HighlightStyle::color(muted),
+                                        )])
+                                        .into_any_element()
+                                }
+                                (Some(parent), None) => parent.into_any_element(),
+                                (None, _) => "Choose a folder".into_any_element(),
+                            }),
                     )
                     .child(
                         Button::new("onboarding-change-parent")
@@ -381,6 +407,9 @@ impl Onboarding {
                                 .label("Open config folder")
                                 .small()
                                 .ghost()
+                                // Hang the label's inset so its text lines up with the
+                                // form's left edge.
+                                .ml(rems(-crate::scale::X2))
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     cx.open_url(&file_url(this.paths.config_dir()));
                                 })),
@@ -451,6 +480,22 @@ impl Render for Onboarding {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.surface(cx)
     }
+}
+
+/// A folder as the form shows it: under the home folder it starts with `~`, the
+/// short form a Unix user reads at a glance.
+fn shown_path(path: &std::path::Path) -> String {
+    #[cfg(unix)]
+    if let Some(rest) = app_runtime::home_dir()
+        .and_then(|home| path.strip_prefix(home).ok().map(|rest| rest.to_owned()))
+    {
+        return if rest.as_os_str().is_empty() {
+            "~".to_owned()
+        } else {
+            format!("~/{}", rest.display())
+        };
+    }
+    path.display().to_string()
 }
 
 /// One inline refusal, in the same 12px step as the form's labels.
@@ -644,6 +689,20 @@ mod tests {
             cx.update(|cx| view.read(cx).parent.clone()),
             Some(second.path().to_path_buf())
         );
+
+        // The folder Create would make follows the typed name.
+        cx.update_window(handle, |_, window, cx| {
+            window.input("Notes", cx);
+            window.render_frame(cx);
+            let label = window.find("onboarding-parent").label().map(str::to_owned);
+            let expected = format!(
+                "{}{}Notes",
+                shown_path(second.path()),
+                std::path::MAIN_SEPARATOR
+            );
+            assert_eq!(label.as_deref(), Some(expected.as_str()));
+        })
+        .expect("the target path");
     }
 
     #[gpui_kit::test]
