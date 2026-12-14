@@ -401,7 +401,7 @@ impl Shell {
                             .open_project_ref()
                             .map(|project| project.folder.clone())
                         {
-                            self.remove_project(&folder, window, cx);
+                            self.open_remove_project_prompt(&folder, window, cx);
                         }
                     }
                     CommandId::LinkRepository | CommandId::ChangeRepository => {

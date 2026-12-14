@@ -102,7 +102,9 @@ captured under X11.
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
   folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events.
   `repos_root` lists the repositories under one folder when linking a project.
-- **Command palette:** every command reachable by keyboard.
+- **Command palette:** every command reachable by keyboard. Settings opens `settings.json`
+  and `keymap.json`, creating a commented starter when missing; the window title names the
+  open note, the vault and unsaved changes; `ksic --version` and `--help` print and exit.
 
 ### Data rules
 

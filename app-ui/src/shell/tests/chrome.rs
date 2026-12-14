@@ -703,7 +703,8 @@ fn top_bar_settings_menu_lists_config_files(cx: &mut TestAppContext) {
                 "Change vault folder…",
                 "Open config folder",
                 "Open settings.json",
-                "Open keymap.json"
+                "Open keymap.json",
+                "About ksic"
             ]
         );
     })
@@ -834,4 +835,51 @@ fn a_click_outside_the_top_bar_folds_the_menu_strip(cx: &mut TestAppContext) {
         );
     })
     .expect("fold an open menu");
+}
+
+#[test]
+fn the_starter_settings_and_keymap_files_load_without_warnings() {
+    let config = tempfile::tempdir().expect("config dir");
+    let vault = tempfile::tempdir().expect("vault");
+    let paths = app_runtime::AppPaths::from_dirs(
+        config.path().to_path_buf(),
+        "/data".into(),
+        "/state".into(),
+    );
+    for (name, starter) in [
+        ("settings.json", top_bar::SETTINGS_STARTER.to_owned()),
+        ("keymap.json", top_bar::keymap_starter()),
+    ] {
+        paths
+            .ensure_vault_file(Some(vault.path()), name, &starter)
+            .expect("starter");
+    }
+    let loaded = app_runtime::Config::load_for(&paths, Some(vault.path()));
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    assert!(loaded.keymap.bindings.is_empty());
+}
+
+#[gpui_kit::test]
+fn the_window_title_names_the_note_the_vault_and_unsaved_text(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let vault = temp
+        .path()
+        .file_name()
+        .expect("vault name")
+        .to_string_lossy()
+        .into_owned();
+
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).title_text()),
+        format!("alpha - {vault} - ksic")
+    );
+    append_to_editor(handle, "!", cx);
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("frame");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).title_text()),
+        format!("* alpha - {vault} - ksic")
+    );
 }

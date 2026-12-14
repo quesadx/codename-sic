@@ -685,6 +685,20 @@ fn a_gone_folder_is_missing_until_the_user_removes_it(cx: &mut TestAppContext) {
         assert!(window.try_find("project-folder-missing").is_some());
         assert!(window.try_find("project-new-task").is_none());
         window.click("project-remove", cx);
+        window.render_frame(cx);
+        // Removing asks first; cancelling keeps the entry.
+        assert!(window.try_find("remove-project-prompt").is_some());
+        window.click("remove-project-cancel", cx);
+    })
+    .expect("cancel remove");
+    cx.run_until_parked();
+    assert!(registry_paths(temp.path()).contains(&"Projects/Gone".to_owned()));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("project-remove", cx);
+        window.render_frame(cx);
+        window.click("remove-project-confirm", cx);
     })
     .expect("remove");
     cx.run_until_parked();

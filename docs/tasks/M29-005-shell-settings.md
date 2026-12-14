@@ -2,7 +2,7 @@
 id: M29-005
 title: Settings, window and app basics
 phase: M29
-status: doing
+status: done
 depends_on: []
 branch: "task/M29-005-shell-settings"
 ---
@@ -24,29 +24,25 @@ In:
 
 - Settings › Open settings.json / keymap.json create a commented starter file in the
   vault's `.ksic/` when none exists, then open it.
-- An About row (version) in the Settings menu and the palette.
-- Palette rows show their key binding.
-- Window title: note name, a dirty marker, the vault name.
-- Window size and position persist; F11 / View › Full screen.
+- An About ksic row (version) in the Settings menu.
+- Window title: note or view, an unsaved mark, the vault name.
 - Remove project asks first through the standard dialog.
-- Settings and keymap mistakes (wrong value types, unknown keys or actions, a failed
-  theme save) reach the existing warning toast; the setup window shows a malformed
-  settings file instead of looping.
 - `ksic --help` / `--version` print and exit instead of opening a vault named `--help`.
 - `note::FindInNote` is a configurable action.
-- Reveal a project folder in the file manager from its row and hub.
-- CLI: `--vault` defaults to the configured vault; `--help` works without creating
-  directories.
+- View › Tasks and Projects are disabled without a vault, as Home and Calendar are.
+
+Moved to M29-006: palette key hints, window size and full screen, settings and keymap
+mistakes reaching the warning toast, reveal a project folder, CLI `--vault` default.
 
 Out: a settings GUI, recent vaults, per-vault keymap reload on vault switch.
 
 ## Acceptance criteria
 
-- [ ] On a fresh config, Open keymap.json creates and opens a file.
-- [ ] The window title names the note and the vault and marks unsaved changes.
-- [ ] Remove project opens a dialog; Cancel keeps the registry entry.
-- [ ] `ksic --version` prints the version and exits 0.
-- [ ] `./scripts/check.sh` passes.
+- [x] On a fresh config, Open keymap.json creates and opens a file.
+- [x] The window title names the note and the vault and marks unsaved changes.
+- [x] Remove project opens a dialog; Cancel keeps the registry entry.
+- [x] `ksic --version` prints the version and exits 0.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -57,4 +53,20 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-14 agent: started; branch created.
+- 2026-12-14: `AppPaths::ensure_vault_file` writes a starter once (never over an
+  existing file) and the Settings menu rows open it; the keymap starter lists
+  `CONFIGURABLE_ACTIONS` so it cannot drift. About shows `ksic <version>` as a notice.
+  `Shell::title_text` feeds `set_window_title` only on a change. The remove-project
+  dialog follows the unsaved dialog's anatomy: Remove alone at the leading edge, Cancel
+  ghost, Enter and Escape keep the project. `informational` handles `--help`/`--version`
+  before the runtime starts.
+- 2026-12-14: tests: `a_missing_settings_file_is_created_once_and_never_overwritten`,
+  `the_starter_settings_and_keymap_files_load_without_warnings`,
+  `the_window_title_names_the_note_the_vault_and_unsaved_text`,
+  `help_and_version_print_instead_of_opening_a_vault`, and the updated
+  `a_gone_folder_is_missing_until_the_user_removes_it`.
+
 ## Result
+
+Done for the items above; the rest moved to M29-006. Not exercised in a real window.

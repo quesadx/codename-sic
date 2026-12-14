@@ -483,6 +483,7 @@ run in parallel worktrees.
 | [M29-003](tasks/M29-003-tasks-correctness.md) | Task dates, capture grammar and task keyboard paths |
 | [M29-004](tasks/M29-004-notes-safety.md) | Notes safety, links and live editor dead ends |
 | [M29-005](tasks/M29-005-shell-settings.md) | Settings, window and app basics |
+| [M29-006](tasks/M29-006-shell-remaining.md) | Palette key hints, window size, full screen and settings warnings |
 
 ## M9 — Live Preview (post-release, spike-gated)
 

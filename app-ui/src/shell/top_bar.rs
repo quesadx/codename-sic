@@ -388,7 +388,7 @@ impl Shell {
         rows.push(self.menu_item(
             "menu-view-tasks",
             "Tasks",
-            true,
+            self.vault.is_some(),
             tasks,
             cx,
             |this, window, cx| this.show_tasks(window, cx),
@@ -404,7 +404,7 @@ impl Shell {
         rows.push(self.menu_item(
             "menu-view-projects",
             "Projects",
-            true,
+            self.vault.is_some(),
             projects,
             cx,
             |this, window, cx| this.show_projects(window, cx),
@@ -533,16 +533,7 @@ impl Shell {
 
     fn settings_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folder = self.config_dir.as_deref().map(file_url);
-        // The file in effect: the vault's `.ksic/` copy, else the config directory's.
-        let file_link = |name: &str| {
-            self.app_paths
-                .as_ref()
-                .map(|paths| paths.vault_file(self.vault_root(), name))
-                .filter(|path| path.is_file())
-                .map(|path| file_url(&path))
-        };
-        let settings = file_link("settings.json");
-        let keymap = file_link("keymap.json");
+        let has_paths = self.app_paths.is_some();
 
         let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-settings-vault",
@@ -568,34 +559,75 @@ impl Shell {
                 }
             },
         ));
-        let enabled = settings.is_some();
         rows.push(self.menu_item(
             "menu-settings-settings",
             "Open settings.json",
-            enabled,
+            has_paths,
             false,
             cx,
-            move |_, _, cx| {
-                if let Some(url) = &settings {
-                    cx.open_url(url);
-                }
-            },
+            |this, _, cx| this.open_config_file("settings.json", SETTINGS_STARTER, cx),
         ));
-        let enabled = keymap.is_some();
         rows.push(self.menu_item(
             "menu-settings-keymap",
             "Open keymap.json",
-            enabled,
+            has_paths,
             false,
             cx,
-            move |_, _, cx| {
-                if let Some(url) = &keymap {
-                    cx.open_url(url);
-                }
-            },
+            |this, _, cx| this.open_config_file("keymap.json", &keymap_starter(), cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-settings-about",
+            "About ksic",
+            true,
+            false,
+            cx,
+            |this, _, cx| this.show_about(cx),
         ));
         rows
     }
+
+    /// Open a settings file in the user's editor, writing a commented starter first when
+    /// the file does not exist yet.
+    pub(super) fn open_config_file(&mut self, name: &str, starter: &str, cx: &mut Context<Self>) {
+        let Some(paths) = self.app_paths.as_ref() else {
+            return;
+        };
+        match paths.ensure_vault_file(self.vault_root(), name, starter) {
+            Ok(path) => cx.open_url(&file_url(&path)),
+            Err(error) => {
+                tracing::warn!(%error, name, "could not create a settings file");
+                self.show_notice(Notice::danger(format!("Could not create {name}.")), cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The version, as a notice.
+    pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
+        self.show_notice(
+            Notice::info(format!(
+                "ksic {} - local-first notes, tasks and calendar.",
+                app_core::VERSION
+            )),
+            cx,
+        );
+        cx.notify();
+    }
+}
+
+/// A new `settings.json`: every setting commented out, so opening it never changes behaviour.
+pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",           // or \"light\"\n  // \"inbox\": \"Inbox.md\",        // where Capture puts tasks\n  // \"daily_folder\": \"Daily\",   // daily notes\n  // \"repos_root\": \"~/code\",     // repositories offered when linking a project\n}\n";
+
+/// A new `keymap.json`: the rebindable actions with their built-in keys left to the app.
+pub(super) fn keymap_starter() -> String {
+    let mut text = String::from(
+        "{\n  // Rebind an action by uncommenting its line and choosing a key,\n  // for example \"palette::OpenNotes\": \"ctrl-k\".\n  // Rebindable actions:\n",
+    );
+    for action in CONFIGURABLE_ACTIONS {
+        text.push_str(&format!("  //   {action}\n"));
+    }
+    text.push_str("}\n");
+    text
 }
 
 /// The one control that reveals the menu strip: a bar-high cell flush with

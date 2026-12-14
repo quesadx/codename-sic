@@ -9,6 +9,11 @@ impl Render for Shell {
         self.reveal_caret(window, cx);
         // Today, Upcoming and Overdue follow the clock: the first frame after midnight
         // lists the new day, while Home's own lists already recompute per render.
+        let title = self.title_text();
+        if self.window_title != title {
+            window.set_window_title(&title);
+            self.window_title = title;
+        }
         let day = today();
         if self.tasks_day.as_deref() != Some(day.as_str()) {
             self.rebuild_task_view();

@@ -898,6 +898,22 @@ impl Shell {
         }
     }
 
+    /// The window title: what is open, a mark when it has unsaved text, the vault, the app.
+    pub(super) fn title_text(&self) -> String {
+        let open = match self.selected.and_then(|index| self.tabs.get(index)) {
+            Some(Tab::Note(note)) => {
+                let mark = if note.dirty { "* " } else { "" };
+                Some(format!("{mark}{}", display_name(&note.path)))
+            }
+            Some(tab) => self.view_tab_identity(tab).map(|(label, _)| label),
+            None => None,
+        };
+        let vault = self.vault.as_ref().map(|view| view.name.clone());
+        let mut parts: Vec<String> = open.into_iter().chain(vault).collect();
+        parts.push("ksic".to_owned());
+        parts.join(" - ")
+    }
+
     /// A project page's title: the loaded project's, else its folder name.
     pub(super) fn project_title(&self, folder: &str) -> String {
         if let ProjectState::Loaded(projects) = &self.projects

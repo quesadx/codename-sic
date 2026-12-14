@@ -219,7 +219,7 @@ enum CommandId {
     Quit,
 }
 
-const CONFIGURABLE_ACTIONS: [&str; 14] = [
+pub(super) const CONFIGURABLE_ACTIONS: [&str; 15] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
@@ -228,6 +228,7 @@ const CONFIGURABLE_ACTIONS: [&str; 14] = [
     "note::OpenInNewTab",
     "note::ToggleSource",
     "note::OpenDailyNote",
+    "note::FindInNote",
     "tasks::ToggleTasks",
     "tasks::ToggleAgenda",
     "tasks::QuickCapture",
@@ -532,6 +533,8 @@ pub struct Shell {
     tasks: TaskList,
     /// The day the Tasks filters were last rebuilt for; a new day rebuilds them.
     tasks_day: Option<String>,
+    /// The window title last handed to the platform, so it is set only on a change.
+    window_title: String,
     task_selected: usize,
     /// Inline task-pane error or refusal, cleared on the next successful toggle.
     task_message: Option<String>,
@@ -1249,6 +1252,7 @@ impl Shell {
             panel: PanelTab::Backlinks,
             tasks: TaskList::Loading,
             tasks_day: None,
+            window_title: String::new(),
             task_selected: 0,
             task_message: None,
             task_load_id: 0,

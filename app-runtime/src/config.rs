@@ -129,6 +129,30 @@ impl AppPaths {
             .filter(|path| path.exists())
             .unwrap_or_else(|| self.config_dir().join(name))
     }
+
+    /// [`vault_file`](Self::vault_file), creating `starter` first when no copy exists, so
+    /// a user can open a file that was never written. The new file goes to the vault's
+    /// `.ksic/` when there is a vault, else the config directory. An existing file is
+    /// never touched.
+    pub fn ensure_vault_file(
+        &self,
+        vault: Option<&Path>,
+        name: &str,
+        starter: &str,
+    ) -> std::io::Result<PathBuf> {
+        let existing = self.vault_file(vault, name);
+        if existing.exists() {
+            return Ok(existing);
+        }
+        let path = vault
+            .map(|root| crate::workspace::ksic_dir(root).join(name))
+            .unwrap_or(existing);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_atomic(&path, starter.as_bytes())?;
+        Ok(path)
+    }
 }
 
 /// Read-modify-write one top-level field of a settings file.
@@ -937,6 +961,39 @@ mod tests {
             inbox_of(r#"{"inbox":"calendar.md"}"#).settings.inbox,
             "calendar.md"
         );
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_created_once_and_never_overwritten() {
+        let config = fixture();
+        let vault = fixture();
+        let paths = paths(config.path());
+        let starter = "{\n  // \"theme\": \"dark\",\n}\n";
+
+        let created = paths
+            .ensure_vault_file(Some(vault.path()), "settings.json", starter)
+            .expect("create");
+        assert_eq!(created, vault.path().join(".ksic/settings.json"));
+        assert_eq!(fs::read_to_string(&created).expect("starter"), starter);
+        // The starter is a valid, empty settings file.
+        let loaded = Config::load_for(&paths, Some(vault.path()));
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+
+        fs::write(&created, "{\"theme\": \"light\"}").expect("edit");
+        let again = paths
+            .ensure_vault_file(Some(vault.path()), "settings.json", starter)
+            .expect("reuse");
+        assert_eq!(again, created);
+        assert_eq!(
+            fs::read_to_string(&created).expect("kept"),
+            "{\"theme\": \"light\"}"
+        );
+
+        // Without a vault the file lands in the config directory.
+        let global = paths
+            .ensure_vault_file(None, "keymap.json", "{}\n")
+            .expect("global");
+        assert_eq!(global, config.path().join("keymap.json"));
     }
 
     #[test]

@@ -207,4 +207,60 @@ impl Shell {
             }
         }
     }
+
+    /// Ask before dropping a project from the registry. Remove is the only result, so
+    /// it sits alone at the leading edge; Enter and Escape both keep the project.
+    pub(super) fn open_remove_project_prompt(
+        &mut self,
+        folder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let width = window.rem_size() * scale::DIALOG;
+        let top = rems(scale::PANEL_TOP).to_pixels(window.rem_size());
+        let popover = cx.theme().popover;
+        let title = format!("Remove {} from projects?", self.project_title(folder));
+        let body = "The folder and its files stay; only its entry is forgotten.";
+        let folder = folder.to_owned();
+        let shell = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let shell = shell.clone();
+            let folder = folder.clone();
+            dialog
+                .w(width)
+                .margin_top(top)
+                .bg(popover)
+                .entrance(DialogEntrance::None)
+                .title(title.clone())
+                .close_button(false)
+                .child(
+                    div()
+                        .id("remove-project-prompt")
+                        .test_support()
+                        .aria_label(body)
+                        .text_sm()
+                        .child(body),
+                )
+                .footer(dialog_footer(
+                    Some(
+                        Button::new("remove-project-confirm")
+                            .label("Remove")
+                            .danger()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.remove_project(&folder, window, cx);
+                                });
+                            })
+                            .into_any_element(),
+                    ),
+                    Button::new("remove-project-cancel")
+                        .label("Cancel")
+                        .ghost()
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    div(),
+                ))
+        });
+        cx.notify();
+    }
 }

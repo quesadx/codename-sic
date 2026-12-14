@@ -81,7 +81,23 @@ fn startup_vault(cli: Option<PathBuf>, settings: &app_runtime::Settings) -> Opti
     cli.or_else(|| settings.vault.clone())
 }
 
+/// What a lone `--help` / `--version` argument prints, or `None` to open a vault.
+fn informational(arg: Option<&std::ffi::OsStr>) -> Option<String> {
+    match arg?.to_str()? {
+        "--version" | "-V" => Some(format!("ksic {}", app_core::VERSION)),
+        "--help" | "-h" => Some(format!(
+            "ksic {}\nUsage: ksic [VAULT_FOLDER]\n\nOpens VAULT_FOLDER, else the vault in settings.json,\nelse asks for one.\n  -h, --help     print this help\n  -V, --version  print the version",
+            app_core::VERSION
+        )),
+        _ => None,
+    }
+}
+
 pub fn run() {
+    if let Some(text) = informational(std::env::args_os().nth(1).as_deref()) {
+        println!("{text}");
+        return;
+    }
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -239,6 +255,18 @@ fn onboarding_options(cx: &mut App) -> WindowOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn help_and_version_print_instead_of_opening_a_vault() {
+        use std::ffi::OsStr;
+        assert!(
+            informational(Some(OsStr::new("--version")))
+                .is_some_and(|text| text.starts_with("ksic "))
+        );
+        assert!(informational(Some(OsStr::new("-h"))).is_some_and(|text| text.contains("Usage")));
+        assert_eq!(informational(Some(OsStr::new("/notes"))), None);
+        assert_eq!(informational(None), None);
+    }
 
     #[test]
     fn cli_vault_overrides_settings_and_settings_are_used_without_cli() {

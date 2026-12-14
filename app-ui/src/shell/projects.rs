@@ -1154,7 +1154,7 @@ impl Shell {
                 .item(
                     PopupMenuItem::new("Remove project").on_click(move |_, window, cx| {
                         let _ = remove.update(cx, |this, cx| {
-                            this.remove_project(&remove_folder, window, cx);
+                            this.open_remove_project_prompt(&remove_folder, window, cx);
                         });
                     }),
                 )
@@ -1655,7 +1655,7 @@ impl Shell {
                     .small()
                     .label("Remove project")
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.remove_project(&remove_folder, window, cx);
+                        this.open_remove_project_prompt(&remove_folder, window, cx);
                     })),
             );
         }
