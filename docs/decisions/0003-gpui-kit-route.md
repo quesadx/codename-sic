@@ -21,5 +21,5 @@ reading the release notes and re-running the UI smoke test.
 
 GPUI churn is contained in `app-ui` and one dependency line. The risk is a single
 maintainer and frequent breaking releases; exact pins make upgrades deliberate. If the
-route fails, the stack §3 fallbacks apply. S1 (`docs/spikes/gpui-smoke.md`) passes on
+route fails, the stack §3 fallbacks apply. S1 (`docs/archive/spikes/gpui-smoke.md`) passes on
 Linux/Wayland as of 2026-11-25, so this is accepted.

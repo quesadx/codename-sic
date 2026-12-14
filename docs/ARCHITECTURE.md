@@ -1,0 +1,123 @@
+# ksic — architecture
+
+How the code is built today. Rules (what must never change without an ADR) are in
+[AGENTS.md](../AGENTS.md); the reasoning behind each choice is in
+[decisions/](decisions/README.md). The original stack survey, with its crate research
+and risk list, is archived at [archive/stack_revision_2.md](archive/stack_revision_2.md);
+where it disagrees with this file, this file and the code win.
+
+## Shape
+
+A Cargo workspace of eight crates. Files on disk are the truth; everything else is
+derived or disposable. Only `app-ui` knows GPUI; the domain crates exchange plain
+`&str`/`String`, paths and byte ranges, so a GPUI upgrade touches one crate.
+
+```
+app-ui ──► app-core, app-runtime, app-calendar, app-projects, app-git
+app-cli ─► app-core, app-runtime, app-sync (keyring only)
+app-projects ─► app-core, app-runtime
+app-runtime ─► app-core
+app-core, app-calendar, app-git, app-sync: no workspace deps
+```
+
+| Crate | Owns | Key dependencies |
+|---|---|---|
+| `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags, tasks), capture grammar, SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `winnow`, `rusqlite` (bundled), `ignore`, `blake3`, `jiff` |
+| `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
+| `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
+| `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
+| `app-git` | Read-only repository snapshot: branch, upstream, change counts, last commits | `git2` without network features |
+| `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
+| `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
+| `app-cli` | `ksic` CLI for scripting: vault, search, secret commands | `clap` |
+
+## On disk
+
+```
+<vault>/
+  **/*.md                notes (UTF-8); tasks are `- [ ]` lines inside them
+  Inbox.md               capture target when no note is active (setting `inbox`)
+  Daily/YYYY-MM-DD.md    daily notes (setting `daily_folder`)
+  Templates/             note templates ({{title}}, {{date}})
+  calendar/*.ics         one event per file (vdir); deleted events go to .trash/
+  .trash/                deleted notes, folders and events
+  .ksic/
+    settings.json        optional per-vault settings (JSONC)
+    keymap.json          optional per-vault keymap (JSONC)
+    projects.json        project registry
+    workspace.json       open tabs, folded folders — the only disposable file here
+    .gitignore           written once, ignores workspace.json
+  .obsidian/             preserved, ignored
+
+$XDG_CONFIG_HOME/ksic/   settings.json and keymap.json fallback; `vault` lives here
+                         ($KSIC_CONFIG_DIR overrides)
+$XDG_DATA_HOME/ksic/     index-<vault hash>.sqlite3 — delete it any time
+$XDG_STATE_HOME/ksic/    logs/, zoom, sidebar width, window size and place
+```
+
+The note walk skips dot-directories and the root `calendar/`, so plumbing never shows
+as notes.
+
+## Main flows
+
+- **Open a vault.** `app-runtime` loads settings and keymap (warnings, never a crash, on
+  bad files), opens or rebuilds the index, and starts the watcher. `app-ui` restores the
+  workspace tabs.
+- **Read and save a note.** Reads run off the UI thread through
+  `Shell::spawn_guarded` (`app-ui/src/shell/background.rs`): work in the background, apply
+  only if a generation counter says the result is still current. Saves go through
+  `app-core::vault`'s atomic write (temp file, sync, rename) and refuse when the file
+  changed on disk since it was read (hash compare), offering reload or overwrite.
+- **Index.** Every row is derived from note bytes. The watcher debounces events and calls
+  `Index::sync_paths`, which re-reads and hashes before touching rows; anything unclear
+  falls back to `Index::rescan`.
+- **Tasks.** Parsed from Markdown on index; toggling or dating a task rewrites only that
+  line atomically. Capture (`app-core::capture`) parses one prompt into a task or an
+  event.
+- **Calendar.** `app-calendar` keeps the parsed iCalendar and writes components back
+  unchanged, so unknown properties, alarms and time zones survive edits. Recurrence is
+  expanded for display only. Reminders fire from `app-ui` while the app runs.
+- **Projects.** The hub combines the registry, the vault walk, the index and an `app-git`
+  snapshot; git writes and network stay with the user's `git` CLI.
+- **Rename.** Renaming or moving a note or folder rewrites links that point at it
+  (D-0042) and event links that follow it (D-0052).
+
+## Where things are in `app-ui`
+
+`src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
+`tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
+editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
+(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `tree.rs` and
+`sidebar.rs` (notes tree), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
+tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
+surface.
+
+## Pins, patches and dormant code
+
+- Exact pins: `gpui-kit =0.13.0` (pins `gpui-pre 0.3.16`; needs Rust 1.100),
+  `zorite-editor =0.11.13`, `calcard =0.3.14`, `libdav =0.11.2`, `opendal-* =0.59.5`,
+  keyring stores `=1.0.1`. GPUI has no current official crates.io release, so ksic
+  rides Longbridge's `gpui-pre` snapshots; upgrades are dedicated tasks (D-0003, D-0035).
+- `vendor/zorite-editor/` and `vendor/gpui-pre-wgpu/` carry small ksic patches, each with
+  a `PATCH.md` to re-apply on a bump (D-0044, D-0050).
+- TLS is rustls with `ring` only; `scripts/check.sh` fails if `openssl-sys` or
+  `aws-lc-sys` enter the tree. Licences and advisories are enforced by `deny.toml`.
+- Remote sync (CalDAV, WebDAV, Google Drive) is dormant (D-0034): compiled and tested
+  only with `--all-features`, unreachable from the app.
+
+## Tests and checks
+
+`./scripts/check.sh` runs fmt, clippy `-D warnings`, nextest and doctests with all
+features, `cargo machete`, `cargo deny`, `cargo audit`, the task board and the TLS
+policy. CI runs it on Linux, macOS and Windows. Domain crates test next to the code or in
+`tests/`; parsers and round-trips use `proptest`; UI view models use
+`#[gpui_kit::test]` in `app-ui/src/shell/tests/`. Speed and memory measurements are
+logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
+
+## Known technical limits
+
+- GPUI distribution is unofficial and churns; keep it behind `app-ui` and pinned.
+- Linux needs Vulkan (GL fallback only when no Vulkan adapter exists).
+- The editors paint their own text and expose nothing to screen readers.
+- Reminders fire only while the app is running.
+- macOS and Windows build and test in CI but are not used by anyone yet.

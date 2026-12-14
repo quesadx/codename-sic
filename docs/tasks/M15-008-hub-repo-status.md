@@ -47,7 +47,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: `RepoLoad` (Loading/Loaded/Error) and `repo_status` on the shell;
   `refresh_repo_status` runs after the project load, snapshots on the background executor
   (3 commits, stale loads dropped by id) and the Repository section renders a summary line

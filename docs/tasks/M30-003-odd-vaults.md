@@ -13,7 +13,7 @@ Large vaults and odd files never crash, hang the UI or get rewritten unprompted.
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)), Step 2.
+Preview plan ([plans/preview.md](../archive/plans/preview.md)), Step 2.
 
 ## Scope
 

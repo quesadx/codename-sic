@@ -8,7 +8,7 @@
 
 The stack proposed spiking `zorite-editor 0.11.7` for Obsidian-style live preview while
 keeping the `gpui-kit =0.11.0` / `gpui-pre 0.3.14` pins. The spike
-([S2](../spikes/live-preview.md)) tested that candidate, the `gpui-base::text::editor_host`
+([S2](../archive/spikes/live-preview.md)) tested that candidate, the `gpui-base::text::editor_host`
 seam and the existing `TextView` path.
 
 Findings:

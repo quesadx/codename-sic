@@ -1,35 +1,24 @@
 # AGENTS.md — working on ksic
 
 ksic is a local-first, keyboard-driven desktop workspace for Markdown notes, calendar,
-tasks and projects, built in Rust on GPUI. The authoritative stack is
-[stack_revision_2.md](stack_revision_2.md); product scope is
-[docs/PRODUCT.md](docs/PRODUCT.md).
+tasks and projects, built in Rust on GPUI. The rules below are durable; what is next
+lives in [docs/PLAN.md](docs/PLAN.md) and `./scripts/status.sh`.
 
-Mutable state — current phase, gates, next task — lives in [docs/PLAN.md](docs/PLAN.md)
-and `./scripts/status.sh`. The rules below are durable.
+## Docs
 
-## Read order
-
-1. This file.
-2. [docs/PLAN.md](docs/PLAN.md) — phases, gates, task selection.
-3. Your task file in `docs/tasks/`.
-4. Only the stack sections your task links (map in `docs/PLAN.md`).
-5. Relevant decisions in `docs/decisions/`.
-
-Do not read the whole stack spec by default. Do not re-litigate settled decisions.
-
-## Where things live
-
-| Crate | Owns |
+| File | Read it for |
 |---|---|
-| `app-core` | Vault/note I/O, frontmatter, Markdown and task parsing, SQLite + FTS index |
-| `app-runtime` | Settings/keymap, paths, logging, file watching, index maintenance |
-| `app-calendar` | `calcard`/`chrono` and `libdav` boundaries; vdir store, events, todos, ICS, CalDAV (dormant) |
-| `app-projects` | Project registry (`.ksic/projects.json`), `.git` detection and project actions; never writes inside a project |
-| `app-git` | Read-only `git2` snapshots |
-| `app-sync` | `RemoteStore`, OpenDAL WebDAV, vault sync, keyring secrets (sync dormant; keyring still used for dormant remote-sync secrets) |
-| `app-ui` | GPUI shell, views, editor, palette/keymap; desktop binary |
-| `app-cli` | `ksic` binary (vault, search, secret commands) |
+| [docs/PLAN.md](docs/PLAN.md) | Where we are, what is next, how tasks work |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Crates, on-disk layout, main flows, pins |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | What ksic does and for whom |
+| [docs/DESIGN.md](docs/DESIGN.md) | Visual tokens, type, layout (any UI work) |
+| [docs/decisions/](docs/decisions/README.md) | Why things are the way they are (ADRs) |
+| `docs/tasks/` | One file per task: the record of every change |
+| [docs/PERFORMANCE.md](docs/PERFORMANCE.md), [docs/RAM.md](docs/RAM.md) | Speed and memory measurement logs |
+| `docs/archive/` | Finished plans, spikes, the original stack survey. History only |
+
+Read this file, PLAN, your task file, then only the ARCHITECTURE sections and decisions
+your task touches. Do not re-litigate settled decisions.
 
 ## Knowledge graph
 
@@ -37,8 +26,8 @@ Do not read the whole stack spec by default. Do not re-litigate settled decision
 `GRAPH_REPORT.md`, `graph.html`. It is never a source of truth; files and code win.
 Query it before broad greps (`graphify query "..."`, `graphify def NAME`,
 `graphify callers NAME`). The git hooks rebuild it for code on commit, checkout, merge
-and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` or
-`stack_revision_2.md` runs `/graphify . --update` before writing its Result.
+and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/` runs
+`/graphify . --update` before writing its Result.
 
 ## Non-negotiables
 
@@ -55,7 +44,7 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md`, `docs/` o
   the gutter drag grip is hidden and the caret blinks. Re-apply its `PATCH.md` on a
   zorite bump; drop the vendor and the `[patch.crates-io]` entry when upstream covers both.
 - `vendor/gpui-pre-wgpu/` is `gpui-pre-wgpu 0.3.16` with one patch: a Vulkan-only wgpu
-  instance, GL only when Vulkan has no adapter (D-0050, `RAM.md`). Re-apply its `PATCH.md`
+  instance, GL only when Vulkan has no adapter (D-0050, `docs/RAM.md`). Re-apply its `PATCH.md`
   on a `gpui-kit` bump.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
   (`scripts/check.sh` enforces both).
@@ -97,22 +86,22 @@ blocked. Run the app under a private nested Xephyr display, one per session, so 
 agents never share window focus or screenshots; the recipe is in
 [README.md](README.md#ui-testing). If it will not start after a couple of tries, do not
 block: keep polishing with tests and logs and record the skipped UI evidence. Wayland
-runs are verified by process liveness and logs. Details: `docs/spikes/gpui-smoke.md`.
+runs are verified by process liveness and logs. Details: `docs/archive/spikes/gpui-smoke.md`.
 
 ## Task workflow (every session)
 
-1. Pick a task: the user names one, or take the lowest `todo` in the current phase whose
-   `depends_on` entries are `done`. `./scripts/status.sh` shows the board. If the phase
-   has no `todo`, write the next phase's task files from PLAN (one phase ahead) first.
+1. Pick a task: the user names one, or take the first one in PLAN's "Next" whose
+   `depends_on` entries are `done`. `./scripts/status.sh` shows the board. If "Next" is
+   empty, write the next batch of task files and list them there first.
 2. Create branch `task/<ID>-<slug>`, set `status: doing` and `branch:` in the task file.
    Commit `"<ID>: start"`.
 3. Do only that task's scope. If you find unrelated work, create a new task file with
    `status: todo`; do not expand scope.
-4. Run the verification commands. For UI work, launch the app on the Linux/Wayland
-   desktop and record what you saw.
+4. Run the verification commands. For UI work, run the app under Xephyr (above) and
+   record what you saw.
 5. Tick acceptance boxes, add dated Log entries and a Result section. Set
-   `status: done` or `status: blocked`. If the task closes a phase gate, update the
-   status line and gate text in `docs/PLAN.md`.
+   `status: done` or `status: blocked`. Update "Where we are" and "Next" in
+   `docs/PLAN.md`; when a phase closes, give it one row in its History table.
 6. `git rebase main`, run the full check, then `git switch main && git merge --ff-only
    task/...`, `git push origin main`, and delete the branch.
 7. Report: task ID, what changed, verification evidence, next task.

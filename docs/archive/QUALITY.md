@@ -7,7 +7,7 @@
 - Commit: 64fcb71
 
 No area has been audited. The board's todo work ran first (M9 to M24, then the hardening
-plan in `docs/plans/hardening.md`), so the quality round never got a turn. The next run
+plan in `docs/archive/plans/hardening.md`), so the quality round never got a turn. The next run
 starts the audit with the first unaudited area. The hardening plan closed known gaps in
 app-ui (keyboard access, UI-thread reads) but is not a sign-off of any area.
 

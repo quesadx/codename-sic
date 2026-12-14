@@ -492,7 +492,7 @@ impl WgpuContext {
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
         // ksic patch: an instance with the GL backend loads EGL, Mesa gallium and LLVM
         // (about 15 MB resident). Try Vulkan alone first and add GL only when Vulkan
-        // has no adapter, or when KSIC_WGPU_GL is set. See RAM.md.
+        // has no adapter, or when KSIC_WGPU_GL is set. See docs/RAM.md.
         let make = |backends: wgpu::Backends, display| {
             wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,

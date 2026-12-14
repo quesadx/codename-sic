@@ -482,7 +482,7 @@ M10 is done for the release when this walkthrough works on a real vault and
 12. Quit and reopen; the same tabs and folded folders return, the files are exactly as
     written, and no index is required to read them.
 
-UI evidence is captured under X11 as `docs/spikes/gpui-smoke.md` describes. The release
+UI evidence is captured under X11 as `docs/archive/spikes/gpui-smoke.md` describes. The release
 note carries the breaking changes.
 
 ## Proposed task breakdown

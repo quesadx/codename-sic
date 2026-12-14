@@ -15,7 +15,7 @@ would hit in the first week.
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)). A read-only audit of
+Preview plan ([plans/preview.md](../archive/plans/preview.md)). A read-only audit of
 `app-core`, `app-calendar`, `app-projects` and `app-ui` on 2026-12-14 found these
 items; each was checked against the code. D-0046/D-0048 (registry), D-0047 (dates),
 D-0039 (date surfaces).

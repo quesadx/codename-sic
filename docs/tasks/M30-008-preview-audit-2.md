@@ -15,7 +15,7 @@ every surface.
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)). A second read-only audit on
+Preview plan ([plans/preview.md](../archive/plans/preview.md)). A second read-only audit on
 2026-12-14 (four parallel reviewers: tasks, calendar, projects, UI flow) produced ~50
 findings after M30-006. This task fixes the data-loss, wrong-result and dead-end ones and
 the cheap naming ones; feature-sized items go to the follow-up list in the Result.

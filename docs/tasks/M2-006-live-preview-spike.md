@@ -33,7 +33,7 @@ In:
   scrolling and a large file (roughly 100 KB+).
 - Compare with the smallest custom path: `TextView`-based preview that updates from the
   editor, and `gpui-kit`'s editor host if present.
-- `docs/spikes/live-preview.md` with evidence and a go/no-go; accepted ADR naming the
+- `docs/archive/spikes/live-preview.md` with evidence and a go/no-go; accepted ADR naming the
   path and, if adopted, the exact pin.
 - If the recommendation is no-go, name the smallest fallback that still gives v0.1 a
   preview, and keep the existing raw editor untouched.
@@ -59,7 +59,7 @@ nix develop -c ./scripts/check.sh
 nix develop -c cargo tree -d
 ```
 
-Record the spike commands and observations in `docs/spikes/live-preview.md`, and link it
+Record the spike commands and observations in `docs/archive/spikes/live-preview.md`, and link it
 from the log.
 
 ## Log
@@ -74,7 +74,7 @@ from the log.
   (delete the redundant impl in `gpui-bidi` and the identical one for `EditorElement`
   in `zorite-editor` 0.11.7) builds and runs; the published crates target
   `gpui-pre 0.3.12` (zorite's own lock). Full evidence and code: S2
-  [docs/spikes/live-preview.md](../spikes/live-preview.md).
+  [docs/archive/spikes/live-preview.md](../archive/spikes/live-preview.md).
 - 2026-11-25 agent: with the patch, live preview rendered headings, emphasis, inline
   code, links/wiki-links/tags, task checkboxes, a table, a blockquote and a rust code
   fence; markers revealed on the caret line and hid when the caret moved away; undo
@@ -103,6 +103,6 @@ with redundant `IntoElement` impls, and a patched local build showed live previe
 but costs ~0.77 s per keystroke at 107 KB and ~11 s at 401 KB. The accepted decision
 (D-0012) keeps the M2-005 raw editor and gives M2-007 the `TextView`-from-buffer preview
 toggle (`f5`), with no new dependency and no pin change. Evidence and reproduction:
-[docs/spikes/live-preview.md](../spikes/live-preview.md). Follow-up: M2-007 implements
+[docs/archive/spikes/live-preview.md](../archive/spikes/live-preview.md). Follow-up: M2-007 implements
 the fallback; re-spike zorite only when it supports the then-current `gpui-pre` and
 large-file typing proves acceptable.

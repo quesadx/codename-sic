@@ -8,7 +8,7 @@ Delta:
 - `src/wgpu_context.rs`, `WgpuContext::instance`: build a Vulkan-only wgpu instance
   and add the GL backend only when Vulkan reports no adapter, or when `KSIC_WGPU_GL`
   is set. Upstream always enables `VULKAN | GL`, which loads EGL, Mesa gallium and
-  LLVM at startup (about 15 MB resident, measured in `RAM.md`).
+  LLVM at startup (about 15 MB resident, measured in `docs/RAM.md`).
 
 Drop the vendor and the `[patch.crates-io]` entry when upstream makes the backend
 set configurable or lazy.

@@ -27,7 +27,7 @@ In:
 - `app-ui` crate with one minimal window: title "sic", static text, and keyboard input
   that updates visible state (proves input works).
 - Exact pin `gpui-kit = "=0.11.0"`; enable Linux Wayland/X11 features the pin requires.
-- `docs/spikes/gpui-smoke.md`: what compiled, how it was launched, what was observed,
+- `docs/archive/spikes/gpui-smoke.md`: what compiled, how it was launched, what was observed,
   build time, native deps, known warnings.
 - Accepted ADR for the GPUI route and pins.
 
@@ -43,7 +43,7 @@ Out:
 - [x] Typing a key changes the visible text (input path works; verified with xdotool and a
       headless `#[gpui_kit::test]`).
 - [x] Launching from a cold build is measured and recorded.
-- [x] Findings and any deviations from the spec are in `docs/spikes/gpui-smoke.md`.
+- [x] Findings and any deviations from the spec are in `docs/archive/spikes/gpui-smoke.md`.
 - [x] An accepted ADR records the route, pins, and fallback trigger.
 - [x] `./scripts/check.sh` passes.
 - [x] No `gpui` dependency outside `app-ui`.

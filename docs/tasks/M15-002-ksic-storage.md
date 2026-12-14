@@ -53,7 +53,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started. D-0048 is still `proposed`; the user named this task and its
   scope explicitly, as for M15-001, so it went ahead. The ADR stays `proposed`.
 - 2026-12-12 agent: `app-runtime`. `Config::load_for(paths, vault)` reads the vault's

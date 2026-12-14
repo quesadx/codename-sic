@@ -16,7 +16,7 @@ tree carries a muted project marker, and the page shares `task_selected`.
 
 ## Context
 
-- The plan is [plans/markdown-first.md](../plans/markdown-first.md), step 2; the decision
+- The plan is [plans/markdown-first.md](../archive/plans/markdown-first.md), step 2; the decision
   is [D-0038](../decisions/0038-project-page-job.md).
 - The app has no users, so there is no migration and no release note for the removed
   legacy path.

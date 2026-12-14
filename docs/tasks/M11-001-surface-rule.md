@@ -17,7 +17,7 @@ action handling and menu entries are deleted.
 
 ## Context
 
-- The plan is [plans/markdown-first.md](../plans/markdown-first.md), step 1; the decision
+- The plan is [plans/markdown-first.md](../archive/plans/markdown-first.md), step 1; the decision
   is [D-0039](../decisions/0039-task-date-surfaces.md).
 - Today `show_task_pane`, `show_projects`, `show_links` and `show_notes` set
   `showing_view = false`, and Agenda opens the calendar. Selecting a lens therefore hides

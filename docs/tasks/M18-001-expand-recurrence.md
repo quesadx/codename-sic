@@ -13,7 +13,7 @@ A weekly lecture shows on every week in the month, week and Day views, not once.
 
 ## Context
 
-`docs/plans/student-fit.md` gap 1. `calcard` 0.3.14 already expands RRULE, EXDATE and
+`docs/archive/plans/student-fit.md` gap 1. `calcard` 0.3.14 already expands RRULE, EXDATE and
 RECURRENCE-ID overrides (`ICalendar::expand_dates`), so no `rrule` crate is added.
 
 ## Scope

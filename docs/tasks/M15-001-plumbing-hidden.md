@@ -13,7 +13,7 @@ branch: task/M15-001-plumbing-hidden
 
 ## Context
 
-- `docs/plans/overhaul.md` ("Plumbing, made clean"): `calendar/` shows in the tree and
+- `docs/archive/plans/overhaul.md` ("Plumbing, made clean"): `calendar/` shows in the tree and
   `.ksic/` can reach the Garden and search. Events stay in `calendar/` (D-0048); only the
   view changes.
 - `_project.md` is not filtered here. It keeps working as the project marker until
@@ -47,7 +47,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started. D-0045…D-0048 are still `proposed`; the user named this
   task explicitly and it changes no stack or decision, so it went ahead. The ADRs stay
   `proposed`.

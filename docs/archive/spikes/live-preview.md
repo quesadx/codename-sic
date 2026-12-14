@@ -3,7 +3,7 @@
 - Date: 2026-11-25
 - Task: M2-006
 - Status: no-go for `zorite-editor` on `gpui-kit 0.11.0`; fallback chosen
-- Decision: [D-0012](../decisions/0012-live-preview.md)
+- Decision: [D-0012](../../decisions/0012-live-preview.md)
 
 ## Question
 

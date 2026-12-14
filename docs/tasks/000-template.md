@@ -13,7 +13,7 @@ The outcome in one paragraph. What is true after this task that was not before.
 
 ## Context
 
-Links to stack sections, decisions and related tasks. Read only these.
+Links to ARCHITECTURE sections, decisions and related tasks. Read only these.
 
 ## Scope
 

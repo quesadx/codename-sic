@@ -2,7 +2,7 @@
 
 Measured memory work, newest run first. Each kept change has a number; ideas that did not
 pay are listed with why. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
-record: [D-0050](docs/decisions/0050-ram-diet.md).
+record: [D-0050](decisions/0050-ram-diet.md).
 
 ## Run 1 - 2026-12-13 (task M16-006)
 

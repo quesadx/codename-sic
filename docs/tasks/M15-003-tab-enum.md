@@ -55,7 +55,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started on the user's instruction. D-0045 is still `proposed` (as it
   was for M15-001 and M15-002); nothing in this task contradicts it.
 - 2026-12-12 agent: baseline on `main` (cd300eb), `cargo test -p app-ui`: 307 passed.

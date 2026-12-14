@@ -16,7 +16,7 @@ sidebar + content + status-bar window with empty states. No vault or note featur
 ## Context
 
 - Stack §3 (gpui-kit, gpui-component theme), §12 (UI tests), D-0003.
-- `docs/spikes/gpui-smoke.md` for the proven GPUI API, launch and screenshot path.
+- `docs/archive/spikes/gpui-smoke.md` for the proven GPUI API, launch and screenshot path.
 - `gpui_kit::init` initializes gpui-component, including its theme registry.
 
 ## Scope

@@ -13,7 +13,7 @@ A crash or kill never truncates a file or drops a dirty buffer without a prompt,
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)), Step 2.
+Preview plan ([plans/preview.md](../archive/plans/preview.md)), Step 2.
 
 ## Scope
 

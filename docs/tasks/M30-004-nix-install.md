@@ -13,7 +13,7 @@ From a clean clone, the Nix install paths work and the README says how.
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)), Step 2.
+Preview plan ([plans/preview.md](../archive/plans/preview.md)), Step 2.
 
 ## Scope
 

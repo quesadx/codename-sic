@@ -13,7 +13,7 @@ and open a dashboard tab; a project click opens a background tab and the editor 
 click does not say what it did. The sidebar is also asked to be a dashboard: task rows
 truncate, project rows carry a name and a count, and the Day list is a strip beside a
 large month grid. Five ways to navigate (rail, menu, "Go to note" bar, palette, tab
-strip) have no primary one. `docs/plans/overhaul.md` records the observations.
+strip) have no primary one. `docs/archive/plans/overhaul.md` records the observations.
 
 ## Decision
 

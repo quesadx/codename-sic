@@ -50,7 +50,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: the M15-005 parser already read times and ranges; added `CaptureTime::end_or_hour`,
   `EventFields.end` (written on create only) and `create_event`, split out of `write_calendar_event`
   so the form and the prompt share one write path. Anchor: hub folder, else the active note,

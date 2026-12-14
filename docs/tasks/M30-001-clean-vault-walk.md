@@ -13,7 +13,7 @@ A fresh empty vault and a copy of a real one survive the first-week path without
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)), Step 2.
+Preview plan ([plans/preview.md](../archive/plans/preview.md)), Step 2.
 
 ## Scope
 

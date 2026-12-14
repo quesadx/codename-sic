@@ -1,9 +1,9 @@
 # Markdown-first vault: content, project folders and one date axis
 
 Status: accepted · 2026-12-10. ADRs
-[D-0038](../decisions/0038-project-page-job.md) and
-[D-0039](../decisions/0039-task-date-surfaces.md) are accepted; tasks
-[M11-001](../tasks/M11-001-surface-rule.md)…[M11-005](../tasks/M11-005-claims-copy.md)
+[D-0038](../../decisions/0038-project-page-job.md) and
+[D-0039](../../decisions/0039-task-date-surfaces.md) are accepted; tasks
+[M11-001](../../tasks/M11-001-surface-rule.md)…[M11-005](../../tasks/M11-005-claims-copy.md)
 carry the steps. Supersedes the first draft of this file. Builds on
 [tasks-projects.md](tasks-projects.md) and D-0036/D-0037, and lands as phase M11 before
 the first release.
@@ -321,8 +321,8 @@ colors or persisted filter; D-0043 records the shape.
 
 Each step has its own task file and sign-off; this doc cuts none. This lands as phase
 M11 before the first release. ADRs
-[D-0038](../decisions/0038-project-page-job.md) and
-[D-0039](../decisions/0039-task-date-surfaces.md) are accepted.
+[D-0038](../../decisions/0038-project-page-job.md) and
+[D-0039](../../decisions/0039-task-date-surfaces.md) are accepted.
 
 | # | Change | Size | Touches |
 |---|---|---|---|
@@ -339,10 +339,10 @@ sidebar's duplicate New event; the header keeps one.
 
 ### ADRs
 
-1. **[D-0038: Project page job](../decisions/0038-project-page-job.md).** One project
+1. **[D-0038: Project page job](../../decisions/0038-project-page-job.md).** One project
    identity; the page is the work surface (repo, open tasks, done count, actions, no
    notes list); the legacy `type: project` path is deleted; the folder menu entry.
-2. **[D-0039: Task and date surfaces](../decisions/0039-task-date-surfaces.md).** One
+2. **[D-0039: Task and date surfaces](../../decisions/0039-task-date-surfaces.md).** One
    Tasks pane with By project / By due (supersedes D-0017); the Calendar Day list;
    Calendar is the one destination; the surface rule; multi-day and recurring display
    (amends D-0021).

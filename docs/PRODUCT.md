@@ -19,24 +19,13 @@ tasks, calendar and project context that stay close to the notes.
 ## Product Purpose
 
 A fast, local-first desktop workspace where Markdown notes, tasks, calendar and
-projects share one vault. Success for v1 is an installable editor with full-text search
-and wikilink navigation; tasks, calendar and projects ship before it.
+projects share one vault. The current release is a public preview (0.1.0-preview): safe
+with your files and honest about what is missing; README lists the known limits.
 
 **Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
 line into a task → see it in Tasks by due and the Calendar Day list → link an event to
 the project folder, note or folder it belongs to → keep the note, its tasks and events
 in a project folder with an optional repository link.
-
-### Release cuts
-
-- **v0.1:** M0–M2 — open a vault, browse/search notes, edit and save with preview.
-- **v0.2:** M3–M4 — tasks, due-date groupings, local calendar, ICS.
-- **v0.3:** M5 — linked repositories, then M10 rebuilds projects as vault folders
-  before the first public release.
-- **v1.0:** M7 + M10 + M11 + M12 — installable editor with search and wikilinks, folder
-  projects, one Tasks view, a Calendar with a Day panel on the same date
-  axis, and a course workspace where events link to a vault path. Live Preview (M9) is
-  post-release; exports, updater, extra packaging and remote sync are post-v1.
 
 ## Positioning
 
@@ -131,7 +120,7 @@ Mobile, real-time collaboration/CRDT, a plugin runtime (reserve the boundary onl
 version, telemetry, bundled cloud storage, and built-in remote sync until after v1.
 
 Technical constraints live in [AGENTS.md](../AGENTS.md) and
-[stack_revision_2.md](../stack_revision_2.md): exact dependency pins, rustls with ring
+[ARCHITECTURE.md](ARCHITECTURE.md): exact dependency pins, rustls with ring
 only, permissive licences only, no `unsafe`, read-only git integration, and secrets
 only from the OS keyring with an environment fallback.
 
@@ -146,7 +135,7 @@ only from the OS keyring with an environment fallback.
 
 - Real vault notes and task records throughout `docs/`; decisions in `docs/decisions/`.
 - `resources/branding/ksic/` and `resources/ksic.desktop` for packaging.
-- GPUI smoke evidence in `docs/spikes/gpui-smoke.md`.
+- GPUI smoke evidence in `docs/archive/spikes/gpui-smoke.md`.
 - No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;
   do not fabricate them. The licence is MIT.
 

@@ -7,7 +7,7 @@
 
 ## Context
 
-`docs/plans/markdown-first.md` deferred VEVENT categories until a filter or visible
+`docs/archive/plans/markdown-first.md` deferred VEVENT categories until a filter or visible
 consumer existed, because a category field with no reader is dead metadata. The user
 asked for categories that come from `.ics` files, can be created in the event form, and
 can filter the calendar. That is the missing consumer.

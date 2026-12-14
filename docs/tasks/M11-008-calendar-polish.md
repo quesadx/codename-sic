@@ -16,7 +16,7 @@ vault.
 
 ## Context
 
-- `docs/plans/markdown-first.md` deferred event categories until a filter or visible
+- `docs/archive/plans/markdown-first.md` deferred event categories until a filter or visible
   consumer existed. The user asked for both creation and filtering, so this task lifts
   that deferral.
 - `calcard` parses `CATEGORIES` as comma-separated text values and preserves the property

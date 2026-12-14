@@ -16,7 +16,7 @@ start, and an event with no end covers one day.
 
 ## Context
 
-- The plan is [plans/markdown-first.md](../plans/markdown-first.md), step 4; D-0039
+- The plan is [plans/markdown-first.md](../archive/plans/markdown-first.md), step 4; D-0039
   amends D-0021.
 - The off-by-one on the all-day exclusive end is the main risk.
 - A recurring multi-day event renders its stored occurrence's span with `↻` on the start

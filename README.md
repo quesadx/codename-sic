@@ -210,10 +210,11 @@ folder or note, and that project's hub lists it. A project is a folder in
 
 ## Docs
 
-- [AGENTS.md](AGENTS.md) — rules and workflow for agents and contributors.
-- [docs/PLAN.md](docs/PLAN.md) — phases, exit gates, task board.
+- [AGENTS.md](AGENTS.md) — rules and workflow for agents and contributors; start here.
+- [docs/PLAN.md](docs/PLAN.md) — where the project is and what is next.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — crates, files on disk, main flows.
 - [docs/PRODUCT.md](docs/PRODUCT.md) — product scope and UX principles.
-- [stack_revision_2.md](stack_revision_2.md) — the technical stack.
+- [docs/decisions/](docs/decisions/README.md) — why things are the way they are.
 - `./scripts/status.sh` — current task board.
 
 ## Licence

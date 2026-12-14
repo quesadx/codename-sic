@@ -17,7 +17,7 @@ project page.
 
 ## Context
 
-- The plan is [plans/markdown-first.md](../plans/markdown-first.md), step 5, and the
+- The plan is [plans/markdown-first.md](../archive/plans/markdown-first.md), step 5, and the
   claims rule.
 - Recurrence stays marked, not expanded: the editor says only the stored occurrence is
   shown; edits apply to the whole series.

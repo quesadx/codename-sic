@@ -13,7 +13,7 @@ A public GitHub preview release that is honest about what works and what is defe
 
 ## Context
 
-Preview plan ([plans/preview.md](../plans/preview.md)), Step 2.
+Preview plan ([plans/preview.md](../archive/plans/preview.md)), Step 2.
 
 ## Scope
 

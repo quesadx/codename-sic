@@ -68,7 +68,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: **D-0046 accepted** (the user asked for this task, which its precondition names); status
   line in `docs/decisions/0046-project-hub-registry.md` set to `accepted`. D-0045/D-0047/D-0048 stay `proposed`.
 - 2026-12-12 agent: **domain (`app-projects`, rewritten).** `.ksic/projects.json` is a serde type

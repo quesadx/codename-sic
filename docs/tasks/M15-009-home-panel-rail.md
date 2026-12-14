@@ -55,7 +55,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started on `task/M15-009-home-panel-rail`.
 - 2026-12-12 agent: `Tab::Home` is a singleton view (`ViewEntry::Home` saved in
   `workspace.json`). A vault with nothing to restore, at launch and on a vault switch,

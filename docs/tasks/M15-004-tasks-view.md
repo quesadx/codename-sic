@@ -56,7 +56,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started on the user's instruction. D-0047 is still `proposed` (as D-0045
   was for M15-003); nothing here contradicts it.
 - 2026-12-12 agent: `Tab::Tasks(TasksView)` is a singleton tab. `SidebarPane::Tasks` and the

@@ -12,7 +12,7 @@ branch: ""
 Rework the Garden tab (M14-001) from flat folder beds to isometric soil plots:
 a 2:1 dimetric projection of the existing grid, with slab faces, diamond leaves
 and batched painting. Model, encodings and interactions are unchanged.
-Plan: [plans/garden-isometric.md](../plans/garden-isometric.md).
+Plan: [plans/garden-isometric.md](../archive/plans/garden-isometric.md).
 
 ## Context
 

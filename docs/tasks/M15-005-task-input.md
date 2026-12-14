@@ -61,7 +61,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started on the user's instruction. D-0047 and D-0048 are still `proposed`;
   nothing here contradicts them.
 - 2026-12-12 agent: **reading `due:`.** `app-core::task` reads `due:YYYY-MM-DD`,

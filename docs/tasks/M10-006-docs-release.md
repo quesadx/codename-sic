@@ -24,7 +24,7 @@ breaking changes. `docs/PLAN.md` records M10 and the release gate.
 
 In: `docs/PRODUCT.md`, `docs/DESIGN.md`, `docs/PLAN.md`, `AGENTS.md`,
 `stack_revision_2.md` §7/§8 and crate map, `docs/tasks/M5-004*`, `docs/tasks/M5-005*`,
-`docs/decisions/*` status lines, `docs/RELEASE.md`, `docs/plans/tasks-projects.md`,
+`docs/decisions/*` status lines, `docs/RELEASE.md`, `docs/archive/plans/tasks-projects.md`,
 this task file.
 
 Out: new product features, remote-sync reinstatement, M9 work.

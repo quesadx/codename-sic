@@ -50,7 +50,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: started on the user's instruction. D-0045 and D-0047 are still `proposed`;
   nothing here contradicts them.
 - 2026-12-12 agent: **the pane is gone.** The Calendar was already a tab; only its Day list lived in

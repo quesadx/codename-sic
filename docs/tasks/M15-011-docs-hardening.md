@@ -27,7 +27,7 @@ In: PRODUCT, DESIGN, README, PLAN and the release note; keymap aliases; a harden
 over the new surfaces (stale loads, empty and error states, keyboard reach, narrow
 widths); `/graphify . --update`; the gate walkthrough.
 
-Out: new features and scope growth; anything deferred in `docs/plans/overhaul.md`.
+Out: new features and scope growth; anything deferred in `docs/archive/plans/overhaul.md`.
 
 ## Acceptance criteria
 
@@ -55,7 +55,7 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
-- 2026-12-12 agent: task written from `docs/plans/overhaul.md`.
+- 2026-12-12 agent: task written from `docs/archive/plans/overhaul.md`.
 - 2026-12-12 agent: rewrote DESIGN Structure (rail, tabs, sidebar, right panel, Home, Tasks, capture, Calendar,
   hub; new Storage section), PRODUCT, README, PLAN and the release note (`docs/RELEASE.md`: `_project.md`
   discarded, durable `.ksic/` files). No doc mentions lenses, a six-cell rail or a marker.

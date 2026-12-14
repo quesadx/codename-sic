@@ -16,7 +16,7 @@ New event is removed.
 
 ## Context
 
-- The plan is [plans/markdown-first.md](../plans/markdown-first.md), step 3; D-0039.
+- The plan is [plans/markdown-first.md](../archive/plans/markdown-first.md), step 3; D-0039.
 - Tasks load through the existing in-memory index pass; the calendar does not need
   project discovery.
 - `refresh_tasks_if_visible` already reloads the Tasks pane after a toggle, capture or
