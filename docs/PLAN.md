@@ -458,6 +458,21 @@ and clears an end (D-0054).
 |---|---|
 | [M27-001](tasks/M27-001-event-form-repeat-reminder.md) | Event form repeat, reminder and forgiving times |
 
+## M29 — Release completeness
+
+Gate: every task below done and `./scripts/check.sh` green. A whole-app audit on
+2026-12-14 (notes, tasks, calendar, shell) found the data risks, dead ends and day-one
+gaps these tasks close; the garden is out of scope. The tasks touch separate areas and
+run in parallel worktrees.
+
+| Task | Title |
+|---|---|
+| [M29-001](tasks/M29-001-calendar-safety.md) | Calendar data safety and copy |
+| [M29-002](tasks/M29-002-calendar-zones-fields.md) | Calendar time zones, location and notes |
+| [M29-003](tasks/M29-003-tasks-correctness.md) | Task dates, capture grammar and task keyboard paths |
+| [M29-004](tasks/M29-004-notes-safety.md) | Notes safety, links and live editor dead ends |
+| [M29-005](tasks/M29-005-shell-settings.md) | Settings, window and app basics |
+
 ## M9 — Live Preview (post-release, spike-gated)
 
 Gate: **M9-001 go; M9-002 platform upgrade, M9-003 live editor core, M9-004
