@@ -75,7 +75,15 @@ gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 
 /// Shown when a task toggle would race an unsaved buffer in its note.
-const UNSAVED_TASK_TOGGLE: &str = "Unsaved changes: save before toggling tasks.";
+/// The current local date as `YYYY-MM-DD`, the form the index stores.
+pub(super) fn today() -> String {
+    jiff::ZonedDateTime::now().date().to_string()
+}
+
+/// Why a toggle was refused, with the note that holds the unsaved edit.
+fn unsaved_task_toggle(path: &str) -> String {
+    format!("Unsaved changes in {path}: save before toggling its tasks.")
+}
 /// Shown when capture would race an unsaved buffer in the capture note.
 const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when changing the vault would leave an unsaved buffer behind.
@@ -103,7 +111,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 32] = [
+const COMMANDS: [(&str, CommandId); 36] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -118,7 +126,11 @@ const COMMANDS: [(&str, CommandId); 32] = [
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
     ("Go to tasks", CommandId::Tasks),
-    ("Tasks by due", CommandId::TasksByDue),
+    ("Show today's tasks", CommandId::TaskToday),
+    ("Show upcoming tasks", CommandId::TaskUpcoming),
+    ("Show overdue tasks", CommandId::TaskOverdue),
+    ("Show tasks with no date", CommandId::TaskNoDate),
+    ("Show done tasks", CommandId::TaskDone),
     ("Group tasks by project", CommandId::GroupByProject),
     ("Ungroup tasks", CommandId::Ungroup),
     ("Go to projects", CommandId::Projects),
@@ -156,7 +168,11 @@ enum CommandId {
     Home,
     ToggleRightPanel,
     Tasks,
-    TasksByDue,
+    TaskToday,
+    TaskUpcoming,
+    TaskOverdue,
+    TaskNoDate,
+    TaskDone,
     GroupByProject,
     Ungroup,
     Calendar,
@@ -511,6 +527,8 @@ pub struct Shell {
     /// The right panel's tab; whether it is open is `layout.right_panel`.
     panel: PanelTab,
     tasks: TaskList,
+    /// The day the Tasks filters were last rebuilt for; a new day rebuilds them.
+    tasks_day: Option<String>,
     task_selected: usize,
     /// Inline task-pane error or refusal, cleared on the next successful toggle.
     task_message: Option<String>,
@@ -1220,6 +1238,7 @@ impl Shell {
             palette: None,
             panel: PanelTab::Backlinks,
             tasks: TaskList::Loading,
+            tasks_day: None,
             task_selected: 0,
             task_message: None,
             task_load_id: 0,

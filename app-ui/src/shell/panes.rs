@@ -95,7 +95,7 @@ impl Shell {
             self.task_owners.clear();
             return;
         };
-        let today = jiff::ZonedDateTime::now().date().to_string();
+        let today = today();
         let projects = match &self.projects {
             ProjectState::Loaded(projects) => Some(projects),
             _ => None,
@@ -135,6 +135,7 @@ impl Shell {
                 .collect();
         }
         self.task_visible = listed;
+        self.tasks_day = Some(today);
         if chip_gone && let Some(view) = self.tasks_view_mut() {
             view.project = None;
         }

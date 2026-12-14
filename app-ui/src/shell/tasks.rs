@@ -268,17 +268,26 @@ impl Shell {
         }
     }
 
-    /// Open a task's source note through the normal selection path.
+    /// Open a task's source note with the caret on the task's line.
     pub(super) fn open_task(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = (match &self.tasks {
-            TaskList::Loaded(tasks) => tasks.get(index).map(|task| task.path.clone()),
+        let Some(task) = (match &self.tasks {
+            TaskList::Loaded(tasks) => tasks.get(index),
             _ => None,
         }) else {
             return;
         };
+        let (path, title) = (task.path.clone(), task.title.clone());
         // A clicked row is the selection when the user comes back to the pane.
         self.task_selected = index;
-        self.open_vault_note(&path, window, cx);
+        // The caret lands on the task's own text, the same way a search hit does.
+        if !title.is_empty() {
+            self.pending_caret = Some((path.clone(), title));
+        }
+        if !self.open_vault_note(&path, window, cx) {
+            self.pending_caret = None;
+            self.task_message = Some(format!("{path} is not in the notes list any more."));
+            cx.notify();
+        }
     }
 
     /// Space: flip the selected task's checkbox in its source note.
@@ -300,14 +309,18 @@ impl Shell {
             return;
         };
         if self.dirty_tab(&record.path, cx).is_some() {
-            self.task_message = Some(UNSAVED_TASK_TOGGLE.to_owned());
+            self.task_message = Some(unsaved_task_toggle(&record.path));
+            cx.notify();
+            return;
+        }
+        // A second toggle while one is running would rewrite from stale bytes; say so
+        // instead of dropping the key silently.
+        if self.task_toggle_busy {
+            self.task_message = Some("Saving the last toggle…".to_owned());
             cx.notify();
             return;
         }
 
-        if self.task_toggle_busy {
-            return;
-        }
         self.task_toggle_busy = true;
         // Re-read so the toggle starts from the bytes on disk, not a stale index row.
         let path = record.path.clone();
@@ -651,7 +664,9 @@ pub(super) fn capture_preview(input: &str, today: jiff::civil::Date) -> Option<S
         }
         parts.push(text);
     }
-    if let Some(priority) = capture.priority {
+    // A priority is a task mark; an event would not store it, so the preview must not
+    // promise one.
+    if let Some(priority) = capture.priority.filter(|_| capture.time.is_none()) {
         parts.push(priority.as_str().to_owned());
     }
     Some(parts.join(" - "))

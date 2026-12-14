@@ -4,8 +4,9 @@
 //! times and priority written at its end. The grammar is small on purpose:
 //!
 //! - dates: `today`, `tomorrow`, weekday names (the next one strictly after today),
-//!   `in 3d`, `in 2w`, zero-padded `MM-DD` (next occurrence) and `YYYY-MM-DD`;
-//! - priority: `!high`, `!med`, `!low`;
+//!   `next fri`, `next week`, `in 3d`, `in 2 days`, zero-padded `MM-DD` / `MM/DD` (next
+//!   occurrence), `dec 18` and `YYYY-MM-DD`;
+//! - priority: `!high`, `!medium`, `!med`, `!low`, `!highest`, `!lowest`;
 //! - times: `14:00`, `2pm`, `2:30pm` and ranges `14:00-16:00`, `2-4pm`. A bare number is
 //!   never a time. A time with no date means today;
 //! - repeat (needs a time): a weekday list `mon,wed` and/or `until 2027-05-30` make a
@@ -96,6 +97,8 @@ impl Capture {
 enum Token {
     Days(Vec<Weekday>),
     Date(Date),
+    /// `until <date>`: the last day of a series.
+    Until(Date),
     Priority(Priority),
     Time(CaptureTime),
 }
@@ -120,41 +123,38 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
         };
     }
     let words = words(input);
+    let mut taken = vec![false; words.len()];
     let mut capture = Capture::default();
     let mut days = Vec::new();
     let mut until = None;
     let mut end = words.len();
     while end > 1 {
         let word = words[end - 1];
-        let before = words.get(end.wrapping_sub(2)).copied();
-        // `in 3d` and `📅 2026-12-18` span two words; both need a title word before them.
-        if end >= 3 {
-            if repeats
-                && until.is_none()
-                && before.is_some_and(|lead| lead.eq_ignore_ascii_case("until"))
-                && let Some(date) = iso_date(word)
-            {
-                until = Some(date);
-                end -= 2;
-                continue;
-            }
-            let date = match before {
-                Some(lead) if lead.eq_ignore_ascii_case("in") => relative_date(word, today),
-                Some("📅") => iso_date(word),
-                _ => None,
-            };
-            if let Some(date) = date {
-                if capture.due.is_some() {
-                    break;
-                }
-                capture.due = Some(date);
-                end -= 2;
-                continue;
-            }
+        // A tag is not metadata, but it never stops the scan either: `Call mom fri
+        // #family` keeps its date and its tag.
+        if word.len() > 1 && word.starts_with('#') {
+            end -= 1;
+            continue;
         }
-        // `⏳ 2026-12-18` is a scheduled date, not a due date: leave it in the title.
-        if before == Some("⏳") && iso_date(word).is_some() {
+        // A scheduled date is not a due date, and its mark must not come off without
+        // it: `x ⏳ 2026-12-02` keeps both.
+        if end >= 2 && words[end - 2] == "⏳" && iso_date(word).is_some() {
             break;
+        }
+        if let Some((token, consumed)) = phrase_token(&words[..end], today, repeats) {
+            match token {
+                Token::Until(date) => until = Some(date),
+                Token::Days(list) if days.is_empty() => days = list,
+                Token::Date(date) if capture.due.is_none() => capture.due = Some(date),
+                Token::Priority(priority) if capture.priority.is_none() => {
+                    capture.priority = Some(priority);
+                }
+                Token::Time(time) if capture.time.is_none() => capture.time = Some(time),
+                _ => break,
+            }
+            taken[end - consumed..end].fill(true);
+            end -= consumed;
+            continue;
         }
         let Some(token) = token(word, today, repeats) else {
             break;
@@ -168,9 +168,22 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
             Token::Time(time) if capture.time.is_none() => capture.time = Some(time),
             _ => break,
         }
+        taken[end - 1] = true;
         end -= 1;
     }
-    capture.title = words[..end].join(" ");
+    // A token always leaves at least one title word (D-0047), so a line that is nothing
+    // but metadata keeps its first word as the title.
+    if !taken.is_empty() && taken.iter().all(|taken| *taken) {
+        taken[0] = false;
+    }
+    let title = words
+        .iter()
+        .zip(&taken)
+        .filter(|(_, taken)| !**taken)
+        .map(|(word, _)| *word)
+        .collect::<Vec<_>>()
+        .join(" ");
+    capture.title = title;
     if capture.time.is_some() && capture.due.is_none() {
         capture.due = Some(today);
     }
@@ -181,6 +194,85 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
         capture.repeat = Some(Repeat { days, until });
     }
     capture
+}
+
+/// Tokens that span more than one word, read from the end of `words`: their value and
+/// how many words they take.
+fn phrase_token(words: &[&str], today: Date, repeats: bool) -> Option<(Token, usize)> {
+    let n = words.len();
+    let back = |count: usize| words.get(n.checked_sub(count)?).copied();
+    let last = back(1)?;
+    let lead = back(2);
+    if repeats
+        && lead.is_some_and(|lead| lead.eq_ignore_ascii_case("until"))
+        && let Some(date) = iso_date(last)
+    {
+        return Some((Token::Until(date), 2));
+    }
+    if lead == Some("📅") {
+        return iso_date(last).map(|date| (Token::Date(date), 2));
+    }
+    if lead.is_some_and(|lead| lead.eq_ignore_ascii_case("next")) {
+        if last.eq_ignore_ascii_case("week") {
+            return today
+                .checked_add(7.days())
+                .ok()
+                .map(|date| (Token::Date(date), 2));
+        }
+        if let Some(date) = keyword_date(last, today) {
+            return Some((Token::Date(date), 2));
+        }
+    }
+    if lead.is_some_and(|lead| lead.eq_ignore_ascii_case("in"))
+        && let Some(date) = relative_date(last, today)
+    {
+        return Some((Token::Date(date), 2));
+    }
+    // `in 2 days`, `in 3 weeks`: the unit is last, the count is two words back.
+    if back(3).is_some_and(|lead| lead.eq_ignore_ascii_case("in"))
+        && let Some(count) = lead.and_then(relative_count)
+        && let Some(date) = relative_days(count, last, today)
+    {
+        return Some((Token::Date(date), 3));
+    }
+    if let Some(date) = lead.and_then(month_name).and_then(|month| {
+        let day: i8 = last.parse().ok()?;
+        next_month_day(today, month, day)
+    }) {
+        return Some((Token::Date(date), 2));
+    }
+    None
+}
+
+fn relative_count(word: &str) -> Option<i64> {
+    let count: i64 = word.parse().ok()?;
+    (1..=99).contains(&count).then_some(count)
+}
+
+fn relative_days(count: i64, unit: &str, today: Date) -> Option<Date> {
+    match unit.to_ascii_lowercase().as_str() {
+        "day" | "days" => today.checked_add(count.days()).ok(),
+        "week" | "weeks" => today.checked_add(count.weeks()).ok(),
+        _ => None,
+    }
+}
+
+fn month_name(word: &str) -> Option<i8> {
+    Some(match word.to_ascii_lowercase().as_str() {
+        "jan" | "january" => 1,
+        "feb" | "february" => 2,
+        "mar" | "march" => 3,
+        "apr" | "april" => 4,
+        "may" => 5,
+        "jun" | "june" => 6,
+        "jul" | "july" => 7,
+        "aug" | "august" => 8,
+        "sep" | "sept" | "september" => 9,
+        "oct" | "october" => 10,
+        "nov" | "november" => 11,
+        "dec" | "december" => 12,
+        _ => return None,
+    })
 }
 
 fn words(text: &str) -> Vec<&str> {
@@ -221,11 +313,11 @@ fn day_list(word: &str) -> Option<Vec<Weekday>> {
 
 fn priority(word: &str) -> Option<Priority> {
     match word.to_ascii_lowercase().as_str() {
+        "!highest" | "🔺" => Some(Priority::Highest),
         "!high" | "⏫" => Some(Priority::High),
-        "!med" | "🔼" => Some(Priority::Medium),
+        "!medium" | "!med" | "🔼" => Some(Priority::Medium),
         "!low" | "🔽" => Some(Priority::Low),
-        "🔺" => Some(Priority::Highest),
-        "⏬" => Some(Priority::Lowest),
+        "!lowest" | "⏬" => Some(Priority::Lowest),
         _ => None,
     }
 }
@@ -294,18 +386,23 @@ fn relative_date(word: &str, today: Date) -> Option<Date> {
 /// Zero-padded `MM-DD`: the next such day, today included, rolling into later years.
 fn month_day(word: &str, today: Date) -> Option<Date> {
     let bytes = word.as_bytes();
-    if bytes.len() != 5 || bytes[2] != b'-' {
+    if bytes.len() != 5 || !matches!(bytes[2], b'-' | b'/') {
         return None;
     }
     let month: i8 = word.get(..2)?.parse().ok()?;
     let day: i8 = word.get(3..)?.parse().ok()?;
     if !word
         .bytes()
-        .all(|byte| byte == b'-' || byte.is_ascii_digit())
+        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'-' | b'/'))
     {
         return None;
     }
-    // Feb 29 is only valid some years, so look a few years ahead.
+    next_month_day(today, month, day)
+}
+
+/// The next `month`/`day` on or after `today`. Feb 29 is only valid some years, so look
+/// a few years ahead.
+fn next_month_day(today: Date, month: i8, day: i8) -> Option<Date> {
     (today.year()..today.year().saturating_add(9))
         .filter_map(|year| Date::new(year, month, day).ok())
         .find(|date| *date >= today)
@@ -579,6 +676,53 @@ mod tests {
     }
 
     #[test]
+    fn the_way_people_say_next_and_in_is_read() {
+        // TODAY is 2026-12-11, a Friday.
+        let capture = parsed("Call mom next fri");
+        assert_eq!(capture.title, "Call mom");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+
+        let capture = parsed("Review notes next week");
+        assert_eq!(capture.title, "Review notes");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+
+        let capture = parsed("Ship in 3 days");
+        assert_eq!(capture.title, "Ship");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 14)));
+
+        let capture = parsed("Exam dec 18");
+        assert_eq!(capture.title, "Exam");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+
+        let capture = parsed("Exam 12/18");
+        assert_eq!(capture.title, "Exam");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+    }
+
+    #[test]
+    fn a_tag_does_not_hide_a_date_before_it() {
+        let capture = parsed("Call mom fri #family");
+        assert_eq!(capture.title, "Call mom #family");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+    }
+
+    #[test]
+    fn spoken_priority_names_are_read() {
+        for (word, priority) in [
+            ("!highest", Priority::Highest),
+            ("!high", Priority::High),
+            ("!medium", Priority::Medium),
+            ("!med", Priority::Medium),
+            ("!low", Priority::Low),
+            ("!lowest", Priority::Lowest),
+        ] {
+            let capture = parsed(&format!("Ship it {word}"));
+            assert_eq!(capture.title, "Ship it", "{word}");
+            assert_eq!(capture.priority, Some(priority), "{word}");
+        }
+    }
+
+    #[test]
     fn a_repeated_kind_stays_in_the_title() {
         let capture = parsed("Plan sat fri");
         assert_eq!(capture.title, "Plan sat");
@@ -710,7 +854,17 @@ mod tests {
             if input.trim().starts_with('\\') {
                 prop_assert!(!capture.has_tokens());
             } else {
-                prop_assert_eq!(&original[..kept.len()], &kept[..]);
+                // The title keeps the line's words in order; only metadata words are
+                // taken out, and a tag after a date stays.
+                let mut rest = original.iter();
+                for word in &kept {
+                    prop_assert!(
+                        rest.by_ref().any(|candidate| candidate == word),
+                        "{} is missing or out of order in {:?}",
+                        word,
+                        kept
+                    );
+                }
                 // A parse never empties a line that had words.
                 prop_assert_eq!(original.is_empty(), kept.is_empty());
             }

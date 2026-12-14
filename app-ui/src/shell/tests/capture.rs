@@ -303,6 +303,11 @@ fn the_preview_names_the_kind_date_and_priority() {
         capture_preview("Call mom 2027-01-05", today).as_deref(),
         Some("Task - Tue 5 Jan 2027")
     );
+    // An event does not store a priority, so its preview does not promise one.
+    assert_eq!(
+        capture_preview("Exam fri 14:00 !high", today).as_deref(),
+        Some("Event - Fri 18 Dec 14:00–15:00")
+    );
     // Escaped: the whole line is the title.
     assert_eq!(
         capture_preview("\\Call mom fri", today).as_deref(),

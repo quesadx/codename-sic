@@ -139,17 +139,17 @@ impl Shell {
     /// "n more in Tasks": the quiet end of a capped list.
     fn home_more(
         id: &'static str,
-        extra: usize,
-        filter: TaskFilter,
+        text: String,
         muted: Hsla,
         hover: Hsla,
         cx: &mut Context<Self>,
+        open: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
     ) -> AnyElement {
         div()
             .id(id)
             .role(Role::Button)
             .test_support()
-            .aria_label(format!("{extra} more in Tasks"))
+            .aria_label(text.clone())
             .h(rems(scale::ROW))
             .flex()
             .items_center()
@@ -159,10 +159,9 @@ impl Shell {
             .cursor_pointer()
             .hover(move |row| row.bg(hover))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.show_tasks(window, cx);
-                this.set_task_filter(filter, cx);
+                open(this, window, cx);
             }))
-            .child(format!("{extra} more in Tasks"))
+            .child(text)
             .into_any_element()
     }
 
@@ -304,19 +303,34 @@ impl Shell {
             rows.push(self.home_event_row(position, item, today_date, width, cx));
         }
         let room = HOME_ROWS.saturating_sub(rows.len());
-        for &index in due.iter().take(room) {
+        let shown_tasks = due.len().min(room);
+        for &index in due.iter().take(shown_tasks) {
             let stacked = self.task_row_stacked(index, width);
             rows.push(self.task_item_row(index, stacked, cx));
         }
         let total = events.len() + due.len();
-        if total > HOME_ROWS {
+        // Each "more" link counts its own kind and opens the surface that lists it.
+        if due.len() > shown_tasks {
             rows.push(Self::home_more(
                 "home-today-more",
-                total - HOME_ROWS,
-                TaskFilter::Today,
+                format!("{} more in Tasks", due.len() - shown_tasks),
                 muted,
                 hover,
                 cx,
+                |this, window, cx| {
+                    this.show_tasks(window, cx);
+                    this.set_task_filter(TaskFilter::Today, cx);
+                },
+            ));
+        }
+        if events.len() > HOME_ROWS {
+            rows.push(Self::home_more(
+                "home-events-more",
+                format!("{} more events", events.len() - HOME_ROWS),
+                muted,
+                hover,
+                cx,
+                |this, window, cx| this.show_calendar(window, cx),
             ));
         }
         if let (true, TaskList::Error(error)) = (rows.is_empty(), &self.tasks) {
@@ -380,11 +394,14 @@ impl Shell {
             if inbox.len() > HOME_ROWS {
                 rows.push(Self::home_more(
                     "home-inbox-more",
-                    inbox.len() - HOME_ROWS,
-                    TaskFilter::NoDate,
+                    format!("{} more in Inbox", inbox.len() - HOME_ROWS),
                     muted,
                     hover,
                     cx,
+                    |this, window, cx| {
+                        let inbox = this.inbox.clone();
+                        this.open_vault_note(&inbox, window, cx);
+                    },
                 ));
             }
             column = column.child(Self::home_section(
@@ -542,9 +559,10 @@ impl Shell {
         let Some(task) = tasks.get(index) else {
             return false;
         };
+        let date = task_date_text(task, &today());
         let meta = item_row_meta(
             &task_context_text(task, self.task_project_title(index), &self.inbox),
-            &task_date_text(task),
+            &date,
         );
         item_row_stacked(&task.title, &meta, width)
     }

@@ -28,7 +28,7 @@ fn empty_label(filter: TaskFilter) -> &'static str {
         TaskFilter::Upcoming => "Nothing upcoming",
         TaskFilter::Overdue => "Nothing overdue",
         TaskFilter::NoDate => "Every open task has a date",
-        TaskFilter::Done => "No finished tasks",
+        TaskFilter::Done => "Nothing done or cancelled",
     }
 }
 
@@ -76,6 +76,7 @@ impl Shell {
         let Some(task) = tasks.get(index) else {
             return div().into_any_element();
         };
+        let today = today();
         let spec = ItemRow {
             id: format!("task-{index}"),
             marker: task_marker(&task.status).to_owned(),
@@ -84,7 +85,7 @@ impl Shell {
             trailing,
             title: task.title.clone(),
             context: task_context_text(task, self.task_project_title(index), &self.inbox),
-            date: task_date_text(task),
+            date: task_date_text(task, &today),
             closed: task.status != TaskStatus::Todo.as_str(),
             // Home has no row keys, so no row there is the selection.
             selected: self.task_selected == index && !self.home_selected(),
@@ -211,6 +212,7 @@ impl Shell {
                 .into_any_element()
             }
             TaskList::Loaded(tasks) => {
+                let today = today();
                 let width = self.main_measure(window);
                 let base = BASE_FONT_SIZE * self.zoom;
                 // A project header is taller than a row: 8px padding around the 12px
@@ -220,7 +222,7 @@ impl Shell {
                     let task = tasks.get(index)?;
                     let meta = item_row_meta(
                         &task_context_text(task, self.task_project_title(index), &self.inbox),
-                        &task_date_text(task),
+                        &task_date_text(task, &today),
                     );
                     let stacked = item_row_stacked(&task.title, &meta, width);
                     Some((

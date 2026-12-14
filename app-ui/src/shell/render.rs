@@ -7,6 +7,12 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_word_counts(cx);
         self.reveal_caret(window, cx);
+        // Today, Upcoming and Overdue follow the clock: the first frame after midnight
+        // lists the new day, while Home's own lists already recompute per render.
+        let day = today();
+        if self.tasks_day.as_deref() != Some(day.as_str()) {
+            self.rebuild_task_view();
+        }
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
         div()

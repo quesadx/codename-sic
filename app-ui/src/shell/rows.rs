@@ -58,6 +58,16 @@ pub(super) fn short_date(value: &str) -> String {
     )
 }
 
+/// [`short_date`] with the year when it is before `today`'s year, so a task from last
+/// year cannot read as due today (DESIGN: the year appears only to disambiguate).
+pub(super) fn dated_short_date(value: &str, today: &str) -> String {
+    let short = short_date(value);
+    match (value.get(..4), today.get(..4)) {
+        (Some(year), Some(this_year)) if year < this_year => format!("{short} {year}"),
+        _ => short,
+    }
+}
+
 /// The source note's display name, unless it is the vault inbox.
 fn task_source(task: &TaskRecord, inbox: &str) -> Option<String> {
     let source = task.path.rsplit('/').next().unwrap_or(&task.path);
@@ -103,7 +113,9 @@ pub(super) struct TaskGroup {
 /// them as text is chronological (D-0014).
 pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -> bool {
     let open = task.status == TaskStatus::Todo.as_str();
-    let due = task.due.as_deref();
+    // A scheduled date plans the work just as a due date does, so it counts in the
+    // date filters when there is no due date.
+    let due = task.due.as_deref().or(task.scheduled.as_deref());
     match filter {
         // Today is what needs doing now, as on Home: due today or already late.
         TaskFilter::Today => open && due.is_some_and(|due| due <= today),
@@ -116,13 +128,13 @@ pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -
 
 /// The date cell of a task row: its due date, else its scheduled date, then the
 /// priority mark.
-pub(super) fn task_date_text(task: &TaskRecord) -> String {
+pub(super) fn task_date_text(task: &TaskRecord, today: &str) -> String {
     let date = task
         .due
         .as_deref()
         .or(task.scheduled.as_deref())
         .map(|value| {
-            let short = short_date(value);
+            let short = dated_short_date(value, today);
             // A scheduled date is not a deadline; the abbreviated term keeps the
             // distinction without a long label.
             if task.due.is_none() {

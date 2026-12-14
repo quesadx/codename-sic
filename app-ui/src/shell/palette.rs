@@ -298,9 +298,21 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.show_tasks(window, cx);
                     }
-                    CommandId::TasksByDue => {
+                    CommandId::TaskToday
+                    | CommandId::TaskUpcoming
+                    | CommandId::TaskOverdue
+                    | CommandId::TaskNoDate
+                    | CommandId::TaskDone => {
+                        let filter = match command {
+                            CommandId::TaskUpcoming => TaskFilter::Upcoming,
+                            CommandId::TaskOverdue => TaskFilter::Overdue,
+                            CommandId::TaskNoDate => TaskFilter::NoDate,
+                            CommandId::TaskDone => TaskFilter::Done,
+                            _ => TaskFilter::Today,
+                        };
                         self.close_palette(window, cx);
-                        self.show_tasks_flat(window, cx);
+                        self.show_tasks(window, cx);
+                        self.set_task_filter(filter, cx);
                     }
                     CommandId::GroupByProject => {
                         self.close_palette(window, cx);
@@ -759,11 +771,14 @@ impl Shell {
                 } else {
                     format!("Add to {name}")
                 };
-                prompt_command(&palette.state, format!("Add a task to {name}"), action).on_query(
-                    move |_, _, cx| {
-                        let _ = on_query.update(cx, |_, cx| cx.notify());
-                    },
+                prompt_command(
+                    &palette.state,
+                    format!("Add a task or event to {name}"),
+                    action,
                 )
+                .on_query(move |_, _, cx| {
+                    let _ = on_query.update(cx, |_, cx| cx.notify());
+                })
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,

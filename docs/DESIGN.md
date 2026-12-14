@@ -289,7 +289,7 @@ asks for reduced motion.
   |---|---|---|---|
   | Note | `Loading note…` | `No note open` / choose or start one / New note | message + Retry |
   | Home Today | `Loading tasks…` | `Nothing due today` | message + Retry (inline) |
-  | Tasks | `Loading tasks…` | `No tasks` / capture or write `- [ ]` / Capture; a filter says `Nothing due today`, `Nothing upcoming`, `Nothing overdue`, `No finished tasks` + `Try another filter.` | message + Retry |
+  | Tasks | `Loading tasks…` | `No tasks` / capture or write `- [ ]` / Capture; a filter says `Nothing due today`, `Nothing upcoming`, `Nothing overdue`, `Nothing done or cancelled` + `Try another filter.` | message + Retry |
   | Calendar | `Loading calendar…` | the grid always draws; Day panel `Nothing on this day` | message + Retry |
   | Projects | `Loading projects…` | `No projects` / what makes a folder a project; `No project matches` for a search | message + Retry |
   | Garden | `Loading garden…` | `No plants yet` / `Every note grows a plant here.` / New note | message + Retry |

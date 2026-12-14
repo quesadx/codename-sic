@@ -345,8 +345,20 @@ fn checkbox(input: &str) -> Option<(TaskStatus, usize)> {
 fn marker(line: &str) -> Option<usize> {
     let line = line.strip_suffix('\n').unwrap_or(line);
     let line = line.strip_suffix('\r').unwrap_or(line);
-    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let rest = &line[indent..];
+    // Blockquote markers may precede the list marker: `> - [ ] x`, `> > - [ ] x`.
+    let mut offset = 0;
+    let mut rest = line;
+    loop {
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        offset += rest.len() - trimmed.len();
+        rest = trimmed;
+        let Some(after) = rest.strip_prefix('>') else {
+            break;
+        };
+        offset += 1;
+        rest = after;
+    }
+    // The loop left `rest` at the first character that is neither quote nor space.
     let box_start = rest.find('[')?;
     let marker_text = rest[..box_start].trim_end_matches([' ', '\t']);
     let valid = if matches!(marker_text, "-" | "*" | "+" | "." | ")") {
@@ -358,7 +370,7 @@ fn marker(line: &str) -> Option<usize> {
     };
     // A list marker is followed by one to four spaces (CommonMark), never zero.
     let gap = box_start - marker_text.len();
-    (valid && (1..=4).contains(&gap)).then_some(indent + box_start)
+    (valid && (1..=4).contains(&gap)).then_some(offset + box_start)
 }
 
 fn line_end(text: &str, start: usize) -> usize {
@@ -383,52 +395,79 @@ fn parse_content(content: &str, base: usize) -> (String, TaskMetadata) {
     // A CRLF line leaves its `\r` in the slice; trailing whitespace would otherwise
     // hide the metadata at the end of the title.
     let content = content.trim_end_matches([' ', '\t', '\r']);
-    let mut start = content.len();
     let mut metadata = TaskMetadata::default();
-    // shortcut: only the last 8 trailing metadata tokens are read; older ones stay in
-    // the title, upgrade when a real line carries more.
-    for _ in 0..MAX_TRAILING_TOKENS {
-        if start == 0 {
-            break;
-        }
-        let prefix = &content[..start];
-        let trimmed = prefix.trim_end_matches([' ', '\t']);
-        let Some((field, field_start)) = trailing_field(trimmed) else {
+    // What is removed from the title: the field plus the space before it. Fields may sit
+    // anywhere after the description (Obsidian Tasks reads `📅 2026-12-14 #tag` as due),
+    // so the line is walked right to left and every field is taken out wherever it is.
+    let mut removed: Vec<(usize, usize)> = Vec::new();
+    // `scan` walks the words right to left; `limit` is where the last field accepted
+    // begins, so a field can swallow the words of its own value but never overlap one
+    // already read.
+    let mut scan = content.len();
+    let mut limit = content.len();
+    // shortcut: only the last 8 metadata fields are read; older ones stay in the title,
+    // upgrade when a real line carries more.
+    while removed.len() < MAX_TRAILING_TOKENS {
+        let Some(start) = word_start(content, scan) else {
             break;
         };
-        let range = base + field_start..base + start;
-        match field {
-            ParsedField::Scheduled(value) => metadata.scheduled = Some(TaskField { value, range }),
-            ParsedField::Due(value) => metadata.due = Some(TaskField { value, range }),
-            ParsedField::Priority(value) => metadata.priority = Some(TaskField { value, range }),
-            ParsedField::Ignored => {}
+        match field_at(content, start).filter(|(_, field_end)| *field_end <= limit) {
+            Some((field, field_end)) => {
+                let range = base + start..base + field_end;
+                match field {
+                    ParsedField::Scheduled(value) => {
+                        metadata.scheduled = Some(TaskField { value, range });
+                    }
+                    ParsedField::Due(value) => metadata.due = Some(TaskField { value, range }),
+                    ParsedField::Priority(value) => {
+                        metadata.priority = Some(TaskField { value, range });
+                    }
+                    ParsedField::Ignored => {}
+                }
+                let remove_start = content[..start].trim_end_matches([' ', '\t']).len();
+                removed.push((remove_start, field_end));
+                limit = remove_start;
+                scan = remove_start;
+            }
+            None => scan = start,
         }
-        start = field_start.saturating_sub(1);
     }
-    (content[..start].trim().to_owned(), metadata)
+    let mut title = String::with_capacity(content.len());
+    let mut cursor = 0;
+    for (start, field_end) in removed.iter().rev() {
+        title.push_str(&content[cursor..*start]);
+        cursor = *field_end;
+    }
+    title.push_str(&content[cursor..]);
+    (title.trim().to_owned(), metadata)
 }
 
-fn trailing_field(content: &str) -> Option<(ParsedField, usize)> {
-    // Walk whitespace from the right without collecting it: a match returns at once, so a
-    // long line costs one pass per token, not one allocation of the whole line.
-    // Metadata may start the title; a bare metadata line then has an empty title and is
-    // not a task (D-0014).
-    let candidates = content
-        .char_indices()
-        .rev()
-        .filter(|(index, character)| *index > 0 && character.is_whitespace())
-        .map(|(index, _)| index)
-        .chain(std::iter::once(0));
-    for index in candidates {
-        let mut remaining = content[index..].trim_start_matches([' ', '\t']);
-        if let Ok(field) = metadata_field.parse_next(&mut remaining)
-            && remaining.is_empty()
-        {
-            let field_start = if index == 0 { 0 } else { index + 1 };
-            return Some((field, field_start));
-        }
+/// Start of the whitespace-delimited word that ends at `end`.
+fn word_start(content: &str, end: usize) -> Option<usize> {
+    let before = content.get(..end)?.trim_end_matches([' ', '\t']);
+    if before.is_empty() {
+        return None;
     }
-    None
+    Some(
+        before
+            .char_indices()
+            .rev()
+            .find(|(_, character)| character.is_whitespace())
+            .map_or(0, |(index, character)| index + character.len_utf8()),
+    )
+}
+
+/// A metadata field starting at `start`, and its end. The field must end at a word
+/// boundary, so `📅 2026-12-14#tag` is not a date.
+fn field_at(content: &str, start: usize) -> Option<(ParsedField, usize)> {
+    let mut remaining = &content[start..];
+    let field = metadata_field.parse_next(&mut remaining).ok()?;
+    let field_end = content.len() - remaining.len();
+    remaining
+        .chars()
+        .next()
+        .is_none_or(|character| character.is_whitespace())
+        .then_some((field, field_end))
 }
 
 fn metadata_field(input: &mut &str) -> Result<ParsedField, ErrMode<ContextError>> {
@@ -622,6 +661,54 @@ mod tests {
         assert!(parse("- [ ] 🔺\n").is_empty());
         assert!(parse("- [ ]   \n").is_empty());
         assert_eq!(parse("- [ ] Ship it 📅 2026-11-25\n").len(), 1);
+    }
+
+    #[test]
+    fn a_due_date_is_read_before_tags_and_other_fields() {
+        let text = "- [ ] Essay 📅 2026-12-14 #school ^abc123\n- [ ] Lab ⏳ 2026-12-15 🔽 #db\n";
+        let tasks = parse(text);
+        assert_eq!(tasks.len(), 2, "{tasks:#?}");
+        assert_eq!(
+            tasks[0].metadata.due.as_ref().map(|field| field.value),
+            Some(Date::constant(2026, 12, 14))
+        );
+        assert!(tasks[0].title.contains("#school"), "{tasks:#?}");
+        assert_eq!(
+            tasks[1]
+                .metadata
+                .scheduled
+                .as_ref()
+                .map(|field| field.value),
+            Some(Date::constant(2026, 12, 15))
+        );
+        assert_eq!(
+            tasks[1].metadata.priority.as_ref().map(|field| field.value),
+            Some(Priority::Low)
+        );
+        assert_eq!(tasks[1].title, "Lab #db");
+
+        // Setting the date rewrites the one field in place instead of adding a second.
+        let edited = tasks[0]
+            .set_due(text, Some(Date::constant(2026, 12, 17)))
+            .expect("set due");
+        assert_eq!(edited.matches('📅').count(), 1, "{edited}");
+        assert!(edited.contains("📅 2026-12-17 #school"), "{edited}");
+    }
+
+    #[test]
+    fn tasks_inside_blockquotes_and_callouts_are_tasks() {
+        let text =
+            "> - [ ] Quote task 📅 2026-12-14\n> > - [x] Nested\n> [!todo]\n> - [ ] Listed\n";
+        let tasks = parse(text);
+        let titles: Vec<_> = tasks.iter().map(|task| task.title.as_str()).collect();
+        assert_eq!(titles, ["Quote task", "Nested", "Listed"], "{tasks:#?}");
+        let quoted = &tasks[0];
+        assert_eq!(&text[quoted.state_range.clone()], " ");
+        let edited = quoted
+            .set_status(text, TaskStatus::Done)
+            .expect("toggle in a blockquote");
+        assert!(edited.starts_with("> - [x] Quote task"), "{edited}");
+        assert_valid(text, &tasks);
     }
 
     #[test]

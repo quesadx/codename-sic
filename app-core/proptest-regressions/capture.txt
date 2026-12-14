@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc a8bab1bdcc6583f2ee7d6fb44480c9b7dc73a6188566e076ad136437d7fc0ea2 # shrinks to input = "fri in 📅"
+cc 07f60b8d2a66db83bfecb35fcb22d69ab949bb46e8e1099c0eda93c061c718f2 # shrinks to input = "📅 2026-12-18"

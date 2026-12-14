@@ -77,12 +77,15 @@ captured under X11.
   Tasks, Calendar, Projects, Garden, a project hub). The rail has five view cells with the sidebar toggle and the two create actions pinned below; the tabs
   restore on reopen. Home answers "what now?": today's tasks and events, the inbox, recent
   projects and notes.
-- **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority); one
-  Tasks tab with Today / Upcoming / Overdue / No date / Done filters and a project chip;
-  hand-typed `due:` dates are read. Capture is one prompt: `Call mom fri !high` writes a
-  task to the note you are in, else the vault inbox; `Exam fri 14:00-16:00` writes a
-  linked event instead, and `Algorithms mon,wed 10:00-11:30 until 2027-05-30` a weekly
-  one (in `New project` it also creates the course). VTODO mapping.
+- **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority), read
+  wherever the line carries them and inside blockquotes; one Tasks tab with Today /
+  Upcoming / Overdue / No date / Done filters (each with a palette command) and a project
+  chip; hand-typed `due:` dates are read, and a scheduled date counts as the task's date.
+  Enter opens the task's note with the caret on its line. Capture is one prompt: `Call mom
+  fri #family !high` writes a task to the note you are in, else the vault inbox, and
+  `next fri`, `in 3 days`, `dec 18` and `!medium` read as typed; `Exam fri 14:00-16:00`
+  writes a linked event instead, and `Algorithms mon,wed 10:00-11:30 until 2027-05-30` a
+  weekly one (in `New project` it also creates the course). VTODO mapping.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (events and open tasks due that day), multi-day events,
   reminders while the app runs, ICS import/export. The event form sets a repeat

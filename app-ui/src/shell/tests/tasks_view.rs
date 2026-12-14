@@ -51,18 +51,22 @@ fn a_task_row_names_its_project_note_and_date() {
         "Compilers - Week 3"
     );
     assert_eq!(task_context_text(&task, None, "Inbox.md"), "Week 3");
-    assert_eq!(task_date_text(&task), "18 Dec");
+    assert_eq!(task_date_text(&task, "2026-12-11"), "18 Dec");
 
     task.due = None;
     task.scheduled = Some("2026-12-19".to_owned());
     task.priority = Some("high".to_owned());
-    assert_eq!(task_date_text(&task), "sched 19 Dec - high");
+    assert_eq!(task_date_text(&task, "2026-12-11"), "sched 19 Dec - high");
+    // A date from an earlier year carries its year, so it cannot read as today.
+    task.due = Some("2025-12-19".to_owned());
+    task.scheduled = None;
+    assert_eq!(task_date_text(&task, "2026-12-11"), "19 Dec 2025 - high");
 
     // The vault inbox is not worth naming, but its project still is.
     let inbox = task_record("Inbox.md", "todo", "Call mom", None, 0);
     assert_eq!(task_context_text(&inbox, None, "Inbox.md"), "");
     assert_eq!(task_context_text(&inbox, Some("Home"), "Inbox.md"), "Home");
-    assert_eq!(task_date_text(&inbox), "");
+    assert_eq!(task_date_text(&inbox, "2026-12-11"), "");
 }
 
 #[gpui_kit::test]
@@ -434,15 +438,13 @@ fn rows_show_title_note_and_date_together(cx: &mut TestAppContext) {
 
         window.click("task-filter-no-date", cx);
         window.render_frame(cx);
-        // A priority mark rides with the date; a scheduled date is not a deadline.
+        // A priority mark rides with the date; a scheduled date plans the work, so it
+        // leaves "No date".
         assert_eq!(
             window.find("task-1").label(),
             Some("[ ] later task - alpha - high")
         );
-        assert_eq!(
-            window.find("task-2").label(),
-            Some("[ ] beta task - beta - sched 21 Nov")
-        );
+        assert!(window.try_find("task-2").is_none(), "scheduled is a date");
 
         window.click("task-filter-done", cx);
         window.render_frame(cx);
@@ -511,14 +513,14 @@ fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("end", cx);
         assert_eq!(window.find("task-2").selected(), Some(true));
         window.press("home", cx);
-        assert_eq!(window.find("task-1").selected(), Some(true));
+        assert_eq!(window.find("task-0").selected(), Some(true));
         window.press("down", cx);
         assert_eq!(window.find("task-2").selected(), Some(true));
         window.press("enter", cx);
@@ -539,13 +541,32 @@ fn task_keys_open_the_source_note(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn opening_a_task_puts_the_caret_on_its_line(cx: &mut TestAppContext) {
+    let temp = task_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("task-2", cx);
+    })
+    .expect("open beta");
+    cx.run_until_parked();
+
+    let caret = shell.read_with(cx, |shell, cx| active_editor(shell).read(cx).cursor());
+    // "beta task" starts after the checkbox of the note's only line.
+    assert_eq!(caret, 6, "the caret lands on the task, not the note's top");
+}
+
+#[gpui_kit::test]
 fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let beta = temp.path().join("folder/beta.md");
     let original = fs::read_to_string(&beta).expect("beta fixture");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -566,7 +587,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
         assert!(!tab_dirty(window, shell.read(cx), cx));
         assert!(
             window.try_find("task-2").is_none(),
-            "closed tasks are not undated"
+            "closed tasks are not overdue"
         );
     })
     .expect("beta left the filter");
@@ -586,7 +607,7 @@ fn space_toggles_a_task_in_a_closed_note_and_back(cx: &mut TestAppContext) {
 
     assert_eq!(fs::read_to_string(&beta).expect("restored beta"), original);
     shell.update(cx, |shell, cx| {
-        shell.set_task_filter(TaskFilter::NoDate, cx)
+        shell.set_task_filter(TaskFilter::Overdue, cx)
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -659,7 +680,7 @@ fn toggling_a_task_in_a_dirty_note_is_refused(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(
             window.find("task-message").label(),
-            Some(UNSAVED_TASK_TOGGLE)
+            Some(unsaved_task_toggle("alpha.md").as_str())
         );
         assert_eq!(window.find("task-0").selected(), Some(true));
     })
@@ -692,7 +713,8 @@ fn a_stale_task_row_writes_nothing_and_refreshes(cx: &mut TestAppContext) {
     })
     .expect("stale row refused");
     shell.update(cx, |shell, cx| {
-        shell.set_task_filter(TaskFilter::NoDate, cx)
+        // A scheduled date plans the work, so the task is due-like, not "No date".
+        shell.set_task_filter(TaskFilter::Today, cx)
     });
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -887,7 +909,7 @@ fn opening_a_task_with_an_unsaved_buffer_prompts(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     append_to_editor(handle, "!", cx);
-    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -1644,7 +1666,8 @@ fn opening_a_task_row_keeps_it_selected(cx: &mut TestAppContext) {
     let temp = task_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    open_tasks_filtered(handle, &shell, TaskFilter::NoDate, cx);
+    // beta's task is planned by its scheduled date, so a date filter lists it.
+    open_tasks_filtered(handle, &shell, TaskFilter::Overdue, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
