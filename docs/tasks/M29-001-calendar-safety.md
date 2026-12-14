@@ -2,7 +2,7 @@
 id: M29-001
 title: Calendar data safety and copy
 phase: M29
-status: doing
+status: done
 depends_on: []
 branch: "task/M29-001-calendar-safety"
 ---
@@ -81,6 +81,7 @@ nix develop -c ./scripts/check.sh
   `calendar_editor_creates_edits_and_deletes_events`, and
   `deleting_an_event_from_its_row_moves_it_to_the_trash` (app-ui).
 - 2026-12-14: `nix develop -c ./scripts/check.sh` green.
+- 2026-12-14 agent (preview Step 0): boxes rechecked against `main` (c5cb233); `nix develop -c ./scripts/check.sh` green; status set to done.
 
 ## Result
 

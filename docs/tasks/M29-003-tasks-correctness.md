@@ -2,7 +2,7 @@
 id: M29-003
 title: Task dates, capture grammar and task keyboard paths
 phase: M29
-status: doing
+status: done
 depends_on: []
 branch: "task/M29-003-tasks-correctness"
 ---
@@ -82,6 +82,7 @@ nix develop -c ./scripts/check.sh
   `the_preview_names_the_kind_date_and_priority`, and the updated filter tests
   (app-ui).
 - 2026-12-14: `nix develop -c ./scripts/check.sh` green.
+- 2026-12-14 agent (preview Step 0): boxes rechecked against `main` (c5cb233); `nix develop -c ./scripts/check.sh` green; status set to done.
 
 ## Result
 

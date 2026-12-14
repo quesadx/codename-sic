@@ -2,7 +2,7 @@
 id: M29-004
 title: Notes safety, links and live editor dead ends
 phase: M29
-status: doing
+status: done
 depends_on: []
 branch: "task/M29-004-notes-safety"
 ---
@@ -75,6 +75,7 @@ nix develop -c ./scripts/check.sh
   `note_names_refuse_the_characters_that_break_a_wikilink`,
   `the_palette_rename_command_opens_the_rename_prompt`,
   `percent_encoded_spaces_resolve_and_survive_a_rename`, `a_case_only_rename_keeps_the_note`.
+- 2026-12-14 agent (preview Step 0): boxes rechecked against `main` (c5cb233); `nix develop -c ./scripts/check.sh` green; status set to done.
 
 ## Result
 
