@@ -352,7 +352,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_rail_is_five_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
+fn the_rail_is_six_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -367,6 +367,7 @@ fn the_rail_is_five_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Te
             "tab-tasks",
             "tab-calendar",
             "tab-projects",
+            "tab-garden",
             "rail-sidebar",
             "rail-new-note",
             "rail-new-folder",
@@ -382,26 +383,21 @@ fn the_rail_is_five_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Te
         // The last cell sits on the rail's bottom edge, the group below the views.
         assert!(rail.bottom() - bottom <= px(1.));
         assert!(
-            window.find("tab-projects").bounds().bottom()
+            window.find("tab-garden").bounds().bottom()
                 <= window.find("rail-sidebar").bounds().top()
         );
         // The smallest window still holds both groups without overlap.
         window.resize(size(px(640.), px(480.)));
         window.bounds_changed(cx);
         window.render_frame(cx);
-        let views_end = window.find("tab-projects").bounds().bottom();
+        let views_end = window.find("tab-garden").bounds().bottom();
         let actions_start = window.find("rail-sidebar").bounds().top();
         assert!(
             views_end <= actions_start,
             "views end at {views_end:?}, actions start at {actions_start:?}"
         );
-        // Links and Garden live in the right panel and the palette.
-        for gone in ["tab-links", "tab-garden"] {
-            assert!(
-                window.try_find(gone).is_none(),
-                "{gone} is still on the rail"
-            );
-        }
+        // Links live in the right panel.
+        assert!(window.try_find("tab-links").is_none());
 
         window.click("rail-new-note", cx);
         window.render_frame(cx);

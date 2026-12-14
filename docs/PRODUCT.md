@@ -63,7 +63,7 @@ captured under X11.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
 - **Navigation:** the sidebar is the Notes tree; everything else opens as a tab (Home,
-  Tasks, Calendar, Projects, Garden, a project hub). The rail has five view cells with the sidebar toggle and the two create actions pinned below; the tabs
+  Tasks, Calendar, Projects, Garden, a project hub). The rail has six view cells with the sidebar toggle and the two create actions pinned below; the tabs
   restore on reopen. Home answers "what now?": today's tasks and events, the inbox, recent
   projects and notes.
 - **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority), read

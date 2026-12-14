@@ -399,7 +399,7 @@ impl Shell {
             )
     }
 
-    /// The vertical rail down the window edge: the five view cells, then,
+    /// The vertical rail down the window edge: the six view cells, then,
     /// pinned to the bottom behind hairlines, the sidebar toggle and the two
     /// create actions. It sits
     /// outside the sidebar, so the sidebar's outer edge stays the one the
@@ -437,7 +437,7 @@ impl Shell {
             ),
         };
 
-        // Five navigation cells (D-0045): Notes reveals the tree, the rest open a view
+        // Six navigation cells (D-0045): Notes reveals the tree, the rest open a view
         // tab. A selected view lights its own cell. The bottom group holds the sidebar
         // toggle and the two create actions (D-0049).
         let cells = vec![
@@ -491,6 +491,15 @@ impl Shell {
                 Some(self.projects_selected() || self.selected_project().is_some()),
                 cx,
                 |this, window, cx| this.show_projects(window, cx),
+            ),
+            rail_cell(
+                "tab-garden",
+                "Garden",
+                Icon::default().path("icons/sprout.svg"),
+                "Garden - Notes as plants and their links".to_owned(),
+                Some(self.garden_selected()),
+                cx,
+                |this, window, cx| this.show_garden(window, cx),
             ),
         ];
 

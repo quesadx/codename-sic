@@ -37,7 +37,7 @@ splits, a graph view, plugins and mobile.
 # Release note — M15 overhaul
 
 - Tasks, Calendar, Projects, Home and Garden are tabs; the sidebar is the Notes tree and
-  the rail has five view cells with the sidebar toggle and New note/New folder pinned below.
+  the rail has six view cells with the sidebar toggle and New note/New folder pinned below.
 - **`_project.md` is no longer a project marker.** A folder is a project if it holds a
   `.git` or is in `.ksic/projects.json`. A non-repository folder that was a project only
   through its marker must be re-added once with **Use folder as project**; the note stays

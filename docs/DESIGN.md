@@ -87,12 +87,12 @@ so zoom scales the whole app.
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): five 32px square view cells at
-  the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar and
-  Projects (which open their tabs), then, pinned to the bottom behind hairlines,
+  follows the sidebar when View moves it to the right): six 32px square view cells at
+  the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects
+  and Garden (which open their tabs), then, pinned to the bottom behind hairlines,
   Hide/Show sidebar, New note and New folder (D-0049). A view cell is filled while its view is in front and reports
   a selected state; the bottom three are actions and never do. Every cell has a tooltip
-  in the form `Name - description`. Garden is reachable from the palette and Home only. The rail shares the sidebar fill and is cut from the
+  in the form `Name - description`. Garden is also reachable from the palette and Home (M32-005). The rail shares the sidebar fill and is cut from the
   content by a hairline. The sidebar navigates, the main area shows, and everything in
   the main area is a tab (D-0045).
 - Tabs: a note is one tab per file, each view (Home, Tasks, Calendar, Projects, Garden)

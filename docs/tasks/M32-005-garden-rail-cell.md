@@ -2,7 +2,7 @@
 id: M32-005
 title: Garden cell on the rail
 phase: M32
-status: doing
+status: done
 depends_on: []
 branch: task/M32-005-garden-rail-cell
 ---
@@ -20,8 +20,8 @@ Out: a keybinding, any change to the Garden itself.
 
 ## Acceptance criteria
 
-- [ ] `tab-garden` is on the rail after Projects, opens the Garden, lights while it is in front.
-- [ ] `./scripts/check.sh` passes.
+- [x] `tab-garden` is on the rail after Projects, opens the Garden, lights while it is in front.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -34,4 +34,8 @@ nix develop -c ./scripts/check.sh
 
 - 2026-12-14 agent: started. Reverses the M15-009 demotion of the Garden to palette + Home.
 
+- 2026-12-14 agent: cell, tests and docs done; `cargo test -p app-ui` 434 passed; `check.sh` green. No Xephyr run: rail cell reuses `rail_cell`, covered by the layout test.
+
 ## Result
+
+The rail has six view cells; `tab-garden` follows Projects with the existing `sprout.svg`. The Garden stays in the palette and the Home link. No ADR: it reuses D-0045's cell pattern and only lifts the M15-009 demotion.

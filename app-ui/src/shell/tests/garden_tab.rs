@@ -1,14 +1,18 @@
 use super::*;
 
 #[gpui_kit::test]
-fn the_garden_has_no_rail_cell_and_opens_from_the_palette(cx: &mut TestAppContext) {
+fn the_garden_opens_from_its_rail_cell_and_from_the_palette(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("tab-garden").is_none());
+        assert!(!shell.read(cx).garden_selected());
+        window.click("tab-garden", cx);
+        assert!(shell.read(cx).garden_selected(), "the rail cell opens it");
+        window.press("escape", cx);
+        assert!(!shell.read(cx).garden_selected());
         window.press("ctrl-shift-p", cx);
         shell.update(cx, |shell, cx| {
             if let Some(palette) = &shell.palette {
