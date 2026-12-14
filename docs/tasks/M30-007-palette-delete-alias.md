@@ -2,9 +2,9 @@
 id: M30-007
 title: Palette finds trash commands by "delete"
 phase: M30
-status: todo
+status: done
 depends_on: []
-branch: ""
+branch: "task/M30-007-palette-delete-alias"
 ---
 
 ## Goal
@@ -23,8 +23,8 @@ In: palette matching for trash commands. Out: a trash browser, undo.
 
 ## Acceptance criteria
 
-- [ ] "delete" lists "Move note to trash" while a note tab is in front.
-- [ ] `./scripts/check.sh` passes.
+- [x] "delete" lists "Move note to trash" while a note tab is in front.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -35,4 +35,10 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-14 agent: `command_item` adds the search keyword "delete" to commands whose
+  label says trash or starts with Remove (gpui-kit `CommandItem::keywords`). Test:
+  `the_palette_finds_trash_commands_by_delete`, which fails without the change.
+
 ## Result
+
+Done. "delete" finds Move note to trash, Remove project and Remove repository.

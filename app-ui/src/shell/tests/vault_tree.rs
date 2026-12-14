@@ -1291,3 +1291,25 @@ fn the_palette_rename_command_opens_the_rename_prompt(cx: &mut TestAppContext) {
         Some(PaletteMode::RenameNote)
     );
 }
+
+#[gpui_kit::test]
+fn the_palette_finds_trash_commands_by_delete(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_palette(PaletteMode::Commands, window, cx);
+        });
+        window.render_frame(cx);
+        window.input("delete", cx);
+        window.render_frame(cx);
+        assert!(
+            !window.find_all_by_label("Move note to trash").is_empty(),
+            "delete should list the trash command"
+        );
+    })
+    .expect("search the palette");
+}

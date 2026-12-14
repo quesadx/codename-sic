@@ -945,7 +945,11 @@ fn command_action(id: CommandId) -> Option<Box<dyn Action>> {
 // shortcut: a row with a hint loses the kit's query highlight (not public in
 // gpui-kit 0.13), upgrade when the kit exposes it or a hint-only item option.
 fn command_item(label: &'static str, id: CommandId) -> CommandItem {
-    let item = CommandItem::new().label(label);
+    let mut item = CommandItem::new().label(label);
+    // Labels name the result ("Move note to trash"); "delete" is what people type.
+    if label.contains("trash") || label.starts_with("Remove") {
+        item = item.keywords(["delete"]);
+    }
     let Some(action) = command_action(id) else {
         return item;
     };
