@@ -73,10 +73,13 @@ impl Projects {
         let open: Vec<&TaskRecord> = tasks
             .iter()
             .filter(|task| {
-                task.status == TaskStatus::Todo.as_str() && task_in_project(task, project)
+                task.status == TaskStatus::Todo.as_str() && self.owns(project, &task.path)
             })
             .collect();
-        let next = open.iter().filter_map(|task| task.due.clone()).min();
+        let next = open
+            .iter()
+            .filter_map(|task| task_day(task).map(str::to_owned))
+            .min();
         (open.len(), next)
     }
 
@@ -135,8 +138,24 @@ impl Projects {
     }
 }
 
-pub(super) fn task_in_project(task: &TaskRecord, project: &FolderProject) -> bool {
-    in_entry(&task.path, &project.folder)
+impl Projects {
+    /// Whether `project` owns `path` per [`Projects::owner`]: a task or event under a
+    /// nested project counts there only, not in the outer one too.
+    pub(super) fn owns(&self, project: &FolderProject, path: &str) -> bool {
+        self.owner(path)
+            .and_then(|slot| self.get(slot))
+            .is_some_and(|owner| owner.folder == project.folder)
+    }
+}
+
+impl Shell {
+    /// [`Projects::owns`] on the loaded projects.
+    pub(super) fn project_owns(&self, project: &FolderProject, path: &str) -> bool {
+        match &self.projects {
+            ProjectState::Loaded(projects) => projects.owns(project, path),
+            _ => in_entry(path, &project.folder),
+        }
+    }
 }
 
 impl Shell {
@@ -697,7 +716,7 @@ impl Shell {
             .iter()
             .enumerate()
             .filter(|(_, task)| {
-                task.status == TaskStatus::Todo.as_str() && task_in_project(task, project)
+                task.status == TaskStatus::Todo.as_str() && self.project_owns(project, &task.path)
             })
             .map(|(index, _)| index)
             .collect()
@@ -714,7 +733,7 @@ impl Shell {
         tasks
             .iter()
             .filter(|task| {
-                task.status != TaskStatus::Todo.as_str() && task_in_project(task, project)
+                task.status != TaskStatus::Todo.as_str() && self.project_owns(project, &task.path)
             })
             .count()
     }
@@ -1093,7 +1112,7 @@ impl Shell {
                     parts.push(format!("{open} open"));
                 }
                 if let Some(next) = next {
-                    parts.push(format!("next {}", short_date(&next)));
+                    parts.push(format!("next {}", dated_short_date(&next, &super::today())));
                 }
             }
             // Labelled, or `next 12 Dec - 13 Dec` reads as a date range.
@@ -1324,7 +1343,7 @@ impl Shell {
         };
         let owned: Vec<&TaskRecord> = tasks
             .iter()
-            .filter(|task| task_in_project(task, project))
+            .filter(|task| self.project_owns(project, &task.path))
             .collect();
         let total = owned.len();
         let done = owned
@@ -1337,11 +1356,14 @@ impl Shell {
         let next = owned
             .iter()
             .filter(|task| task.status == TaskStatus::Todo.as_str())
-            .filter_map(|task| Some((task.due.clone()?, task.title.clone())))
+            .filter_map(|task| Some((task_day(task)?.to_owned(), task.title.clone())))
             .min();
         let mut label = format!("{done} of {total} tasks done");
         if let Some((due, title)) = next {
-            label.push_str(&format!(" - next: {title} ({})", short_date(&due)));
+            label.push_str(&format!(
+                " - next: {title} ({})",
+                dated_short_date(&due, &super::today())
+            ));
         }
         div()
             .id("project-progress")
@@ -1447,7 +1469,7 @@ impl Shell {
                     .next_per_event(today, |item| {
                         item.link
                             .as_deref()
-                            .is_some_and(|link| in_entry(link, &project.folder))
+                            .is_some_and(|link| self.project_owns(project, link))
                     })
                     .into_iter()
                     .take(5)

@@ -1194,3 +1194,49 @@ fn link_repository_lists_the_repos_root_and_links_the_chosen_one(cx: &mut TestAp
     );
     assert!(shell.read_with(cx, |shell, _| shell.palette.is_none()));
 }
+
+#[gpui_kit::test]
+fn nested_projects_count_a_task_once_and_dates_agree(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let today = jiff::ZonedDateTime::now().date();
+    let next_year = today.checked_add(jiff::Span::new().years(1)).expect("year");
+    write(
+        &temp.path().join(".ksic/projects.json"),
+        r#"{"projects": [{"path": "Uni"}, {"path": "Uni/CS101"}]}"#,
+    );
+    write(&temp.path().join("Uni/plan.md"), "# Plan\n");
+    write(
+        &temp.path().join("Uni/CS101/hw.md"),
+        &format!("- [ ] HW1 ⏳ {today}\n- [ ] Exam 📅 {next_year}\n"),
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_project_pane(handle, cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let ProjectState::Loaded(projects) = &shell.projects else {
+            panic!("projects not loaded");
+        };
+        let slot = |folder: &str| {
+            (0..2)
+                .find(|slot| projects.get(*slot).is_some_and(|p| p.folder == folder))
+                .expect("slot")
+        };
+        // The nested project owns its tasks; the outer one does not count them too.
+        assert_eq!(projects.open_tasks(slot("Uni"), &shell.tasks).0, 0);
+        let (open, next) = projects.open_tasks(slot("Uni/CS101"), &shell.tasks);
+        assert_eq!(open, 2);
+        // A scheduled date is the task's day everywhere, here the project's "next".
+        assert_eq!(next, Some(today.to_string()));
+
+        // A date in another year carries the year.
+        let today_text = today.to_string();
+        assert!(
+            dated_short_date(&next_year.to_string(), &today_text)
+                .ends_with(&next_year.year().to_string())
+        );
+        assert!(!dated_short_date(&today_text, &today_text).ends_with(&today.year().to_string()));
+    });
+}

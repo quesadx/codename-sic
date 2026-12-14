@@ -189,7 +189,7 @@ impl Shell {
                 .enumerate()
                 .filter(|(_, task)| {
                     task.status == TaskStatus::Todo.as_str()
-                        && task.due.as_deref() == Some(day_text.as_str())
+                        && task_day(task) == Some(day_text.as_str())
                 })
                 .map(|(index, _)| index)
                 .collect(),
@@ -1905,7 +1905,7 @@ impl Shell {
         if let TaskList::Loaded(tasks) = &self.tasks {
             for (index, task) in tasks.iter().enumerate() {
                 if task.status == TaskStatus::Todo.as_str()
-                    && let Some(due) = task.due.as_deref()
+                    && let Some(due) = task_day(task)
                 {
                     due_tasks.entry(due).or_default().push(index);
                 }

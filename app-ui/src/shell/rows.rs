@@ -58,12 +58,13 @@ pub(super) fn short_date(value: &str) -> String {
     )
 }
 
-/// [`short_date`] with the year when it is before `today`'s year, so a task from last
-/// year cannot read as due today (DESIGN: the year appears only to disambiguate).
+/// [`short_date`] with the year when it is not `today`'s year, so a task from last or
+/// next year cannot read as due this week (DESIGN: the year appears only to
+/// disambiguate).
 pub(super) fn dated_short_date(value: &str, today: &str) -> String {
     let short = short_date(value);
     match (value.get(..4), today.get(..4)) {
-        (Some(year), Some(this_year)) if year < this_year => format!("{short} {year}"),
+        (Some(year), Some(this_year)) if year != this_year => format!("{short} {year}"),
         _ => short,
     }
 }
@@ -74,7 +75,15 @@ fn task_source(task: &TaskRecord, inbox: &str) -> Option<String> {
     (task.path != inbox).then(|| source.strip_suffix(".md").unwrap_or(source).to_owned())
 }
 
+/// The day a task is planned for: its due date, else its scheduled date. Every
+/// surface (Home, Tasks, Calendar, project hubs, sorting) dates tasks by this.
+pub(super) fn task_day(task: &TaskRecord) -> Option<&str> {
+    task.due.as_deref().or(task.scheduled.as_deref())
+}
+
 /// Open tasks first, then cancelled and done, each by due date and source order.
+// shortcut: a scheduled-only task sorts with the undated ones inside a filter; sort by
+// `task_day` when the row order needs it (the filters already use it).
 pub(super) fn sort_tasks(tasks: &mut [TaskRecord]) {
     tasks.sort_by(|a, b| {
         status_rank(&a.status)
@@ -113,9 +122,7 @@ pub(super) struct TaskGroup {
 /// them as text is chronological (D-0014).
 pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -> bool {
     let open = task.status == TaskStatus::Todo.as_str();
-    // A scheduled date plans the work just as a due date does, so it counts in the
-    // date filters when there is no due date.
-    let due = task.due.as_deref().or(task.scheduled.as_deref());
+    let due = task_day(task);
     match filter {
         // Today is what needs doing now, as on Home: due today or already late.
         TaskFilter::Today => open && due.is_some_and(|due| due <= today),
@@ -129,20 +136,16 @@ pub(super) fn task_matches(task: &TaskRecord, filter: TaskFilter, today: &str) -
 /// The date cell of a task row: its due date, else its scheduled date, then the
 /// priority mark.
 pub(super) fn task_date_text(task: &TaskRecord, today: &str) -> String {
-    let date = task
-        .due
-        .as_deref()
-        .or(task.scheduled.as_deref())
-        .map(|value| {
-            let short = dated_short_date(value, today);
-            // A scheduled date is not a deadline; the abbreviated term keeps the
-            // distinction without a long label.
-            if task.due.is_none() {
-                format!("sched {short}")
-            } else {
-                short
-            }
-        });
+    let date = task_day(task).map(|value| {
+        let short = dated_short_date(value, today);
+        // A scheduled date is not a deadline; the abbreviated term keeps the
+        // distinction without a long label.
+        if task.due.is_none() {
+            format!("sched {short}")
+        } else {
+            short
+        }
+    });
     [date, task.priority.clone()]
         .into_iter()
         .flatten()

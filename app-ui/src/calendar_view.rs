@@ -19,6 +19,13 @@ use jiff::tz::TimeZone;
 /// discovery can choose another calendar folder.
 pub(crate) const CALENDAR_DIR: &str = "calendar";
 
+/// How far either side of today series occurrences load.
+// shortcut: two years, so a long daily series is not thousands of items; widen when
+// browsing further than that is real.
+fn window_span() -> Span {
+    Span::new().years(2)
+}
+
 pub(crate) const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,13 +187,20 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     let names = store.list_calendars().map_err(|error| error.to_string())?;
     let mut data = CalendarData::default();
     let viewer = TimeZone::system();
+    let today = jiff::ZonedDateTime::now().date();
+    let window = (
+        today.checked_sub(window_span()).unwrap_or(Date::MIN),
+        today.checked_add(window_span()).unwrap_or(Date::MAX),
+    );
     for name in names {
         match store.read_calendar(&name) {
             Ok(stored) => {
                 let occurrences = stored.calendar.occurrences();
                 for event in stored.calendar.events() {
                     match event {
-                        Ok(event) => collect(&name, &event, &occurrences, &viewer, &mut data),
+                        Ok(event) => {
+                            collect(&name, &event, &occurrences, &viewer, window, &mut data)
+                        }
                         Err(error) => data.warnings.push(format!("{name}: {error}")),
                     }
                 }
@@ -203,13 +217,14 @@ pub(crate) fn load(root: &Path) -> Result<CalendarData, String> {
     Ok(data)
 }
 
-/// A recurring event becomes one item per occurrence, each keeping the stored span.
-/// If expansion yields none (a rule `calcard` rejects), the stored occurrence shows.
+/// A recurring event becomes one item per occurrence, each keeping the stored span; a
+/// series with none left (every day skipped, or ended) shows nothing.
 fn collect(
     name: &str,
     event: &CalendarEvent,
     occurrences: &[Occurrence],
     viewer: &TimeZone,
+    window: (Date, Date),
     data: &mut CalendarData,
 ) {
     if event.status == Some(EventStatus::Cancelled) {
@@ -253,12 +268,15 @@ fn collect(
             EventTime::DateTime { local, .. } => *local,
         },
     };
+    if !event.recurring {
+        data.items.push(item);
+        return;
+    }
     let span = last - start;
-    let mut expanded = false;
-    for occurrence in occurrences
-        .iter()
-        .filter(|o| event.recurring && o.uid == event.uid)
-    {
+    // A series also keeps its own first window, so a new or fixed-date series shows in
+    // full wherever today is.
+    let own_end = start.checked_add(window_span()).unwrap_or(Date::MAX);
+    for occurrence in occurrences.iter().filter(|o| o.uid == event.uid) {
         let shown = zone.map_or(occurrence.start, |zone| {
             zone.to_viewer(occurrence.start, viewer)
         });
@@ -266,7 +284,9 @@ fn collect(
         let Ok(last) = first.checked_add(span) else {
             continue;
         };
-        expanded = true;
+        if !(window.0 <= last && first <= window.1) && first > own_end {
+            continue;
+        }
         data.items.push(CalendarItem {
             start: first,
             last,
@@ -277,9 +297,6 @@ fn collect(
             occurrence: occurrence.start,
             ..item.clone()
         });
-    }
-    if !expanded {
-        data.items.push(item);
     }
 }
 
@@ -762,5 +779,43 @@ mod tests {
         assert_eq!(data.events_on(date(2026, 12, 4)).count(), 0);
         assert_eq!(item.text_on(date(2026, 11, 25)), "↻ Series");
         assert_eq!(item.text_on(date(2026, 11, 26)), "↳ Series");
+    }
+
+    #[test]
+    fn an_old_daily_series_still_shows_today() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "meds.ics",
+            &calendar(&vevent(
+                "meds",
+                "20000101T080000",
+                "Meds",
+                "RRULE:FREQ=DAILY\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+        let today = jiff::ZonedDateTime::now().date();
+        assert_eq!(data.events_on(today).count(), 1);
+        assert!(data.items.len() < 2000, "{} items", data.items.len());
+    }
+
+    #[test]
+    fn a_series_with_every_day_skipped_shows_nothing() {
+        let temp = tempfile::tempdir().expect("temp");
+        let root = temp.path().join("calendar");
+        write_calendar(
+            &root,
+            "gone.ics",
+            &calendar(&vevent(
+                "gone",
+                "20261125T100000",
+                "Gone",
+                "RRULE:FREQ=WEEKLY;COUNT=2\r\nEXDATE:20261125T100000\r\nEXDATE:20261202T100000\r\n",
+            )),
+        );
+        let data = load(&root).expect("load");
+        assert!(data.items.is_empty(), "{:?}", data.items);
     }
 }

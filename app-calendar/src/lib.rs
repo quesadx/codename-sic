@@ -85,14 +85,28 @@ impl CalendarFile {
 
     /// Expanded occurrences of every recurring VEVENT (RRULE, EXDATE and moved
     /// RECURRENCE-ID instances applied by `calcard`), in each event's own wall time.
-    /// Moved instances come back through [`events`](Self::events) instead.
-    // shortcut: at most `OCCURRENCE_LIMIT` per file counted from DTSTART, so a daily
-    // event stops after ~2.7 years; upgrade to range-bounded expansion when a longer
-    // series is real.
+    /// Moved instances come back through [`events`](Self::events) instead. A rule
+    /// `calcard` rejects yields its stored start, so the event still shows once; a
+    /// series whose occurrences were all skipped yields nothing.
+    // shortcut: at most `OCCURRENCE_LIMIT` per file counted from DTSTART (a daily
+    // series runs ~27 years; import writes one file per series), upgrade to
+    // range-bounded expansion when calcard offers one.
     pub fn occurrences(&self) -> Vec<Occurrence> {
         let expanded = self
             .inner
             .expand_dates(calcard::common::timezone::Tz::Floating, OCCURRENCE_LIMIT);
+        let rejected = expanded.errors.iter().filter_map(|error| {
+            let component = self.inner.components.get(error.comp_id as usize)?;
+            entry(component, ICalendarProperty::Rrule)?;
+            let event = CalendarEvent::decode(component, &self.inner.components).ok()?;
+            Some(Occurrence {
+                uid: event.uid,
+                start: match event.start {
+                    EventTime::Date(date) => date.to_datetime(jiff::civil::Time::midnight()),
+                    EventTime::DateTime { local, .. } => local,
+                },
+            })
+        });
         expanded
             .events
             .iter()
@@ -105,6 +119,7 @@ impl CalendarFile {
                     start: occurrence.start.naive_local().to_string().parse().ok()?,
                 })
             })
+            .chain(rejected)
             .collect()
     }
 
@@ -171,7 +186,7 @@ pub(crate) fn decode_link(value: &str) -> String {
 }
 
 /// Occurrences produced per calendar file by [`CalendarFile::occurrences`].
-const OCCURRENCE_LIMIT: usize = 1000;
+const OCCURRENCE_LIMIT: usize = 10_000;
 
 /// One expanded instance of a recurring event.
 #[derive(Clone, Debug, PartialEq, Eq)]

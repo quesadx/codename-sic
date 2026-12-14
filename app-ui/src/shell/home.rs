@@ -82,7 +82,7 @@ impl Shell {
             .enumerate()
             .filter(|(_, task)| {
                 task.status == TaskStatus::Todo.as_str()
-                    && task.due.is_none()
+                    && task_day(task).is_none()
                     && task.path == self.inbox
             })
             .map(|(index, _)| index)
@@ -99,7 +99,7 @@ impl Shell {
             .enumerate()
             .filter(|(_, task)| {
                 task.status == TaskStatus::Todo.as_str()
-                    && task.due.as_deref().is_some_and(|due| due <= today)
+                    && task_day(task).is_some_and(|due| due <= today)
             })
             .map(|(index, _)| index)
             .collect()

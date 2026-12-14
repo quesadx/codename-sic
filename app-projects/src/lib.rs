@@ -95,22 +95,18 @@ impl Registry {
         }
     }
 
-    /// Drop entries whose path is empty, absolute or climbs out with `..`: the registry
-    /// is a hand-editable file and its paths are joined onto the vault root.
+    /// Normalize usable paths. An entry whose path is empty, absolute or climbs out
+    /// with `..` stays in the file as written, so a save never drops a hand edit
+    /// (D-0048); [`usable`] keeps it out of the project list.
     fn validated(mut self) -> Self {
-        self.projects
-            .retain_mut(|entry| match normalize_folder(&entry.path) {
-                // `normalize_folder` trims edge slashes, which would quietly turn the
-                // absolute `/etc` into the vault folder `etc`.
-                Ok(path) if !entry.path.trim_start().starts_with('/') => {
-                    entry.path = path;
-                    true
+        for entry in &mut self.projects {
+            match usable(&entry.path) {
+                Some(path) => entry.path = path,
+                None => {
+                    tracing::warn!(path = %entry.path, "ignoring a projects.json entry with an invalid path")
                 }
-                _ => {
-                    tracing::warn!(path = %entry.path, "ignoring a projects.json entry with an invalid path");
-                    false
-                }
-            });
+            }
+        }
         self
     }
 
@@ -243,7 +239,11 @@ pub fn register(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     if !root.join(&folder).is_dir() {
         return Err(CreateError::NotFound(folder));
     }
-    let is_repo = root.join(&folder).join(".git").exists();
+    // A repository inside another one is not detected, so it needs an entry.
+    let nested = folder
+        .match_indices('/')
+        .any(|(end, _)| root.join(&folder[..end]).join(".git").exists());
+    let is_repo = !nested && root.join(&folder).join(".git").exists();
     let added = update(root, |registry| {
         match registry
             .projects
@@ -262,6 +262,16 @@ pub fn register(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     } else {
         Err(CreateError::Exists(folder))
     }
+}
+
+/// The vault folder a registry path names, or `None` when it cannot be one.
+fn usable(path: &str) -> Option<String> {
+    // `normalize_folder` trims edge slashes, which would quietly turn the absolute
+    // `/etc` into the vault folder `etc`.
+    if path.trim_start().starts_with('/') {
+        return None;
+    }
+    normalize_folder(path).ok()
 }
 
 fn normalize_folder(folder: &str) -> Result<String, CreateError> {
@@ -351,7 +361,11 @@ fn project_list(
             ));
         }
     }
-    for entry in registry.projects.iter().filter(|entry| !entry.hidden) {
+    for entry in registry
+        .projects
+        .iter()
+        .filter(|entry| !entry.hidden && usable(&entry.path).as_ref() == Some(&entry.path))
+    {
         let is_repo = vault.root().join(&entry.path).join(".git").exists();
         folders.push(project(vault, entry, is_repo, paths));
     }
@@ -578,10 +592,22 @@ mod tests {
         )
         .expect("write");
 
-        let registry = Registry::load(root).expect("load");
+        let (vault, index) = (
+            Vault::open(root).expect("vault"),
+            Index::open_in_memory().expect("index"),
+        );
+        fs::create_dir_all(root.join("good")).expect("good");
+        assert_eq!(folders(&load(&vault, &index).expect("load")), ["good"]);
 
-        let paths: Vec<_> = registry.projects.iter().map(|entry| &entry.path).collect();
-        assert_eq!(paths, ["good"]);
+        // A save keeps the entries ksic skips, as the user wrote them.
+        set_description(root, "good", Some("Kept")).expect("save");
+        let paths: Vec<_> = Registry::load(root)
+            .expect("load")
+            .projects
+            .into_iter()
+            .map(|entry| entry.path)
+            .collect();
+        assert_eq!(paths, ["/etc", "../outside", "a/../../b", "", "good"]);
     }
 
     #[test]
@@ -774,6 +800,24 @@ mod tests {
         assert_eq!(register(&vault, "code").expect("unhide"), "code");
         let list = load(&vault, &Index::open_in_memory().expect("index")).expect("load");
         assert_eq!(folders(&list), ["code"]);
+    }
+
+    #[test]
+    fn a_repository_inside_a_repository_can_be_added() {
+        let (_directory, vault, _index) = indexed(&[
+            ("code/app/.git/HEAD", "ref\n"),
+            ("code/app/vendor/lib/.git/HEAD", "ref\n"),
+        ]);
+        assert!(matches!(
+            register(&vault, "code/app"),
+            Err(CreateError::Exists(_))
+        ));
+        assert_eq!(
+            register(&vault, "code/app/vendor/lib").expect("nested"),
+            "code/app/vendor/lib"
+        );
+        let list = load(&vault, &Index::open_in_memory().expect("index")).expect("load");
+        assert_eq!(folders(&list), ["code/app", "code/app/vendor/lib"]);
     }
 
     #[test]
