@@ -2,9 +2,9 @@
 id: M28-002
 title: Backlinks panel refresh after a cold-start note
 phase: M28
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M28-002-backlinks-refresh"
 ---
 
 ## Goal
