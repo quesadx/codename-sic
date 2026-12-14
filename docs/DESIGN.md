@@ -167,9 +167,13 @@ so zoom scales the whole app.
   editing mode was active.
 - Garden: a dashboard tab with one isometric soil plot per folder, a muted 12px
   `folder - count` label above it and a hairline outline around the slab in border steps.
-  One plant per note on a 2:1 dimetric grid (64px by 32px pitch), drawn in code with
-  its name on a horizontal 12px marker under its base; a crowded plot wraps into
-  stacked plots under the same label. The stem scales with note length on a log curve
+  Plots flow left to right in shelves and wrap below at the pane width, so a folder of a
+  few notes stays next to its neighbours instead of taking a full row; a crowded plot
+  wraps into stacked plots under the same label. One plant per note on a 2:1 dimetric
+  grid (64px by 32px pitch), drawn in code with its name on a horizontal 12px marker
+  under its base. A marker is as wide as its name, up to two tiles, and masks the roots
+  behind it; the selection's name is whole, as wide as the pane allows, and drawn above
+  every other name. The stem scales with note length on a log curve
   (capped at 4rem), leaves are flat diamonds along the stem and count incoming
   references (at most 12, fewer on short stems), and the colour fades from success green
   to muted gray over 30 days without an edit, batched into eight age buckets per frame.
@@ -177,9 +181,11 @@ so zoom scales the whole app.
   the plot axes to every connected plant, outlines the selection's tile with a 1px
   accent diamond and dims the rest. Arrows move to the nearest plant on screen,
   scrolling the selection into view; a click on a plant, its tile or its name, or
-  Enter, opens the note. The status bar carries the name, reference count and last
-  edit, and the empty garden offers New note. The content scrolls vertically and
-  uses only theme colours and 1px lines.
+  Enter, opens the note, and ctrl-click opens it in a new tab. A reload keeps the
+  keyboard selection on the same note, and a wheel turn drops the hover so the status
+  bar never names a plant that has left the pointer. The status bar carries the name,
+  reference count and last edit, and the empty garden offers New note. The content
+  scrolls vertically and uses only theme colours and 1px lines.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry

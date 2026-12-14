@@ -42,9 +42,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
     DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
-    Keystroke, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString, Size, Styled,
-    Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative, rems,
-    size,
+    Keystroke, ParentElement, Pixels, Render, Role, ScrollEvent, ScrollHandle, SharedString, Size,
+    Styled, Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative,
+    rems, size,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};

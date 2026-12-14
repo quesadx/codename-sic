@@ -168,13 +168,21 @@ fn plant_order(a: &Plant, b: &Plant) -> std::cmp::Ordering {
 
 #[derive(Default)]
 struct Layout {
+    /// One per plant, in plant order, so `spots[index]` is that plant's spot.
     spots: Vec<Spot>,
     plots: Vec<Plot>,
     /// Positions into `spots`, back rows first so front plants paint over back ones.
     paint_order: Vec<usize>,
-    labels: Vec<(String, f32)>,
+    labels: Vec<BedLabel>,
     width: f32,
     height: f32,
+}
+
+struct BedLabel {
+    text: String,
+    x: f32,
+    y: f32,
+    width: f32,
 }
 
 struct Spot {
@@ -182,10 +190,23 @@ struct Spot {
     x: f32,
     top: f32,
     base: f32,
-    slot: f32,
+    /// Half the nameplate's estimated text width, for hit testing.
+    plate: f32,
     col: usize,
     row: usize,
     plot: usize,
+}
+
+/// One plot before placement: a bed, or one stacked chunk of a huge bed.
+struct Chunk {
+    label: Option<String>,
+    start: usize,
+    count: usize,
+    cols: usize,
+    rows: usize,
+    /// How far the tallest stem rises above the plot's top corner.
+    headroom: f32,
+    cell: f32,
 }
 
 /// One folder bed as a rhombus slab: `top_x/top_y` is its top corner, and the
@@ -199,8 +220,9 @@ struct Plot {
 
 impl Layout {
     /// Lay out folder plots for the current content width: each bed is a
-    /// squarish grid in plot coordinates, projected 2:1, wrapping into stacked
-    /// plots when one bed outgrows the width budget.
+    /// squarish grid in plot coordinates, projected 2:1. Plots flow left to
+    /// right in shelves, and a bed that outgrows the width wraps into stacked
+    /// plots under its one label.
     ///
     /// shortcut: plots are recomputed from the loaded garden on every render, upgrade when a profiled 1,000-note vault shows layout cost on the frame path.
     fn compute(garden: &Garden, width: f32, rem: f32) -> Self {
@@ -210,71 +232,109 @@ impl Layout {
         let bed_label = rem * scale::X6;
         let skirt = rem * scale::X2;
         let gap = rem * scale::X5;
-        let available = (width - pad * 2.).max(dx);
+        // The flower sits just above the stem tip.
+        let tip = rem * scale::X2;
+        let available = (width - pad * 2.).max(dx * 2.);
         // A plot is `(cols + rows) * DX` wide, so the budget is on that sum.
-        let max_sum = ((available / dx).floor() as usize).max(1);
-        // One dashboard inset above the first bed label, on the size scale.
-        let mut y = rem * scale::X6;
+        let max_sum = ((available / dx).floor() as usize).max(2);
+
+        let mut chunks = Vec::new();
+        for bed in &garden.beds {
+            // Half the budget keeps a wrapped chunk two rows deep, so a crowded
+            // bed reads as square plots, not thin slivers.
+            let cols = ((bed.len as f32).sqrt().ceil() as usize).min((max_sum / 2).max(1));
+            let capacity = cols * (max_sum - cols);
+            let mut offset = 0;
+            while offset < bed.len {
+                let count = capacity.min(bed.len - offset);
+                let cols = cols.min(count);
+                let rows = count.div_ceil(cols);
+                let start = bed.start + offset;
+                // Only stems taller than their distance from the top corner
+                // reach above the plot, so only they need headroom.
+                let headroom = (0..count)
+                    .map(|k| {
+                        stem_height(garden.plants[start + k].size, rem) + tip
+                            - (k % cols + k / cols + 1) as f32 * dy
+                    })
+                    .fold(0., f32::max);
+                chunks.push(Chunk {
+                    label: (offset == 0)
+                        .then(|| format!("{} - {}", folder_label(&bed.folder), bed.len)),
+                    start,
+                    count,
+                    cols,
+                    rows,
+                    headroom,
+                    // A one-plant bed still leaves room for its folder label.
+                    cell: ((cols + rows) as f32 * dx).max(3. * dx).min(available),
+                });
+                offset += count;
+            }
+        }
+
         let mut layout = Layout {
             width,
             ..Layout::default()
         };
-
-        for bed in &garden.beds {
-            if bed.len == 0 {
-                continue;
+        // One dashboard inset above the first shelf, on the size scale.
+        let mut y = rem * scale::X6;
+        let mut rest = &chunks[..];
+        while !rest.is_empty() {
+            let mut used = rest[0].cell;
+            let mut count = 1;
+            while count < rest.len() && used + gap + rest[count].cell <= available {
+                used += gap + rest[count].cell;
+                count += 1;
             }
-            let cols = ((bed.len as f32).sqrt().ceil() as usize)
-                .min(max_sum.saturating_sub(1))
-                .max(1);
-            let rows_per_chunk = max_sum.saturating_sub(cols).max(1);
-            let capacity = cols * rows_per_chunk;
-            layout
-                .labels
-                .push((format!("{} - {}", folder_label(&bed.folder), bed.len), y));
-            y += bed_label;
-            let mut offset = 0;
-            while offset < bed.len {
-                let count = capacity.min(bed.len - offset);
-                let cols_used = cols.min(count).max(1);
-                let rows_used = count.div_ceil(cols_used);
-                let start = bed.start + offset;
-                let tallest = garden.plants[start..start + count]
-                    .iter()
-                    .map(|plant| stem_height(plant.size, rem))
-                    .fold(0., f32::max);
-                // Centre the plot; the stem of the back plant rises `tallest`
-                // above the top corner, so that much headroom is reserved.
-                let top_x = pad
-                    + rows_used as f32 * dx
-                    + ((available - (cols_used + rows_used) as f32 * dx) / 2.).max(0.);
-                let top_y = y + tallest;
+            let (shelf, next) = rest.split_at(count);
+            rest = next;
+            // Plots on a shelf share their top line, so their labels line up.
+            let headroom = shelf.iter().map(|chunk| chunk.headroom).fold(0., f32::max);
+            let depth = shelf
+                .iter()
+                .map(|chunk| (chunk.cols + chunk.rows) as f32 * dy)
+                .fold(0., f32::max);
+            let top_y = y + bed_label + headroom;
+            let mut x = pad;
+            for chunk in shelf {
+                if let Some(text) = &chunk.label {
+                    layout.labels.push(BedLabel {
+                        text: text.clone(),
+                        x,
+                        y,
+                        width: chunk.cell,
+                    });
+                }
+                let top_x = x
+                    + chunk.rows as f32 * dx
+                    + (chunk.cell - (chunk.cols + chunk.rows) as f32 * dx) / 2.;
                 let plot = layout.plots.len();
                 layout.plots.push(Plot {
                     top_x,
                     top_y,
-                    cols: cols_used,
-                    rows: rows_used,
+                    cols: chunk.cols,
+                    rows: chunk.rows,
                 });
-                for (k, index) in (start..start + count).enumerate() {
-                    let (col, row) = (k % cols_used, k / cols_used);
-                    let height = stem_height(garden.plants[index].size, rem);
-                    let base_x = top_x + (col as f32 - row as f32) * dx;
-                    let base_y = top_y + (col + row + 1) as f32 * dy;
+                for k in 0..chunk.count {
+                    let index = chunk.start + k;
+                    let plant = &garden.plants[index];
+                    let (col, row) = (k % chunk.cols, k / chunk.cols);
+                    let base = top_y + (col + row + 1) as f32 * dy;
                     layout.spots.push(Spot {
                         index,
-                        x: base_x,
-                        top: base_y - height,
-                        base: base_y,
-                        slot: dx,
+                        x: top_x + (col as f32 - row as f32) * dx,
+                        top: base - stem_height(plant.size, rem),
+                        base,
+                        plate: plate_half(&plant.title, rem),
                         col,
                         row,
                         plot,
                     });
                 }
-                y = top_y + (cols_used + rows_used) as f32 * dy + skirt + gap;
-                offset += count;
+                x += chunk.cell + gap;
             }
+            y = top_y + depth + skirt + gap;
         }
         let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
         paint_order.sort_by_key(|&position| {
@@ -282,12 +342,13 @@ impl Layout {
             (spot.plot, spot.col + spot.row, spot.row)
         });
         layout.paint_order = paint_order;
-        layout.height = y;
+        // The last shelf's gap is scroll space nobody can see.
+        layout.height = y - gap;
         layout
     }
 
     fn spot(&self, index: usize) -> Option<&Spot> {
-        self.spots.iter().find(|spot| spot.index == index)
+        self.spots.get(index).filter(|spot| spot.index == index)
     }
 
     /// The plant in a direction: the nearest plant centre in that screen
@@ -349,21 +410,38 @@ impl Layout {
             .map_or(Some(current), |best| Some(best.3))
     }
 
-    /// Front-most plant under the point: its nameplate, its tile diamond or its
-    /// stem column.
+    /// The plant under the point: a nameplate first, because names paint above
+    /// every plant, then the front-most tile diamond or stem column.
     fn hit(&self, x: f32, y: f32, rem: f32) -> Option<usize> {
-        let dy = rem * scale::ISO_DY;
-        self.paint_order.iter().rev().find_map(|&position| {
-            let spot = &self.spots[position];
-            let dx = x - spot.x;
+        let (slot, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        let plate = self.spots.iter().find(|spot| {
             let below = y - spot.base;
-            let plate = (spot.slot - rem * scale::X2) / 2.;
-            ((dx.abs() / spot.slot + below.abs() / dy <= 1.)
-                || (dx.abs() <= plate && below >= rem * scale::X2 && below <= rem * 1.6)
-                || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
-                .then_some(spot.index)
+            (x - spot.x).abs() <= spot.plate && below >= rem * scale::X2 && below <= rem * 1.6
+        });
+        plate.map(|spot| spot.index).or_else(|| {
+            self.paint_order.iter().rev().find_map(|&position| {
+                let spot = &self.spots[position];
+                let (dx, below) = (x - spot.x, y - spot.base);
+                ((dx.abs() / slot + below.abs() / dy <= 1.)
+                    || (dx.abs() <= rem * 0.4 && y >= spot.top - rem * 0.4 && y <= spot.base))
+                    .then_some(spot.index)
+            })
         })
     }
+}
+
+/// Nameplates may span two tiles: plants on one screen row stand 2 DX apart,
+/// and the rows in front sit a DY lower, under the plate.
+fn plate_max(rem: f32) -> f32 {
+    rem * (2. * scale::ISO_DX - scale::X4)
+}
+
+/// Half a nameplate's width for hit testing.
+///
+/// shortcut: estimates 12px Plex Sans at 0.44rem a character, upgrade when the
+/// hit test can read the laid-out text width.
+fn plate_half(title: &str, rem: f32) -> f32 {
+    (title.chars().count() as f32 * 0.22 * rem + rem * scale::X1).min(plate_max(rem) / 2.)
 }
 
 /// A note's length sets the stem on a log scale, so a 200-byte note and a
@@ -420,7 +498,7 @@ impl Shell {
             .map(|view| (view.vault.clone(), self.index_path.clone()))
         else {
             if let Some(view) = self.garden_view_mut() {
-                view.state = GardenLoad::Loaded(Rc::new(Garden {
+                view.set(Ok(Garden {
                     plants: Vec::new(),
                     beds: Vec::new(),
                     adjacency: Vec::new(),
@@ -448,11 +526,7 @@ impl Shell {
                     return;
                 }
                 if let Some(view) = shell.garden_view_mut() {
-                    view.state = match result {
-                        Ok(garden) => GardenLoad::Loaded(Rc::new(garden)),
-                        Err(error) => GardenLoad::Error(error),
-                    };
-                    view.clamp();
+                    view.set(result);
                 }
                 cx.notify();
             });
@@ -527,6 +601,7 @@ impl Shell {
                     .w_full()
                     .h(px(height))
                     .overflow_hidden()
+                    .when(view.hover.is_some(), |garden| garden.cursor_pointer())
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !*hovered
                             && let Some(view) = this.garden_view_mut()
@@ -541,6 +616,15 @@ impl Shell {
                             && view.hover != hit
                         {
                             view.hover = hit;
+                            cx.notify();
+                        }
+                    }))
+                    // The pointer stays put while the soil moves, so a wheel turn
+                    // drops the hover instead of naming the plant that left it.
+                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+                        if let Some(view) = this.garden_view_mut()
+                            && view.hover.take().is_some()
+                        {
                             cx.notify();
                         }
                     }))
@@ -561,8 +645,17 @@ impl Shell {
                                     _ => None,
                                 }
                             });
-                            if let Some(path) = path {
-                                this.open_vault_note(&path, window, cx);
+                            // Ctrl-click opens a new tab, as it does in the tree.
+                            match path {
+                                Some(path) if event.modifiers.secondary(cx) => {
+                                    if super::tree::note_listed(this, &path) {
+                                        this.open_note(path, OpenMode::NewTab, window, cx);
+                                    }
+                                }
+                                Some(path) => {
+                                    this.open_vault_note(&path, window, cx);
+                                }
+                                None => {}
                             }
                         }),
                     )
@@ -587,45 +680,69 @@ impl Shell {
 
                 {
                     let layout = view.layout.borrow();
-                    for (folder, y) in &layout.labels {
+                    for label in &layout.labels {
                         content = content.child(
                             div()
                                 .absolute()
-                                .left(rems(scale::X5))
-                                .top(px(*y))
-                                .max_w(px((layout.width - rem * scale::X10).max(rem * scale::X16)))
+                                .left(px(label.x))
+                                .top(px(label.y))
+                                .max_w(px(label.width))
                                 .truncate()
                                 .text_xs()
+                                // Like a nameplate: roots pass under the label.
+                                .bg(theme.background)
                                 .text_color(muted)
-                                .child(folder.clone()),
+                                .child(label.text.clone()),
                         );
                     }
+                    let linked = selected.map(|index| &garden.adjacency[index]);
+                    let plate = |x: f32, base: f32, width: f32, title: &str, color: Hsla| {
+                        // The wrapper centres the name on the stem; only the name
+                        // itself is filled, so the soil shows around short names.
+                        div()
+                            .absolute()
+                            .left(px(x - width / 2.))
+                            .top(px(base + rem * scale::X2))
+                            .w(px(width))
+                            .flex()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .px_1()
+                                    .truncate()
+                                    .text_xs()
+                                    // The fill masks the roots, so they pass under the name.
+                                    .bg(theme.background)
+                                    .text_color(color)
+                                    .child(title.to_owned()),
+                            )
+                    };
                     for spot in &layout.spots {
-                        let plant = &garden.plants[spot.index];
-                        let is_selected = selected == Some(spot.index);
-                        let is_linked = selected
-                            .is_some_and(|index| garden.adjacency[index].contains(&spot.index));
-                        let color = if is_selected || is_linked {
+                        if selected == Some(spot.index) {
+                            continue;
+                        }
+                        let color = if linked.is_some_and(|linked| linked.contains(&spot.index)) {
                             foreground
                         } else {
                             muted
                         };
-                        let plate_width = spot.slot - rem * 0.5;
-                        content = content.child(
-                            div()
-                                .absolute()
-                                .left(px(spot.x - plate_width * 0.5))
-                                .top(px(spot.base + rem * scale::X2))
-                                .w(px(plate_width))
-                                .truncate()
-                                .text_center()
-                                .text_xs()
-                                // The fill is invisible over the pane; it masks the
-                                // roots so a selected plant's roots pass under its name.
-                                .bg(theme.background)
-                                .text_color(color)
-                                .child(plant.title.clone()),
-                        );
+                        let title = &garden.plants[spot.index].title;
+                        content =
+                            content.child(plate(spot.x, spot.base, plate_max(rem), title, color));
+                    }
+                    // The selection's name is whole and on top, as wide as the pane
+                    // allows around its stem.
+                    if let Some(spot) = selected.and_then(|index| layout.spot(index)) {
+                        let width = 2. * spot.x.min(layout.width - spot.x);
+                        let title = &garden.plants[spot.index].title;
+                        content = content.child(plate(
+                            spot.x,
+                            spot.base,
+                            width.max(plate_max(rem)),
+                            title,
+                            foreground,
+                        ));
                     }
                 }
                 div()
@@ -765,18 +882,27 @@ impl Shell {
 }
 
 impl GardenView {
-    fn clamp(&mut self) {
-        let count = match &self.state {
-            GardenLoad::Loaded(garden) => garden.plants.len(),
-            _ => 0,
+    /// Take a load result. A reload can renumber plants (a new note, a rename),
+    /// so the keyboard selection follows its note's path, not its old index;
+    /// the next mouse move finds the hover again.
+    fn set(&mut self, result: Result<Garden, String>) {
+        let focused = match &self.state {
+            GardenLoad::Loaded(garden) => self
+                .focus
+                .and_then(|index| garden.plants.get(index))
+                .map(|plant| plant.path.clone()),
+            _ => None,
         };
-        if count == 0 {
-            self.hover = None;
-            self.focus = None;
-        } else {
-            self.hover = self.hover.filter(|index| *index < count);
-            self.focus = self.focus.map(|index| index.min(count - 1));
-        }
+        self.hover = None;
+        self.focus = None;
+        self.state = match result {
+            Ok(garden) => {
+                self.focus = focused
+                    .and_then(|path| garden.plants.iter().position(|plant| plant.path == path));
+                GardenLoad::Loaded(Rc::new(garden))
+            }
+            Err(error) => GardenLoad::Error(error),
+        };
     }
 }
 
@@ -944,9 +1070,11 @@ fn paint(
         }
     }
 
-    let mut connected = Vec::new();
+    let mut connected = vec![false; garden.plants.len()];
     if let Some(selected) = selected {
-        connected.extend(garden.adjacency[selected].iter().copied());
+        for &neighbour in &garden.adjacency[selected] {
+            connected[neighbour] = true;
+        }
     }
     // Batched by quantized age bucket (x dimmed), so the paint-call count is a
     // property of the code, not of the vault size. The selected plant is kept
@@ -959,7 +1087,7 @@ fn paint(
         let spot = &layout.spots[position];
         let plant = &garden.plants[spot.index];
         let is_selected = selected == Some(spot.index);
-        let dimmed = selected.is_some() && !is_selected && !connected.contains(&spot.index);
+        let dimmed = selected.is_some() && !is_selected && !connected[spot.index];
         let bucket = age_bucket(plant, now) * 2 + dimmed as usize;
         let stem = if is_selected {
             &mut selected_stem
@@ -997,10 +1125,11 @@ fn paint(
             let attach_y = spot.base - height * t;
             // Flat diamonds along the plot axes, alternating sides up the stem.
             let (axis_x, axis_y) = if leaf % 2 == 0 { (1., 0.5) } else { (-1., 0.5) };
+            // Leaves alternate sides, so one may reach past the next attachment.
             let spacing = height / (leaf_count + 1) as f32;
-            let length = (spacing * 0.9).clamp(rem * 0.15, rem * 0.8)
+            let length = (spacing * 1.6).clamp(rem * 0.3, rem * 0.8)
                 * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2);
-            let width = (length * 0.24).clamp(rem * 0.07, rem * 0.12);
+            let width = (length * 0.3).clamp(rem * 0.08, rem * 0.2);
             let (mid_x, mid_y) = (
                 attach_x + axis_x * length * 0.5,
                 attach_y + axis_y * length * 0.5,
@@ -1156,7 +1285,7 @@ mod tests {
             Vec::new(),
         );
         let layout = Layout::compute(&garden, 800., 16.);
-        assert_eq!(layout.labels[0].0, "Vault root - 5");
+        assert_eq!(layout.labels[0].text, "Vault root - 5");
         assert_eq!(layout.plots.len(), 1);
         assert_eq!((layout.plots[0].cols, layout.plots[0].rows), (3, 2));
         // Reading order is row-major in plot coordinates.
@@ -1283,12 +1412,69 @@ mod tests {
 
     #[test]
     fn opening_the_garden_selects_nothing_until_the_keyboard_asks() {
-        let garden = Garden::build(vec![note("a.md")], Vec::new());
-        let mut view = GardenView {
-            state: GardenLoad::Loaded(Rc::new(garden)),
-            ..GardenView::default()
-        };
-        view.clamp();
+        let mut view = GardenView::default();
+        view.set(Ok(Garden::build(vec![note("a.md")], Vec::new())));
         assert_eq!(view.focus, None);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_selection_on_its_note() {
+        let mut view = GardenView::default();
+        view.set(Ok(Garden::build(vec![note("b.md")], Vec::new())));
+        view.focus = Some(0);
+        view.hover = Some(0);
+        // A new note sorts in front of b.md, so b.md's index moves.
+        view.set(Ok(Garden::build(
+            vec![note("a.md"), note("b.md")],
+            Vec::new(),
+        )));
+        assert_eq!(view.focus, Some(1));
+        assert_eq!(view.hover, None);
+        // A note that left the vault takes the selection with it.
+        view.set(Ok(Garden::build(vec![note("a.md")], Vec::new())));
+        assert_eq!(view.focus, None);
+    }
+
+    #[test]
+    fn small_beds_share_a_shelf_and_their_labels_never_overlap() {
+        let notes = ["a", "b", "c"]
+            .iter()
+            .flat_map(|folder| (0..4).map(move |index| note(&format!("{folder}/n{index}.md"))))
+            .collect();
+        let garden = Garden::build(notes, Vec::new());
+        let layout = Layout::compute(&garden, 1200., 16.);
+        assert_eq!(layout.plots.len(), 3);
+        // Three 2x2 plots fit one 1200px row.
+        assert!(
+            layout
+                .plots
+                .iter()
+                .all(|plot| plot.top_y == layout.plots[0].top_y)
+        );
+        for pair in layout.labels.windows(2) {
+            assert!(pair[0].x + pair[0].width <= pair[1].x, "labels overlap");
+        }
+        // At the minimum width they stack instead of clipping.
+        let narrow = Layout::compute(&garden, 400., 16.);
+        assert!(narrow.plots[1].top_y > narrow.plots[0].top_y);
+    }
+
+    #[test]
+    fn nameplates_on_one_screen_row_leave_a_gap() {
+        let garden = Garden::build(
+            (0..9)
+                .map(|index| note(&format!("{}.md", "a".repeat(40 + index))))
+                .collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 1200., 16.);
+        for a in &layout.spots {
+            for b in &layout.spots {
+                if a.index != b.index && a.base == b.base {
+                    let room = (a.x - b.x).abs() - plate_max(16.);
+                    assert!(room >= 16., "plates on one row touch: {room}");
+                }
+            }
+        }
     }
 }

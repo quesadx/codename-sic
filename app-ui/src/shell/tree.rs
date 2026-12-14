@@ -674,7 +674,7 @@ impl Shell {
 
 /// Whether the vault still lists `path`; a stale row must not open a tab for a
 /// note that has left the listing.
-fn note_listed(shell: &Shell, path: &str) -> bool {
+pub(super) fn note_listed(shell: &Shell, path: &str) -> bool {
     shell.vault.as_ref().is_some_and(|vault| {
         vault
             .notes
