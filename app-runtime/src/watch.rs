@@ -337,7 +337,10 @@ mod tests {
         use notify::event::{AccessKind, AccessMode};
         let root = Path::new("/vault");
         let events = [
-            debounced(EventKind::Access(AccessKind::Open(AccessMode::Any)), &[root.join("folder")]),
+            debounced(
+                EventKind::Access(AccessKind::Open(AccessMode::Any)),
+                &[root.join("folder")],
+            ),
             debounced(
                 EventKind::Access(AccessKind::Close(AccessMode::Read)),
                 &[root.join("note.md")],
