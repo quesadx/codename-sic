@@ -28,7 +28,7 @@ telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are p
 
 ```sh
 nix run github:quesadx/codename-sic -- ~/notes   # try it without installing
-nix profile install github:quesadx/codename-sic  # install `ksic`
+nix profile add github:quesadx/codename-sic      # install `ksic`
 ksic ~/notes
 ```
 
