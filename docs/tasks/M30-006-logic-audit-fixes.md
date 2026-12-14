@@ -2,9 +2,9 @@
 id: M30-006
 title: Calendar, tasks and projects logic fixes from the preview audit
 phase: M30
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M30-006-logic-audit-fixes"
 ---
 
 ## Goal
