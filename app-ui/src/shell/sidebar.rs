@@ -53,10 +53,12 @@ impl Shell {
         cx.notify();
     }
 
-    /// Re-query backlinks when the right panel shows them for a note.
+    /// Re-query backlinks when the right panel shows them for a note. Before the index
+    /// is ready this starts the build, whose callback loads the then-active note's
+    /// links; returning early instead left a cold-start note on the empty state.
     pub(super) fn refresh_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.panel_visible() && self.panel == PanelTab::Backlinks && self.index_ready {
-            self.load_backlinks(window, cx);
+        if self.panel == PanelTab::Backlinks {
+            self.load_panel_backlinks(window, cx);
         }
     }
 

@@ -279,6 +279,34 @@ fn the_panel_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_note_opened_before_the_index_is_ready_loads_its_backlinks(cx: &mut TestAppContext) {
+    // A cold start with the panel open on Backlinks and a view in front: nothing has
+    // built the index yet when a note opens in a new tab (M28-002).
+    let temp = link_fixture();
+    let index = temp.path().join("index.sqlite3");
+    let (handle, shell) = open_shell_with_index(Some(temp.path().to_path_buf()), index, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.layout.right_panel = true;
+            shell.show_home(window, cx);
+            assert!(!shell.index_ready, "the index must not be ready yet");
+            assert_eq!(shell.panel, PanelTab::Backlinks);
+            shell.open_note("folder/beta.md".to_owned(), OpenMode::NewTab, window, cx);
+        });
+    })
+    .expect("open a note before the index is ready");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("panel-tab-backlinks").selected(), Some(true));
+        assert_eq!(window.find("backlink-0").label(), Some("alpha.md"));
+    })
+    .expect("backlinks without a second click");
+}
+
+#[gpui_kit::test]
 fn the_panel_shows_no_backlinks(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let index = temp.path().join("index.sqlite3");
