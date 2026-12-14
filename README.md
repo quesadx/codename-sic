@@ -24,6 +24,21 @@ telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are p
 - **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
   hub lists its notes, tasks, linked events and read-only git status.
 
+## Performance
+
+Lightweight and fast is a feature. Measured on a Ryzen 5 7530U, release build, a
+5,000-note vault:
+
+| | |
+|---|---:|
+| Launch to first frame (software GPU, so an upper bound) | 275 ms |
+| Idle CPU | < 1% |
+| Private memory, idle (`RssAnon`) | 24 MB |
+| Frame time, 10 KB / 200 KB note | 0.8 / 7.4 ms |
+
+Every number, method and change is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and
+[docs/RAM.md](docs/RAM.md).
+
 ## Install (Linux, Nix)
 
 ```sh

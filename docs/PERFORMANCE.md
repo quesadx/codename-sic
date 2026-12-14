@@ -2,7 +2,8 @@
 
 Append-only record of measured performance work. This is Run 5 (2026-12-14); earlier
 run entries are kept below. Each run starts by re-measuring, verifies ideas against the
-current code, and never deletes an entry.
+current code, and never deletes an entry. A run that moves a headline number updates
+the README's Performance table too.
 
 ## Environment
 
