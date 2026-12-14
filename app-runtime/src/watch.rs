@@ -191,6 +191,11 @@ fn collect(
     rescan: &mut bool,
 ) {
     for event in events {
+        // Reads change nothing, and the rescan's own directory walk produces them:
+        // counting them would rescan forever.
+        if event.kind.is_access() {
+            continue;
+        }
         // Renames arrive as one event with both paths, or as `From`/`To` pairs;
         // either way both sides are collected and resolved against the vault.
         for path in &event.paths {
@@ -325,6 +330,21 @@ mod tests {
                 false
             )
         );
+    }
+
+    #[test]
+    fn watch_ignores_reads() {
+        use notify::event::{AccessKind, AccessMode};
+        let root = Path::new("/vault");
+        let events = [
+            debounced(EventKind::Access(AccessKind::Open(AccessMode::Any)), &[root.join("folder")]),
+            debounced(
+                EventKind::Access(AccessKind::Close(AccessMode::Read)),
+                &[root.join("note.md")],
+            ),
+        ];
+
+        assert_eq!(touched(root, &events), (Vec::new(), false));
     }
 
     #[test]
