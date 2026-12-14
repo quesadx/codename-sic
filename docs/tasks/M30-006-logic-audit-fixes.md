@@ -2,7 +2,7 @@
 id: M30-006
 title: Calendar, tasks and projects logic fixes from the preview audit
 phase: M30
-status: doing
+status: done
 depends_on: []
 branch: "task/M30-006-logic-audit-fixes"
 ---
@@ -49,8 +49,8 @@ occurrence.
 
 ## Acceptance criteria
 
-- [ ] Each item above has a test or is covered by an updated one.
-- [ ] `./scripts/check.sh` passes.
+- [x] Each item above has a test or is covered by an updated one (15, Home's "more events", is a one-line call with no test).
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -61,4 +61,37 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-14 agent: started from a read-only audit of the four crates (16 findings;
+  the `🔁` repeating-task one is out of scope and goes to the README's known limits).
+- 2026-12-14: (1) `Registry::validated` keeps unusable entries in the file and
+  `project_list` skips them. (2) `rows::task_day` (due, else scheduled) feeds Home's
+  Today and Inbox, the calendar's day and grid tasks, project "next" and progress;
+  row sorting keeps due-first (shortcut comment). (3) `Projects::owns` through
+  `owner()` for project task lists, counts, progress and hub events. (4) occurrence
+  budget 10 000 per file and a two-year window either side of today (plus each
+  series' own first two years) in `calendar_view`. (5) `dated_short_date` shows any
+  other year, also in project rows and progress. (6) a series with no occurrences
+  shows nothing; a rule calcard rejects still shows its stored start. (7) "Delete
+  series..." asks through a standard dialog. (8) capture reads overnight ranges that
+  end before 06:00. (9) a pasted `- [ ]` line loses its checkbox. (10) a repository
+  nested in a repository can be registered. (11) import counts events and reports
+  kept VTODOs. (12) `commands::create_parents` for inbox, daily note and capture.
+  (13) capture `next week` is next Monday, as in the picker. (14) a dangling
+  `at`/`on`/`by` goes with its token; bare `sun` is a word unless after `on` or before
+  a taken token. (15) Home's "more events" opens the calendar on today.
+- 2026-12-14: tests: `a_repository_inside_a_repository_can_be_added`, the registry
+  round-trip in `registry_rejects_paths_outside_the_vault` (app-projects);
+  `audit_cases_read_the_way_people_mean_them` and updated next-week/weekday tests
+  (app-core); `an_old_daily_series_still_shows_today`,
+  `a_series_with_every_day_skipped_shows_nothing`,
+  `nested_projects_count_a_task_once_and_dates_agree`,
+  `an_inbox_in_a_missing_folder_creates_its_folders`, `deleting_a_series_asks_first`
+  and the import notice (app-ui); the transfer report (app-calendar).
+
 ## Result
+
+Done. Home, Tasks, Calendar and project hubs now agree on a task's day and a
+project's tasks; the registry never drops a hand edit; long series keep showing;
+capture reads overnight ranges, pasted task lines and connectors; deleting a series
+asks first. Follow-ups: repeating tasks (`🔁`) stay a known limit; row sorting by
+scheduled date is a marked shortcut.

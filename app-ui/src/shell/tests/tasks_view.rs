@@ -1872,3 +1872,21 @@ fn open_inbox_is_a_palette_command(cx: &mut TestAppContext) {
     let active = cx.update(|cx| shell.read(cx).active_tab().map(|tab| tab.path.clone()));
     assert_eq!(active.as_deref(), Some("Inbox.md"));
 }
+
+#[gpui_kit::test]
+fn an_inbox_in_a_missing_folder_creates_its_folders(cx: &mut TestAppContext) {
+    let vault = tempfile::tempdir().expect("temp vault");
+    let config = tempfile::tempdir().expect("temp config");
+    write(
+        &vault.path().join(".ksic/settings.json"),
+        r#"{"inbox":"Inbox/2026/inbox.md"}"#,
+    );
+    let (handle, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.open_inbox(window, cx));
+    })
+    .expect("open inbox");
+    cx.run_until_parked();
+    assert!(vault.path().join("Inbox/2026/inbox.md").is_file());
+}

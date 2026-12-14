@@ -358,8 +358,16 @@ impl Shell {
                     .to_string();
                 let mut notice = format!(
                     "Imported {} from {name}",
-                    count_label(report.components, "item")
+                    count_label(report.components - report.todos, "event")
                 );
+                // shortcut: imported VTODOs are kept in the calendar folder but no view
+                // shows them; show them when calendar tasks get a surface.
+                if report.todos > 0 {
+                    notice.push_str(&format!(
+                        " - {} kept in the calendar folder, not shown yet",
+                        count_label(report.todos, "task")
+                    ));
+                }
                 if !report.skipped.is_empty() {
                     notice.push_str(&format!(" - {} skipped", report.skipped.len()));
                 }
@@ -2344,12 +2352,21 @@ fn event_menu(
             }),
         );
     }
-    menu.separator()
-        .item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-            let _ = shell.update(cx, |this, cx| {
-                this.delete_calendar_item(&name, &uid, window, cx);
-            });
-        }))
+    // A series row deletes every occurrence, so it says so and asks first.
+    let series = occurrence.is_some();
+    menu.separator().item(
+        PopupMenuItem::new(if series { "Delete series..." } else { "Delete" }).on_click(
+            move |_, window, cx| {
+                let _ = shell.update(cx, |this, cx| {
+                    if series {
+                        this.open_delete_series_prompt(&name, &uid, window, cx);
+                    } else {
+                        this.delete_calendar_item(&name, &uid, window, cx);
+                    }
+                });
+            },
+        ),
+    )
 }
 
 /// The category filter button: one menu item per category from the loaded events.

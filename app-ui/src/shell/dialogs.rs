@@ -263,4 +263,60 @@ impl Shell {
         });
         cx.notify();
     }
+
+    /// Ask before trashing a whole series from one of its rows. Delete is the only
+    /// result, so it sits alone at the leading edge; Enter and Escape keep the series.
+    pub(super) fn open_delete_series_prompt(
+        &mut self,
+        name: &str,
+        uid: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let width = window.rem_size() * scale::DIALOG;
+        let top = rems(scale::PANEL_TOP).to_pixels(window.rem_size());
+        let popover = cx.theme().popover;
+        let body = "Every occurrence goes to the vault trash. To drop one day, use Skip this one.";
+        let (name, uid) = (name.to_owned(), uid.to_owned());
+        let shell = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let shell = shell.clone();
+            let (name, uid) = (name.clone(), uid.clone());
+            dialog
+                .w(width)
+                .margin_top(top)
+                .bg(popover)
+                .entrance(DialogEntrance::None)
+                .title("Delete this repeating event?")
+                .close_button(false)
+                .child(
+                    div()
+                        .id("delete-series-prompt")
+                        .test_support()
+                        .aria_label(body)
+                        .text_sm()
+                        .child(body),
+                )
+                .footer(dialog_footer(
+                    Some(
+                        Button::new("delete-series-confirm")
+                            .label("Delete")
+                            .danger()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.delete_calendar_item(&name, &uid, window, cx);
+                                });
+                            })
+                            .into_any_element(),
+                    ),
+                    Button::new("delete-series-cancel")
+                        .label("Cancel")
+                        .ghost()
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    div(),
+                ))
+        });
+        cx.notify();
+    }
 }

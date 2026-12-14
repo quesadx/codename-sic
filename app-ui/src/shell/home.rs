@@ -330,7 +330,10 @@ impl Shell {
                 muted,
                 hover,
                 cx,
-                |this, window, cx| this.show_calendar(window, cx),
+                |this, window, cx| {
+                    this.show_calendar(window, cx);
+                    this.select_calendar_day(jiff::ZonedDateTime::now().date(), cx);
+                },
             ));
         }
         if let (true, TaskList::Error(error)) = (rows.is_empty(), &self.tasks) {

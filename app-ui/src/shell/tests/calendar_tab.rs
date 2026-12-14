@@ -1854,7 +1854,7 @@ fn calendar_import_and_export_use_typed_paths_without_overwriting(cx: &mut TestA
             .label()
             .expect("notice")
             .to_owned();
-        assert!(notice.contains("Imported 1 item"), "notice was {notice:?}");
+        assert!(notice.contains("Imported 1 event"), "notice was {notice:?}");
     })
     .expect("imported event shown");
 
@@ -2613,4 +2613,45 @@ fn utc_events_show_local_and_location_and_notes_round_trip(cx: &mut TestAppConte
     assert!(!text.contains("LOCATION"), "{text}");
     assert!(text.contains("DESCRIPTION:Agenda:\\nbudget"), "{text}");
     assert!(text.contains("DTSTART:20261214T150000Z"), "{text}");
+}
+
+#[gpui_kit::test]
+fn deleting_a_series_asks_first(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(
+        &temp.path().join("calendar/weekly.ics"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//sic//test//EN\r\n\
+         BEGIN:VEVENT\r\nUID:series\r\nDTSTAMP:20260101T000000Z\r\n\
+         DTSTART:20261125T100000\r\nRRULE:FREQ=WEEKLY\r\nSUMMARY:Series\r\nEND:VEVENT\r\n\
+         END:VCALENDAR\r\n",
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+    let ask = |window: &mut Window, cx: &mut App| {
+        shell.update(cx, |shell, cx| {
+            shell.open_delete_series_prompt("weekly.ics", "series", window, cx);
+        });
+        window.render_frame(cx);
+    };
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        ask(window, cx);
+        assert!(window.try_find("delete-series-prompt").is_some());
+        window.click("delete-series-cancel", cx);
+    })
+    .expect("cancel");
+    cx.run_until_parked();
+    assert!(temp.path().join("calendar/weekly.ics").exists());
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        ask(window, cx);
+        window.click("delete-series-confirm", cx);
+    })
+    .expect("confirm");
+    cx.run_until_parked();
+    assert!(!temp.path().join("calendar/weekly.ics").exists());
+    assert!(temp.path().join(".trash/weekly.ics").exists());
 }

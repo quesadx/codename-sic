@@ -26,6 +26,8 @@ pub struct ImportReport {
     pub resources: usize,
     /// VEVENT/VTODO components written across those resources.
     pub components: usize,
+    /// How many of `components` are VTODOs, which no view shows yet.
+    pub todos: usize,
     /// UIDs or components that were not imported, one line each.
     pub skipped: Vec<String>,
     /// Resources that could not be read or written; the import kept going.
@@ -143,6 +145,13 @@ pub fn import_text(store: &CalendarStore, input: &str) -> Result<ImportReport, T
             Ok(_) => {
                 report.resources += 1;
                 report.components += ids.len();
+                report.todos += ids
+                    .iter()
+                    .filter(|id| {
+                        component(&source, **id)
+                            .is_some_and(|c| c.component_type == ICalendarComponentType::VTodo)
+                    })
+                    .count();
                 existing.insert(uid);
             }
             Err(error) => report.warnings.push(format!("{name}: {error}")),
@@ -399,6 +408,7 @@ mod tests {
             ImportReport {
                 resources: 2,
                 components: 3,
+                todos: 1,
                 ..ImportReport::default()
             }
         );

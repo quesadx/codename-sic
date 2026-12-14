@@ -494,6 +494,10 @@ impl Shell {
         }
         let written = if exists {
             vault.write_note(target, &text)
+        } else if let Err(message) = super::commands::create_parents(&vault, target) {
+            self.capture_message = Some(message);
+            cx.notify();
+            return;
         } else {
             vault.create_note(target, &text)
         };

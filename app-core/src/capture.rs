@@ -4,7 +4,7 @@
 //! times and priority written at its end. The grammar is small on purpose:
 //!
 //! - dates: `today`, `tomorrow`, weekday names (the next one strictly after today),
-//!   `next fri`, `next week`, `in 3d`, `in 2 days`, zero-padded `MM-DD` / `MM/DD` (next
+//!   `next fri`, `next week` (its Monday), `in 3d`, `in 2 days`, zero-padded `MM-DD` / `MM/DD` (next
 //!   occurrence), `dec 18` and `YYYY-MM-DD`;
 //! - priority: `!high`, `!medium`, `!med`, `!low`, `!highest`, `!lowest`;
 //! - times: `14:00`, `2pm`, `2:30pm` and ranges `14:00-16:00`, `2-4pm`. A bare number is
@@ -122,6 +122,15 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
             ..Capture::default()
         };
     }
+    // A pasted task line keeps its own text, not a second checkbox.
+    let input = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|marker| input.strip_prefix(marker))
+        .map_or(input, str::trim_start);
+    let input = ["[ ] ", "[x] ", "[X] ", "[-] ", "[/] "]
+        .iter()
+        .find_map(|checkbox| input.strip_prefix(checkbox))
+        .unwrap_or(input);
     let words = words(input);
     let mut taken = vec![false; words.len()];
     let mut capture = Capture::default();
@@ -156,6 +165,14 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
             end -= consumed;
             continue;
         }
+        // `sun` is a word too (`Sit in the sun`): it names a day only after `on` or
+        // before a token already taken (`Brunch sun 11am`).
+        if word.eq_ignore_ascii_case("sun")
+            && !(end >= 2 && words[end - 2].eq_ignore_ascii_case("on"))
+            && !taken[end..].contains(&true)
+        {
+            break;
+        }
         let Some(token) = token(word, today, repeats) else {
             break;
         };
@@ -170,6 +187,13 @@ fn parse_with(input: &str, today: Date, repeats: bool) -> Capture {
         }
         taken[end - 1] = true;
         end -= 1;
+    }
+    // `Dentist at 3pm`: the connector before a taken token goes with it.
+    if end >= 2
+        && taken[end..].contains(&true)
+        && ["at", "on", "by"].contains(&words[end - 1].to_ascii_lowercase().as_str())
+    {
+        taken[end - 1] = true;
     }
     // A token always leaves at least one title word (D-0047), so a line that is nothing
     // but metadata keeps its first word as the title.
@@ -213,11 +237,9 @@ fn phrase_token(words: &[&str], today: Date, repeats: bool) -> Option<(Token, us
         return iso_date(last).map(|date| (Token::Date(date), 2));
     }
     if lead.is_some_and(|lead| lead.eq_ignore_ascii_case("next")) {
+        // Next week starts on its Monday, as in the date picker.
         if last.eq_ignore_ascii_case("week") {
-            return today
-                .checked_add(7.days())
-                .ok()
-                .map(|date| (Token::Date(date), 2));
+            return keyword_date("mon", today).map(|date| (Token::Date(date), 2));
         }
         if let Some(date) = keyword_date(last, today) {
             return Some((Token::Date(date), 2));
@@ -433,7 +455,9 @@ fn time(word: &str) -> Option<CaptureTime> {
         }
         None => (to_time(&clock(&lower, false)?, None)?, None),
     };
-    if end.is_some_and(|end| end <= start) {
+    // An end before the start runs overnight, as in the event form, but only into the
+    // small hours (`22:00-01:00`); `16:00-14:00` is more likely a typo than 22 hours.
+    if end.is_some_and(|end| end == start || (end < start && end >= Time::constant(6, 0, 0, 0))) {
         return None;
     }
     Some(CaptureTime {
@@ -682,9 +706,10 @@ mod tests {
         assert_eq!(capture.title, "Call mom");
         assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
 
+        // Next week starts on its Monday, as in the date picker.
         let capture = parsed("Review notes next week");
         assert_eq!(capture.title, "Review notes");
-        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 14)));
 
         let capture = parsed("Ship in 3 days");
         assert_eq!(capture.title, "Ship");
@@ -769,6 +794,34 @@ mod tests {
         }
         // A time with no date is today.
         assert_eq!(parsed("Lab 2pm").due, Some(TODAY));
+    }
+
+    #[test]
+    fn audit_cases_read_the_way_people_mean_them() {
+        // Overnight into the small hours is an event.
+        let capture = parsed("Party fri 22:00-01:00");
+        assert_eq!(capture.title, "Party");
+        let time = capture.time.expect("time");
+        assert_eq!(time.end, Some(Time::constant(1, 0, 0, 0)));
+        // A pasted task line does not keep its checkbox.
+        let capture = parsed("- [ ] Ship it 📅 2026-12-18");
+        assert_eq!(capture.title, "Ship it");
+        assert_eq!(capture.due, Some(Date::constant(2026, 12, 18)));
+        // Connectors go with the token they introduce.
+        assert_eq!(parsed("Dentist at 3pm").title, "Dentist");
+        assert_eq!(parsed("Call mom by fri").title, "Call mom");
+        assert_eq!(
+            parsed("Meet on sun").due,
+            Some(Date::constant(2026, 12, 13))
+        );
+        // ... but `sun` alone is a word.
+        let capture = parsed("Sit in the sun");
+        assert_eq!(capture.title, "Sit in the sun");
+        assert_eq!(capture.due, None);
+        assert_eq!(
+            parsed("Brunch sun 11am").due,
+            Some(Date::constant(2026, 12, 13))
+        );
     }
 
     #[test]
@@ -921,7 +974,9 @@ mod tests {
             let today = TODAY.checked_add(offset.days()).expect("today");
             let names = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
             for name in names {
-                let capture = parse(&format!("{title} {name}"), today);
+                // `sun` alone is a word; `on sun` is the day.
+                let lead = if name == "sun" { "on " } else { "" };
+                let capture = parse(&format!("{title} {lead}{name}"), today);
                 let due = capture.due.expect("weekday");
                 let ahead = (due - today).get_days();
                 prop_assert!((1..=7).contains(&ahead), "{name} gave {ahead} days ahead");

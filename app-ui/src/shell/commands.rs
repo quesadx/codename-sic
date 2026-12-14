@@ -27,8 +27,7 @@ impl Shell {
         }
     }
 
-    /// Open the vault's inbox note, creating it on first use. The parent folder must
-    /// already exist, as for every note create.
+    /// Open the vault's inbox note, creating it and its folders on first use.
     pub(super) fn open_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let inbox = self.inbox.clone();
         self.open_or_create_note(inbox, "", window, cx);
@@ -39,26 +38,6 @@ impl Shell {
     pub(super) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let today = jiff::ZonedDateTime::now().date();
         let path = format!("{}/{today}.md", self.daily_folder);
-        // `create_note` needs its folder; make each level of the setting, as needed.
-        if let Some(view) = &self.vault {
-            let mut folder = String::new();
-            for part in self.daily_folder.split('/') {
-                folder = if folder.is_empty() {
-                    part.to_owned()
-                } else {
-                    format!("{folder}/{part}")
-                };
-                if let Err(error) = view.vault.create_folder(&folder)
-                    && !matches!(error, VaultError::AlreadyExists(_))
-                {
-                    self.show_notice(
-                        Notice::danger(format!("Could not create {folder}: {error}")),
-                        cx,
-                    );
-                    return;
-                }
-            }
-        }
         self.open_or_create_note(path, &format!("# {today}\n"), window, cx);
     }
 
@@ -73,6 +52,10 @@ impl Shell {
         let Some(view) = self.vault.as_ref() else {
             return;
         };
+        if let Err(message) = create_parents(&view.vault, &path) {
+            self.show_notice(Notice::danger(message), cx);
+            return;
+        }
         match view.vault.create_note(&path, initial) {
             Ok(_) => self.reload_tree(),
             Err(VaultError::AlreadyExists(_)) => {}
@@ -96,4 +79,24 @@ impl Shell {
     ) {
         self.open_entry_prompt(PaletteMode::NewNote, None, None, window, cx);
     }
+}
+
+/// Create each missing folder above a vault-relative note path, since `create_note`
+/// needs its folder (a nested inbox or daily-notes setting).
+pub(super) fn create_parents(vault: &app_core::vault::Vault, path: &str) -> Result<(), String> {
+    let Some((parents, _)) = path.rsplit_once('/') else {
+        return Ok(());
+    };
+    let mut folder = String::new();
+    for part in parents.split('/') {
+        if !folder.is_empty() {
+            folder.push('/');
+        }
+        folder.push_str(part);
+        match vault.create_folder(&folder) {
+            Ok(()) | Err(VaultError::AlreadyExists(_)) => {}
+            Err(error) => return Err(format!("Could not create {folder}: {error}")),
+        }
+    }
+    Ok(())
 }
