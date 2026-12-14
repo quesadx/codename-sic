@@ -2,9 +2,9 @@
 id: M29-003
 title: Task dates, capture grammar and task keyboard paths
 phase: M29
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: "task/M29-003-tasks-correctness"
 ---
 
 ## Goal
