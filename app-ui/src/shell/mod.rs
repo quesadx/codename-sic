@@ -192,6 +192,7 @@ enum CommandId {
     UseFolder,
     ProjectNewNote,
     ProjectNewTask,
+    ProjectNewEvent,
     ProjectDescription,
     RemoveProject,
     LinkRepository,
@@ -670,6 +671,9 @@ pub struct ShellPaths {
     /// Config and data directories; without them the shell cannot switch vaults.
     pub app: Option<AppPaths>,
 }
+
+/// The Repos palette's last row: not a path, the native folder picker.
+const OTHER_REPOSITORY: &str = "\0other";
 
 /// Prefix of a task's caret needle: the end of its checkbox, `- [ ] `.
 const TASK_CARET_ANCHOR: &str = "] ";

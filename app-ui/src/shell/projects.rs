@@ -208,10 +208,17 @@ impl Shell {
     ) {
         let folder = folder.trim().replace('\\', "/");
         let folder = folder.trim_matches('/').to_owned();
-        if !valid_entry_name(&folder) {
-            self.entry_message =
-                Some("Enter an existing folder path without dot-prefixed segments.".to_owned());
-            cx.notify();
+        // The folder already exists, so wikilink characters (`C# Basics`) are fine; only
+        // empty and hidden segments are refused, as the registry does.
+        if folder.is_empty()
+            || folder
+                .split('/')
+                .any(|part| part.is_empty() || part.starts_with('.'))
+        {
+            self.report_project_error(
+                "Enter an existing folder path without dot-prefixed segments.".to_owned(),
+                cx,
+            );
             return;
         }
         self.add_project(window, cx, |vault| app_projects::register(vault, &folder));
@@ -224,8 +231,7 @@ impl Shell {
         add: impl FnOnce(&Vault) -> Result<String, app_projects::CreateError>,
     ) -> Option<String> {
         if let Some(issue) = self.prompt_guard() {
-            self.entry_message = Some(issue);
-            cx.notify();
+            self.report_project_error(issue, cx);
             return None;
         }
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -241,10 +247,20 @@ impl Shell {
                 Some(folder)
             }
             Err(error) => {
-                self.entry_message = Some(error.to_string());
-                cx.notify();
+                self.report_project_error(error.to_string(), cx);
                 None
             }
+        }
+    }
+
+    /// In the palette's footer when the palette asked; as a toast from the tree menu,
+    /// which has no footer to show it in.
+    fn report_project_error(&mut self, message: String, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.entry_message = Some(message);
+            cx.notify();
+        } else {
+            self.show_notice(Notice::danger(message), cx);
         }
     }
 
@@ -282,20 +298,32 @@ impl Shell {
         }
     }
 
-    /// Open the native folder picker and link the chosen repository to the project.
+    /// Link a repository to the open project: from the repositories folder when one is
+    /// set, else straight through the native folder picker.
     pub(super) fn link_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(project) = self.open_project_ref().filter(|project| !project.is_repo) else {
+        if self.open_project_ref().is_none_or(|project| project.is_repo) {
             self.repo_message = Some("Open a project that is not a repository first.".to_owned());
             cx.notify();
             return;
-        };
-        let folder = project.folder.clone();
+        }
         self.repo_message = None;
-        // The repositories folder answers first; the native picker is the way out of it.
+        // The repositories folder answers first; its last row opens the native picker.
         if !self.repo_choices().is_empty() {
             self.open_palette(PaletteMode::Repos, window, cx);
             return;
         }
+        self.pick_repository(window, cx);
+    }
+
+    /// Link the repository the native folder picker returns to the open project.
+    pub(super) fn pick_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(folder) = self
+            .open_project_ref()
+            .filter(|project| !project.is_repo)
+            .map(|project| project.folder.clone())
+        else {
+            return;
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -546,6 +574,7 @@ impl Shell {
         };
         commands.push(("New note in project", CommandId::ProjectNewNote));
         commands.push(("New task in project", CommandId::ProjectNewTask));
+        commands.push(("New event in project", CommandId::ProjectNewEvent));
         commands.push(("Edit project description", CommandId::ProjectDescription));
         if !project.is_repo {
             if project.repo.is_none() {
@@ -679,7 +708,12 @@ impl Shell {
             return;
         }
         match key {
-            "escape" => self.show_notes(window, cx),
+            // Escape closes the list like the other view tabs (Calendar, a project page).
+            "escape" => {
+                if let Some(index) = self.projects_index() {
+                    self.close_view_tab(index, window, cx);
+                }
+            }
             "enter" => self.open_selected_project(window, cx),
             "/" => self
                 .project_search
@@ -1340,7 +1374,7 @@ impl Shell {
         section.into_any_element()
     }
 
-    /// `n of m tasks done` with a bar, and the next due open task.
+    /// `n of m tasks closed` with a bar, and the next due open task.
     fn project_progress(&self, project: &FolderProject, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -1365,7 +1399,8 @@ impl Shell {
             .filter(|task| task.status == TaskStatus::Todo.as_str())
             .filter_map(|task| Some((task_day(task)?.to_owned(), task.title.clone())))
             .min();
-        let mut label = format!("{done} of {total} tasks done");
+        // Cancelled tasks count as closed, the word the status bar uses for the same number.
+        let mut label = format!("{done} of {total} tasks closed");
         if let Some((due, title)) = next {
             label.push_str(&format!(
                 " - next: {title} ({})",

@@ -398,17 +398,19 @@ impl Shell {
         // repository gets the inbox instead, because ksic never writes inside one.
         if let Some(folder) = self.selected_project() {
             let target = join_path(Some(folder), PROJECT_TASKS);
-            let in_repo = self
+            let repo = self
                 .vault
                 .as_ref()
-                .is_some_and(|view| repo_folder(view.vault.root(), &target).is_some());
-            if !in_repo {
+                .and_then(|view| repo_folder(view.vault.root(), &target));
+            let Some(repo) = repo else {
                 return CaptureRoute { target, hint: None };
-            }
+            };
+            // A plain project inside a repository is not one itself; name it right.
+            let what = if repo == folder { "is" } else { "is inside" };
             return CaptureRoute {
                 target: inbox(),
                 hint: Some(format!(
-                    "{} is a repository, adding to {} instead",
+                    "{} {what} a repository, adding to {} instead",
                     self.project_title(folder),
                     note_name(&self.inbox)
                 )),

@@ -31,7 +31,12 @@ impl Shell {
             (PaletteMode::Notes, Some(vault)) => {
                 vault.notes.iter().take(PALETTE_ROWS).cloned().collect()
             }
-            (PaletteMode::Repos, _) => self.repo_choices(),
+            (PaletteMode::Repos, _) => {
+                // The native picker stays reachable for a repository elsewhere.
+                let mut repos = self.repo_choices();
+                repos.push(OTHER_REPOSITORY.to_owned());
+                repos
+            }
             (PaletteMode::Templates, _) => self.template_choices(),
             _ => Vec::new(),
         };
@@ -379,6 +384,12 @@ impl Shell {
                         }
                     }
                     CommandId::ProjectNewTask => self.open_capture_prompt(window, cx),
+                    CommandId::ProjectNewEvent => {
+                        self.close_palette(window, cx);
+                        if let Some(folder) = self.project_folder().map(str::to_owned) {
+                            self.new_project_event(folder, window, cx);
+                        }
+                    }
                     CommandId::ProjectDescription => {
                         // The prompt is a palette too, so this one has to close first
                         // or the open check refuses the switch.
@@ -525,7 +536,11 @@ impl Shell {
                     return;
                 };
                 self.close_palette(window, cx);
-                self.set_project_repo(Some(path.into()), window, cx);
+                if path == OTHER_REPOSITORY {
+                    self.pick_repository(window, cx);
+                } else {
+                    self.set_project_repo(Some(path.into()), window, cx);
+                }
             }
             PaletteMode::Search => {
                 // Enter while the new query has no rows yet must not close the palette.
@@ -736,7 +751,11 @@ impl Shell {
             PaletteMode::Repos => Command::new(&palette.state)
                 .placeholder("Link a repository")
                 .items(palette.ranked.iter().map(|path| {
-                    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned();
+                    let name = if path == OTHER_REPOSITORY {
+                        "Choose another folder…".to_owned()
+                    } else {
+                        path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+                    };
                     CommandItem::new().label(name)
                 })),
             PaletteMode::NewNote => {

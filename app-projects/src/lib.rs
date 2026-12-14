@@ -133,12 +133,20 @@ impl Registry {
 
     /// Point every entry at or under `from` at `to`; true when any changed.
     fn retarget(&mut self, from: &str, to: &str) -> bool {
+        let moved = |path: &str| {
+            path.strip_prefix(from)
+                .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+                .map(|rest| format!("{to}{rest}"))
+        };
         let mut changed = false;
         for entry in &mut self.projects {
-            if let Some(rest) = entry.path.strip_prefix(from)
-                && (rest.is_empty() || rest.starts_with('/'))
-            {
-                entry.path = format!("{to}{rest}");
+            if let Some(path) = moved(&entry.path) {
+                entry.path = path;
+                changed = true;
+            }
+            // A repository inside the vault is linked by its vault-relative path.
+            if let Some(repo) = entry.repo.as_deref().and_then(moved) {
+                entry.repo = Some(repo);
                 changed = true;
             }
         }
@@ -216,6 +224,7 @@ pub enum CreateError {
 /// "New project": create the folder chain and register it. No file goes in the folder.
 pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     let folder = normalize_folder(folder)?;
+    let existed = vault.root().join(&folder).is_dir();
     let mut prefix = String::new();
     for part in folder.split('/') {
         if !prefix.is_empty() {
@@ -227,8 +236,11 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
             Err(error) => return Err(error.into()),
         }
     }
-    register(vault, &folder)?;
-    Ok(folder)
+    match register(vault, &folder) {
+        // A missing project's folder just came back, so its entry is current again.
+        Err(CreateError::Exists(_)) if !existed => Ok(folder),
+        result => result,
+    }
 }
 
 /// "Use folder as project": register an existing folder. A repository or a listed
@@ -854,6 +866,31 @@ mod tests {
             "a sibling prefix is not a child"
         );
         assert!(!retarget(root, "Nothing", "Else").expect("no change"));
+    }
+
+    #[test]
+    fn retarget_follows_a_linked_repository_inside_the_vault() {
+        let (directory, vault, _index) = indexed(&[("Course/n.md", "# N
+")]);
+        let root = directory.path();
+        register(&vault, "Course").expect("register");
+        set_repo(root, "Course", Some("code/algo")).expect("link");
+        assert!(retarget(root, "code", "src").expect("retarget"));
+        let entry = &Registry::load(root).expect("load").projects[0];
+        assert_eq!(entry.repo.as_deref(), Some("src/algo"));
+    }
+
+    #[test]
+    fn new_project_brings_a_missing_one_back() {
+        let (directory, vault, _index) = indexed(&[("a.md", "# A\n")]);
+        create(&vault, "Projects/foo").expect("create");
+        fs::remove_dir(directory.path().join("Projects/foo")).expect("delete outside");
+        assert_eq!(create(&vault, "Projects/foo").expect("again"), "Projects/foo");
+        assert!(directory.path().join("Projects/foo").is_dir());
+        assert!(matches!(
+            create(&vault, "Projects/foo"),
+            Err(CreateError::Exists(_))
+        ));
     }
 
     #[test]

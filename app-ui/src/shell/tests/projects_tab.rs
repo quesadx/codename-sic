@@ -141,7 +141,7 @@ fn a_hub_is_one_tab_with_its_sections(cx: &mut TestAppContext) {
         );
         assert_eq!(
             window.find("project-progress").label(),
-            Some("2 of 3 tasks done - next: model task (1 Dec)")
+            Some("2 of 3 tasks closed - next: model task (1 Dec)")
         );
         assert_eq!(
             window.find("project-tasks-heading").label(),
@@ -1067,6 +1067,7 @@ fn the_rail_opens_the_list_and_the_sidebar_pane_is_gone(cx: &mut TestAppContext)
     .expect("escape");
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
+        assert!(!shell.read(cx).projects_selected(), "Escape closes the list");
     })
     .expect("notes");
 }
@@ -1179,7 +1180,9 @@ fn link_repository_lists_the_repos_root_and_links_the_chosen_one(cx: &mut TestAp
         });
         let palette = shell.read(cx).palette.as_ref().expect("repo palette");
         assert_eq!(palette.mode, PaletteMode::Repos);
-        assert_eq!(palette.ranked.len(), 2, "plain has no .git");
+        // Two repositories (plain has no .git), then the native picker's row.
+        assert_eq!(palette.ranked.len(), 3);
+        assert_eq!(palette.ranked[2], OTHER_REPOSITORY);
         shell.update(cx, |shell, cx| {
             shell.confirm_palette(IndexPath::default().row(1), window, cx)
         });
