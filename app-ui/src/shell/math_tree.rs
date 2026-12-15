@@ -537,18 +537,20 @@ impl Parser {
 
 /// A box holding only `{…}` is that group's box: `{} & {}` cells and `\sqrt[{}]`
 /// indexes are one box each, so Tab lands inside them.
-fn unwrap_brace(row: Row) -> Row {
-    match <[Node; 1]>::try_from(row) {
-        Ok(
-            [
-                Node::Group(Group {
-                    kind: Kind::Brace,
-                    mut slots,
-                }),
-            ],
-        ) => slots.pop().unwrap_or_default(),
-        Ok([node]) => vec![node],
-        Err(row) => row,
+fn unwrap_brace(mut row: Row) -> Row {
+    loop {
+        match <[Node; 1]>::try_from(row) {
+            Ok(
+                [
+                    Node::Group(Group {
+                        kind: Kind::Brace,
+                        mut slots,
+                    }),
+                ],
+            ) => row = slots.pop().unwrap_or_default(),
+            Ok([node]) => return vec![node],
+            Err(row) => return row,
+        }
     }
 }
 
