@@ -2,9 +2,9 @@
 id: M35-008
 title: Drawings in notes, PNG export
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-004]
-branch: ""
+branch: "task/M35-008-notes-png"
 ---
 
 ## Goal
