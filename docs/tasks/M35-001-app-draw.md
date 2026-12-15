@@ -1,0 +1,49 @@
+---
+id: M35-001
+title: app-draw: scene model, SVG codec, editor logic
+phase: M35
+status: doing
+depends_on: [M34-002]
+branch: "task/M35-001-app-draw"
+---
+
+## Goal
+
+A new pure crate `app-draw` holds everything about a drawing that is not painting: the scene, the SVG file
+format with the scene embedded, hit-testing, the editing state machine (tools, selection, resize, snapping, bound
+arrows) and undo. It has no GPUI and no I/O, so it is tested headless.
+
+## Context
+
+[D-0059](../decisions/0059-drawing-format.md). Phase M35: draw, save, close, reopen and edit a flowchart; the
+same file opens in a browser and Inkscape.
+
+## Scope
+
+In:
+
+- `app-draw` crate: `Scene`, `Element`, `Doc` (undo), `Editor` (pointer and key input in, scene out).
+- SVG codec: `to_svg`, `from_svg`, `sniff` with the root marker `data-ksic="1"` and the body hash `data-ksic-h`.
+- Unknown elements and fields survive a round trip; a newer `v` is refused, never rewritten.
+- ADR D-0059.
+
+Out:
+
+- Rotation, images inside drawings, real-time collaboration, diagram-as-code (Mermaid is a separate feature).
+
+## Acceptance criteria
+
+- [ ] Round trips (proptest): any scene survives write then read; the SVG is well formed.
+- [ ] A file edited elsewhere reads back `modified_elsewhere`.
+- [ ] Hit-testing, box select, move, resize, arrow binding and undo are covered by unit tests.
+- [ ] `./scripts/check.sh` passes.
+
+## Verification
+
+```
+nix develop -c ./scripts/check.sh
+```
+
+## Log
+
+## Result
