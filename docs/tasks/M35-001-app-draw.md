@@ -58,4 +58,6 @@ nix develop -c ./scripts/check.sh
 New crate `app-draw` (no GPUI, no I/O): scene model, SVG codec with the embedded scene, the
 `data-ksic` marker and body-hash guard, hit-testing, the `Editor` state machine and undo.
 Evidence: `cargo test -p app-draw` green, clippy clean, a written sample is well-formed XML.
-Next: M35-002 (vault plumbing).
+`./scripts/check.sh`: fmt, clippy, 853 tests, doctests and machete green; `cargo deny check licenses bans
+sources` ok. The advisories step could not fetch the RustSec database (no network in this sandbox), so
+it was not run. Next: M35-002 (vault plumbing).
