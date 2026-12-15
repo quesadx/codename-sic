@@ -1,6 +1,6 @@
 ---
 id: M35-009
-title: Heavy drawings: benchmark, spatial index, paint budget
+title: Finish the drawing module: heavy-board performance and Excalidraw-level features
 phase: M35
 status: todo
 depends_on: [M35-008]
@@ -9,82 +9,210 @@ branch: ""
 
 ## Goal
 
-A drawing with 20,000 mixed elements pans and zooms smoothly, and a drawing with 100,000 elements
-stays usable. Today the cost is linear in the number of painted elements (about 8 us each, measured
-in [PERFORMANCE.md](../PERFORMANCE.md) Run 6), culling and hit-testing scan every element, and every
-pan or zoom frame re-tessellates every visible path. This task makes the cost depend on what is on
-screen, under a fixed per-frame budget, and gives the next task ([M35-010](M35-010-heavy-drawings-tiles.md))
-a benchmark to beat. No file format change.
+**One agent, one session, finishes the drawing module.** When this task is done there is nothing
+left to build for drawings: a board of 100,000 elements pans and zooms smoothly (infinite canvas,
+Miro-like), and the basic feature set is comparable to Excalidraw's. This task replaces the earlier
+split (M35-009 performance, M35-010 tiles): both are work packages A and B below. Do not split it
+into further tasks and do not leave a package half built.
 
-## Context
+"Comparable to Excalidraw in basic features" means the parity table in package C has no open P0 or
+P1 row. P2 rows are stretch goals, cut first.
 
-- Why it is slow: `paint_drawing` / `paint_element` in `app-ui/src/shell/drawing.rs` build a
-  `PathBuilder` per element per frame; GPUI keeps each path's vertices for the frame (that was most
-  of the memory in RAM.md "Drawings"). `Scene::hit`, `Editor::snap_lines`, `selection_bounds` and the
-  `visible.intersects(...)` loop in `paint_drawing` are all O(n) in `app-draw`/`app-ui`.
-- Existing level of detail (keep, then build on it): below 1 px nothing is painted, below 12 px a flat
-  swatch, polyline points under 1.5 px apart dropped, text under 4 px skipped.
-- Decisions: [D-0059](../decisions/0059-drawing-format.md) (format, `app-draw` is pure: no GPUI, no I/O).
-- Measure like M35-005 did. Method and pitfalls are in "Verification".
+## How to run a task this big in one session
 
-## Scope
+- Branch `task/M35-009-finish-drawing`. Commit after every work package; each commit leaves
+  `cargo nextest` and clippy green. Push the **branch** (not main) after each package as a
+  checkpoint: if the session dies, the next agent resumes from the branch and the Log.
+- Order: A, B, C1..C7, D. Priorities inside C are P0, then P1, then P2. If time runs short, cut P2,
+  then the lowest P1 rows, and say exactly what was cut in the Result. A feature is either done
+  completely (UI, file, SVG fidelity, tests, docs line) or not started. Never merge a half feature.
+- Merge to `main` once at the end after the full check (AGENTS "Task workflow" 6). Another session
+  may be working in the same tree on other tasks (`git status` showed foreign uncommitted files
+  last time): never `git add -A` blindly, never `git stash` or reset what is not yours, `git fetch`
+  and `git rebase main` before the final merge, and re-run tests after the rebase.
+- Context discipline: use `graphify query "..."`/`graphify def NAME` before grepping. The code is
+  mapped below. `app-ui/src/shell/drawing.rs` is large (about 1,700 lines): read the function you
+  change, not the file.
 
-In:
+## Context: the code as it stands (end of M35-008)
 
-1. **Benchmark fixture and harness.**
-   - An `#[ignore]`d test in `app-draw/tests/` that writes `big20k.svg` and `huge100k.svg` into
-     `$DUMP_DIR` (mixed rectangles, ellipses, 40-point pen strokes, text labels, some bound arrows,
-     laid out on a grid so zooming out shows them all). Deterministic (no RNG without a fixed seed).
-   - In `app-draw`, a release-mode timing test (also `#[ignore]`) printing: `to_svg`, `from_svg`,
-     1,000 `Scene::hit`, a select-all drag move, `Editor::snap_lines`.
-   - Record the baseline in PERFORMANCE.md as "Run 7" before changing anything.
-2. **Spatial index in `app-draw`** (pure Rust, no dependency): a uniform grid (or a small quadtree)
-   from cell to element indices, giving `Scene::query(rect)` that returns indices in z-order.
-   - Use it in `Scene::hit`, `paint` culling (expose a `Scene::visible(rect)` used by `drawing.rs`),
-     `Editor::snap_lines` (only elements near the dragged box) and marquee selection.
-   - It must be correct under every mutation: add, remove, restack, in-place edits during a drag
-     (`Arc::make_mut` / replaced `Arc`s), undo and redo (`Doc::undo` swaps the whole element list),
-     `from_json`. Simplest acceptable design: mark it dirty on any mutation and rebuild lazily on the
-     next query (O(n), about 0.1 ms at 5,000), then make drags incremental only if the benchmark says
-     rebuilds hurt. Put a `shortcut:` comment if you take the lazy route.
-   - Property test (proptest, already a dev-dependency): for random scenes and random rectangles,
-     `query` equals a linear filter on `bounds()`, including after random edits and undo/redo.
-3. **Per-frame paint budget** in `app-ui/src/shell/drawing.rs`:
-   - Of the visible elements, outline at most `BUDGET` (start at 1,500; tune from the benchmark) and
-     paint the rest as swatches. Choose which get outlined by on-screen size, largest first, but paint
-     everything in z-order. Selected elements are always outlined. Text is always shaped (GPUI caches
-     it) unless under the 4 px rule.
-   - **Interaction level of detail:** while panning, wheel-zooming or dragging, use a smaller budget
-     (start at 400); about 120 ms after the last interaction, repaint with the full budget. Use a
-     generation counter and a timer exactly like autosave (`drawing_changed` / `autosave_drawing`)
-     so a newer interaction cancels an older settle. Do not repaint continuously while idle.
-   - Replace the "no path cache" `shortcut:` comment above `paint_drawing` with the new rule.
-4. Tests: spatial index (above); a shell test that a 5,000-element drawing opens, pans by wheel and
-   keeps `drawing_content` rendering (use the `drawing_tab.rs` helpers); budget selection picks the
-   largest elements and keeps z-order (unit test on the pure selection function: put that function
-   where it can be tested without a window).
-5. Docs: PERFORMANCE.md Run 7 (before/after table), RAM.md line for the 20k fixture, task Result,
-   PLAN.md "Next" updated, `/graphify . --update` before writing the Result.
+Read [D-0059](../decisions/0059-drawing-format.md), [D-0061](../decisions/0061-png-export-image-dependency.md),
+[PERFORMANCE.md](../PERFORMANCE.md) Run 6, [RAM.md](../RAM.md) "Drawings", [DESIGN.md](../DESIGN.md)
+(flat, square, one accent: every new control follows it) and the Result of M35-001..008.
 
-Out:
+| Where | What |
+|---|---|
+| `app-draw/src/model.rs` | `Element` (flat struct, optional fields, `extra` keeps unknown fields), `Scene` (`Vec<Arc<Element>>`, `unknown`), tolerant JSON read, `PALETTE`/`STROKE`/`FONT` tables |
+| `app-draw/src/svg.rs` | file writer/reader: marker `data-ksic`, body hash, `<metadata>` scene, shapes, labels |
+| `app-draw/src/edit.rs`, `edit/tidy.rs` | `Editor` state machine: tools, drag kinds, selection, resize, text flow, bound arrows (`reflow`), snapping, align, groups, stencils, keys |
+| `app-draw/src/doc.rs` | undo by `Arc` snapshots, `rev` counter |
+| `app-draw/src/geom.rs` | `Pt`, `Rect`, simplify, `arrow_head` |
+| `app-ui/src/shell/drawing.rs` | the tab: load, autosave and disk guard, input routing, toolbar and style bar, canvas painting (`paint_drawing`, `paint_element`, `paint_text`), right-click menu, PNG export |
+| `app-ui/src/shell/images.rs` | note image provider (renders `.svg`, refreshes on mtime) |
+| tests | `app-draw` unit tests and `tests/roundtrip.rs`; shell tests in `app-ui/src/shell/tests/drawing_tab.rs` |
 
-- Raster tile cache (that is M35-010).
-- Any change to the SVG/JSON format, to undo, or to the editing rules.
-- Multi-threaded tessellation (GPUI paints on the main thread).
+Rules that stay (AGENTS.md): `app-draw` is pure (no GPUI, no I/O); GPUI only in `app-ui`; files only
+through `app_core::fs`; no `unsafe`; no new crate or version change without a decision record;
+`shortcut: <limit>, upgrade when <condition>` comments for deliberate limits.
+
+## File format rules for everything below
+
+D-0059 stays valid. Every new field is optional and omitted at its default, so existing files read
+and write byte-identically (add a test that proves it with the current fixtures). `v` stays 1.
+Older ksic builds keep unknown fields (`extra`) and unknown element kinds (`unknown`), but draw
+without them: say so in the ADR. Write **D-0062 "Drawing format additions"** listing every field
+(accepted: the user delegated format decisions and asked for the safest option). Everything visual
+must also be written into the SVG markup with standard attributes so other viewers agree; verify
+each feature with `nix shell nixpkgs#librsvg -c rsvg-convert file.svg -o out.png` and compare it
+with the app. Extend the proptest strategy in `app-draw/tests/roundtrip.rs` to every new field.
+
+## Package A: heavy boards (infinite canvas performance)
+
+Measured baseline: about 8 us per outlined element per frame, linear culling and hit-testing,
+`paint_drawing` re-tessellates every visible path on every pan/zoom frame, GPUI keeps each path's
+vertices for the frame (most of the memory). Target: cost depends on what is on screen, not on the
+number of elements.
+
+**A1. Benchmark first.** An `#[ignore]`d test in `app-draw/tests/` writes `big20k.svg` and
+`huge100k.svg` into `$DUMP_DIR` (deterministic mix: rectangles, ellipses, 40-point pen strokes,
+labelled boxes, bound arrows, text; grid layout so fit-to-window shows everything), and an `#[ignore]`d
+release timing test prints `to_svg`, `from_svg`, 1,000 `Scene::hit`, a select-all drag, `snap_lines`.
+Record the baseline in PERFORMANCE.md "Run 7" before changing code.
+
+**A2. Spatial index in `app-draw`** (pure Rust, no dependency): a uniform grid or small quadtree,
+`Scene::query(rect)` returning indices in z-order. Use it in `Scene::hit`, paint culling
+(`Scene::visible(rect)`), `Editor::snap_lines` (only near the dragged box), marquee selection. It
+must stay correct under add, remove, restack, in-place edits during drags (`Arc::make_mut`), undo/redo
+(`Doc::undo` swaps the whole list) and `from_json`. Lazy rebuild on dirty is acceptable (about 0.1 ms
+per 5,000) with a `shortcut:` comment; go incremental only if drags on `huge100k` need it. Property
+test: random scenes, rectangles and edit/undo sequences, `query` equals a linear filter.
+
+**A3. Paint budget in `drawing.rs`.** Of the visible elements outline at most `BUDGET` (start 1,500;
+tune), the rest as flat swatches; choose the outlined ones by on-screen size, largest first, selected
+ones always; paint everything in z-order. While panning, wheel-zooming or dragging use a smaller budget
+(start 400); about 120 ms after the last interaction repaint at full budget (generation counter plus
+timer like `drawing_changed`/`autosave_drawing`; no continuous repaint while idle). The pure selection
+function lives where it can be unit-tested without a window.
+
+**A4. Cached raster tiles for pan and zoom** (the Miro approach; do it after A1..A3 are measured, and
+skip only if A3 alone meets the numbers, recording the measurements that prove it).
+- `app-draw`: `to_svg_region(scene, region: Rect, px_per_unit, ink: &str) -> String`: standalone SVG with
+  `viewBox = region`, only elements intersecting it (use the index), **transparent background**, no
+  `<metadata>`/marker, **no text** (text stays live), ink colour (palette 0) passed in because the app
+  draws ink in the theme foreground while files use `#1e1e1e`. Reuse `write_shape`; do not fork it.
+- `app-ui/src/shell/drawing_tiles.rs`: 512x512 device-pixel tiles; level = `round(log2(zoom))`;
+  key `(level, tx, ty, generation)`; render with 2 px overlap and clip (no seams); LRU of
+  `Arc<RenderImage>` with a hard budget (start 96 tiles / 96 MB, constant at the top of the file,
+  measured value recorded in RAM.md); paint with `window.paint_image` (confirm the signature in
+  `gpui-pre`); a tile of a nearby level is painted scaled while the right one renders; never a blank
+  rectangle: no tile means budgeted live drawing for that area.
+- Rendering: `cx.svg_renderer().render_single_frame(bytes, scale)`. Check whether the renderer is
+  `Send + Sync`; if so render in the background (generation counters, nearest-to-centre first);
+  if not, render on the UI thread at most one tile (about 4 ms) per frame and request more frames.
+- Live vs tiled: always live on top: text and labels (resvg glyphs differ from GPUI's), selection,
+  handles, guides, marquee, text input. While an edit gesture is open (`editor.busy()`) draw live
+  vectors under the budget and ignore tiles (selected elements would ghost). On commit (`Doc::rev`)
+  invalidate (v1: all tiles; better: tiles under the changed elements' old and new bounds). Theme
+  change, ink change, undo/redo and external reload bump the generation.
+- Below about 300 visible elements after culling use live vectors only: small drawings must not get
+  worse or differ at all.
+
+**Acceptance A** (all measured under the M35-005 method, release non-LTO, `MALLOC_ARENA_MAX=1`):
+- `huge100k` zoomed out to show everything: pan p95 frame under 8 ms, zoom settles within 500 ms;
+  `big20k`: pan p95 under 4 ms; 1,000 hits on `huge100k` under 20 ms.
+- No blank flashes and no tile seams at 50%, 100%, 200% (screenshot crops in the Log), dark and light.
+- An edit shows immediately; tiles catch up within a second; undo/redo, theme toggle and reload refresh them.
+- Tile cache never exceeds its budget (test). RSS with `huge100k` open is within budget plus scene
+  (record it); idle with no drawing open is unchanged.
+- A drawing under 300 visible elements paints exactly as before; existing files are byte-identical after save.
+
+## Package C: Excalidraw-level basic features
+
+Gap analysis against Excalidraw's basics. "Have" is already built and tested. Implement every P0 and
+P1 row; P2 only after everything else is green. Each row ends as: pointer path, keyboard path where
+Excalidraw has one, file and SVG fidelity, undo, tests, a line in the keyboard help (C7).
+
+| Feature | Have | Do | P |
+|---|---|---|---|
+| Select, move, resize, multi-select, box select, nudge | yes | resize keeps aspect with Shift (done); add Alt+drag = duplicate while dragging | P1 |
+| Rectangle, diamond, ellipse, arrow, line, pen, text | yes | click-click multi-point lines/arrows (Enter/Esc/double-click ends); keep drag creation | P1 |
+| Hand tool (H), eraser (E, also 0) | no | hand: left-drag pans. Eraser: drag over elements highlights them, release deletes (one undo step); bound arrows unbind | P0 |
+| Copy, cut, paste, paste in place | no (only duplicate) | `Ctrl+C/X/V` through the system clipboard as text `ksic-draw:{json}` (selection, ids remapped, groups and arrow bindings remapped, pasted at the pointer or offset); works across drawings; pasting plain text makes a text element; `Ctrl+Shift+V` pastes in place | P0 |
+| Select all, delete, duplicate, layers | partial (front/back keys) | add one-step forward/backward (`Ctrl+[`/`]` keep front/back via Shift: pick Excalidraw's `Ctrl+Shift+]`), buttons in the properties panel and the menu | P1 |
+| Stroke colour, background colour | one colour + alpha fill | separate `stroke` and `bg` colours; expand the palette to at least 10 hues plus ink and transparent, append-only indices (index 0 stays ink); a custom hex field is P2 | P0 |
+| Fill style | solid alpha only | none, solid, hatch, cross-hatch (SVG `<pattern>` or generated lines clipped to the shape; the same generator feeds painter and file) | P1 |
+| Stroke width | 3 | thin, bold, extra bold (3 is fine; keep) | have |
+| Stroke style | solid | solid, dashed, dotted (`stroke-dasharray`; GPUI `dash_array` exists) | P0 |
+| Opacity | no | 0-100 in steps of 10 (`opacity` attribute) | P1 |
+| Edges | rounded rect toggle | sharp/round for rectangles (have) and diamonds | P2 |
+| Arrow types | straight, bound | straight, curved (one drag handle on the midpoint, quadratic), elbow (orthogonal, at most two bends, no obstacle avoidance; recomputed by `reflow`) | P1 |
+| Arrowheads | one head at the end | per end: none, arrow, triangle, dot, bar (fields `head_start`, `head_end`; geometry shared by painter and SVG writer like `arrow_head`) | P1 |
+| Text | single line, one size set | **multi-line editing** (Shift+Enter or a growing textarea: use `gpui_kit::component::input::Textarea`/`TextareaState`; confirm it exists in 0.13), font family sans/mono/serif (SVG generic families; app uses UI font and mono font), size S/M/L/XL (decouple from stroke width; keep old `size` meaning working), alignment left/centre/right, text wraps inside a shape label by width | P0 multi-line, P1 the rest |
+| Text on arrows, labels in shapes | shapes only | double-click or Enter on an arrow edits a label centred on its midpoint (knock out the line behind it) | P1 |
+| Rotation | no | `angle` on boxes/text (radians, rounded to 0.01); rotation handle above the box; Shift snaps to 15 degrees; hit-testing, bounds (axis-aligned bound of the rotated shape), resize in the local frame, selection box, binding boundary, snapping and the SVG (`transform="rotate(deg cx cy)"`) all handle it; multi-selection rotates about the selection centre; lines/arrows/pen rotate by transforming their points (no `angle`) | P1 |
+| Flip horizontal/vertical | no | `Shift+H`, `Shift+V` on the selection | P1 |
+| Lock | no | `locked`: not selectable by click or marquee, unlock from the page menu or `Ctrl+Shift+L` toggles selection; minimal | P2 |
+| Grid | no | toggle (`Ctrl+'`) draws a dot grid and snaps to it (20 units); persisted in the file as optional root key `grid` | P1 |
+| Zoom | wheel, buttons, fit | `=`/`-` and `Shift+0` (100%) while the drawing has focus (Ctrl +/- are the app's UI zoom), `Shift+2` zoom to selection, zoom % menu | P0 keys, P1 selection |
+| Properties panel | fixed bottom bar | a context panel at the left showing only the sections that apply to the current tool or selection (stroke, background, fill, width, style, opacity, edges, arrowheads, font, size, align, layers, align/distribute, group); flat and square per DESIGN.md; keyboard reachable | P0 |
+| Context menu | insert/align/group | add Cut, Copy, Paste, Duplicate, Delete, Bring/Send, Group, Ungroup, Flip, Lock (use `PopupMenu::submenu` for the long align list) | P0 |
+| Export | PNG 2x | one export popover: PNG or SVG, scale 1x/2x/3x, transparent or white (or theme) background, selection only, copy PNG to the clipboard; "SVG" writes a clean SVG without the ksic marker for sharing | P1 |
+| Keyboard help, empty hint | no | `?` opens a shortcut list; an empty drawing shows a one-line hint ("Pick a tool, or press R") | P1 |
+| Images | no | paste or insert a PNG/JPEG/WebP as an `image` element: data URI in the file, size cap (for example 4 MB; downscale larger), cropping out of scope; the SVG stores `<image>`; shown through GPUI decode | P2 |
+| Hand-drawn look ("sloppiness") | no | deterministic seeded wobble in `app-draw` used by both painter and writer, three levels | P2 |
+| Link an element to a note | no | `Ctrl+K` on an element: vault note picker; click opens the note (this is ksic's own win over Excalidraw) | P2 |
+| Frames, embeds, libraries, laser pointer, live collaboration, Mermaid import | no | **out of scope**; name them in the Result as deliberate non-goals | - |
+
+Work order inside C (each step lands with tests and a commit):
+
+- **C1 (P0, quick):** hand tool, eraser, clipboard (copy, cut, paste, paste in place), zoom keys, `?`
+  help skeleton, empty-canvas hint. Pure logic in `app-draw` (`Clipboard` encode/decode of a selection
+  with id/group/binding remapping, `Editor::erase`), UI wiring in `drawing.rs`.
+- **C2 (P0/P1, model):** style model: separate stroke/background colours, bigger palette, dash style,
+  opacity, fill styles, arrowheads, text font/align/size scale. All optional fields, SVG written for
+  each, painter updated (`paint_element` plus shared geometry helpers in `app-draw` so both agree).
+- **C3 (P0 UI):** the context properties panel replacing the bottom style bar; right-click menu
+  expansion. Screenshots under Xephyr for each tool and a multi-selection.
+- **C4 (P0/P1 text):** multi-line text editing, wrapping in labels, arrow labels, alignment.
+- **C5 (P1 geometry):** arrow types (curved, elbow, multi-point), layers forward/backward, Alt+drag
+  duplicate, flip, grid and grid snapping, zoom to selection.
+- **C6 (P1 rotation):** last of the P1 geometry because it touches hit-testing, resize, snapping,
+  binding and export. Property-test the transform maths (rotate then inverse is identity within 1e-3).
+- **C7 (P1/P2):** export popover and options (`ExportOptions` in `app-draw`, `to_svg_with`), shortcut
+  help content, then P2 items in the order: locks, images, link to note, sloppiness, custom hex.
+
+Keyboard map to follow (Excalidraw's, so users carry habits over): V/1 select, R/2 rectangle, D/3
+diamond, O/4 ellipse, A/5 arrow, L/6 line, P/7 pen, T/8 text, 9 image, E/0 eraser, H hand, Space-drag pan,
+Delete/Backspace, Ctrl+A/D/C/X/V/Z/Shift+Z/Y, Ctrl+Shift+G group, Ctrl+Shift+U ungroup (Ctrl+G is
+the app's Tasks toggle, keep it), arrows nudge (Shift = 10), Enter edits label, Esc cancels. Keep the
+existing `Editor::key` structure and add rows there, with tests.
+
+## Package D: finish
+
+- PERFORMANCE.md Run 7 (before/after, both fixtures) and RAM.md lines (20k/100k, tile budget).
+- D-0062 written and listed in `docs/decisions/README.md`; ARCHITECTURE.md drawing section updated
+  (new files), README "Drawings" bullet updated, PRODUCT.md if it names drawing features.
+- Each task file M35-001..008 is history: do not edit them. Write this task's Log with one dated entry
+  per package (what shipped, evidence) and a Result that lists every P0/P1/P2 row as done or cut.
+- Remove any temporary timing code (`grep -n "PERF-TMP\|eprintln" app-ui/src/shell/drawing.rs`).
+- `/graphify . --update` (docs changed) before writing the Result; `./scripts/status.sh` shows
+  M35-009 `done`; PLAN.md: delete the "Drawing performance" Next entry and extend the M35 history row.
 
 ## Acceptance criteria
 
-- [ ] The fixtures are generated by the `#[ignore]` test; the baseline numbers are in PERFORMANCE.md Run 7.
-- [ ] `Scene::hit` and culling are sub-linear: 1,000 hits on `huge100k` cost under 20 ms (baseline is
-      about 2 s extrapolated; record the real baseline).
-- [ ] On `big20k` zoomed out to show everything, p95 paint time per frame is under 8 ms while panning
-      and under 25 ms when settled; on `huge100k` pan p95 under 16 ms.
-- [ ] No visible regressions for small drawings (a 50-element drawing paints exactly as before:
-      the budget never kicks in).
-- [ ] RSS with `big20k` open (release, `MALLOC_ARENA_MAX=1`, same method as RAM.md "Drawings") is no
-      worse than the 5,000-element figure scaled by 4 (about 60 MB over idle) and idle with no drawing is unchanged.
-- [ ] Property test for the spatial index passes with undo/redo and edits in the generated sequence.
-- [ ] `./scripts/check.sh` passes.
+- [ ] Package A acceptance numbers met and recorded (or A4 skipped with the numbers proving A3 is enough).
+- [ ] The parity table has no open P0 or P1 row; each P2 row is done or listed as cut in the Result.
+- [ ] Existing drawings read and write byte-identically (fixture test); every new field is in the proptest strategy.
+- [ ] Every visual feature renders the same in librsvg as in the app (side-by-side screenshots in the Log,
+      one showcase drawing that uses every feature, committed as a test fixture under `app-draw/tests/fixtures/`).
+- [ ] Shell tests cover each new tool/key/menu path; `app-draw` unit and property tests cover every new
+      geometry rule (rotation, elbow routing, curved arrows, clipboard remapping, eraser).
+- [ ] A short Xephyr session is recorded in the Log: draw a flowchart with labels, rotate and flip a
+      shape, copy-paste between two drawings, erase, use the grid, export PNG and SVG, open the SVG in a
+      browser-grade renderer.
+- [ ] Idle RSS with no drawing open unchanged; small drawings paint as before.
+- [ ] `./scripts/check.sh` passes (if the sandbox has no network, the advisories step of `cargo deny`
+      cannot fetch: run every other step by hand and say so; `cargo deny check licenses bans sources` works offline).
 
 ## Verification
 
@@ -92,26 +220,25 @@ Out:
 nix develop -c ./scripts/check.sh
 ```
 
-The advisories step of `cargo deny` needs network; if the sandbox has none, run the other steps by
-hand and say so in the log (`cargo deny check licenses bans sources` works offline).
+Measuring and UI evidence (what worked in M35-005..008, and what bit):
 
-Measuring (what worked in M35-005, and what bit):
-
-- Build `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 nix develop -c cargo
-  build --release -p app-ui` (fat LTO takes far too long for iteration). Run the binary **inside**
-  `nix develop -c target/release/app-ui <vault>`; outside it the window cannot create a surface.
-- Own Xephyr per session (README "UI testing"): `DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr :NNN
-  -screen 1440x900 -ac -noreset`, pick an unused `NNN`. Other agents' Xephyr and `app-ui` processes
-  may be running: never `pkill app-ui`; find your own pid by `readlink /proc/$p/exe` ending in
-  `release/app-ui`, and kill only that.
-- Pre-open the fixture with `<vault>/.ksic/workspace.json`:
-  `{"tabs":[{"view":"drawing","path":"big20k.svg"}],"active":{"view":"drawing","path":"big20k.svg"}}`.
-- Timing: add a temporary `eprintln!` of `Instant` around `paint_drawing` (and the visible count),
-  drive `shift+1` (fit) or wheel clicks with `xdotool`, read the log, then delete the instrumentation
-  (grep `PERF-TMP` style markers before committing). Xephyr renders on llvmpipe, so memory absolutes
-  are inflated; compare states against each other. CPU-side paint time is valid.
-- `xdotool` coordinates are screen coordinates; the window sits at an offset. Screenshot with
-  ImageMagick `import -window $WID`.
+- Release build for timing: `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 nix develop
+  -c cargo build --release -p app-ui` (fat LTO is far too slow to iterate). Run `nix develop -c
+  target/release/app-ui <vault>`; outside the dev shell the window cannot create a surface.
+- Your own Xephyr (README "UI testing"): `DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr :NNN -screen
+  1440x900 -ac -noreset` with an unused `NNN`. Other agents run `app-ui` and Xephyr too: never `pkill app-ui`;
+  find yours by `readlink /proc/$p/exe` ending in `release/app-ui` and kill only that.
+- Pre-open a drawing with `<vault>/.ksic/workspace.json`: `{"tabs":[{"view":"drawing","path":"big20k.svg"}],
+  "active":{"view":"drawing","path":"big20k.svg"}}`.
+- Timing: a temporary `eprintln!` of `Instant` around `paint_drawing` and the visible count; drive `shift+1`
+  or wheel clicks with `xdotool` (`nix shell nixpkgs#xdotool nixpkgs#imagemagick`), screenshot with
+  `import -window $WID`. xdotool uses screen coordinates; the window sits at an offset. xdotool scripts
+  run through `nix shell ... -c bash script.sh` sometimes print nothing on the first call: check the
+  output file exists and rerun.
+- Xephyr is llvmpipe: memory absolutes are inflated; compare states against each other. CPU-side paint
+  timing is valid.
+- A text input opened from a mouse click needs focus deferred (`window.defer`) because the shell
+  re-takes focus at the end of the click (already done for the text box; do the same for any new input).
 
 ## Log
 

@@ -13,8 +13,8 @@ CalDAV stay dormant (D-0034).
 
 ## Next
 
-Drawing performance, in order: [M35-009](tasks/M35-009-heavy-drawings-budget.md) (benchmark, spatial
-index, paint budget), then [M35-010](tasks/M35-010-heavy-drawings-tiles.md) (cached raster tiles).
+Finish the drawing module in one session: [M35-009](tasks/M35-009-heavy-drawings-budget.md)
+(heavy-board performance, then Excalidraw-level features). One agent, one branch, no further splits.
 
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
