@@ -2,9 +2,9 @@
 id: M35-006
 title: Diagrams: diamond, rounded boxes, bound arrows
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-004]
-branch: ""
+branch: "task/M35-006-diagrams-shapes-arrows"
 ---
 
 ## Goal
