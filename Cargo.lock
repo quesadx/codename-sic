@@ -508,6 +508,7 @@ dependencies = [
  "jiff 1.0.3",
  "notify-rust",
  "nucleo-matcher",
+ "proptest",
  "ratex-layout",
  "ratex-parser",
  "ratex-svg",

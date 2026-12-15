@@ -1798,6 +1798,7 @@ mod link_complete;
 mod math;
 mod math_form;
 mod math_palette;
+mod math_tree;
 mod motion;
 mod palette;
 mod panel;

@@ -36,4 +36,5 @@ gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pr
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }
+proptest = "1"
 tempfile = "3"
