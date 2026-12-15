@@ -90,23 +90,23 @@ tests; user-defined macros; a snippet recent/favourites list.
 
 ## Acceptance criteria
 
-- [ ] Right-click anywhere in a note shows **Insert math block**; it opens the form.
-- [ ] Typing `\frac{a}{b}` shows the typeset fraction live; invalid LaTeX shows the message,
+- [x] Right-click anywhere in a note shows **Insert math block**; it opens the form.
+- [x] Typing `\frac{a}{b}` shows the typeset fraction live; invalid LaTeX shows the message,
       keeps the last good preview and never blocks typing.
-- [ ] Gallery: clicking **Fraction** inserts `\frac{}{}` with the caret in the numerator;
+- [x] Gallery: clicking **Fraction** inserts `\frac{}{}` with the caret in the numerator;
       Tab goes to the denominator, Tab again leaves it. Selected text is wrapped by structures
       that take an argument.
-- [ ] **Insert** writes a `$$` block on its own lines and shows it rendered; caret lands after
+- [x] **Insert** writes a `$$` block on its own lines and shows it rendered; caret lands after
       it; one undo step removes it.
-- [ ] Clicking a rendered formula (block or inline) opens the form seeded with its source;
+- [x] Clicking a rendered formula (block or inline) opens the form seeded with its source;
       **Save** replaces it in place; alignment marker survives; **Delete** removes the block.
-- [ ] Arrowing through a formula opens nothing and the caret passes it.
-- [ ] Light and dark themes render the formula in the text colour.
-- [ ] Palette command and **Edit math…** / **Copy LaTeX** menu work.
-- [ ] The note file on disk is plain `$$…$$` Markdown; closing and reopening shows the same.
+- [x] Arrowing through a formula opens nothing and the caret passes it.
+- [x] Light and dark themes render the formula in the text colour.
+- [x] Palette command and **Edit math…** / **Copy LaTeX** menu work.
+- [x] The note file on disk is plain `$$…$$` Markdown; closing and reopening shows the same.
 - [ ] Idle RAM and first-frame time within the `docs/PERFORMANCE.md` / `docs/RAM.md`
       budgets, with the delta logged. A vault with no math pays nothing (renderer is lazy).
-- [ ] `openssl-sys`, `aws-lc-sys`, GPL licences absent; `cargo deny` clean.
+- [x] `openssl-sys`, `aws-lc-sys`, GPL licences absent; `cargo deny` clean.
 - [ ] `./scripts/check.sh` passes.
 
 ## Verification
