@@ -510,6 +510,8 @@ fn switching_with_unsaved_text_prompts_and_saves(cx: &mut TestAppContext) {
     .expect("replaced after save");
 }
 
+// Read-only directories are a unix permission bit; Windows ignores `set_mode`.
+#[cfg(unix)]
 #[gpui_kit::test]
 fn failed_save_keeps_the_buffer_and_dirty_state(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt;

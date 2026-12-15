@@ -11,7 +11,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 echo "==> tests"
 # All features: dormant code (D-0034) is off by default but stays compiled and tested.
-cargo nextest run --workspace --all-features
+cargo nextest run --workspace --all-features --no-fail-fast
 
 echo "==> doctests"
 cargo test --doc --workspace --all-features

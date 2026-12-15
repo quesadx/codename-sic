@@ -240,6 +240,9 @@ mod tests {
         std::fs::write(root.join("Course/attachments/b.png"), TINY_PNG).expect("png");
         let outside = tempfile::tempdir().expect("outside");
         std::fs::write(outside.path().join("c.png"), TINY_PNG).expect("png");
+        // shortcut: the symlink escape is only exercised on unix; on Windows `link/c.png`
+        // is just a missing file, upgrade when CI has a runner that can create symlinks.
+        #[cfg(unix)]
         std::os::unix::fs::symlink(outside.path(), root.join("link")).expect("symlink");
 
         // Vault-relative, and next to the note first.

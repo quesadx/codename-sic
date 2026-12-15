@@ -648,7 +648,7 @@ mod tests {
         );
 
         cx.update_window(handle, |_, window, cx| {
-            window.press("ctrl-a", cx);
+            window.press("secondary-a", cx);
             window.input("a/b", cx);
             window.press("enter", cx);
         })

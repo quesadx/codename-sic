@@ -1004,7 +1004,8 @@ fn calendar_editor_creates_edits_and_deletes_events(cx: &mut TestAppContext) {
             save.right() >= trailing - px(1.) && save.right() <= trailing + px(1.),
             "the primary result ends at the form's padding edge"
         );
-        window.press("ctrl-a", cx);
+        // secondary-a is select-all everywhere; ctrl-a is line start on macOS.
+        window.press("secondary-a", cx);
         window.input("Renamed", cx);
         window.press("enter", cx);
     })
