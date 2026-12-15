@@ -93,6 +93,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(progress(window), "Step 1 of 4");
+        assert_eq!(window.find("welcome-step-title").label(), Some("Notes"));
         assert_eq!(window.find("welcome-note-mode").label(), Some("Live"));
         window.click("welcome-note-mode", cx);
         window.render_frame(cx);
@@ -104,6 +105,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert_eq!(progress(window), "Step 2 of 4");
+        assert_eq!(window.find("welcome-step-title").label(), Some("Capture"));
         assert!(
             window
                 .find("welcome-capture-preview")
@@ -135,6 +137,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert_eq!(progress(window), "Step 3 of 4");
+        assert_eq!(window.find("welcome-step-title").label(), Some("Calendar"));
         let today = jiff::ZonedDateTime::now().date();
         let tomorrow = today.tomorrow().expect("tomorrow");
         window.click(format!("welcome-calendar-day-{tomorrow}"), cx);
@@ -157,6 +160,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert_eq!(progress(window), "Step 4 of 4");
+        assert_eq!(window.find("welcome-step-title").label(), Some("Garden"));
         assert!(
             window
                 .find("welcome-garden")

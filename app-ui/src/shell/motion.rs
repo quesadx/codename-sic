@@ -9,6 +9,7 @@
 //! the last click. GPUI renders the settled frame when the platform asks for
 //! reduced motion.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 // std's Instant panics on wasm32 (D-0058); web-time is std's on the desktop.
@@ -16,7 +17,7 @@ use web_time::Instant;
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::{
-    Animation, AnimationExt as _, ElementId, InteractiveElement, IntoElement, Pixels, Rems,
+    Animation, AnimationExt as _, App, ElementId, InteractiveElement, IntoElement, Pixels, Rems,
     ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
 };
 
@@ -109,6 +110,35 @@ fn glide(handle: ScrollHandle, step: Pixels, start: Instant, applied: Pixels, wi
     if t < 1.0 {
         window.on_next_frame(move |window, _| glide(handle, step, start, target, window));
     }
+}
+
+/// Time constant of a surface that eases after its target: 95 % of the gap in
+/// [`ENTER`], so it reads like the app's other scrolling.
+const FOLLOW_TAU: f32 = 0.05;
+
+/// One frame of a follow: given the share of the gap to close, it returns
+/// whether another frame is needed.
+pub(super) type FollowTick = Rc<dyn Fn(f32, &mut App) -> bool>;
+
+/// Run `tick` once a frame until it returns false. The share it gets comes from
+/// the elapsed time, so a slow frame closes more of the gap and the motion keeps
+/// its pace instead of slowing down. A long stall is capped at 100 ms.
+pub(super) fn follow(window: &mut Window, tick: FollowTick) {
+    // web_time's Instant: std's on the desktop, a JS clock on wasm (D-0058).
+    #[allow(clippy::disallowed_methods)]
+    let last = Instant::now();
+    follow_frame(window, last, tick);
+}
+
+fn follow_frame(window: &mut Window, last: Instant, tick: FollowTick) {
+    window.on_next_frame(move |window, cx| {
+        #[allow(clippy::disallowed_methods)]
+        let now = Instant::now();
+        let elapsed = now.duration_since(last).as_secs_f32().min(0.1);
+        if tick(1.0 - (-elapsed / FOLLOW_TAU).exp(), cx) {
+            follow_frame(window, now, tick);
+        }
+    });
 }
 
 /// Drop a row's content into its row on the one figure.

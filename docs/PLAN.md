@@ -8,7 +8,7 @@ release. **M34 is open**: the same app in the browser on a Nextcloud vault, and 
 Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vault edited
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
 CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (four live steps
-after a vault opens, replayable from Help).
+after a vault opens, replayable from Help); its polish pass (M36-002) is done.
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 

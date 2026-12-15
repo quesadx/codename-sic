@@ -91,13 +91,15 @@ so zoom scales the whole app.
   each draw a miniature from the app's own tokens, icons and controls: notes uses the
   real tab strip and one mode cell that cycles Live/Source/Reading; capture mirrors
   the palette prompt, action row and parse footer with the resulting item row;
-  calendar draws the month grid with its day strip; garden paints the real isometric
-  beds, plants, labels and trees over a fixed demo vault, with the key folded.
-  Nothing in it writes to the vault. The footer carries `Skip` and `Step n of 4` at
-  the leading edge, `Back` and `Next` (or `Done`) at the trailing edge; Enter
-  advances, Escape or the backdrop dismisses, and every dismissal records the state
-  marker so Help > Show welcome guide is how it returns. The demo input is the one
-  focusable field and is never focused on open.
+  calendar draws the month grid with its day strip of event and task rows; garden
+  paints the real isometric beds, plants, labels and trees over a fixed demo vault,
+  with the key folded. Each stage sits above its 12px muted step label (Notes,
+  Capture, Calendar, Garden) and one concise 14px line that names what the stage
+  shows; no shortcut text appears in the guide. Nothing in it writes to the vault.
+  The footer carries `Skip` and `Step n of 4` at the leading edge, `Back` and `Next`
+  (or `Done`) at the trailing edge; Enter advances, Escape or the backdrop dismisses,
+  and every dismissal records the state marker so Help > Show welcome guide is how it
+  returns. The demo input is the one focusable field and is never focused on open.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): six 32px square view cells at
   the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects

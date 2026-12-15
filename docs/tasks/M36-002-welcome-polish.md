@@ -2,7 +2,7 @@
 id: M36-002
 title: Welcome polish and garden stage
 phase: M36
-status: doing
+status: done
 depends_on:
   - M36-001
 branch: "task/M36-002-welcome-polish"
@@ -73,6 +73,19 @@ nix develop -c ./scripts/check.sh
   and light themes, the Source and Reading note bodies, capture preview and
   result row, calendar today highlight, and the Garden beds, plants, labels,
   tree and folded Key. Resized to 640x480 and the step 4 dialog still fit.
+- 2026-12-15 agent: final consistency pass. Every step is now a muted 12px label
+  (Notes, Capture, Calendar, Garden) over one concise 14px line (no shortcut
+  text), so the dialog height is stable across steps. The capture result row uses
+  the task-row date form (`18 Dec - high`). Removed the dead calendar header
+  buttons from the miniature (month title only) and drew today's day strip as
+  real event/task row anatomy; month cells are clean day numbers, today accent
+  and selected fill. Garden's folded Key matches the real 20px chip. Tests assert
+  the four step labels; `shell::tests::welcome` passed. Xephyr `:89` (fresh
+  state): verified all four steps in dark and light, Source/Reading modes,
+  640x480 at steps 1 and 4, and stable dialog height. `docs/DESIGN.md` updated.
+- 2026-12-15 agent: also added `shell::tests::garden_perf::garden_frame_cost`, an
+  `#[ignore]` measurement (5000-note vault: idle, pan and home frame cost) used to check
+  the Garden painter reuse; not part of the gate.
 
 ## Result
 

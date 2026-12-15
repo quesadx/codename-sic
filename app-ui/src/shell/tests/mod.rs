@@ -745,6 +745,7 @@ mod calendar_tab;
 mod capture;
 mod chrome;
 mod drawing_tab;
+mod garden_perf;
 mod garden_tab;
 mod home;
 mod links;

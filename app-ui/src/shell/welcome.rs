@@ -133,20 +133,24 @@ impl WelcomeGuide {
         cx.notify();
     }
 
-    fn copy(&self) -> &'static str {
+    fn copy(&self) -> (&'static str, &'static str) {
         match self.step {
-            0 => {
-                "Your notes are plain Markdown files in this vault. Switch between Live, Source and Reading as you write; links and backlinks connect them and search finds anything."
-            }
-            1 => {
-                "Write tasks as - [ ] lines in a note, or press ctrl-n to capture a task or event in one line. A time makes it an event; dates, priority and repeats are read from the end."
-            }
-            2 => {
-                "Events are local .ics files in calendar/, with due tasks beside them by day. Month and week views, repeats and reminders are built in."
-            }
-            _ => {
-                "Garden maps every note to a plant, links to leaves and edits to colour; project folders become hubs for their notes, events and read-only repository status. ctrl-p goes to a note, ctrl-shift-p opens the command palette and F10 opens the menus."
-            }
+            0 => (
+                "Notes",
+                "Plain Markdown notes in this vault, with Live, Source and Reading.",
+            ),
+            1 => (
+                "Capture",
+                "Capture a task or event in one line. A time makes it an event.",
+            ),
+            2 => (
+                "Calendar",
+                "Events are plain .ics files in calendar/, with due tasks by day.",
+            ),
+            _ => (
+                "Garden",
+                "Every note grows a plant: links are leaves and edits are colour.",
+            ),
         }
     }
 
@@ -503,7 +507,7 @@ impl WelcomeGuide {
         };
         let due = capture
             .due
-            .map(|due| date_picker::picker_date(due, today))
+            .map(|due| rows::dated_short_date(&due.to_string(), &today.to_string()))
             .unwrap_or_default();
         let meta = [
             Some(due).filter(|due| !due.is_empty()),
@@ -519,11 +523,13 @@ impl WelcomeGuide {
 
         let result = if empty {
             div()
+                .flex()
+                .items_center()
+                .h(rems(scale::ROW))
                 .px_3()
-                .py_2()
                 .text_xs()
                 .text_color(muted)
-                .child("Your captured item appears here")
+                .child("The captured item appears here")
                 .into_any_element()
         } else {
             div()
@@ -591,29 +597,12 @@ impl WelcomeGuide {
         let anchor = today;
         let selected = self.calendar_day;
 
-        let view_tab = |id: &'static str, label: &'static str, selected: bool| {
-            div()
-                .id(id)
-                .test_support()
-                .aria_label(label)
-                .aria_selected(selected)
-                .flex()
-                .items_center()
-                .h(rems(scale::ROW))
-                .px_2()
-                .text_sm()
-                .when(selected, move |tab| tab.bg(active).text_color(foreground))
-                .child(label)
-        };
-
         let header = div()
             .id("welcome-calendar-header")
             .test_support()
             .flex()
             .flex_none()
             .items_center()
-            .flex_wrap()
-            .gap_2()
             .min_h(rems(scale::BAR))
             .py_1()
             .px_3()
@@ -622,64 +611,14 @@ impl WelcomeGuide {
             .border_color(border)
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
+                    .id("welcome-calendar-title")
+                    .test_support()
+                    .aria_label(calendar_view::month_label(anchor))
                     .min_w_0()
-                    .child(
-                        Button::new("welcome-calendar-prev")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::ChevronLeft))
-                            .accessibility_label("Previous"),
-                    )
-                    .child(
-                        div()
-                            .id("welcome-calendar-title")
-                            .test_support()
-                            .aria_label(calendar_view::month_label(anchor))
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .text_color(foreground)
-                            .child(calendar_view::month_label(anchor)),
-                    )
-                    .child(
-                        Button::new("welcome-calendar-next")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::ChevronRight))
-                            .accessibility_label("Next"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(rems(scale::ROW))
-                            .px_2()
-                            .text_sm()
-                            .child("Today"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .flex_wrap()
-                    .gap_1()
-                    .ml_auto()
-                    .min_w_0()
-                    .child(
-                        Button::new("welcome-calendar-new")
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::Plus))
-                            .label("New event")
-                            .accessibility_label("New event"),
-                    )
-                    .child(view_tab("welcome-calendar-month", "Month", true))
-                    .child(view_tab("welcome-calendar-week", "Week", false)),
+                    .truncate()
+                    .text_sm()
+                    .text_color(foreground)
+                    .child(calendar_view::month_label(anchor)),
             );
 
         let weekdays =
@@ -705,13 +644,6 @@ impl WelcomeGuide {
                 let is_today = date == today;
                 let is_selected = date == selected;
                 let left_border = date.weekday().to_monday_zero_offset() != 0;
-                let color = if is_today {
-                    accent
-                } else if in_month {
-                    foreground
-                } else {
-                    muted
-                };
                 let number = if is_today {
                     accent
                 } else if in_month {
@@ -719,7 +651,7 @@ impl WelcomeGuide {
                 } else {
                     muted
                 };
-                let mut cell = div()
+                let cell = div()
                     .id(format!("welcome-calendar-day-{date}"))
                     .role(Role::Button)
                     .test_support()
@@ -738,7 +670,7 @@ impl WelcomeGuide {
                     .line_height(relative(1.0))
                     .overflow_hidden()
                     .cursor_pointer()
-                    .text_color(color)
+                    .text_color(foreground)
                     .when(is_selected, move |day| day.bg(active))
                     .when(!is_selected, move |day| day.hover(move |day| day.bg(hover)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -755,31 +687,51 @@ impl WelcomeGuide {
                             .text_color(number)
                             .child(date.day().to_string()),
                     );
-                if is_today {
-                    cell = cell.child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .w_full()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_xs()
-                            .child(div().min_w_0().truncate().child("Exam")),
-                    );
-                }
                 cells.push(cell);
             }
             weeks.push(div().flex().flex_1().min_h_0().children(cells));
         }
 
         let day_label = calendar_view::day_label(selected, today);
-        let day_items = if selected == today {
+        let has_items = selected == today;
+        let items_label = if has_items {
             "14:00 Exam - [ ] Call mom"
         } else {
             "Nothing on this day"
         };
-        let detail = format!("{day_label} - {day_items}");
+        let detail = format!("{day_label} - {items_label}");
+        let item = |marker: &'static str, title: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .child(div().flex_none().text_xs().text_color(muted).child(marker))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(foreground)
+                        .child(title),
+                )
+        };
+        let day_items = if has_items {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .min_w_0()
+                .child(item("14:00", "Exam"))
+                .child(item("[ ]", "Call mom"))
+                .into_any_element()
+        } else {
+            div()
+                .text_sm()
+                .text_color(muted)
+                .child(items_label)
+                .into_any_element()
+        };
 
         div()
             .flex()
@@ -807,14 +759,19 @@ impl WelcomeGuide {
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .min_h(rems(scale::ROW))
                     .px_3()
                     .py_1()
                     .border_t_1()
                     .border_color(border)
-                    .text_xs()
-                    .text_color(muted)
-                    .child(div().truncate().child(day_label))
-                    .child(div().flex_none().child(day_items)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(day_label),
+                    )
+                    .child(day_items),
             )
             .into_any_element()
     }
@@ -849,8 +806,8 @@ impl WelcomeGuide {
                     .bottom(rems(scale::X4))
                     .flex()
                     .items_center()
-                    .h(rems(scale::ROW))
-                    .px(rems(scale::X2))
+                    .h(rems(scale::X5))
+                    .px(rems(scale::X1))
                     .bg(theme.popover)
                     .border_1()
                     .border_color(theme.border)
@@ -864,8 +821,11 @@ impl WelcomeGuide {
 
 impl Render for WelcomeGuide {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let foreground = cx.theme().foreground;
-        let copy = self.copy();
+        let theme = cx.theme();
+        let foreground = theme.foreground;
+        let muted = theme.muted_foreground;
+        let (title, copy) = self.copy();
+        let copy_label = format!("{title}. {copy}");
         div()
             .id("welcome-guide")
             .test_support()
@@ -881,10 +841,25 @@ impl Render for WelcomeGuide {
                 div()
                     .id("welcome-copy")
                     .test_support()
-                    .aria_label(copy)
-                    .line_height(relative(1.45))
-                    .text_color(foreground)
-                    .child(copy),
+                    .aria_label(copy_label)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id("welcome-step-title")
+                            .test_support()
+                            .aria_label(title)
+                            .text_xs()
+                            .text_color(muted)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .line_height(relative(1.45))
+                            .text_color(foreground)
+                            .child(copy),
+                    ),
             )
             .child(self.footer(cx))
     }

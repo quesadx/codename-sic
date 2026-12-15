@@ -62,6 +62,11 @@ pub(super) struct GardenView {
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Where the world's origin sits in the pane; `None` keeps it centred.
     pan: Option<(f32, f32)>,
+    /// Where the pan is easing to; every input moves this, never the pan, so a
+    /// slow frame still lands the world in the same place.
+    target: Option<(f32, f32)>,
+    /// Whether a frame loop is already chasing `target`.
+    following: bool,
     drag: Option<Drag>,
     pub key_hidden: bool,
 }
@@ -82,6 +87,8 @@ impl Default for GardenView {
             layout: Rc::new(RefCell::new(Layout::default())),
             bounds: Rc::new(RefCell::new(None)),
             pan: None,
+            target: None,
+            following: false,
             drag: None,
             key_hidden: false,
         }
@@ -103,6 +110,20 @@ fn clamp_pan(pan: Option<(f32, f32)>, world: (f32, f32), view: (f32, f32)) -> (f
         axis(pan.map(|pan| pan.0), world.0, view.0),
         axis(pan.map(|pan| pan.1), world.1, view.1),
     )
+}
+
+/// One frame of easing `pan` toward `target` by `share` of the gap; within a
+/// quarter pixel it lands exactly, so the frame loop ends.
+fn follow_step(pan: (f32, f32), target: (f32, f32), share: f32) -> ((f32, f32), bool) {
+    let next = (
+        pan.0 + (target.0 - pan.0) * share,
+        pan.1 + (target.1 - pan.1) * share,
+    );
+    if (target.0 - next.0).abs() < 0.25 && (target.1 - next.1).abs() < 0.25 {
+        (target, true)
+    } else {
+        (next, false)
+    }
 }
 
 impl Garden {
@@ -817,45 +838,40 @@ impl Shell {
                             cx.notify();
                         }
                     }))
-                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        let Some(view) = this.garden_view_mut() else {
-                            return;
-                        };
-                        if event.pressed_button == Some(MouseButton::Left)
-                            && let Some(drag) = &mut view.drag
-                        {
-                            let delta = event.position - drag.from;
-                            let (x, y) = (f32::from(delta.x), f32::from(delta.y));
-                            // A few pixels of hand shake is still a click.
-                            if !drag.moved && x.hypot(y) > rem * scale::X1 {
-                                drag.moved = true;
+                    .on_mouse_move(
+                        cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                            let Some(view) = this.garden_view_mut() else {
+                                return;
+                            };
+                            if event.pressed_button == Some(MouseButton::Left)
+                                && let Some(drag) = &mut view.drag
+                            {
+                                let delta = event.position - drag.from;
+                                let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+                                // A few pixels of hand shake is still a click.
+                                if !drag.moved && x.hypot(y) > rem * scale::X1 {
+                                    drag.moved = true;
+                                }
+                                if drag.moved {
+                                    let pan = (drag.pan.0 + x, drag.pan.1 + y);
+                                    this.garden_aim(pan, window, cx);
+                                }
+                                return;
                             }
-                            if drag.moved {
-                                let pan = (drag.pan.0 + x, drag.pan.1 + y);
-                                view.hover = None;
-                                view.pan_to(pan);
+                            // A release outside the pane never reached us.
+                            view.drag = None;
+                            let hit = view.hit_at(event.position, rem);
+                            if view.hover != hit {
+                                view.hover = hit;
                                 cx.notify();
                             }
-                            return;
-                        }
-                        // A release outside the pane never reached us.
-                        view.drag = None;
-                        let hit = view.hit_at(event.position, rem);
-                        if view.hover != hit {
-                            view.hover = hit;
-                            cx.notify();
-                        }
-                    }))
+                        }),
+                    )
                     // The wheel and the touchpad look around; the pointer stays put
                     // while the world moves, so the hover goes with it.
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
-                        if let Some(view) = this.garden_view_mut() {
-                            let (x, y) = view.pan();
-                            view.pan_to((x + f32::from(delta.x), y + f32::from(delta.y)));
-                            view.hover = None;
-                            cx.notify();
-                        }
+                        this.garden_pan_by((f32::from(delta.x), f32::from(delta.y)), window, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -863,7 +879,7 @@ impl Shell {
                             if let Some(view) = this.garden_view_mut() {
                                 view.drag = Some(Drag {
                                     from: event.position,
-                                    pan: view.pan(),
+                                    pan: view.heading(),
                                     moved: false,
                                 });
                             }
@@ -915,12 +931,16 @@ impl Shell {
                             move |bounds, _, window, _| {
                                 let origin =
                                     point(bounds.origin.x + px(pan_x), bounds.origin.y + px(pan_y));
+                                // The pane in world pixels: only marks that reach it are built.
+                                let (w, h) =
+                                    (f32::from(bounds.size.width), f32::from(bounds.size.height));
                                 paint(
                                     &layout.borrow(),
                                     &paint_garden,
                                     colors,
                                     selected,
                                     origin,
+                                    [-pan_x, -pan_y, -pan_x + w, -pan_y + h],
                                     window,
                                 );
                             },
@@ -931,7 +951,24 @@ impl Shell {
 
                 {
                     let layout = view.layout.borrow();
-                    for label in &layout.labels {
+                    // Labels off the pane are never built; before the first paint
+                    // the pane's size is unknown, so all stay.
+                    let pane = view
+                        .viewport()
+                        .map_or([f32::MIN, f32::MIN, f32::MAX, f32::MAX], |(w, h)| {
+                            [-pan_x, -pan_y, -pan_x + w, -pan_y + h]
+                        });
+                    for label in layout.labels.iter().filter(|label| {
+                        overlaps(
+                            &[
+                                label.x,
+                                label.y,
+                                label.x + label.width,
+                                label.y + rem * scale::X6,
+                            ],
+                            &pane,
+                        )
+                    }) {
                         content = content.child(
                             div()
                                 .absolute()
@@ -1029,12 +1066,7 @@ impl Shell {
                     "up" => (0., step),
                     _ => (0., -step),
                 };
-                if let Some(view) = self.garden_view_mut() {
-                    let pan = view.pan();
-                    view.hover = None;
-                    view.pan_to((pan.0 + x, pan.1 + y));
-                }
-                cx.notify();
+                self.garden_pan_by((x, y), window, cx);
             }
             "enter" => {
                 if let Some(plant) = focus.and_then(|index| garden.plants.get(index)) {
@@ -1054,7 +1086,9 @@ impl Shell {
                         view.hover = None;
                         view.focus = Some(next);
                     }
-                    self.reveal_garden_plant(next, window);
+                    if let Some(to) = self.reveal_garden_plant(next, window) {
+                        self.garden_aim(to, window, cx);
+                    }
                     cx.notify();
                 }
             }
@@ -1062,17 +1096,16 @@ impl Shell {
         }
     }
 
-    /// Pan a keyboard-selected plant, its tile and its name chip into view.
-    fn reveal_garden_plant(&mut self, index: usize, window: &Window) {
+    /// The pan a keyboard-selected plant, its tile and its name chip need to come
+    /// into view, measured from where the pan is heading.
+    fn reveal_garden_plant(&mut self, index: usize, window: &Window) -> Option<(f32, f32)> {
         let rem = f32::from(window.rem_size());
-        let Some(view) = self.garden_view_mut() else {
-            return;
-        };
+        let view = self.garden_view_mut()?;
         let (Some((width, height)), Some(spot)) = (view.viewport(), {
             let layout = view.layout.borrow();
             layout.spot(index).map(|spot| (spot.x, spot.top, spot.base))
         }) else {
-            return;
+            return None;
         };
         let (x, top, base) = spot;
         let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
@@ -1086,12 +1119,77 @@ impl Shell {
                 pan
             }
         };
-        let pan = view.pan();
+        let heading = view.heading();
         let chip = rem * (scale::X6 + scale::X3);
-        view.pan_to((
-            axis(pan.0, x - dx, x + dx, width),
-            axis(pan.1, top - chip, base + dy, height),
-        ));
+        Some((
+            axis(heading.0, x - dx, x + dx, width),
+            axis(heading.1, top - chip, base + dy, height),
+        ))
+    }
+
+    /// Pan the world by `by` from where it is heading.
+    pub(super) fn garden_pan_by(
+        &mut self,
+        by: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(heading) = self.garden_view().map(GardenView::heading) else {
+            return;
+        };
+        self.garden_aim((heading.0 + by.0, heading.1 + by.1), window, cx);
+    }
+
+    /// Send the pan to `to`. Wheel, touchpad, drag and keys all land here and the
+    /// view eases after them on the clock (a little lag, so uneven input and slow
+    /// frames still read as one steady glide). Without Smooth scrolling, or with
+    /// reduced motion, the pan jumps.
+    pub(super) fn garden_aim(
+        &mut self,
+        to: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let smooth = self.layout.smooth_scroll && !cx.reduce_motion();
+        let Some(view) = self.garden_view_mut() else {
+            return;
+        };
+        view.hover = None;
+        cx.notify();
+        if !smooth {
+            view.target = None;
+            view.pan_to(to);
+            return;
+        }
+        view.aim(to);
+        if view.following {
+            return;
+        }
+        view.following = true;
+        let shell = cx.entity();
+        motion::follow(
+            window,
+            Rc::new(move |share, cx| {
+                shell.update(cx, |this, cx| {
+                    let Some(view) = this.garden_view_mut() else {
+                        return false;
+                    };
+                    let Some(target) = view.target else {
+                        view.following = false;
+                        return false;
+                    };
+                    let (next, arrived) = follow_step(view.pan(), target, share);
+                    view.pan_to(next);
+                    if arrived {
+                        view.target = None;
+                        view.following = false;
+                    }
+                    view.hover = None;
+                    cx.notify();
+                    !arrived
+                })
+            }),
+        );
     }
 
     /// Name, reference count and last edit for the hovered or focused plant.
@@ -1153,9 +1251,22 @@ impl GardenView {
 
     /// Where the world's origin sits in the pane now.
     fn pan(&self) -> (f32, f32) {
+        self.clamped(self.pan)
+    }
+
+    fn clamped(&self, pan: Option<(f32, f32)>) -> (f32, f32) {
         let layout = self.layout.borrow();
         let world = (layout.width, layout.height);
-        clamp_pan(self.pan, world, self.viewport().unwrap_or(world))
+        clamp_pan(pan, world, self.viewport().unwrap_or(world))
+    }
+
+    /// Where the pan is heading: the target while one is set, else the pan.
+    fn heading(&self) -> (f32, f32) {
+        self.target.unwrap_or_else(|| self.pan())
+    }
+
+    fn aim(&mut self, to: (f32, f32)) {
+        self.target = Some(self.clamped(Some(to)));
     }
 
     fn pan_to(&mut self, pan: (f32, f32)) {
@@ -1331,6 +1442,7 @@ fn paint(
     colors: PlantColors,
     selected: Option<usize>,
     origin: Point<Pixels>,
+    view: Rect,
     window: &mut Window,
 ) {
     let rem = f32::from(window.rem_size());
@@ -1364,6 +1476,10 @@ fn paint(
     let mut sunlit = PathBuilder::fill();
     for (i, tree) in layout.trees.iter().enumerate() {
         let (x, y, r) = (tree.x, tree.y, tree.r);
+        if !overlaps(&[x - r * 1.3, y - r * 3., x + r * 1.3, y + r * 0.5], &view) {
+            continue;
+        }
+        // The index, not the visible count, seeds the lumps: a tree keeps its shape.
         let seed = i as u64;
         blob(&mut shadows, x + r * 0.2, y, r * 0.9, r * 0.32, seed);
         let trunk = rem * 0.07;
@@ -1426,6 +1542,16 @@ fn paint(
     // What grows on the soil, batched across every plot: it thickens with the bed.
     let mut tufts = PathBuilder::stroke(px(scale::HAIRLINE_PX));
     for plot in &layout.plots {
+        // The slab with its pushed corners, skirt and grass, plus a rem of margin.
+        let reach = [
+            plot.top_x - plot.rows as f32 * dx - dx * 0.3 - rem,
+            plot.top_y - dy * 0.4 - rem,
+            plot.top_x + plot.cols as f32 * dx + dx * 0.3 + rem,
+            plot.top_y + (plot.cols + plot.rows) as f32 * dy + dy * 0.5 + skirt + rem,
+        ];
+        if !overlaps(&reach, &view) {
+            continue;
+        }
         let corners = plot.corners(dx, dy);
         let [top, right, bottom, left] = corners;
         tops.add_polygon(&corners.map(|(x, y)| p(x, y)), true);
@@ -1520,6 +1646,18 @@ fn paint(
     let mut selected_leaves = PathBuilder::fill();
     for &position in &layout.paint_order {
         let spot = &layout.spots[position];
+        // Room for the lean, leaves and a bloom around the stem.
+        if !overlaps(
+            &[
+                spot.x - rem * 2.,
+                spot.top - rem,
+                spot.x + rem * 2.,
+                spot.base + dy,
+            ],
+            &view,
+        ) {
+            continue;
+        }
         let plant = &garden.plants[spot.index];
         let is_selected = selected == Some(spot.index);
         let dimmed = selected.is_some() && !is_selected && !connected[spot.index];
@@ -1733,7 +1871,16 @@ impl GardenPreview {
                     move |bounds, _, window, _| {
                         let origin =
                             point(bounds.origin.x + px(pan.0), bounds.origin.y + px(pan.1));
-                        paint(&paint_layout, &paint_garden, colors, None, origin, window);
+                        let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+                        paint(
+                            &paint_layout,
+                            &paint_garden,
+                            colors,
+                            None,
+                            origin,
+                            [-pan.0, -pan.1, -pan.0 + w, -pan.1 + h],
+                            window,
+                        );
                     },
                 )
                 .absolute()
@@ -2045,6 +2192,26 @@ mod tests {
             clamp_pan(Some((-5000., -10.)), (2000., 1000.), (800., 600.)),
             (-1200., -10.)
         );
+    }
+
+    #[test]
+    fn the_pan_eases_to_its_target_and_lands_on_it() {
+        let target = (-100., 40.);
+        let (mut pan, mut frames) = ((0., 0.), 0);
+        loop {
+            let (next, arrived) = follow_step(pan, target, 0.3);
+            // Never overshoots, never goes backwards.
+            assert!(next.0 <= pan.0 && next.1 >= pan.1);
+            pan = next;
+            frames += 1;
+            if arrived {
+                break;
+            }
+            assert!(frames < 100, "never arrives");
+        }
+        assert_eq!(pan, target);
+        // A long frame covers more of the gap in one step, not a different path.
+        assert!(follow_step((0., 0.), target, 0.9).0.0 < follow_step((0., 0.), target, 0.1).0.0);
     }
 
     #[test]
