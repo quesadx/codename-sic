@@ -21,6 +21,25 @@ A vault with no math pays only the binary size: nothing is typeset until a formu
 painted. One formula typesets in about 1.3 ms in a debug build
 (`shell::math::tests::one_formula_typesets_quickly`).
 
+## Drawings - 2026-12-15 (task M35-005)
+
+Release (no LTO), `MALLOC_ARENA_MAX=1` as the packaged build sets it, `RssAnon` 25 s after
+start, under Xephyr (llvmpipe, so absolute numbers are higher than on a real GPU; the
+differences are what matter). Same fixture as PERFORMANCE.md Run 6.
+
+| State | `RssAnon` | Change |
+|---|---:|---:|
+| Home only, 1 note | 34.9 MB | - |
+| A 5-element drawing open | 36.1 MB | +0.7 MB (default malloc run) |
+| The 5,000-element, 2.4 MB drawing open | 49.8 MB | +15 MB; 54.9 MB after ten refits |
+
+No drawing open means no change: the crate adds no thread, timer or global state.
+
+What it took: parsing the scene through a generic JSON tree held about 40 MB the allocator
+kept (idle 75 MB); reading each element from its raw text brought it to 50 MB. Painting every
+element as a path made GPUI keep each path's vertices for the frame (another 14 MB after
+refits); drawing elements under 12 px as swatches stopped that growth.
+
 ## Run 2 - 2026-12-14 (task M32-002)
 
 ### Result

@@ -25,6 +25,14 @@ pub(super) const SAVE_DELAY: Duration = Duration::from_millis(800);
 /// What one wheel notch or pixel of trackpad scroll does to the zoom, per pixel.
 const ZOOM_PER_PIXEL: f32 = 0.0025;
 const HANDLE_SIZE_PX: f32 = 8.0;
+/// Elements smaller than this on screen are not painted.
+const MIN_VISIBLE_PX: f32 = 1.0;
+/// Elements smaller than this on screen are painted as flat swatches, not outlines.
+const SWATCH_PX: f32 = 12.0;
+/// Polyline points nearer than this to the previous one are dropped when painting.
+const MIN_SEGMENT_PX: f32 = 1.5;
+/// Text with a smaller font than this on screen is not painted.
+const MIN_TEXT_PX: f32 = 4.0;
 const MESSAGE_NOT_OURS: &str = "This SVG was not made by ksic, so it is left alone.";
 
 /// One drawing tab.
@@ -74,6 +82,8 @@ struct OpenDrawing {
     panning: bool,
     /// The pointer, in canvas coordinates, for the cursor shape.
     pointer: Pt,
+    /// The cursor shape last painted, so a plain hover repaints only when it changes.
+    cursor: DrawCursor,
     /// A close failed once; the next close discards.
     close_armed: bool,
 }
@@ -92,6 +102,7 @@ impl OpenDrawing {
             placed: false,
             panning: false,
             pointer: Pt::default(),
+            cursor: DrawCursor::Default,
             close_armed: false,
         }
     }
@@ -737,10 +748,9 @@ impl Shell {
         } else if pressed {
             changed = open.editor.pointer_move(at, Mods { shift, ctrl: false });
         }
-        if changed {
-            cx.notify();
-        } else {
-            // The cursor shape follows the pointer.
+        // A hover repaints the whole page, so it does so only when the cursor changes.
+        let cursor = open.editor.hover(at);
+        if changed || std::mem::replace(&mut open.cursor, cursor) != cursor {
             cx.notify();
         }
         let _ = window;
@@ -1334,6 +1344,9 @@ fn stroke(width: f32) -> PathBuilder {
     }))
 }
 
+// shortcut: no path cache, so an outlined element costs about 8 us a frame (about 1,500
+// outlined elements per 60 fps frame); elements under 12 px are swatches and cost little.
+// Upgrade by caching tessellated paths per zoom when real drawings reach that size.
 fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let zoom = snap.view.zoom;
     let to = |p: Pt| {
@@ -1414,6 +1427,26 @@ fn paint_element(
     let color = color_of(e.color, snap.foreground);
     let width = (e.stroke() * zoom).max(1.0);
     let b = e.bounds();
+    // Level of detail: below a pixel there is nothing to see, and tessellating thousands
+    // of specks is what makes a fully zoomed-out page slow.
+    let extent = b.w.max(b.h) * zoom;
+    if e.kind != Kind::Text {
+        if extent < MIN_VISIBLE_PX {
+            return;
+        }
+        // Zoomed far out, a shape is a speck: a flat swatch of its box says as much as
+        // its outline, and costs a quad instead of a tessellated path (whose vertices
+        // GPUI keeps for the frame, which is most of the memory a big page needs).
+        if extent < SWATCH_PX {
+            let top_left = to(Pt::new(b.x, b.y));
+            let swatch = Bounds::new(
+                top_left,
+                gpui_kit::size(px((b.w * zoom).max(1.0)), px((b.h * zoom).max(1.0))),
+            );
+            window.paint_quad(fill(swatch, color.opacity(if e.fill { 0.55 } else { 0.4 })));
+            return;
+        }
+    }
     match e.kind {
         Kind::Rect | Kind::Diamond | Kind::Ellipse => {
             let ring: Vec<Point<Pixels>> = match e.kind {
@@ -1435,7 +1468,7 @@ fn paint_element(
                 _ => {
                     let c = b.center();
                     let (rx, ry) = (b.w / 2.0, b.h / 2.0);
-                    let steps = (((rx + ry) * zoom / 4.0) as usize).clamp(16, 96);
+                    let steps = (((rx + ry) * zoom / 4.0) as usize).clamp(8, 96);
                     (0..steps)
                         .map(|k| {
                             let a = k as f32 / steps as f32 * std::f32::consts::TAU;
@@ -1458,7 +1491,18 @@ fn paint_element(
             }
         }
         Kind::Line | Kind::Arrow | Kind::Path => {
-            let points: Vec<Point<Pixels>> = e.pts.iter().map(|p| to(*p)).collect();
+            // Points closer than a pixel to the last kept one draw the same line.
+            let mut points: Vec<Point<Pixels>> = Vec::with_capacity(e.pts.len().min(64));
+            for (i, p) in e.pts.iter().enumerate() {
+                let at = to(*p);
+                let last = i + 1 == e.pts.len();
+                let far = points.last().is_none_or(|prev: &Point<Pixels>| {
+                    f32::from((at.x - prev.x).abs() + (at.y - prev.y).abs()) >= MIN_SEGMENT_PX
+                });
+                if far || last {
+                    points.push(at);
+                }
+            }
             if let [only] = points.as_slice() {
                 // A dot: a short stroke with round caps.
                 let mut dot = stroke(width);
@@ -1481,6 +1525,10 @@ fn paint_element(
             }
         }
         Kind::Text => {
+            // Text too small to read is skipped.
+            if e.font() * zoom < MIN_TEXT_PX {
+                return;
+            }
             let font_size = px(e.font() * zoom);
             let line_height = px(e.font() * 1.25 * zoom);
             let font = window.text_style().font();

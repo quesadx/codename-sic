@@ -421,3 +421,27 @@ at a time (about 7 MB on disk, a few KB each when used). A cold release build ta
 saves, and opens every pane. Load time is not measured yet: the text sits in a canvas, so
 the page cannot tell when it is ready; measure with a trace in M34-005. Size is the main
 cost to watch; `wasm-opt` and trimming the syntect grammars are the first levers.
+
+
+## Run 6 - 2026-12-15 (task M35-005): drawings
+
+New surface: the drawing tab (`app-draw`, `app-ui/src/shell/drawing.rs`, D-0059). Fixture:
+5,000 elements (1,250 rectangles, 1,250 ellipses, 1,250 40-point pen strokes, 1,250 text
+labels), a 2.4 MB `.svg`. Release (no LTO, for build time), same host as above.
+
+| Measure | Result |
+|---|---:|
+| `to_svg`, 5,000 elements | 18 ms (runs on the UI thread at autosave) |
+| `from_svg`, 5,000 elements | 9.5 ms (29 ms before parsing per element from raw text) |
+| One hit-test over 5,000 elements | 0.2 ms |
+| One pointer move dragging a select-all | 0.5 ms |
+| Painting, outlined elements | about 8 us each: 522 visible = 5.5 ms; all 5,000 outlined = 35-40 ms |
+| Painting 5,000 elements zoomed out (12 px swatches) | 6 ms |
+| 100 undo steps of 5,000 elements | one pointer per element per step, about 40 KB a step |
+
+Kept: skip elements under 1 px; flat swatches under 12 px; polyline points under 1.5 px
+apart dropped when painting; text under 4 px skipped; a plain hover repaints only when the
+cursor shape changes (it repainted the whole page on every pointer move). Tried and not
+kept: painting rectangles as bordered quads, which showed no gain over paths and made the
+page differ from the saved SVG. Ceiling: about 1,500 outlined elements per 60 fps frame;
+upgrade path is a tessellated-path cache per zoom (`shortcut` in `drawing.rs`).

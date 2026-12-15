@@ -1,10 +1,11 @@
 //! The scene: a z-ordered list of elements, plus whatever a newer ksic wrote that
 //! this one does not understand, kept so saving never loses it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::geom::{Pt, Rect, dist_to_polyline, dist_to_segment, round1};
@@ -344,28 +345,36 @@ impl Scene {
     }
 
     pub fn from_json(json: &str) -> Result<Scene, SceneError> {
-        let value: Value =
-            serde_json::from_str(json).map_err(|e| SceneError::Damaged(e.to_string()))?;
-        let Value::Object(mut root) = value else {
-            return Err(SceneError::Damaged("not an object".to_owned()));
+        // Elements are parsed one at a time from their raw text. A generic JSON tree of a
+        // large drawing takes tens of megabytes the allocator then keeps.
+        let damaged = |e: serde_json::Error| SceneError::Damaged(e.to_string());
+        let mut root: BTreeMap<String, &RawValue> = serde_json::from_str(json)
+            .map_err(|_| SceneError::Damaged("not an object".to_owned()))?;
+        let version = match root.remove("v") {
+            Some(raw) => serde_json::from_str::<u64>(raw.get()).unwrap_or(1),
+            None => 1,
         };
-        let version = root.remove("v").and_then(|v| v.as_u64()).unwrap_or(1);
         if version > SCHEMA {
             return Err(SceneError::TooNew(version));
         }
-        let raw = match root.remove("elements") {
-            Some(Value::Array(items)) => items,
+        let raw: Vec<&RawValue> = match root.remove("elements") {
+            Some(list) => serde_json::from_str(list.get())
+                .map_err(|_| SceneError::Damaged("elements is not a list".to_owned()))?,
             None => Vec::new(),
-            Some(_) => return Err(SceneError::Damaged("elements is not a list".to_owned())),
         };
+        let mut extra = Map::new();
+        for (key, value) in root {
+            extra.insert(key, serde_json::from_str(value.get()).map_err(damaged)?);
+        }
         let mut scene = Scene {
-            extra: root,
+            extra,
             ..Scene::default()
         };
         let mut seen = BTreeSet::new();
         let mut highest: Id = 0;
         for item in raw {
-            let parsed = serde_json::from_value::<Element>(item.clone()).ok();
+            // By reference: cloning every value doubled the memory a big file needs while loading.
+            let parsed = serde_json::from_str::<Element>(item.get()).ok();
             // An empty text box is an editing leftover with nothing to keep.
             if parsed
                 .as_ref()
@@ -383,10 +392,14 @@ impl Scene {
                     scene.elements.push(Arc::new(e));
                 }
                 None => {
-                    if let Some(id) = item.get("id").and_then(Value::as_u64) {
+                    // Kept as it was written, so a newer ksic's element survives a save.
+                    let Ok(value) = serde_json::from_str::<Value>(item.get()) else {
+                        continue;
+                    };
+                    if let Some(id) = value.get("id").and_then(Value::as_u64) {
                         highest = highest.max(id.min(u64::from(Id::MAX / 2)) as Id);
                     }
-                    scene.unknown.push(item);
+                    scene.unknown.push(value);
                 }
             }
         }
