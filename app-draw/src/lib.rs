@@ -1,0 +1,19 @@
+//! Drawings: the scene model, the SVG file format that embeds it, and the editing
+//! state machine behind the drawing tab.
+//!
+//! Pure Rust: no GPUI, no I/O. `app-ui` paints a [`Scene`] and feeds pointer and key
+//! input to an [`Editor`]; `app-core` only asks [`sniff`] whether a file is ours.
+//! Format and reasoning: D-0059.
+
+mod doc;
+mod edit;
+mod geom;
+mod model;
+mod svg;
+
+pub use doc::Doc;
+pub use edit::{Cursor, Editor, Handle, Mods, Request, Style, Tool, View};
+pub use geom::{Pt, Rect, arrow_head, simplify};
+pub use model::SceneError;
+pub use model::{Element, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};
+pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg};

@@ -9,9 +9,16 @@ Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vaul
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
 CalDAV stay dormant (D-0034).
 
+**M35 is open**: drawings ([D-0059](decisions/0059-drawing-format.md)), SVG files that ksic
+reopens and edits. Gate: draw, save, close, reopen and edit a flowchart; the same file opens in a
+browser and in Inkscape.
+
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
 ## Next
+
+The drawing track, independent of M34: [M35-001](tasks/M35-001-app-draw.md) → 002 → 003 → 004 → 005,
+then 006 → 007 (diagrams) and 008 (notes, PNG).
 
 1. [M34-004](tasks/M34-004-web-entry.md) — `app-web`: the workspace in a browser, in-memory vault.
 2. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.

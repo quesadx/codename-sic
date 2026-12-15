@@ -414,6 +414,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-draw"
+version = "0.1.0-preview"
+dependencies = [
+ "blake3",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "app-git"
 version = "0.1.0-preview"
 dependencies = [

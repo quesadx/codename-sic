@@ -8,16 +8,17 @@ where it disagrees with this file, this file and the code win.
 
 ## Shape
 
-A Cargo workspace of eight crates. Files on disk are the truth; everything else is
+A Cargo workspace of nine crates. Files on disk are the truth; everything else is
 derived or disposable. Only `app-ui` knows GPUI; the domain crates exchange plain
 `&str`/`String`, paths and byte ranges, so a GPUI upgrade touches one crate.
 
 ```
-app-ui ──► app-core, app-runtime, app-calendar, app-projects, app-git
+app-ui ──► app-core, app-runtime, app-calendar, app-projects, app-git, app-draw
 app-cli ─► app-core, app-runtime, app-sync (keyring only)
 app-projects ─► app-core, app-runtime
 app-runtime ─► app-core
-app-core, app-calendar, app-git, app-sync: no workspace deps
+app-core ─► app-draw (marker sniff only)
+app-draw, app-calendar, app-git, app-sync: no workspace deps
 ```
 
 | Crate | Owns | Key dependencies |
@@ -26,6 +27,7 @@ app-core, app-calendar, app-git, app-sync: no workspace deps
 | `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
 | `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
+| `app-draw` | Drawings: scene model, the SVG file with the scene embedded, hit-testing, the editing state machine and undo (D-0059). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
 | `app-git` | Read-only repository snapshot: branch, upstream, change counts, last commits | `git2` without network features |
 | `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
 | `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
@@ -36,6 +38,7 @@ app-core, app-calendar, app-git, app-sync: no workspace deps
 ```
 <vault>/
   **/*.md                notes (UTF-8); tasks are `- [ ]` lines inside them
+  **/*.svg               drawings ksic wrote (root `data-ksic="1"`); other SVGs are plain images
   Inbox.md               capture target when no note is active (setting `inbox`)
   Daily/YYYY-MM-DD.md    daily notes (setting `daily_folder`)
   Templates/             note templates ({{title}}, {{date}})

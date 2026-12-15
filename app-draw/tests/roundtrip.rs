@@ -1,0 +1,88 @@
+//! Any scene survives a write and a read, and the file is always well-formed enough
+//! for the reader to find its own metadata.
+
+use app_draw::{Element, Kind, Pt, Scene, from_svg, sniff, to_svg};
+use proptest::prelude::*;
+
+fn kind() -> impl Strategy<Value = Kind> {
+    prop_oneof![
+        Just(Kind::Rect),
+        Just(Kind::Ellipse),
+        Just(Kind::Diamond),
+        Just(Kind::Line),
+        Just(Kind::Arrow),
+        Just(Kind::Path),
+        Just(Kind::Text),
+    ]
+}
+
+// Coordinates on a 0.1 grid, as the file stores them, so equality is exact.
+fn coord() -> impl Strategy<Value = f32> {
+    (-100_000i32..100_000).prop_map(|n| n as f32 / 10.0)
+}
+
+fn element() -> impl Strategy<Value = Element> {
+    (
+        kind(),
+        (coord(), coord(), 0..5000i32, 0..5000i32),
+        prop::collection::vec((coord(), coord()), 2..12),
+        // Anything printable, including the characters XML and our own format care about.
+        "[ -~\u{e9}\u{4e2d}\n<>&\"'\\\\]{1,40}",
+        (0u8..6, 0u8..3, any::<bool>()),
+    )
+        .prop_map(|(kind, (x, y, w, h), pts, text, (color, size, fill))| {
+            let mut e = Element {
+                kind,
+                color,
+                size,
+                fill,
+                ..Element::default()
+            };
+            match kind {
+                Kind::Line | Kind::Arrow | Kind::Path => {
+                    e.pts = pts.into_iter().map(|(x, y)| Pt::new(x, y)).collect();
+                }
+                Kind::Text => {
+                    (e.x, e.y) = (x, y);
+                    e.text = text;
+                }
+                _ => {
+                    (e.x, e.y, e.w, e.h) = (x, y, w as f32 / 10.0, h as f32 / 10.0);
+                    e.fill = fill;
+                }
+            }
+            e
+        })
+}
+
+proptest! {
+    #[test]
+    fn a_scene_survives_a_save_and_a_load(elements in prop::collection::vec(element(), 0..40)) {
+        let mut scene = Scene::new();
+        for e in elements {
+            scene.add(e);
+        }
+        let svg = to_svg(&scene);
+        prop_assert!(sniff(svg.as_bytes()));
+        // The file is one XML document: its metadata holds no markup of its own.
+        let open = svg.find("<metadata").expect("metadata");
+        let inner = open + svg[open..].find('>').expect("tag end") + 1;
+        let close = svg.find("</metadata>").expect("metadata end");
+        prop_assert!(!svg[inner..close].contains('<'));
+        let parsed = from_svg(&svg).expect("reads");
+        prop_assert!(!parsed.modified_elsewhere);
+        prop_assert_eq!(parsed.scene.elements.len(), scene.elements.len());
+        for (a, b) in parsed.scene.elements.iter().zip(&scene.elements) {
+            prop_assert_eq!(&**a, &**b);
+        }
+        // Writing what was read changes nothing.
+        prop_assert_eq!(to_svg(&parsed.scene), svg);
+    }
+
+    #[test]
+    fn reading_arbitrary_text_never_panics(text in ".{0,300}") {
+        let _ = from_svg(&text);
+        let _ = from_svg(&format!("<svg data-ksic=\"1\">{text}"));
+        let _ = from_svg(&format!("<svg data-ksic=\"1\"><metadata id=\"ksic-scene\">{text}</metadata></svg>"));
+    }
+}

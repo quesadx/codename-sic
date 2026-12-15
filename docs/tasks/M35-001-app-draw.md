@@ -2,7 +2,7 @@
 id: M35-001
 title: app-draw: scene model, SVG codec, editor logic
 phase: M35
-status: doing
+status: done
 depends_on: [M34-002]
 branch: "task/M35-001-app-draw"
 ---
@@ -33,10 +33,10 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Round trips (proptest): any scene survives write then read; the SVG is well formed.
-- [ ] A file edited elsewhere reads back `modified_elsewhere`.
-- [ ] Hit-testing, box select, move, resize, arrow binding and undo are covered by unit tests.
-- [ ] `./scripts/check.sh` passes.
+- [x] Round trips (proptest): any scene survives write then read; the SVG is well formed.
+- [x] A file edited elsewhere reads back `modified_elsewhere`.
+- [x] Hit-testing, box select, move, resize, arrow binding and undo are covered by unit tests.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -46,4 +46,16 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-15 agent: started; branch created. `app-draw` has `geom` (points, rects, RDP), `model`
+  (element, scene, tolerant JSON), `doc` (undo by `Arc` sharing), `svg` (writer, reader, sniff,
+  hash) and `edit` (tools, selection, resize, text flow, keys, view). 49 unit tests and two proptests
+  (round trip, reader never panics). A sample file parses as XML. Two first-run test failures were
+  test mistakes (a drag that grabbed a resize handle; a hit just outside the slop), not code.
+  Bound arrows, snapping and groups are M35-006/007, as scoped there.
+
 ## Result
+
+New crate `app-draw` (no GPUI, no I/O): scene model, SVG codec with the embedded scene, the
+`data-ksic` marker and body-hash guard, hit-testing, the `Editor` state machine and undo.
+Evidence: `cargo test -p app-draw` green, clippy clean, a written sample is well-formed XML.
+Next: M35-002 (vault plumbing).

@@ -1,0 +1,531 @@
+//! The scene: a z-ordered list of elements, plus whatever a newer ksic wrote that
+//! this one does not understand, kept so saving never loses it.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::geom::{Pt, Rect, dist_to_polyline, dist_to_segment, round1};
+
+pub type Id = u32;
+
+/// Colours by index. In the file they are these hex values on a white page; the app
+/// maps index 0 (ink) to the theme foreground so a dark theme stays readable.
+pub const PALETTE: [&str; 6] = [
+    "#1e1e1e", "#e03131", "#f08c00", "#2f9e44", "#1971c2", "#9c36b5",
+];
+/// Stroke widths by size index.
+pub const STROKE: [f32; 3] = [1.5, 3.0, 5.0];
+/// Text sizes by size index.
+pub const FONT: [f32; 3] = [16.0, 22.0, 32.0];
+/// Alpha of a filled shape's colour.
+pub const FILL_ALPHA: f32 = 0.15;
+
+const COORD_LIMIT: f32 = 1.0e6;
+const MAX_TEXT_CHARS: usize = 10_000;
+const MAX_POINTS: usize = 100_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Rect,
+    Ellipse,
+    Diamond,
+    Line,
+    Arrow,
+    Path,
+    Text,
+}
+
+/// One thing on the page. Flat on purpose: it is the JSON in the file, and a field a
+/// kind does not use is simply absent.
+///
+/// Boxes (`rect`, `ellipse`, `diamond`) and `text` use `x y w h` (text: `x y`, its size
+/// follows from `text` and `size`); `line`, `arrow` and `path` use `pts`, absolute.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Element {
+    pub id: Id,
+    pub kind: Kind,
+    #[serde(skip_serializing_if = "is_zero", serialize_with = "ser_round")]
+    pub x: f32,
+    #[serde(skip_serializing_if = "is_zero", serialize_with = "ser_round")]
+    pub y: f32,
+    #[serde(skip_serializing_if = "is_zero", serialize_with = "ser_round")]
+    pub w: f32,
+    #[serde(skip_serializing_if = "is_zero", serialize_with = "ser_round")]
+    pub h: f32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pts: Vec<Pt>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// Index into [`PALETTE`].
+    pub color: u8,
+    /// Index into [`STROKE`] and [`FONT`].
+    pub size: u8,
+    #[serde(skip_serializing_if = "is_false")]
+    pub fill: bool,
+    /// Fields a newer ksic added; written back untouched.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+fn ser_round<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f32(round1(*v))
+}
+
+/// The size of `text` at `font` pixels, estimated: a pure crate has no font metrics.
+/// The painter shapes real text; this only sizes selection boxes and the page.
+pub fn text_size(text: &str, font: f32) -> (f32, f32) {
+    let lines = text.split('\n');
+    let count = lines.clone().count().max(1);
+    let widest = lines.map(|l| l.chars().count()).max().unwrap_or(0).max(1);
+    (widest as f32 * font * 0.56, count as f32 * font * 1.25)
+}
+
+impl Element {
+    pub fn stroke(&self) -> f32 {
+        STROKE[usize::from(self.size).min(STROKE.len() - 1)]
+    }
+
+    pub fn font(&self) -> f32 {
+        FONT[usize::from(self.size).min(FONT.len() - 1)]
+    }
+
+    pub fn is_boxy(&self) -> bool {
+        matches!(self.kind, Kind::Rect | Kind::Ellipse | Kind::Diamond)
+    }
+
+    /// Made of points, not a box.
+    pub fn is_points(&self) -> bool {
+        matches!(self.kind, Kind::Line | Kind::Arrow | Kind::Path)
+    }
+
+    pub fn bounds(&self) -> Rect {
+        match self.kind {
+            Kind::Rect | Kind::Ellipse | Kind::Diamond => Rect::new(self.x, self.y, self.w, self.h),
+            Kind::Text => {
+                let (w, h) = text_size(&self.text, self.font());
+                Rect::new(self.x, self.y, w, h)
+            }
+            Kind::Line | Kind::Arrow | Kind::Path => Rect::from_points(&self.pts),
+        }
+    }
+
+    /// `bounds` grown by half the stroke: what the element actually paints.
+    pub fn painted_bounds(&self) -> Rect {
+        let half = if self.kind == Kind::Text {
+            0.0
+        } else {
+            self.stroke() / 2.0
+        };
+        self.bounds().inflate(half)
+    }
+
+    pub fn translated(&self, dx: f32, dy: f32) -> Element {
+        let mut e = self.clone();
+        e.x += dx;
+        e.y += dy;
+        for p in &mut e.pts {
+            p.x += dx;
+            p.y += dy;
+        }
+        e
+    }
+
+    /// Does a click at `p` pick this element? `tol` is the slop in scene units.
+    pub fn hit(&self, p: Pt, tol: f32) -> bool {
+        let slop = tol + self.stroke() / 2.0;
+        let b = self.bounds();
+        match self.kind {
+            Kind::Text => b.inflate(tol).contains(p),
+            Kind::Line | Kind::Arrow | Kind::Path => dist_to_polyline(p, &self.pts) <= slop,
+            Kind::Rect => {
+                b.inflate(slop).contains(p) && (self.fill || !b.inflate(-slop).contains(p))
+            }
+            Kind::Ellipse => {
+                let (rx, ry) = (b.w / 2.0, b.h / 2.0);
+                if rx <= 0.0 || ry <= 0.0 {
+                    return b.inflate(slop).contains(p);
+                }
+                let c = b.center();
+                let n = (((p.x - c.x) / rx).powi(2) + ((p.y - c.y) / ry).powi(2)).sqrt();
+                let radius = rx.min(ry);
+                if self.fill {
+                    (n - 1.0) * radius <= slop
+                } else {
+                    (n - 1.0).abs() * radius <= slop
+                }
+            }
+            Kind::Diamond => {
+                let c = b.center();
+                let corners = [
+                    Pt::new(c.x, b.y),
+                    Pt::new(b.right(), c.y),
+                    Pt::new(c.x, b.bottom()),
+                    Pt::new(b.x, c.y),
+                ];
+                let edge = (0..4)
+                    .map(|i| dist_to_segment(p, corners[i], corners[(i + 1) % 4]))
+                    .fold(f32::INFINITY, f32::min);
+                if self.fill {
+                    let (rx, ry) = (b.w / 2.0, b.h / 2.0);
+                    let inside = rx > 0.0
+                        && ry > 0.0
+                        && (p.x - c.x).abs() / rx + (p.y - c.y).abs() / ry <= 1.0;
+                    inside || edge <= slop
+                } else {
+                    edge <= slop
+                }
+            }
+        }
+    }
+
+    /// Repair what a hand-edited or damaged file can hold. `None` means the element
+    /// cannot be drawn at all; the caller keeps its raw JSON instead of dropping it.
+    fn sanitized(mut self) -> Option<Element> {
+        let clean = |v: &mut f32| {
+            *v = if v.is_finite() {
+                v.clamp(-COORD_LIMIT, COORD_LIMIT)
+            } else {
+                0.0
+            };
+        };
+        for v in [&mut self.x, &mut self.y, &mut self.w, &mut self.h] {
+            clean(v);
+        }
+        // A negative size is the same box with the origin on the other side.
+        if self.w < 0.0 {
+            self.x += self.w;
+            self.w = -self.w;
+        }
+        if self.h < 0.0 {
+            self.y += self.h;
+            self.h = -self.h;
+        }
+        self.pts.truncate(MAX_POINTS);
+        for p in &mut self.pts {
+            clean(&mut p.x);
+            clean(&mut p.y);
+        }
+        self.color = self.color.min(PALETTE.len() as u8 - 1);
+        self.size = self.size.min(STROKE.len() as u8 - 1);
+        if self.text.chars().count() > MAX_TEXT_CHARS {
+            self.text = self.text.chars().take(MAX_TEXT_CHARS).collect();
+        }
+        let drawable = match self.kind {
+            Kind::Line | Kind::Arrow => self.pts.len() >= 2,
+            Kind::Path => !self.pts.is_empty(),
+            Kind::Text | Kind::Rect | Kind::Ellipse | Kind::Diamond => true,
+        };
+        drawable.then_some(self)
+    }
+}
+
+/// The page. `elements` is z-order, back to front.
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub elements: Vec<Arc<Element>>,
+    /// Elements of kinds this build does not know, written back after the known ones.
+    // shortcut: they lose their z-position relative to known elements, upgrade when a
+    // second schema version exists.
+    unknown: Vec<Value>,
+    /// Top-level fields this build does not know.
+    extra: Map<String, Value>,
+    next: Id,
+}
+
+/// The schema version this build reads and writes.
+pub const SCHEMA: u64 = 1;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SceneError {
+    #[error("this drawing was made by a newer version of ksic (format {0})")]
+    TooNew(u64),
+    #[error("the drawing data is damaged: {0}")]
+    Damaged(String),
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Out<'a> {
+    Known(&'a Element),
+    Other(&'a Value),
+}
+
+#[derive(Serialize)]
+struct Wire<'a> {
+    v: u64,
+    #[serde(flatten)]
+    extra: &'a Map<String, Value>,
+    elements: Vec<Out<'a>>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add on top; the element gets a fresh id.
+    pub fn add(&mut self, mut e: Element) -> Id {
+        self.next = self.next.max(1);
+        e.id = self.next;
+        self.next += 1;
+        let id = e.id;
+        self.elements.push(Arc::new(e));
+        id
+    }
+
+    pub fn index_of(&self, id: Id) -> Option<usize> {
+        self.elements.iter().position(|e| e.id == id)
+    }
+
+    pub fn get(&self, id: Id) -> Option<&Element> {
+        self.elements.iter().find(|e| e.id == id).map(|e| &**e)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.elements.is_empty()
+    }
+
+    pub fn remove(&mut self, ids: &BTreeSet<Id>) {
+        self.elements.retain(|e| !ids.contains(&e.id));
+    }
+
+    /// The topmost element under `p`.
+    pub fn hit(&self, p: Pt, tol: f32) -> Option<Id> {
+        self.elements
+            .iter()
+            .rev()
+            .find(|e| e.hit(p, tol))
+            .map(|e| e.id)
+    }
+
+    /// What the page holds, strokes included; `None` when empty.
+    pub fn bounds(&self) -> Option<Rect> {
+        self.elements
+            .iter()
+            .map(|e| e.painted_bounds())
+            .reduce(|a, b| a.union(&b))
+    }
+
+    /// The compact JSON stored in the file, with `<`, `>` and `&` escaped so it can sit
+    /// inside an XML element as it is.
+    pub fn to_json(&self) -> String {
+        let elements = self
+            .elements
+            .iter()
+            .filter(|e| e.kind != Kind::Text || !e.text.is_empty())
+            .map(|e| Out::Known(e))
+            .chain(self.unknown.iter().map(Out::Other))
+            .collect();
+        let wire = Wire {
+            v: SCHEMA,
+            extra: &self.extra,
+            elements,
+        };
+        // Serialising plain data to a String cannot fail.
+        serde_json::to_string(&wire)
+            .unwrap_or_default()
+            .replace('&', "\\u0026")
+            .replace('<', "\\u003c")
+            .replace('>', "\\u003e")
+    }
+
+    pub fn from_json(json: &str) -> Result<Scene, SceneError> {
+        let value: Value =
+            serde_json::from_str(json).map_err(|e| SceneError::Damaged(e.to_string()))?;
+        let Value::Object(mut root) = value else {
+            return Err(SceneError::Damaged("not an object".to_owned()));
+        };
+        let version = root.remove("v").and_then(|v| v.as_u64()).unwrap_or(1);
+        if version > SCHEMA {
+            return Err(SceneError::TooNew(version));
+        }
+        let raw = match root.remove("elements") {
+            Some(Value::Array(items)) => items,
+            None => Vec::new(),
+            Some(_) => return Err(SceneError::Damaged("elements is not a list".to_owned())),
+        };
+        let mut scene = Scene {
+            extra: root,
+            ..Scene::default()
+        };
+        let mut seen = BTreeSet::new();
+        let mut highest: Id = 0;
+        for item in raw {
+            let parsed = serde_json::from_value::<Element>(item.clone()).ok();
+            // An empty text box is an editing leftover with nothing to keep.
+            if parsed
+                .as_ref()
+                .is_some_and(|e| e.kind == Kind::Text && e.text.is_empty())
+            {
+                continue;
+            }
+            match parsed.and_then(Element::sanitized) {
+                Some(mut e) => {
+                    // A repeated or zero id would make selection ambiguous.
+                    if e.id == 0 || !seen.insert(e.id) {
+                        e.id = 0;
+                    }
+                    highest = highest.max(e.id);
+                    scene.elements.push(Arc::new(e));
+                }
+                None => {
+                    if let Some(id) = item.get("id").and_then(Value::as_u64) {
+                        highest = highest.max(id.min(u64::from(Id::MAX / 2)) as Id);
+                    }
+                    scene.unknown.push(item);
+                }
+            }
+        }
+        scene.next = highest + 1;
+        for e in &mut scene.elements {
+            if e.id == 0 {
+                let id = scene.next;
+                scene.next += 1;
+                Arc::make_mut(e).id = id;
+            }
+        }
+        Ok(scene)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Element {
+        Element {
+            kind: Kind::Rect,
+            x,
+            y,
+            w,
+            h,
+            ..Element::default()
+        }
+    }
+
+    #[test]
+    fn json_round_trip_and_xml_safety() {
+        let mut scene = Scene::new();
+        scene.add(rect(1.0, 2.0, 30.0, 40.0));
+        scene.add(Element {
+            kind: Kind::Text,
+            text: "a <b> & </metadata>".to_owned(),
+            ..Element::default()
+        });
+        let json = scene.to_json();
+        assert!(!json.contains('<') && !json.contains('>') && !json.contains('&'));
+        let back = Scene::from_json(&json).expect("parses");
+        assert_eq!(back.elements.len(), 2);
+        assert_eq!(back.elements[1].text, "a <b> & </metadata>");
+        assert_eq!(*back.elements[0], *scene.elements[0]);
+    }
+
+    #[test]
+    fn unknown_kinds_and_fields_survive() {
+        let json = r#"{"v":1,"theme":"x","elements":[
+            {"id":4,"kind":"hologram","depth":9},
+            {"id":2,"kind":"rect","x":1,"y":1,"w":5,"h":5,"glow":true}]}"#;
+        let scene = Scene::from_json(json).expect("parses");
+        assert_eq!(scene.elements.len(), 1);
+        let out = scene.to_json();
+        assert!(out.contains("hologram") && out.contains("glow") && out.contains("theme"));
+        // New ids never collide with an id held by an element we cannot draw.
+        let mut scene = scene;
+        assert!(scene.add(rect(0.0, 0.0, 1.0, 1.0)) > 4);
+    }
+
+    #[test]
+    fn newer_schema_is_refused() {
+        assert_eq!(
+            Scene::from_json(r#"{"v":2,"elements":[]}"#).expect_err("too new"),
+            SceneError::TooNew(2)
+        );
+    }
+
+    #[test]
+    fn damaged_input_is_an_error_not_a_panic() {
+        assert!(Scene::from_json("nope").is_err());
+        assert!(Scene::from_json("[]").is_err());
+        assert!(Scene::from_json(r#"{"elements":3}"#).is_err());
+    }
+
+    #[test]
+    fn hostile_numbers_are_clamped_and_ids_repaired() {
+        let json = r#"{"elements":[
+            {"id":1,"kind":"rect","x":1e30,"y":-5,"w":-10,"h":4},
+            {"id":1,"kind":"rect","w":3,"h":3},
+            {"id":0,"kind":"line","pts":[[0,0]]}]}"#;
+        let scene = Scene::from_json(json).expect("parses");
+        // The one-point line cannot be drawn; it is kept raw instead.
+        assert_eq!(scene.elements.len(), 2);
+        assert_ne!(scene.elements[0].id, scene.elements[1].id);
+        assert!(scene.elements[0].x <= COORD_LIMIT);
+        assert!(scene.elements[0].w >= 0.0);
+        assert!(scene.to_json().contains("\"line\""));
+    }
+
+    #[test]
+    fn hit_testing() {
+        let mut open = rect(0.0, 0.0, 100.0, 100.0);
+        assert!(open.hit(Pt::new(0.0, 50.0), 3.0), "outline");
+        assert!(!open.hit(Pt::new(50.0, 50.0), 3.0), "empty inside");
+        open.fill = true;
+        assert!(open.hit(Pt::new(50.0, 50.0), 3.0), "filled inside");
+        assert!(!open.hit(Pt::new(120.0, 50.0), 3.0));
+
+        let ellipse = Element {
+            kind: Kind::Ellipse,
+            w: 100.0,
+            h: 60.0,
+            ..Element::default()
+        };
+        assert!(ellipse.hit(Pt::new(100.0, 30.0), 3.0));
+        assert!(
+            !ellipse.hit(Pt::new(98.0, 5.0), 3.0),
+            "bounding-box corner is outside"
+        );
+
+        let diamond = Element {
+            kind: Kind::Diamond,
+            w: 100.0,
+            h: 100.0,
+            ..Element::default()
+        };
+        assert!(diamond.hit(Pt::new(50.0, 0.0), 2.0));
+        assert!(!diamond.hit(Pt::new(5.0, 5.0), 2.0));
+
+        let line = Element {
+            kind: Kind::Line,
+            pts: vec![Pt::new(0.0, 0.0), Pt::new(100.0, 0.0)],
+            ..Element::default()
+        };
+        assert!(line.hit(Pt::new(50.0, 3.0), 3.0));
+        assert!(!line.hit(Pt::new(50.0, 20.0), 3.0));
+    }
+
+    #[test]
+    fn topmost_wins() {
+        let mut scene = Scene::new();
+        let mut a = rect(0.0, 0.0, 50.0, 50.0);
+        a.fill = true;
+        let mut b = a.clone();
+        b.fill = true;
+        let _bottom = scene.add(a);
+        let top = scene.add(b);
+        assert_eq!(scene.hit(Pt::new(25.0, 25.0), 2.0), Some(top));
+    }
+}

@@ -1,0 +1,1315 @@
+//! The editing state machine. `app-ui` turns window events into calls on [`Editor`]
+//! (pointer positions in screen pixels, keys by name) and paints what it exposes;
+//! everything that decides what an interaction *means* lives here, where it can be
+//! tested without a window.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use crate::doc::Doc;
+use crate::geom::{Pt, Rect, simplify};
+use crate::model::{Element, Id, Kind, Scene};
+
+/// Pointer slop for picking, in screen pixels.
+const HIT_SLOP_PX: f32 = 6.0;
+/// How close to a handle counts as on it, in screen pixels.
+const HANDLE_PX: f32 = 9.0;
+/// Movement under this is a click, in screen pixels.
+const DRAG_PX: f32 = 3.0;
+const MIN_ZOOM: f32 = 0.05;
+const MAX_ZOOM: f32 = 16.0;
+/// A box smaller than this on both sides, in screen pixels, was a click.
+const MIN_BOX_PX: f32 = 6.0;
+/// Size of the box a click with a shape tool makes.
+const CLICK_BOX: (f32, f32) = (140.0, 90.0);
+/// The smallest a box can be resized to, in scene units.
+const MIN_SIZE: f32 = 4.0;
+const DUPLICATE_OFFSET: f32 = 16.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    #[default]
+    Select,
+    Rect,
+    Ellipse,
+    Diamond,
+    Line,
+    Arrow,
+    Pen,
+    Text,
+}
+
+/// What new shapes look like, and what the style bar edits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Style {
+    pub color: u8,
+    pub size: u8,
+    pub fill: bool,
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Self {
+            color: 0,
+            size: 1,
+            fill: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Mods {
+    pub shift: bool,
+    /// Ctrl, or Cmd on macOS.
+    pub ctrl: bool,
+}
+
+/// Where the page sits in the window: `origin` is the scene point at the window's
+/// top-left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    pub origin: Pt,
+    pub zoom: f32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            origin: Pt::default(),
+            zoom: 1.0,
+        }
+    }
+}
+
+impl View {
+    pub fn to_scene(&self, screen: Pt) -> Pt {
+        Pt::new(
+            self.origin.x + screen.x / self.zoom,
+            self.origin.y + screen.y / self.zoom,
+        )
+    }
+
+    pub fn to_screen(&self, scene: Pt) -> Pt {
+        Pt::new(
+            (scene.x - self.origin.x) * self.zoom,
+            (scene.y - self.origin.y) * self.zoom,
+        )
+    }
+}
+
+/// Something the window has to do on the editor's behalf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// Show a text input for this element, then call [`Editor::finish_text`] or
+    /// [`Editor::cancel_text`]. A gesture is open until one of them runs.
+    EditText(Id),
+    /// Fit the page to the window (the window knows its own size).
+    Fit,
+}
+
+/// The outcome of [`Editor::key`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyed {
+    Ignored,
+    Handled,
+    Request(Request),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handle {
+    N,
+    NE,
+    E,
+    SE,
+    S,
+    SW,
+    W,
+    NW,
+    /// A vertex of a line or arrow.
+    Point(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Default,
+    Crosshair,
+    Text,
+    Move,
+    Grab,
+    Resize(Handle),
+}
+
+enum Drag {
+    Idle,
+    Create {
+        id: Id,
+        start: Pt,
+    },
+    Pen {
+        id: Id,
+    },
+    Move {
+        start: Pt,
+        start_screen: Pt,
+        orig: Vec<(usize, Arc<Element>)>,
+        moved: bool,
+        clicked: Id,
+        /// Shift-click on a selected element: drop it from the selection on release.
+        toggle_off: bool,
+        /// Plain click on one of several selected: keep only it on release.
+        collapse: bool,
+    },
+    Resize {
+        handle: Handle,
+        start_box: Rect,
+        orig: Vec<(usize, Arc<Element>)>,
+    },
+    Endpoint {
+        index: usize,
+        element: usize,
+    },
+    Marquee {
+        start: Pt,
+        base: BTreeSet<Id>,
+    },
+    Pan {
+        last: Pt,
+    },
+}
+
+pub struct Editor {
+    pub doc: Doc,
+    pub tool: Tool,
+    pub style: Style,
+    pub selection: BTreeSet<Id>,
+    pub view: View,
+    /// The rubber band being dragged, in scene units.
+    pub marquee: Option<Rect>,
+    drag: Drag,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self::new(Scene::new())
+    }
+}
+
+impl Editor {
+    pub fn new(scene: Scene) -> Self {
+        Self {
+            doc: Doc::new(scene),
+            tool: Tool::Select,
+            style: Style::default(),
+            selection: BTreeSet::new(),
+            view: View::default(),
+            marquee: None,
+            drag: Drag::Idle,
+        }
+    }
+
+    pub fn scene(&self) -> &Scene {
+        &self.doc.scene
+    }
+
+    /// A gesture is under way (a drag or an open text box): do not save yet.
+    pub fn busy(&self) -> bool {
+        self.doc.is_open() || !matches!(self.drag, Drag::Idle)
+    }
+
+    fn tol(&self) -> f32 {
+        HIT_SLOP_PX / self.view.zoom
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        self.cancel_gesture();
+        self.tool = tool;
+        if tool != Tool::Select {
+            self.selection.clear();
+        }
+    }
+
+    // ---- view ---------------------------------------------------------------
+
+    pub fn pan(&mut self, dx: f32, dy: f32) {
+        self.view.origin.x -= dx / self.view.zoom;
+        self.view.origin.y -= dy / self.view.zoom;
+    }
+
+    /// Zoom by `factor`, keeping the scene point under `screen` where it is.
+    pub fn zoom_at(&mut self, screen: Pt, factor: f32) {
+        let anchor = self.view.to_scene(screen);
+        self.view.zoom = (self.view.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.view.origin = Pt::new(
+            anchor.x - screen.x / self.view.zoom,
+            anchor.y - screen.y / self.view.zoom,
+        );
+    }
+
+    /// Centre the whole page in a window of `size` pixels, at a zoom that shows it all
+    /// (never magnified past 2x).
+    pub fn fit(&mut self, size: Pt) {
+        let Some(b) = self.doc.scene.bounds().filter(|b| b.w > 0.0 || b.h > 0.0) else {
+            self.view = View::default();
+            return;
+        };
+        let pad = 40.0;
+        let zx = (size.x - 2.0 * pad) / b.w.max(1.0);
+        let zy = (size.y - 2.0 * pad) / b.h.max(1.0);
+        let zoom = zx.min(zy).clamp(MIN_ZOOM, 2.0);
+        let c = b.center();
+        self.view = View {
+            zoom,
+            origin: Pt::new(c.x - size.x / (2.0 * zoom), c.y - size.y / (2.0 * zoom)),
+        };
+    }
+
+    // ---- selection geometry -------------------------------------------------
+
+    /// The box around the selection, in scene units.
+    pub fn selection_bounds(&self) -> Option<Rect> {
+        self.doc
+            .scene
+            .elements
+            .iter()
+            .filter(|e| self.selection.contains(&e.id))
+            .map(|e| e.bounds())
+            .reduce(|a, b| a.union(&b))
+    }
+
+    /// The resize handles to paint and hit, in scene units.
+    pub fn handles(&self) -> Vec<(Handle, Pt)> {
+        if self.tool != Tool::Select || self.selection.is_empty() {
+            return Vec::new();
+        }
+        let mut chosen = self
+            .doc
+            .scene
+            .elements
+            .iter()
+            .filter(|e| self.selection.contains(&e.id));
+        if let (Some(only), None) = (chosen.next(), chosen.next()) {
+            match only.kind {
+                // A line is reshaped by its ends.
+                Kind::Line | Kind::Arrow => {
+                    let last = only.pts.len().saturating_sub(1);
+                    return [0, last]
+                        .into_iter()
+                        .filter_map(|i| only.pts.get(i).map(|p| (Handle::Point(i), *p)))
+                        .collect();
+                }
+                // Text is sized by its font, not dragged.
+                Kind::Text => return Vec::new(),
+                _ => {}
+            }
+        }
+        let Some(b) = self.selection_bounds() else {
+            return Vec::new();
+        };
+        let c = b.center();
+        vec![
+            (Handle::NW, Pt::new(b.x, b.y)),
+            (Handle::N, Pt::new(c.x, b.y)),
+            (Handle::NE, Pt::new(b.right(), b.y)),
+            (Handle::E, Pt::new(b.right(), c.y)),
+            (Handle::SE, Pt::new(b.right(), b.bottom())),
+            (Handle::S, Pt::new(c.x, b.bottom())),
+            (Handle::SW, Pt::new(b.x, b.bottom())),
+            (Handle::W, Pt::new(b.x, c.y)),
+        ]
+    }
+
+    fn handle_at(&self, p: Pt) -> Option<Handle> {
+        let reach = HANDLE_PX / self.view.zoom;
+        self.handles()
+            .into_iter()
+            .find(|(_, at)| at.dist(p) <= reach)
+            .map(|(handle, _)| handle)
+    }
+
+    pub fn hover(&self, screen: Pt) -> Cursor {
+        match self.tool {
+            Tool::Select => {
+                let p = self.view.to_scene(screen);
+                if let Some(handle) = self.handle_at(p) {
+                    Cursor::Resize(handle)
+                } else if self.doc.scene.hit(p, self.tol()).is_some() {
+                    Cursor::Move
+                } else {
+                    Cursor::Default
+                }
+            }
+            Tool::Text => Cursor::Text,
+            _ => Cursor::Crosshair,
+        }
+    }
+
+    // ---- pointer ------------------------------------------------------------
+
+    /// Middle button, or space held: drag the page.
+    pub fn pan_start(&mut self, screen: Pt) {
+        self.cancel_gesture();
+        self.drag = Drag::Pan { last: screen };
+    }
+
+    pub fn pointer_down(&mut self, screen: Pt, mods: Mods, clicks: u32) -> Option<Request> {
+        let p = self.view.to_scene(screen);
+        match self.tool {
+            Tool::Select => self.down_select(p, screen, mods, clicks),
+            Tool::Text => Some(self.begin_text(p)),
+            Tool::Pen => {
+                self.doc.begin();
+                let id = self.add(Kind::Path, |e| e.pts = vec![p]);
+                self.drag = Drag::Pen { id };
+                None
+            }
+            Tool::Line | Tool::Arrow => {
+                self.doc.begin();
+                let kind = if self.tool == Tool::Line {
+                    Kind::Line
+                } else {
+                    Kind::Arrow
+                };
+                let id = self.add(kind, |e| e.pts = vec![p, p]);
+                self.drag = Drag::Create { id, start: p };
+                None
+            }
+            Tool::Rect | Tool::Ellipse | Tool::Diamond => {
+                self.doc.begin();
+                let kind = match self.tool {
+                    Tool::Rect => Kind::Rect,
+                    Tool::Ellipse => Kind::Ellipse,
+                    _ => Kind::Diamond,
+                };
+                let id = self.add(kind, |e| {
+                    e.x = p.x;
+                    e.y = p.y;
+                });
+                self.drag = Drag::Create { id, start: p };
+                None
+            }
+        }
+    }
+
+    fn down_select(&mut self, p: Pt, screen: Pt, mods: Mods, clicks: u32) -> Option<Request> {
+        if let Some(handle) = self.handle_at(p) {
+            return self.start_handle(handle);
+        }
+        match self.doc.scene.hit(p, self.tol()) {
+            Some(id) => {
+                let is_text = self.doc.scene.get(id).is_some_and(|e| e.kind == Kind::Text);
+                if clicks >= 2 && is_text {
+                    self.selection = BTreeSet::from([id]);
+                    self.doc.begin();
+                    return Some(Request::EditText(id));
+                }
+                let already = self.selection.contains(&id);
+                if mods.shift {
+                    if !already {
+                        self.selection.insert(id);
+                    }
+                } else if !already {
+                    self.selection = BTreeSet::from([id]);
+                }
+                let orig = self.selected_with_index();
+                self.drag = Drag::Move {
+                    start: p,
+                    start_screen: screen,
+                    orig,
+                    moved: false,
+                    clicked: id,
+                    toggle_off: mods.shift && already,
+                    collapse: !mods.shift && already && self.selection.len() > 1,
+                };
+                None
+            }
+            None if clicks >= 2 => Some(self.begin_text(p)),
+            None => {
+                if !mods.shift {
+                    self.selection.clear();
+                }
+                self.drag = Drag::Marquee {
+                    start: p,
+                    base: self.selection.clone(),
+                };
+                self.marquee = Some(Rect::new(p.x, p.y, 0.0, 0.0));
+                None
+            }
+        }
+    }
+
+    fn start_handle(&mut self, handle: Handle) -> Option<Request> {
+        match handle {
+            Handle::Point(index) => {
+                let element = self
+                    .doc
+                    .scene
+                    .elements
+                    .iter()
+                    .position(|e| self.selection.contains(&e.id))?;
+                self.doc.begin();
+                self.drag = Drag::Endpoint { index, element };
+            }
+            handle => {
+                let start_box = self.selection_bounds()?;
+                let orig = self.selected_with_index();
+                self.doc.begin();
+                self.drag = Drag::Resize {
+                    handle,
+                    start_box,
+                    orig,
+                };
+            }
+        }
+        None
+    }
+
+    fn selected_with_index(&self) -> Vec<(usize, Arc<Element>)> {
+        self.doc
+            .scene
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| self.selection.contains(&e.id))
+            .map(|(i, e)| (i, Arc::clone(e)))
+            .collect()
+    }
+
+    /// Returns whether anything on screen changed.
+    pub fn pointer_move(&mut self, screen: Pt, mods: Mods) -> bool {
+        let p = self.view.to_scene(screen);
+        let zoom = self.view.zoom;
+        match &mut self.drag {
+            Drag::Idle => false,
+            Drag::Pan { last } => {
+                let (dx, dy) = (screen.x - last.x, screen.y - last.y);
+                *last = screen;
+                self.pan(dx, dy);
+                true
+            }
+            Drag::Create { id, start } => {
+                let (id, start) = (*id, *start);
+                self.update(id, |e| match e.kind {
+                    Kind::Line | Kind::Arrow => {
+                        let end = if mods.shift { snap_angle(start, p) } else { p };
+                        e.pts = vec![start, end];
+                    }
+                    _ => {
+                        let corner = if mods.shift {
+                            square_corner(start, p)
+                        } else {
+                            p
+                        };
+                        let r = Rect::from_corners(start, corner);
+                        (e.x, e.y, e.w, e.h) = (r.x, r.y, r.w, r.h);
+                    }
+                });
+                true
+            }
+            Drag::Pen { id } => {
+                let id = *id;
+                let gap = 1.5 / zoom;
+                self.update(id, |e| {
+                    if e.pts.last().is_none_or(|last| last.dist(p) >= gap) {
+                        e.pts.push(p);
+                    }
+                });
+                true
+            }
+            Drag::Move {
+                start,
+                start_screen,
+                orig,
+                moved,
+                ..
+            } => {
+                if !*moved && start_screen.dist(screen) < DRAG_PX {
+                    return false;
+                }
+                let first = !*moved;
+                *moved = true;
+                let (dx, dy) = (p.x - start.x, p.y - start.y);
+                let orig = orig.clone();
+                if first {
+                    // Checkpoint with the scene exactly as it was before the drag.
+                    self.doc.begin();
+                }
+                for (index, original) in orig {
+                    self.doc.scene.elements[index] = Arc::new(original.translated(dx, dy));
+                }
+                true
+            }
+            Drag::Resize {
+                handle,
+                start_box,
+                orig,
+            } => {
+                let target = resize_box(*handle, *start_box, p, mods.shift);
+                let (start_box, orig) = (*start_box, orig.clone());
+                for (index, original) in orig {
+                    self.doc.scene.elements[index] =
+                        Arc::new(map_into(&original, start_box, target));
+                }
+                true
+            }
+            Drag::Endpoint { index, element } => {
+                let (index, element) = (*index, *element);
+                let e = Arc::make_mut(&mut self.doc.scene.elements[element]);
+                let other = e.pts.get(if index == 0 { 1 } else { 0 }).copied();
+                if let Some(slot) = e.pts.get_mut(index) {
+                    *slot = match (mods.shift, other) {
+                        (true, Some(other)) => snap_angle(other, p),
+                        _ => p,
+                    };
+                }
+                true
+            }
+            Drag::Marquee { start, base } => {
+                let rect = Rect::from_corners(*start, p);
+                let mut chosen = base.clone();
+                chosen.extend(
+                    self.doc
+                        .scene
+                        .elements
+                        .iter()
+                        .filter(|e| rect.contains_rect(&e.bounds()))
+                        .map(|e| e.id),
+                );
+                self.marquee = Some(rect);
+                self.selection = chosen;
+                true
+            }
+        }
+    }
+
+    pub fn pointer_up(&mut self, screen: Pt, _mods: Mods) -> Option<Request> {
+        let zoom = self.view.zoom;
+        match std::mem::replace(&mut self.drag, Drag::Idle) {
+            Drag::Idle | Drag::Pan { .. } => {}
+            Drag::Create { id, start } => {
+                let e = self.doc.scene.get(id)?;
+                let tiny = match e.kind {
+                    Kind::Line | Kind::Arrow => e
+                        .pts
+                        .first()
+                        .zip(e.pts.last())
+                        .is_none_or(|(a, b)| a.dist(*b) * zoom < MIN_BOX_PX),
+                    _ => e.w * zoom < MIN_BOX_PX && e.h * zoom < MIN_BOX_PX,
+                };
+                if tiny && matches!(e.kind, Kind::Line | Kind::Arrow) {
+                    self.doc.cancel();
+                } else {
+                    if tiny {
+                        // A click, not a drag: drop a ready-sized shape under the pointer.
+                        self.update(id, |e| {
+                            e.w = CLICK_BOX.0;
+                            e.h = CLICK_BOX.1;
+                            e.x = start.x - e.w / 2.0;
+                            e.y = start.y - e.h / 2.0;
+                        });
+                    }
+                    self.doc.commit();
+                    self.selection = BTreeSet::from([id]);
+                    self.tool = Tool::Select;
+                }
+            }
+            Drag::Pen { id } => {
+                let epsilon = 0.5 / zoom;
+                self.update(id, |e| e.pts = simplify(&e.pts, epsilon));
+                self.doc.commit();
+            }
+            Drag::Move {
+                moved,
+                clicked,
+                toggle_off,
+                collapse,
+                ..
+            } => {
+                if moved {
+                    self.doc.commit();
+                } else if toggle_off {
+                    self.selection.remove(&clicked);
+                } else if collapse {
+                    self.selection = BTreeSet::from([clicked]);
+                }
+            }
+            Drag::Resize { .. } | Drag::Endpoint { .. } => self.doc.commit(),
+            Drag::Marquee { .. } => self.marquee = None,
+        }
+        let _ = screen;
+        None
+    }
+
+    /// Abandon whatever is being dragged, putting the page back.
+    pub fn cancel_gesture(&mut self) {
+        if !matches!(
+            self.drag,
+            Drag::Idle | Drag::Pan { .. } | Drag::Marquee { .. }
+        ) {
+            self.doc.cancel();
+        }
+        self.drag = Drag::Idle;
+        self.marquee = None;
+        self.drop_missing();
+    }
+
+    // ---- text ---------------------------------------------------------------
+
+    fn begin_text(&mut self, at: Pt) -> Request {
+        self.doc.begin();
+        let id = self.add(Kind::Text, |e| {
+            e.x = at.x;
+            e.y = at.y;
+        });
+        self.selection = BTreeSet::from([id]);
+        Request::EditText(id)
+    }
+
+    pub fn text_of(&self, id: Id) -> Option<&str> {
+        self.doc.scene.get(id).map(|e| e.text.as_str())
+    }
+
+    /// Where a text element's box starts, for placing the input over it.
+    pub fn bounds_of(&self, id: Id) -> Option<Rect> {
+        self.doc.scene.get(id).map(Element::bounds)
+    }
+
+    /// The text box was confirmed. Blank text removes the element.
+    pub fn finish_text(&mut self, id: Id, text: &str) {
+        if text.trim().is_empty() {
+            self.doc.scene.remove(&BTreeSet::from([id]));
+            self.selection.remove(&id);
+        } else {
+            self.update(id, |e| e.text = text.trim_end().to_owned());
+        }
+        self.doc.commit();
+        self.tool = Tool::Select;
+    }
+
+    /// The text box was dismissed: a new box vanishes, an old one keeps its text.
+    pub fn cancel_text(&mut self) {
+        self.doc.cancel();
+        self.drop_missing();
+        self.tool = Tool::Select;
+    }
+
+    // ---- commands -----------------------------------------------------------
+
+    pub fn select_all(&mut self) {
+        self.selection = self.doc.scene.elements.iter().map(|e| e.id).collect();
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let ids = std::mem::take(&mut self.selection);
+        self.doc.edit(|scene| scene.remove(&ids));
+    }
+
+    pub fn duplicate_selected(&mut self) {
+        let copies: Vec<Element> = self
+            .doc
+            .scene
+            .elements
+            .iter()
+            .filter(|e| self.selection.contains(&e.id))
+            .map(|e| e.translated(DUPLICATE_OFFSET, DUPLICATE_OFFSET))
+            .collect();
+        if copies.is_empty() {
+            return;
+        }
+        let mut ids = BTreeSet::new();
+        self.doc.edit(|scene| {
+            for copy in copies {
+                ids.insert(scene.add(copy));
+            }
+        });
+        self.selection = ids;
+    }
+
+    pub fn nudge(&mut self, dx: f32, dy: f32) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
+            for e in &mut scene.elements {
+                if selected.contains(&e.id) {
+                    *e = Arc::new(e.translated(dx, dy));
+                }
+            }
+        });
+    }
+
+    /// Reorder the selection to the front, or to the back, keeping its own order.
+    pub fn restack(&mut self, front: bool) {
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
+            let (mut chosen, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut scene.elements)
+                .into_iter()
+                .partition(|e| selected.contains(&e.id));
+            scene.elements = if front {
+                rest.append(&mut chosen);
+                rest
+            } else {
+                chosen.append(&mut rest);
+                chosen
+            };
+        });
+    }
+
+    pub fn set_color(&mut self, color: u8) {
+        self.style.color = color;
+        self.restyle(|e| e.color = color);
+    }
+
+    pub fn set_size(&mut self, size: u8) {
+        self.style.size = size;
+        self.restyle(|e| e.size = size);
+    }
+
+    pub fn toggle_fill(&mut self) {
+        let fill = !self.style.fill;
+        self.style.fill = fill;
+        self.restyle(|e| {
+            if e.is_boxy() {
+                e.fill = fill;
+            }
+        });
+    }
+
+    fn restyle(&mut self, change: impl Fn(&mut Element)) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
+            for e in &mut scene.elements {
+                if selected.contains(&e.id) {
+                    change(Arc::make_mut(e));
+                }
+            }
+        });
+    }
+
+    pub fn undo(&mut self) {
+        self.cancel_gesture();
+        self.doc.undo();
+        self.drop_missing();
+    }
+
+    pub fn redo(&mut self) {
+        self.cancel_gesture();
+        self.doc.redo();
+        self.drop_missing();
+    }
+
+    /// Keep the selection to elements that still exist.
+    fn drop_missing(&mut self) {
+        let alive: BTreeSet<Id> = self.doc.scene.elements.iter().map(|e| e.id).collect();
+        self.selection.retain(|id| alive.contains(id));
+    }
+
+    /// A key by name (`"v"`, `"delete"`, `"left"`…), as the window reports it.
+    pub fn key(&mut self, key: &str, mods: Mods) -> Keyed {
+        if mods.ctrl {
+            match key {
+                "a" => self.select_all(),
+                "d" => self.duplicate_selected(),
+                "z" if mods.shift => self.redo(),
+                "z" => self.undo(),
+                "y" => self.redo(),
+                "]" => self.restack(true),
+                "[" => self.restack(false),
+                _ => return Keyed::Ignored,
+            }
+            return Keyed::Handled;
+        }
+        let step = if mods.shift { 10.0 } else { 1.0 };
+        match key {
+            "v" | "1" if !mods.shift => self.set_tool(Tool::Select),
+            "r" | "2" => self.set_tool(Tool::Rect),
+            "d" | "3" => self.set_tool(Tool::Diamond),
+            "o" | "4" => self.set_tool(Tool::Ellipse),
+            "a" | "5" => self.set_tool(Tool::Arrow),
+            "l" | "6" => self.set_tool(Tool::Line),
+            "p" | "7" => self.set_tool(Tool::Pen),
+            "t" | "8" => self.set_tool(Tool::Text),
+            "1" => return Keyed::Request(Request::Fit),
+            "escape" => {
+                if self.busy() {
+                    self.cancel_gesture();
+                } else if self.tool != Tool::Select {
+                    self.tool = Tool::Select;
+                } else {
+                    self.selection.clear();
+                }
+            }
+            "delete" | "backspace" => self.delete_selected(),
+            "left" => self.nudge(-step, 0.0),
+            "right" => self.nudge(step, 0.0),
+            "up" => self.nudge(0.0, -step),
+            "down" => self.nudge(0.0, step),
+            _ => return Keyed::Ignored,
+        }
+        Keyed::Handled
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    fn add(&mut self, kind: Kind, init: impl FnOnce(&mut Element)) -> Id {
+        let mut e = Element {
+            kind,
+            color: self.style.color,
+            size: self.style.size,
+            fill: self.style.fill && matches!(kind, Kind::Rect | Kind::Ellipse | Kind::Diamond),
+            ..Element::default()
+        };
+        init(&mut e);
+        self.doc.scene.add(e)
+    }
+
+    fn update(&mut self, id: Id, change: impl FnOnce(&mut Element)) {
+        if let Some(index) = self.doc.scene.index_of(id) {
+            change(Arc::make_mut(&mut self.doc.scene.elements[index]));
+        }
+    }
+}
+
+/// `end` on the nearest 45-degree line through `start`.
+fn snap_angle(start: Pt, end: Pt) -> Pt {
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
+    let step = std::f32::consts::FRAC_PI_4;
+    let angle = (dy.atan2(dx) / step).round() * step;
+    let length = dx.hypot(dy);
+    Pt::new(
+        start.x + length * angle.cos(),
+        start.y + length * angle.sin(),
+    )
+}
+
+/// The corner that makes a square from `start` towards `end`.
+fn square_corner(start: Pt, end: Pt) -> Pt {
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
+    let side = dx.abs().max(dy.abs());
+    Pt::new(
+        start.x + side * if dx < 0.0 { -1.0 } else { 1.0 },
+        start.y + side * if dy < 0.0 { -1.0 } else { 1.0 },
+    )
+}
+
+/// The box a resize handle drags to. The opposite side stays put; a box cannot be
+/// turned inside out, only shrunk to `MIN_SIZE`.
+fn resize_box(handle: Handle, start: Rect, p: Pt, keep_ratio: bool) -> Rect {
+    let (mut left, mut right, mut top, mut bottom) =
+        (start.x, start.right(), start.y, start.bottom());
+    let west = matches!(handle, Handle::W | Handle::NW | Handle::SW);
+    let east = matches!(handle, Handle::E | Handle::NE | Handle::SE);
+    let north = matches!(handle, Handle::N | Handle::NE | Handle::NW);
+    let south = matches!(handle, Handle::S | Handle::SE | Handle::SW);
+    if west {
+        left = p.x.min(right - MIN_SIZE);
+    }
+    if east {
+        right = p.x.max(left + MIN_SIZE);
+    }
+    if north {
+        top = p.y.min(bottom - MIN_SIZE);
+    }
+    if south {
+        bottom = p.y.max(top + MIN_SIZE);
+    }
+    if keep_ratio && start.w > 0.0 && start.h > 0.0 && (west || east) && (north || south) {
+        let scale = ((right - left) / start.w).max((bottom - top) / start.h);
+        let (w, h) = (start.w * scale, start.h * scale);
+        if west {
+            left = right - w;
+        } else {
+            right = left + w;
+        }
+        if north {
+            top = bottom - h;
+        } else {
+            bottom = top + h;
+        }
+    }
+    Rect::new(left, top, right - left, bottom - top)
+}
+
+/// `e` carried from `old` (the selection box) into `new`.
+fn map_into(e: &Element, old: Rect, new: Rect) -> Element {
+    let (sx, sy) = (
+        if old.w > 0.0 { new.w / old.w } else { 1.0 },
+        if old.h > 0.0 { new.h / old.h } else { 1.0 },
+    );
+    let map_x = |x: f32| new.x + (x - old.x) * sx;
+    let map_y = |y: f32| new.y + (y - old.y) * sy;
+    let mut out = e.clone();
+    out.x = map_x(e.x);
+    out.y = map_y(e.y);
+    if e.kind != Kind::Text {
+        out.w = e.w * sx;
+        out.h = e.h * sy;
+    }
+    for p in &mut out.pts {
+        *p = Pt::new(map_x(p.x), map_y(p.y));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: Mods = Mods {
+        shift: false,
+        ctrl: false,
+    };
+    const SHIFT: Mods = Mods {
+        shift: true,
+        ctrl: false,
+    };
+    const CTRL: Mods = Mods {
+        shift: false,
+        ctrl: true,
+    };
+
+    fn at(x: f32, y: f32) -> Pt {
+        Pt::new(x, y)
+    }
+
+    fn drag(ed: &mut Editor, from: Pt, to: Pt) {
+        ed.pointer_down(from, NONE, 1);
+        ed.pointer_move(to, NONE);
+        ed.pointer_up(to, NONE);
+    }
+
+    fn with_rect() -> (Editor, Id) {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(10.0, 10.0), at(110.0, 70.0));
+        let id = ed.scene().elements[0].id;
+        (ed, id)
+    }
+
+    #[test]
+    fn dragging_a_rect_makes_one_and_selects_it() {
+        let (ed, id) = with_rect();
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.x, e.y, e.w, e.h), (10.0, 10.0, 100.0, 60.0));
+        assert_eq!(ed.selection, BTreeSet::from([id]));
+        assert_eq!(ed.tool, Tool::Select);
+        assert!(ed.doc.can_undo());
+    }
+
+    #[test]
+    fn a_click_with_a_shape_tool_drops_a_ready_sized_shape() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Ellipse);
+        ed.pointer_down(at(200.0, 100.0), NONE, 1);
+        ed.pointer_up(at(200.0, 100.0), NONE);
+        let e = &ed.scene().elements[0];
+        assert_eq!((e.w, e.h), CLICK_BOX);
+        assert_eq!(e.bounds().center(), at(200.0, 100.0));
+    }
+
+    #[test]
+    fn a_click_with_a_line_tool_makes_nothing() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Arrow);
+        ed.pointer_down(at(5.0, 5.0), NONE, 1);
+        ed.pointer_up(at(5.0, 5.0), NONE);
+        assert!(ed.scene().is_empty());
+        assert!(!ed.doc.can_undo());
+    }
+
+    #[test]
+    fn shift_makes_squares_and_straight_lines() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Rect);
+        ed.pointer_down(at(0.0, 0.0), SHIFT, 1);
+        ed.pointer_move(at(80.0, 30.0), SHIFT);
+        ed.pointer_up(at(80.0, 30.0), SHIFT);
+        let e = &ed.scene().elements[0];
+        assert_eq!((e.w, e.h), (80.0, 80.0));
+
+        ed.set_tool(Tool::Line);
+        ed.pointer_down(at(0.0, 0.0), SHIFT, 1);
+        ed.pointer_move(at(100.0, 8.0), SHIFT);
+        ed.pointer_up(at(100.0, 8.0), SHIFT);
+        let line = &ed.scene().elements[1];
+        assert!(line.pts[1].y.abs() < 0.01, "snapped to horizontal");
+    }
+
+    #[test]
+    fn moving_is_one_undo_step() {
+        let (mut ed, id) = with_rect();
+        // The top edge, away from the handles at the corners and midpoints.
+        drag(&mut ed, at(30.0, 10.0), at(60.0, 50.0));
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.x, e.y), (40.0, 50.0));
+        ed.undo();
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.x, e.y), (10.0, 10.0));
+        ed.redo();
+        assert_eq!(ed.scene().get(id).expect("exists").x, 40.0);
+    }
+
+    #[test]
+    fn a_tiny_wobble_is_a_click_not_a_move() {
+        let (mut ed, id) = with_rect();
+        let steps = ed.doc.can_undo();
+        drag(&mut ed, at(30.0, 10.0), at(31.0, 11.0));
+        assert_eq!(ed.scene().get(id).expect("exists").x, 10.0);
+        assert_eq!(ed.doc.can_undo(), steps);
+    }
+
+    #[test]
+    fn click_selects_and_empty_click_clears() {
+        let (mut ed, id) = with_rect();
+        ed.selection.clear();
+        ed.pointer_down(at(60.0, 10.0), NONE, 1);
+        ed.pointer_up(at(60.0, 10.0), NONE);
+        assert_eq!(ed.selection, BTreeSet::from([id]));
+        ed.pointer_down(at(400.0, 400.0), NONE, 1);
+        ed.pointer_up(at(400.0, 400.0), NONE);
+        assert!(ed.selection.is_empty());
+    }
+
+    #[test]
+    fn shift_click_adds_and_removes() {
+        let (mut ed, a) = with_rect();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(200.0, 200.0), at(260.0, 260.0));
+        let b = ed.scene().elements[1].id;
+        assert_eq!(ed.selection, BTreeSet::from([b]));
+        ed.pointer_down(at(60.0, 10.0), SHIFT, 1);
+        ed.pointer_up(at(60.0, 10.0), SHIFT);
+        assert_eq!(ed.selection, BTreeSet::from([a, b]));
+        ed.pointer_down(at(60.0, 10.0), SHIFT, 1);
+        ed.pointer_up(at(60.0, 10.0), SHIFT);
+        assert_eq!(ed.selection, BTreeSet::from([b]));
+    }
+
+    #[test]
+    fn marquee_selects_what_it_contains() {
+        let (mut ed, a) = with_rect();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(300.0, 300.0), at(340.0, 340.0));
+        ed.selection.clear();
+        ed.pointer_down(at(-10.0, -10.0), NONE, 1);
+        ed.pointer_move(at(150.0, 100.0), NONE);
+        assert!(ed.marquee.is_some());
+        ed.pointer_up(at(150.0, 100.0), NONE);
+        assert_eq!(ed.selection, BTreeSet::from([a]));
+        assert!(ed.marquee.is_none());
+    }
+
+    #[test]
+    fn resizing_from_a_corner_keeps_the_opposite_one() {
+        let (mut ed, id) = with_rect();
+        drag(&mut ed, at(110.0, 70.0), at(210.0, 170.0));
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.x, e.y, e.w, e.h), (10.0, 10.0, 200.0, 160.0));
+        // It cannot be turned inside out.
+        drag(&mut ed, at(210.0, 170.0), at(-50.0, -50.0));
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.x, e.y), (10.0, 10.0));
+        assert_eq!((e.w, e.h), (MIN_SIZE, MIN_SIZE));
+    }
+
+    #[test]
+    fn resizing_several_scales_them_together() {
+        let (mut ed, a) = with_rect();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(110.0, 70.0), at(210.0, 130.0));
+        ed.select_all();
+        // Selection is (10,10)-(210,130); double its width.
+        drag(&mut ed, at(210.0, 70.0), at(410.0, 70.0));
+        let first = ed.scene().get(a).expect("exists");
+        assert_eq!((first.x, first.w), (10.0, 200.0));
+        let second = &ed.scene().elements[1];
+        assert_eq!((second.x, second.w), (210.0, 200.0));
+    }
+
+    #[test]
+    fn a_line_is_reshaped_by_its_ends() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Line);
+        drag(&mut ed, at(0.0, 0.0), at(100.0, 0.0));
+        assert_eq!(ed.handles().len(), 2);
+        drag(&mut ed, at(100.0, 0.0), at(100.0, 50.0));
+        let line = &ed.scene().elements[0];
+        assert_eq!(line.pts, vec![at(0.0, 0.0), at(100.0, 50.0)]);
+    }
+
+    #[test]
+    fn the_pen_thins_its_points() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Pen);
+        ed.pointer_down(at(0.0, 0.0), NONE, 1);
+        for i in 1..=200 {
+            ed.pointer_move(at(i as f32, 0.0), NONE);
+        }
+        ed.pointer_up(at(200.0, 0.0), NONE);
+        let stroke = &ed.scene().elements[0];
+        assert_eq!(stroke.kind, Kind::Path);
+        assert_eq!(stroke.pts.len(), 2);
+        assert_eq!(ed.tool, Tool::Pen, "the pen stays picked");
+    }
+
+    #[test]
+    fn text_flow() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Text);
+        let Some(Request::EditText(id)) = ed.pointer_down(at(30.0, 40.0), NONE, 1) else {
+            panic!("the text tool asks for an input");
+        };
+        assert!(ed.busy(), "saving waits for the input");
+        ed.finish_text(id, "hello");
+        assert_eq!(ed.text_of(id), Some("hello"));
+        assert!(!ed.busy());
+        assert_eq!(ed.tool, Tool::Select);
+
+        // Double-click edits; a blank answer deletes.
+        let Some(Request::EditText(again)) = ed.pointer_down(at(31.0, 41.0), NONE, 2) else {
+            panic!("double-click edits text");
+        };
+        assert_eq!(again, id);
+        ed.finish_text(id, "  ");
+        assert!(ed.scene().is_empty());
+        ed.undo();
+        assert_eq!(ed.text_of(id), Some("hello"));
+    }
+
+    #[test]
+    fn cancelling_a_new_text_leaves_nothing() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Text);
+        ed.pointer_down(at(0.0, 0.0), NONE, 1);
+        ed.cancel_text();
+        assert!(ed.scene().is_empty());
+        assert!(!ed.doc.can_undo());
+        assert!(ed.selection.is_empty());
+    }
+
+    #[test]
+    fn double_click_on_empty_page_starts_a_text() {
+        let mut ed = Editor::default();
+        assert!(matches!(
+            ed.pointer_down(at(10.0, 10.0), NONE, 2),
+            Some(Request::EditText(_))
+        ));
+    }
+
+    #[test]
+    fn delete_duplicate_and_nudge() {
+        let (mut ed, id) = with_rect();
+        ed.key("right", SHIFT);
+        assert_eq!(ed.scene().get(id).expect("exists").x, 20.0);
+        ed.key("d", CTRL);
+        assert_eq!(ed.scene().elements.len(), 2);
+        assert_eq!(ed.selection.len(), 1);
+        assert!(!ed.selection.contains(&id), "the copy is selected");
+        ed.key("delete", NONE);
+        assert_eq!(ed.scene().elements.len(), 1);
+        ed.key("z", CTRL);
+        assert_eq!(ed.scene().elements.len(), 2);
+    }
+
+    #[test]
+    fn style_changes_hit_the_selection_and_the_next_shape() {
+        let (mut ed, id) = with_rect();
+        ed.set_color(4);
+        ed.toggle_fill();
+        let e = ed.scene().get(id).expect("exists");
+        assert_eq!((e.color, e.fill), (4, true));
+        ed.set_tool(Tool::Ellipse);
+        drag(&mut ed, at(300.0, 300.0), at(360.0, 340.0));
+        let next = ed.scene().elements.last().expect("one");
+        assert_eq!((next.color, next.fill), (4, true));
+    }
+
+    #[test]
+    fn restack_moves_the_selection() {
+        let (mut ed, a) = with_rect();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(300.0, 300.0), at(340.0, 340.0));
+        ed.selection = BTreeSet::from([a]);
+        ed.key("]", CTRL);
+        assert_eq!(ed.scene().elements.last().expect("one").id, a);
+        ed.key("[", CTRL);
+        assert_eq!(ed.scene().elements[0].id, a);
+    }
+
+    #[test]
+    fn keys_pick_tools_and_escape_backs_out() {
+        let mut ed = Editor::default();
+        assert_eq!(ed.key("r", NONE), Keyed::Handled);
+        assert_eq!(ed.tool, Tool::Rect);
+        ed.key("escape", NONE);
+        assert_eq!(ed.tool, Tool::Select);
+        assert_eq!(ed.key("1", SHIFT), Keyed::Request(Request::Fit));
+        assert_eq!(ed.key("q", NONE), Keyed::Ignored);
+    }
+
+    #[test]
+    fn escape_cancels_a_drag() {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Rect);
+        ed.pointer_down(at(0.0, 0.0), NONE, 1);
+        ed.pointer_move(at(50.0, 50.0), NONE);
+        assert!(ed.busy());
+        ed.key("escape", NONE);
+        assert!(ed.scene().is_empty());
+        assert!(!ed.busy());
+    }
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_pointer() {
+        let mut ed = Editor::default();
+        let before = ed.view.to_scene(at(300.0, 200.0));
+        ed.zoom_at(at(300.0, 200.0), 2.0);
+        let after = ed.view.to_scene(at(300.0, 200.0));
+        assert!(before.dist(after) < 1e-3);
+        assert_eq!(ed.view.zoom, 2.0);
+        for _ in 0..50 {
+            ed.zoom_at(at(0.0, 0.0), 2.0);
+        }
+        assert_eq!(ed.view.zoom, MAX_ZOOM);
+    }
+
+    #[test]
+    fn pan_moves_the_page_with_the_pointer() {
+        let mut ed = Editor::default();
+        ed.pan_start(at(100.0, 100.0));
+        ed.pointer_move(at(130.0, 90.0), NONE);
+        ed.pointer_up(at(130.0, 90.0), NONE);
+        assert_eq!(ed.view.origin, at(-30.0, 10.0));
+    }
+
+    #[test]
+    fn fit_shows_the_whole_page() {
+        let (mut ed, _) = with_rect();
+        ed.fit(at(800.0, 600.0));
+        let corner = ed.view.to_screen(at(110.0, 70.0));
+        assert!((0.0..=800.0).contains(&corner.x) && (0.0..=600.0).contains(&corner.y));
+        let mut empty = Editor::default();
+        empty.fit(at(800.0, 600.0));
+        assert_eq!(empty.view, View::default());
+    }
+
+    #[test]
+    fn handles_follow_the_zoom_for_hit_testing() {
+        let (mut ed, id) = with_rect();
+        ed.zoom_at(at(0.0, 0.0), 4.0);
+        // The SE corner is at screen (440, 280); 8px away still grabs it.
+        let corner = ed.view.to_screen(at(110.0, 70.0));
+        assert_eq!(
+            ed.hover(at(corner.x + 5.0, corner.y)),
+            Cursor::Resize(Handle::SE)
+        );
+        assert_eq!(ed.hover(at(corner.x + 60.0, corner.y)), Cursor::Default);
+        let _ = id;
+    }
+}
