@@ -2,9 +2,9 @@
 id: M35-005
 title: Drawing: performance, RAM and evidence
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-004]
-branch: ""
+branch: "task/M35-005-drawing-performance"
 ---
 
 ## Goal
