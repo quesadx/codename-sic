@@ -239,20 +239,28 @@ so zoom scales the whole app.
   and click paths.
 - Math (D-0060) renders in Live mode in the note's text colour, display blocks at 1.21×
   the note size. The math form is the event form's twin over the note: title `Math
-  block`, `Edit math block` or `Edit inline formula`; a mono LaTeX source (3 to 10 lines,
-  focused); a bordered preview on the content fill that shrinks a wide formula to fit and
-  dims the last good one to 35% while the draft does not typeset; one 12px status line
-  under it (the parser's sentence in the danger colour, else a muted hint: Tab and
-  Ctrl/Cmd+Enter); then the gallery: six text tabs (Structures, Greek, Operators,
-  Relations, Arrows, Accents) over a wrapping grid; the form's fields scroll as one when
-  the window is short of 2.5rem ghost buttons.
-  Structures and accents show their own typeset face with empty boxes; symbols show the
-  glyph; every button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only
-  when editing, `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter
-  commits, Enter is a newline, Escape cancels, the backdrop does not dismiss. A click on
-  a formula opens the form; an arrow or word-jump steps past it. Right-clicking a block
-  offers `Edit math…` and `Copy LaTeX`; the note's right-click menu has `Insert math
-  block` under `Turn into`.
+  block`, `Edit math block` or `Edit inline formula`. First the visual editor, focused:
+  the typeset formula on the content fill, bordered in the accent while it has focus, a
+  thin accent caret and a muted `□` for each empty box; a wide formula shrinks to fit,
+  and while the LaTeX does not typeset the last good picture dims to 35%. Typing fills
+  boxes the way Word's equation editor does: `/` makes a fraction of the term before it
+  (dropping its parentheses), `^` and `_` scripts, `\name` then Space a symbol or
+  structure, `<=` `>=` `!=` `->` `=>` `+-` their symbols; arrows walk into and out of
+  boxes, Up/Down move between stacked ones, Tab / Shift+Tab go to the next or previous
+  box, Home/End to the ends of a box, Backspace removes an empty structure and steps
+  into a full one, a click puts the caret in the box under it. Inside a matrix, cases or
+  aligned block a row of ghost buttons adds and removes rows and columns, and Enter adds
+  a row. Under it, the LaTeX source in mono (2 to 8 lines); either edits the other. Then
+  one 12px status line (the parser's sentence in the danger colour, else a muted hint),
+  six text tabs (Structures, Greek, Operators, Relations, Arrows, Accents) and the
+  gallery's wrapping grid of 2.5rem ghost buttons, inserting into whichever of the two
+  was used last; the fields scroll as one when the window is short. Structures and
+  accents show their own typeset face with empty boxes; symbols show the glyph; every
+  button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only when editing,
+  `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter commits, Escape
+  cancels, the backdrop does not dismiss. A click on a formula opens the form; an arrow
+  or word-jump steps past it. Right-clicking a block offers `Edit math…` and `Copy
+  LaTeX`; the note's right-click menu has `Insert math block` under `Turn into`.
 - Empty content states carry their next step: no note offers New note and Go to note, an
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no

@@ -49,3 +49,15 @@ structural editor (several sessions, and zorite's seat protocol for it is unused
   a large operator inline is drawn in display style.
 - A fourth zorite delta to re-apply on a bump; drop it when upstream ships an insert hook
   and the pointer flag.
+
+## Update 2026-12-15 (M33-002)
+
+The user asked for a Word-style editor for people who do not know LaTeX, so the 2-D
+structural editor rejected above was built after all, without a new dependency and
+without zorite's in-place seat: the form's preview became the editor. `math_tree.rs`
+parses LaTeX into rows of atoms and boxes and writes it back; the caret and empty boxes
+are LaTeX decorations typeset by the same `ratex` path, and a click is mapped by a
+second layout that colours atom `n` with `#n`. The LaTeX source box stays beside it and
+the two stay in sync. LaTeX the tree cannot model is kept as raw atoms. Empty grid cells
+are written `{}` (and padded at render), because ratex drops a last row ending in an
+empty cell.

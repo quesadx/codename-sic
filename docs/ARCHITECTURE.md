@@ -91,6 +91,10 @@ as notes.
   rasterises it at 2×, and one cache keyed by source serves every editor and the form
   (cleared on a theme or zoom change). The math form (`math_form.rs`, gallery in
   `math_palette.rs`) writes plain `$$…$$` through the editor's `replace_range` (D-0060).
+  Its visual editor is `math_tree.rs`: LaTeX parsed into rows of atoms and boxes (what it
+  cannot model stays raw), a caret and Word-style edits, written back as LaTeX. The
+  caret and empty boxes are drawn by typesetting decorated LaTeX; a click is mapped by a
+  second layout in which atom `n` is coloured `#n`, read back from ratex's display list.
 
 ## Where things are in `app-ui`
 
@@ -98,7 +102,8 @@ as notes.
 `tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
 (`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `math.rs`,
-`math_form.rs` and `math_palette.rs` (typeset formulas and the math form), `tree.rs` and
+`math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
+and its visual editor), `tree.rs` and
 `sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave),
 `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
