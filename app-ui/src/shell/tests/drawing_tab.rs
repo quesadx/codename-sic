@@ -390,3 +390,85 @@ fn keys_pick_tools_and_ctrl_s_saves_now(cx: &mut TestAppContext) {
     .expect("keys");
     assert_eq!(read_scene(temp.path(), "keys.svg").scene.elements.len(), 1);
 }
+
+#[gpui_kit::test]
+fn the_everyday_keys_undo_redo_delete_duplicate_and_restyle(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "edit", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    let count = |shell: &Entity<Shell>, cx: &mut gpui_kit::App| {
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").scene().elements.len()
+        })
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        draw_rect(&shell, cx);
+        assert_eq!(count(&shell, cx), 1);
+        window.press("ctrl-d", cx);
+        assert_eq!(count(&shell, cx), 2, "ctrl-d duplicates the selection");
+        window.press("ctrl-z", cx);
+        assert_eq!(count(&shell, cx), 1, "ctrl-z undoes");
+        window.press("ctrl-shift-z", cx);
+        assert_eq!(count(&shell, cx), 2, "ctrl-shift-z redoes");
+        window.press("ctrl-a", cx);
+        window.press("delete", cx);
+        assert_eq!(count(&shell, cx), 0, "delete removes the selection");
+        window.press("ctrl-z", cx);
+        assert_eq!(count(&shell, cx), 2, "and undo brings it back");
+        window.press("ctrl-a", cx);
+        window.press("right", cx);
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            assert_eq!(editor.scene().elements[0].x, 11.0, "an arrow key nudges");
+            editor.set_color(4);
+            editor.set_size(2);
+            let e = &editor.scene().elements[0];
+            assert_eq!((e.color, e.size), (4, 2));
+        });
+        // The tool keys work from the keyboard alone.
+        window.press("o", cx);
+        shell.update(cx, |shell, _| {
+            assert_eq!(shell.drawing_editor().expect("open").tool, Tool::Ellipse);
+        });
+        window.press("escape", cx);
+        shell.update(cx, |shell, _| {
+            assert_eq!(shell.drawing_editor().expect("open").tool, Tool::Select);
+        });
+    })
+    .expect("keys");
+}
+
+#[gpui_kit::test]
+fn tool_and_style_buttons_drive_the_editor(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, "buttons", window, cx)
+    })
+    .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tool-pen", cx);
+        shell.update(cx, |shell, _| {
+            assert_eq!(shell.drawing_editor().expect("open").tool, Tool::Pen);
+        });
+        window.click("color-4", cx);
+        window.click("size-2", cx);
+        window.click("drawing-fill", cx);
+        shell.update(cx, |shell, _| {
+            let style = shell.drawing_editor().expect("open").style;
+            assert_eq!((style.color, style.size, style.fill), (4, 2, true));
+        });
+        assert!(window.try_find("drawing-undo").is_some());
+        assert!(window.try_find("zoom-fit").is_some());
+    })
+    .expect("buttons");
+}
