@@ -51,6 +51,7 @@ fn element() -> impl Strategy<Value = Element> {
                     e.fill = fill;
                     // Labels and rounded corners are stored on any box.
                     e.round = !fill;
+                    e.group = fill.then_some(u32::from(color) + 1);
                     if w % 2 == 0 {
                         e.text = text;
                     }

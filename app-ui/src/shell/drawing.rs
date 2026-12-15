@@ -10,8 +10,8 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
+use app_draw::{Align, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, View};
 use app_draw::{Cursor as DrawCursor, Editor, Element, Handle, Id as DrawId, Keyed, Kind, Mods};
-use app_draw::{PALETTE, ParseError, Pt, Rect, Request, Tool, View};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::{
     Bounds, CursorStyle, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -706,7 +706,6 @@ impl Shell {
         // Clicking away from a text box confirms it.
         self.commit_drawing_text(index, cx);
         let ctrl = event.modifiers.control || event.modifiers.platform;
-        let _ = ctrl;
         let shift = event.modifiers.shift;
         let Some(open) = self.selected_open() else {
             return;
@@ -718,9 +717,9 @@ impl Shell {
             open.editor.pan_start(at);
             return;
         }
-        let request =
-            open.editor
-                .pointer_down(at, Mods { shift, ctrl: false }, event.click_count as u32);
+        let request = open
+            .editor
+            .pointer_down(at, Mods { shift, ctrl }, event.click_count as u32);
         self.handle_request(request, window, cx);
         cx.notify();
     }
@@ -732,6 +731,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let shift = event.modifiers.shift;
+        let ctrl = event.modifiers.control || event.modifiers.platform;
         let pressed = event.pressed_button.is_some();
         let Some(open) = self.selected_open() else {
             return;
@@ -746,7 +746,7 @@ impl Shell {
             open.editor.pointer_up(at, Mods::default());
             changed = true;
         } else if pressed {
-            changed = open.editor.pointer_move(at, Mods { shift, ctrl: false });
+            changed = open.editor.pointer_move(at, Mods { shift, ctrl });
         }
         // A hover repaints the whole page, so it does so only when the cursor changes.
         let cursor = open.editor.hover(at);
@@ -763,13 +763,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let shift = event.modifiers.shift;
+        let ctrl = event.modifiers.control || event.modifiers.platform;
         let Some(open) = self.selected_open() else {
             return;
         };
         let Some(at) = open.local(event.position) else {
             return;
         };
-        let request = open.editor.pointer_up(at, Mods { shift, ctrl: false });
+        let request = open.editor.pointer_up(at, Mods { shift, ctrl });
         self.handle_request(request, window, cx);
         self.drawing_changed(window, cx);
         cx.notify();
@@ -841,6 +842,7 @@ impl Shell {
             elements: editor.scene().elements.clone(),
             view: editor.view,
             marquee: editor.marquee,
+            guides: editor.guides.clone(),
             handles: editor.handles().into_iter().map(|(_, p)| p).collect(),
             selection_box: (!editor.selection.is_empty())
                 .then(|| editor.selection_bounds())
@@ -1191,6 +1193,15 @@ impl Shell {
             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                 this.drawing_scroll(event, window, cx);
             }))
+            .context_menu({
+                let shell = cx.entity().downgrade();
+                move |menu, _, cx| {
+                    let state = shell
+                        .update(cx, |this, _| this.drawing_menu_state())
+                        .unwrap_or_default();
+                    drawing_menu(menu, shell.clone(), state)
+                }
+            })
             .child(
                 canvas(
                     move |bounds, window, _| {
@@ -1345,11 +1356,97 @@ impl Shell {
     }
 }
 
+/// What the right-click menu needs to know when it opens.
+#[derive(Clone, Copy, Default)]
+struct MenuState {
+    /// Where the click was, in scene units: stencils land here.
+    at: Pt,
+    selected: usize,
+}
+
+impl Shell {
+    fn drawing_menu_state(&mut self) -> MenuState {
+        self.selected_open()
+            .map_or_else(MenuState::default, |open| MenuState {
+                at: open.editor.view.to_scene(open.pointer),
+                selected: open.editor.selection.len(),
+            })
+    }
+}
+
+fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, state: MenuState) -> PopupMenu {
+    let run = |label: &'static str, shell: &WeakEntity<Shell>, run: fn(&mut Editor, Pt)| {
+        let shell = shell.clone();
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                this.drawing_command(|ed| run(ed, state.at), window, cx);
+            });
+        })
+    };
+    let mut menu = menu
+        .item(run("Insert start", &shell, |ed, at| {
+            ed.insert_stencil(Stencil::Start, at);
+        }))
+        .item(run("Insert step", &shell, |ed, at| {
+            ed.insert_stencil(Stencil::Step, at);
+        }))
+        .item(run("Insert decision", &shell, |ed, at| {
+            ed.insert_stencil(Stencil::Decision, at);
+        }))
+        .item(run("Insert class box", &shell, |ed, at| {
+            ed.insert_stencil(Stencil::Class, at);
+        }))
+        .item(run("Insert actor", &shell, |ed, at| {
+            ed.insert_stencil(Stencil::Actor, at);
+        }))
+        .separator();
+    if state.selected >= 2 {
+        menu = menu
+            .item(run("Align left", &shell, |ed, _| ed.align(Align::Left)))
+            .item(run("Align centre", &shell, |ed, _| {
+                ed.align(Align::CenterX)
+            }))
+            .item(run("Align right", &shell, |ed, _| ed.align(Align::Right)))
+            .item(run("Align top", &shell, |ed, _| ed.align(Align::Top)))
+            .item(run("Align middle", &shell, |ed, _| {
+                ed.align(Align::CenterY)
+            }))
+            .item(run("Align bottom", &shell, |ed, _| ed.align(Align::Bottom)));
+    }
+    if state.selected >= 3 {
+        menu = menu
+            .item(run("Distribute horizontally", &shell, |ed, _| {
+                ed.distribute(true)
+            }))
+            .item(run("Distribute vertically", &shell, |ed, _| {
+                ed.distribute(false)
+            }));
+    }
+    if state.selected >= 2 {
+        menu = menu
+            .item(run("Group", &shell, |ed, _| ed.group_selected()))
+            .item(run("Ungroup", &shell, |ed, _| ed.ungroup_selected()))
+            .separator();
+    }
+    menu.item(run("Select all", &shell, |ed, _| ed.select_all()))
+        .item(PopupMenuItem::new("Fit to window").on_click({
+            let shell = shell.clone();
+            move |_, window, cx| {
+                let _ = shell.update(cx, |this, cx| {
+                    this.fit_drawing();
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                });
+            }
+        }))
+}
+
 /// Everything the paint closure needs, copied out of the tab so it owns it.
 struct Snapshot {
     elements: Vec<Arc<Element>>,
     view: View,
     marquee: Option<Rect>,
+    guides: Vec<app_draw::Guide>,
     handles: Vec<Pt>,
     selection_box: Option<Rect>,
     foreground: Hsla,
@@ -1392,6 +1489,28 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
             let c = element.bounds().center();
             let color = color_of(element.color, snap.foreground);
             paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+        }
+    }
+
+    // Alignment guides run the length of the page while a drag is snapped.
+    for guide in &snap.guides {
+        let (from, to) = if guide.vertical {
+            let x = (guide.at - snap.view.origin.x) * zoom;
+            ((x, 0.0), (x, f32::from(bounds.size.height)))
+        } else {
+            let y = (guide.at - snap.view.origin.y) * zoom;
+            ((0.0, y), (f32::from(bounds.size.width), y))
+        };
+        let mut line = stroke(scale::HAIRLINE_PX);
+        line.add_polygon(
+            &[
+                point(bounds.origin.x + px(from.0), bounds.origin.y + px(from.1)),
+                point(bounds.origin.x + px(to.0), bounds.origin.y + px(to.1)),
+            ],
+            false,
+        );
+        if let Ok(path) = line.build() {
+            window.paint_path(path, snap.accent.opacity(0.7));
         }
     }
 

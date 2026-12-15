@@ -529,3 +529,53 @@ fn a_flowchart_keeps_its_labels_and_bound_arrows_in_the_file(cx: &mut TestAppCon
     let svg = fs::read_to_string(temp.path().join("chart.svg")).expect("file");
     assert!(svg.contains("text-anchor=\"middle\"") && svg.contains("rx="));
 }
+
+#[gpui_kit::test]
+fn the_right_click_menu_inserts_a_stencil_and_groups_and_aligns(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "menu", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.right_click("drawing-surface", cx);
+    })
+    .expect("open the menu");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("popup-menu").is_some());
+        // Insert start, step, decision, class box, actor: pick the third.
+        window.within("popup-menu").click(2usize, cx);
+    })
+    .expect("insert a decision");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, _| {
+            let ed = shell.drawing_editor().expect("open");
+            assert_eq!(ed.scene().elements.len(), 1);
+            let e = &ed.scene().elements[0];
+            assert_eq!((e.kind, e.text.as_str()), (Kind::Diamond, "Decision?"));
+            assert_eq!(ed.selection.len(), 1);
+            // Two more shapes, then group them with the key and align them.
+            ed.insert_stencil(app_draw::Stencil::Step, at(400.0, 300.0));
+            ed.insert_stencil(app_draw::Stencil::Start, at(150.0, 80.0));
+            ed.select_all();
+        });
+        window.press("ctrl-shift-g", cx);
+        shell.update(cx, |shell, _| {
+            let ed = shell.drawing_editor().expect("open");
+            let groups: std::collections::BTreeSet<_> =
+                ed.scene().elements.iter().map(|e| e.group).collect();
+            assert_eq!(groups.len(), 1, "one group");
+            assert!(groups.iter().all(Option::is_some));
+            ed.align(app_draw::Align::Left);
+        });
+    })
+    .expect("group and align");
+}

@@ -10,6 +10,9 @@ use crate::doc::Doc;
 use crate::geom::{Pt, Rect, simplify};
 use crate::model::{Element, Id, Kind, Scene};
 
+mod tidy;
+pub use tidy::{Align, Guide, Stencil};
+
 /// Pointer slop for picking, in screen pixels.
 const HIT_SLOP_PX: f32 = 6.0;
 /// How close to a handle counts as on it, in screen pixels.
@@ -154,6 +157,8 @@ enum Drag {
     Move {
         start: Pt,
         start_screen: Pt,
+        /// The selection's box when the drag began, for snapping.
+        start_box: Rect,
         orig: Vec<(usize, Arc<Element>)>,
         moved: bool,
         clicked: Id,
@@ -188,6 +193,8 @@ pub struct Editor {
     pub view: View,
     /// The rubber band being dragged, in scene units.
     pub marquee: Option<Rect>,
+    /// Alignment lines to paint while a drag is snapped to other elements.
+    pub guides: Vec<Guide>,
     drag: Drag,
 }
 
@@ -206,6 +213,7 @@ impl Editor {
             selection: BTreeSet::new(),
             view: View::default(),
             marquee: None,
+            guides: Vec::new(),
             drag: Drag::Idle,
         }
     }
@@ -426,10 +434,13 @@ impl Editor {
                 } else if !already {
                     self.selection = BTreeSet::from([id]);
                 }
+                self.expand_groups();
+                let start_box = self.selection_bounds().unwrap_or_default();
                 let orig = self.selected_with_index();
                 self.drag = Drag::Move {
                     start: p,
                     start_screen: screen,
+                    start_box,
                     orig,
                     moved: false,
                     clicked: id,
@@ -511,6 +522,11 @@ impl Editor {
             }
             Drag::Create { id, start } => {
                 let (id, start) = (*id, *start);
+                let p = if mods.shift {
+                    p
+                } else {
+                    self.snap_point(p, true, true, &BTreeSet::from([id]), !mods.ctrl)
+                };
                 self.update(id, |e| match e.kind {
                     Kind::Line | Kind::Arrow => {
                         let end = if mods.shift { snap_angle(start, p) } else { p };
@@ -541,6 +557,7 @@ impl Editor {
             Drag::Move {
                 start,
                 start_screen,
+                start_box,
                 orig,
                 moved,
                 ..
@@ -551,7 +568,8 @@ impl Editor {
                 let first = !*moved;
                 *moved = true;
                 let (dx, dy) = (p.x - start.x, p.y - start.y);
-                let orig = orig.clone();
+                let (orig, start_box) = (orig.clone(), *start_box);
+                let (dx, dy) = self.snap_move(start_box, dx, dy, !mods.ctrl);
                 if first {
                     // Checkpoint with the scene exactly as it was before the drag.
                     self.doc.begin();
@@ -569,8 +587,18 @@ impl Editor {
                 start_box,
                 orig,
             } => {
-                let target = resize_box(*handle, *start_box, p, mods.shift);
-                let (start_box, orig) = (*start_box, orig.clone());
+                let (handle, start_box, orig) = (*handle, *start_box, orig.clone());
+                let sides_x = matches!(
+                    handle,
+                    Handle::W | Handle::E | Handle::NW | Handle::NE | Handle::SW | Handle::SE
+                );
+                let sides_y = matches!(
+                    handle,
+                    Handle::N | Handle::S | Handle::NW | Handle::NE | Handle::SW | Handle::SE
+                );
+                let selected = self.selection.clone();
+                let p = self.snap_point(p, sides_x, sides_y, &selected, !mods.ctrl);
+                let target = resize_box(handle, start_box, p, mods.shift);
                 for (index, original) in orig {
                     self.doc.scene.elements[index] =
                         Arc::new(map_into(&original, start_box, target));
@@ -580,6 +608,12 @@ impl Editor {
             }
             Drag::Endpoint { index, element } => {
                 let (index, element) = (*index, *element);
+                let selected = self.selection.clone();
+                let p = if mods.shift {
+                    p
+                } else {
+                    self.snap_point(p, true, true, &selected, !mods.ctrl)
+                };
                 let e = Arc::make_mut(&mut self.doc.scene.elements[element]);
                 let other = e.pts.get(if index == 0 { 1 } else { 0 }).copied();
                 if let Some(slot) = e.pts.get_mut(index) {
@@ -604,6 +638,7 @@ impl Editor {
                 );
                 self.marquee = Some(rect);
                 self.selection = chosen;
+                self.expand_groups();
                 true
             }
         }
@@ -611,6 +646,7 @@ impl Editor {
 
     pub fn pointer_up(&mut self, screen: Pt, _mods: Mods) -> Option<Request> {
         let zoom = self.view.zoom;
+        self.guides.clear();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Idle | Drag::Pan { .. } => {}
             Drag::Create { id, start } => {
@@ -662,7 +698,21 @@ impl Editor {
                 if moved {
                     self.doc.commit();
                 } else if toggle_off {
+                    let group = self.doc.scene.get(clicked).and_then(|e| e.group);
                     self.selection.remove(&clicked);
+                    if let Some(group) = group {
+                        let mates: Vec<Id> = self
+                            .doc
+                            .scene
+                            .elements
+                            .iter()
+                            .filter(|e| e.group == Some(group))
+                            .map(|e| e.id)
+                            .collect();
+                        for id in mates {
+                            self.selection.remove(&id);
+                        }
+                    }
                 } else if collapse {
                     self.selection = BTreeSet::from([clicked]);
                 }
@@ -704,6 +754,7 @@ impl Editor {
         }
         self.drag = Drag::Idle;
         self.marquee = None;
+        self.guides.clear();
         self.drop_missing();
     }
 
@@ -803,6 +854,14 @@ impl Editor {
                     let arrow = Arc::make_mut(e);
                     arrow.from = arrow.from.and_then(|id| renamed.get(&id).copied());
                     arrow.to = arrow.to.and_then(|id| renamed.get(&id).copied());
+                }
+            }
+            // Copies of a group form a group of their own, not part of the original.
+            let mut groups: BTreeMap<Id, Id> = BTreeMap::new();
+            for e in &mut scene.elements {
+                if let (true, Some(group)) = (ids.contains(&e.id), e.group) {
+                    let copy = *groups.entry(group).or_insert(e.id);
+                    Arc::make_mut(e).group = Some(copy);
                 }
             }
             reflow(scene);
@@ -914,6 +973,8 @@ impl Editor {
                 "z" if mods.shift => self.redo(),
                 "z" => self.undo(),
                 "y" => self.redo(),
+                "g" if mods.shift => self.group_selected(),
+                "u" if mods.shift => self.ungroup_selected(),
                 "]" => self.restack(true),
                 "[" => self.restack(false),
                 _ => return Keyed::Ignored,

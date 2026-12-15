@@ -17,8 +17,7 @@ browser and in Inkscape.
 
 ## Next
 
-The drawing track, independent of M34 (001–006 done): [M35-007](tasks/M35-007-diagrams-tidy.md)
-(snapping, groups, stencils), then [M35-008](tasks/M35-008-drawings-in-notes-png-export.md)
+The drawing track, independent of M34 (001–007 done): [M35-008](tasks/M35-008-drawings-in-notes-png-export.md)
 (drawings in notes, PNG export).
 
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.

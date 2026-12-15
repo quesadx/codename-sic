@@ -78,6 +78,9 @@ pub struct Element {
     /// An arrow ends at this shape and follows it when it moves.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<Id>,
+    /// Elements with the same group select, move and delete together.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<Id>,
     /// Fields a newer ksic added; written back untouched.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

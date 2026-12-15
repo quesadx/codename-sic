@@ -25,6 +25,10 @@ telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are p
 - **Calendar:** month and week grids with a Day list of events and due tasks; repeat
   and reminder; location and notes; UTC and time-zone events show at your local time;
   ICS import and export.
+- **Drawings:** right-click a folder, *New drawing…*. Rectangles, diamonds, ellipses, arrows
+  that stay attached to their shapes, pen, text and labels; snapping, align, groups and
+  flowchart/UML stencils (right-click the page). A drawing is a plain `.svg` that opens in any
+  browser or editor and that ksic reopens for editing; it saves itself.
 - **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
   hub lists its notes, tasks, linked events and read-only git status.
 
