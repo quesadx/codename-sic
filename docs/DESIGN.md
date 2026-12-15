@@ -229,13 +229,29 @@ so zoom scales the whole app.
   as `Go to <view>` (Garden included), Open inbox, Tasks by due, both task groupings, New
   calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
   dark theme), Change vault folder and quit; while a note tab is in front it adds Find in
-  note, Toggle reading view, Rename note, Move note to trash and Close tab. The event form has Date, Time
+  note, Toggle reading view, Rename note, Move note to trash and Close tab, and in editing
+  view Insert math block. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
   categories and a grouped Link select; both show their values as one line. A recurring event's
   editor shows a muted "Series - edits apply to every occurrence" line; a short
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
   and click paths.
+- Math (D-0060) renders in Live mode in the note's text colour, display blocks at 1.21×
+  the note size. The math form is the event form's twin over the note: title `Math
+  block`, `Edit math block` or `Edit inline formula`; a mono LaTeX source (3 to 10 lines,
+  focused); a bordered preview on the content fill that shrinks a wide formula to fit and
+  dims the last good one to 35% while the draft does not typeset; one 12px status line
+  under it (the parser's sentence in the danger colour, else a muted hint: Tab and
+  Ctrl/Cmd+Enter); then the gallery: six text tabs (Structures, Greek, Operators,
+  Relations, Arrows, Accents and fonts) over a wrapping grid of 2.5rem ghost buttons.
+  Structures and accents show their own typeset face with empty boxes; symbols show the
+  glyph; every button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only
+  when editing, `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter
+  commits, Enter is a newline, Escape cancels, the backdrop does not dismiss. A click on
+  a formula opens the form; an arrow or word-jump steps past it. Right-clicking a block
+  offers `Edit math…` and `Copy LaTeX`; the note's right-click menu has `Insert math
+  block` under `Turn into`.
 - Empty content states carry their next step: no note offers New note and Go to note, an
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no

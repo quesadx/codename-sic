@@ -1,5 +1,5 @@
 //! Typeset LaTeX for the Live editor: `ratex` lays a formula out as SVG, and the
-//! `resvg` gpui already links rasterises it (D-0058). One cache, shared by every
+//! `resvg` gpui already links rasterises it (D-0060). One cache, shared by every
 //! tab's editor and the math form through a global.
 
 use std::cell::{Cell, RefCell};

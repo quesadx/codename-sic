@@ -150,7 +150,7 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
     assert_eq!(saved, text);
 
     // One undo step removes the block.
-    press(handle, "ctrl-z", cx);
+    press(handle, "secondary-z", cx);
     assert_eq!(note_text(&shell, cx), "Before\nAfter");
 }
 
@@ -195,7 +195,7 @@ fn a_selection_is_wrapped_by_a_structure(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note("", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
     type_in(handle, "x+1", cx);
-    press(handle, "ctrl-a", cx);
+    press(handle, "secondary-a", cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         // Square root.
@@ -216,7 +216,7 @@ fn clicking_a_formula_edits_it_in_place_and_keeps_its_marker(cx: &mut TestAppCon
     );
     assert_eq!(form_source(&shell, cx).as_deref(), Some("x^2"));
 
-    press(handle, "ctrl-a", cx);
+    press(handle, "secondary-a", cx);
     type_in(handle, "y^3", cx);
     click(handle, "math-form-save", cx);
     assert_eq!(
@@ -253,7 +253,7 @@ fn an_inline_formula_saves_back_as_one_dollar_span(cx: &mut TestAppContext) {
         label(handle, "math-form", cx).as_deref(),
         Some("Edit inline formula")
     );
-    press(handle, "ctrl-a", cx);
+    press(handle, "secondary-a", cx);
     type_in(handle, r"\pi r^2", cx);
     press(handle, "ctrl-enter", cx);
     assert_eq!(note_text(&shell, cx), r"Area is $\pi r^2$ here.");
@@ -266,7 +266,7 @@ fn a_formula_that_moved_keeps_the_draft(cx: &mut TestAppContext) {
     // Another edit removes the formula while the form is open.
     let editor = cx.update(|cx| active_editor(shell.read(cx)));
     cx.update(|cx| editor.update(cx, |editor, cx| editor.set_text("gone", cx)));
-    press(handle, "ctrl-a", cx);
+    press(handle, "secondary-a", cx);
     type_in(handle, "z", cx);
     click(handle, "math-form-save", cx);
     assert_eq!(form_source(&shell, cx).as_deref(), Some("z"));

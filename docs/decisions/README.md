@@ -65,3 +65,4 @@ names the newer one.
 | [D-0056](0056-one-malloc-arena.md) | One glibc malloc arena for the packaged app | accepted |
 | [D-0057](0057-vendored-wgpu-hal.md) | Vendored wgpu-hal with smaller command-buffer batches | accepted |
 | [D-0058](0058-web-build-nextcloud.md) | ksic in the browser on one `fs` seam; Nextcloud sync wakes up | accepted |
+| [D-0060](0060-math-rendering.md) | Math typeset with ratex-svg, edited in a pane-scoped form | accepted |

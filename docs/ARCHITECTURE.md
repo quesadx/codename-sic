@@ -81,13 +81,19 @@ as notes.
   snapshot; git writes and network stay with the user's `git` CLI.
 - **Rename.** Renaming or moving a note or folder rewrites links that point at it
   (D-0042) and event links that follow it (D-0052).
+- **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`
+  parses and lays the LaTeX out as SVG with embedded KaTeX outlines, gpui's `resvg`
+  rasterises it at 2×, and one cache keyed by source serves every editor and the form
+  (cleared on a theme or zoom change). The math form (`math_form.rs`, gallery in
+  `math_palette.rs`) writes plain `$$…$$` through the editor's `replace_range` (D-0060).
 
 ## Where things are in `app-ui`
 
 `src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
 `tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
-(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `tree.rs` and
+(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `math.rs`,
+`math_form.rs` and `math_palette.rs` (typeset formulas and the math form), `tree.rs` and
 `sidebar.rs` (notes tree), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
@@ -99,7 +105,9 @@ surface.
   keyring stores `=1.0.1`. GPUI has no current official crates.io release, so ksic
   rides Longbridge's `gpui-pre` snapshots; upgrades are dedicated tasks (D-0003, D-0035).
 - `vendor/zorite-editor/`, `vendor/gpui-pre-wgpu/` and `vendor/wgpu-hal/` carry small
-  ksic patches, each with a `PATCH.md` to re-apply on a bump (D-0044, D-0050, D-0057).
+  ksic patches, each with a `PATCH.md` to re-apply on a bump (D-0044, D-0050, D-0057,
+  D-0060).
+- `ratex-*` `=0.1.16` typeset math (D-0060); they bump together, as one task.
 - TLS is rustls with `ring` only; `scripts/check.sh` fails if `openssl-sys` or
   `aws-lc-sys` enter the tree. Licences and advisories are enforced by `deny.toml`.
 - Remote sync (CalDAV, WebDAV, Google Drive) is dormant (D-0034): compiled and tested

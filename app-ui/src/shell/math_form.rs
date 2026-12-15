@@ -1,5 +1,5 @@
 //! The math form: type LaTeX or build it from the gallery, with a live typeset
-//! preview. A pane-scoped form over the note (D-0058); it writes plain `$$…$$`
+//! preview. A pane-scoped form over the note (D-0060); it writes plain `$$…$$`
 //! Markdown through the note's editor, so undo and saving work as for typing.
 
 use std::ops::Range;

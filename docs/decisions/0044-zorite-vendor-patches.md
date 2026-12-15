@@ -55,3 +55,9 @@ A fourth patch: a left-click on a `#tag` emits `OpenWikiLink("#tag")` instead of
 `OpenWikiLink("tag")`, so ksic can open a tag search and no longer creates `tag.md`.
 Recorded in `vendor/zorite-editor/PATCH.md`; drop it when upstream distinguishes tag
 clicks.
+
+## Update 2026-12-15 (M33-001)
+
+A fifth patch for math editing (D-0060): an `InsertMath` event from a right-click row,
+`pointer` on `EditMath` and the block `range` on `MathMenu`. Recorded in
+`vendor/zorite-editor/PATCH.md`.

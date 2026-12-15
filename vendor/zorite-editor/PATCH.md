@@ -23,10 +23,18 @@ Deltas:
   show while the caret is inside the construct and hide again outside it.
   `src/lib.rs`'s `fmt_delete_range` skips only markers the last paint left hidden,
   so backspace on a revealed marker removes the marker itself, not the body.
+- **Math hooks (D-0060).** `src/lib.rs`: `EditorEvent::InsertMath`, emitted by a new
+  right-click row "Insert math block" under "Turn into" (`Labels::insert_math_block`,
+  `insert_math_from_menu`; hovering the row closes the Turn-into flyout);
+  `EditorEvent::EditMath` gains `pointer: bool`, true only for the inline-formula click,
+  the block click and `edit_math_at_caret`; `EditorEvent::MathMenu` gains the block's
+  `range`. Test: `tests::math_events_carry_pointer_and_insert`.
 
 Updating to a new zorite version: copy the new registry source over this
-directory, bump the exact pin in `app-ui/Cargo.toml` to match, re-apply all
-three deltas, then run `./scripts/check.sh`. Remove this vendor directory and
+directory, bump the exact pin in `app-ui/Cargo.toml` to match, re-apply every
+delta above, then run `./scripts/check.sh`. The vendored crate is not a workspace
+member, so its own tests run from a copy with an empty `[workspace]` table appended to
+its `Cargo.toml` and the workspace `Cargo.lock` beside it. Remove this vendor directory and
 the `[patch.crates-io]` entry in the workspace `Cargo.toml` when upstream covers
 all of them:
 https://github.com/packetThrower/zorite-editor
