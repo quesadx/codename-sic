@@ -149,7 +149,7 @@ through WebGPU, falling back to WebGL2. Stable Rust 1.100 builds it because the 
 
 `./scripts/check.sh` runs fmt, clippy `-D warnings`, nextest and doctests with all
 features, `cargo machete`, `cargo deny`, `cargo audit`, the task board and the TLS
-policy. CI runs it on Linux, macOS and Windows. Domain crates test next to the code or in
+policy. CI runs it on Linux only. Domain crates test next to the code or in
 `tests/`; parsers and round-trips use `proptest`; UI view models use
 `#[gpui_kit::test]` in `app-ui/src/shell/tests/`. Speed and memory measurements are
 logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
@@ -162,4 +162,4 @@ logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
 - Reminders fire only while the app is running.
 - The web build exposes nothing to screen readers, like the editors, has no git, file
   watcher or reminder pop-ups, and is tested in Chromium only (Firefox and Safari: unchecked).
-- macOS and Windows build and test in CI but are not used by anyone yet.
+- macOS and Windows are not built or tested in CI and are not used by anyone yet.

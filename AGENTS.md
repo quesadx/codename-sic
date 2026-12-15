@@ -82,7 +82,7 @@ and the GPUI native libraries. Do not install a separate rustup toolchain.
 
 Quality gate: `nix develop -c ./scripts/check.sh` must pass before a task is done.
 
-CI runs the same check on Ubuntu, macOS and Windows. Keep platform-specific code behind
+CI runs the same check on Ubuntu only (macOS and Windows are off for now). Keep platform-specific code behind
 `cfg` and do not assume the Linux/Wayland host.
 
 UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are

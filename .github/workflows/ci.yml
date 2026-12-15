@@ -15,7 +15,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # shortcut: Linux only while the preview is Linux-only, add macos-latest and windows-latest back when a release targets them
+        os: [ubuntu-latest]
     defaults:
       run:
         shell: bash

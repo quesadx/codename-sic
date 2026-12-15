@@ -74,7 +74,7 @@ with a desktop entry and icon (`update` and `uninstall` too); see
 - Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is off in this build
   ([D-0034](docs/decisions/0034-remote-sync-dormant.md)).
 - No HTML/ICS-per-note/CSV/PDF/DOCX export, no updater, no AppImage or platform
-  installers: Nix on Linux only. macOS and Windows build in CI but are untested.
+  installers: Nix on Linux only. macOS and Windows are not built in CI and are untested.
 - Repeating tasks (`🔁`) are not repeated; completing one just closes it. Imported
   calendar tasks (VTODO) are kept but not shown. Of the Obsidian Tasks fields only `📅`,
   `⏳` and priorities are read: `✅`, `🛫` and `➕` stay in the title, completing a task

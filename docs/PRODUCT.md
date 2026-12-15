@@ -7,7 +7,7 @@ calendar and projects share one vault.
 
 ## Platform
 
-desktop (native; Rust/GPUI, Linux-first, CI on macOS and Windows)
+desktop (native; Rust/GPUI, Linux-first, CI on Linux only)
 
 ## Users
 
@@ -48,8 +48,7 @@ first-run setup, passed as the first argument, or set in `settings.json`; per-va
 settings and `keymap.json` live in `<vault>/.ksic/`, with the config directory
 (`$XDG_CONFIG_HOME/ksic`, `$KSIC_CONFIG_DIR` overrides) as fallback. The calendar reads a
 vault `calendar/` folder as a vdir collection of `.ics` files. Development and primary
-verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu,
-macOS and Windows. GNOME blocks screenshots on the Wayland host, so UI evidence is
+verification run on NixOS/GNOME/Wayland inside the Nix dev shell; CI runs Ubuntu only. GNOME blocks screenshots on the Wayland host, so UI evidence is
 captured under X11.
 
 ## Capabilities and Constraints
