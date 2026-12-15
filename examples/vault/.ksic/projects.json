@@ -1,0 +1,54 @@
+{
+  "projects": [
+    {
+      "path": "Uni/2026-fall/CS101 Algorithms",
+      "name": "CS101 Algorithms",
+      "description": "Fall 2026, Prof. Alvarez. Assignments, lectures and the final."
+    },
+    {
+      "path": "Uni/2026-fall/MATH201 Linear Algebra",
+      "name": "MATH201 Linear Algebra",
+      "description": "Strang, problem sets and a formula sheet."
+    },
+    {
+      "path": "Uni/2026-fall/PHYS150 Mechanics",
+      "name": "PHYS150 Mechanics",
+      "description": "Labs and lectures."
+    },
+    {
+      "path": "Uni/2026-fall/ENG110 Writing",
+      "name": "ENG110 Writing",
+      "description": "The index card essay."
+    },
+    {
+      "path": "Uni/2026-spring/CS100 Intro to Programming",
+      "name": "CS100 Intro",
+      "description": "Finished, kept for reference."
+    },
+    {
+      "path": "Uni/2026-spring/MATH101 Calculus I",
+      "name": "MATH101 Calculus",
+      "description": "Finished, kept for reference."
+    },
+    {
+      "path": "Projects/Portfolio Site",
+      "name": "Portfolio Site",
+      "description": "A small static site, launching soon."
+    },
+    {
+      "path": "Projects/Open Source",
+      "name": "Open Source",
+      "description": "Small contributions to tools I use."
+    },
+    {
+      "path": "Projects/Thesis Prep",
+      "name": "Thesis Prep",
+      "description": "Choosing a bachelor thesis topic."
+    },
+    {
+      "path": "Travel/Costa Rica 2027",
+      "name": "Costa Rica trip",
+      "description": "Ten days in January."
+    }
+  ]
+}

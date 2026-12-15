@@ -1,0 +1,4 @@
+// Per-vault settings for the example vault (JSONC).
+{
+  "daily_folder": "Daily",
+}
