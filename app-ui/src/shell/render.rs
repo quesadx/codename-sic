@@ -70,7 +70,12 @@ impl Render for Shell {
                     return;
                 }
                 if this.garden_selected() {
-                    this.garden_key(&event.keystroke.key, window, cx);
+                    this.garden_key(
+                        &event.keystroke.key,
+                        event.keystroke.modifiers.shift,
+                        window,
+                        cx,
+                    );
                     return;
                 }
                 if this.calendar_surface() {

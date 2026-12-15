@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::panes::pane_index;
-use gpui_kit::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, Point, canvas};
+use gpui_kit::{
+    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Point, canvas,
+};
 
 /// A loaded garden, ordered bed by bed so a plant index is also its display order.
 #[derive(Clone)]
@@ -58,7 +60,17 @@ pub(super) struct GardenView {
     pub focus: Option<usize>,
     layout: Rc<RefCell<Layout>>,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
-    scroll: ScrollHandle,
+    /// Where the world's origin sits in the pane; `None` keeps it centred.
+    pan: Option<(f32, f32)>,
+    drag: Option<Drag>,
+    pub key_hidden: bool,
+}
+
+/// A press on the world: it pans once it moves, and opens a plant if it never does.
+struct Drag {
+    from: Point<Pixels>,
+    pan: (f32, f32),
+    moved: bool,
 }
 
 impl Default for GardenView {
@@ -69,9 +81,28 @@ impl Default for GardenView {
             focus: None,
             layout: Rc::new(RefCell::new(Layout::default())),
             bounds: Rc::new(RefCell::new(None)),
-            scroll: ScrollHandle::new(),
+            pan: None,
+            drag: None,
+            key_hidden: false,
         }
     }
+}
+
+/// Keep the world on screen: a world narrower than the pane is centred on that
+/// axis, a wider one may not pull an edge inside the pane.
+fn clamp_pan(pan: Option<(f32, f32)>, world: (f32, f32), view: (f32, f32)) -> (f32, f32) {
+    let axis = |pan: Option<f32>, world: f32, view: f32| {
+        let centred = (view - world) / 2.;
+        if world <= view {
+            centred
+        } else {
+            pan.unwrap_or(centred).clamp(view - world, 0.)
+        }
+    };
+    (
+        axis(pan.map(|pan| pan.0), world.0, view.0),
+        axis(pan.map(|pan| pan.1), world.1, view.1),
+    )
 }
 
 impl Garden {
@@ -178,6 +209,13 @@ fn plant_order(a: &Plant, b: &Plant) -> std::cmp::Ordering {
     }
 }
 
+/// `[x0, y0, x1, y1]` in world pixels.
+type Rect = [f32; 4];
+
+fn overlaps(a: &Rect, b: &Rect) -> bool {
+    a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]
+}
+
 #[derive(Default)]
 struct Layout {
     /// One per plant, in plant order, so `spots[index]` is that plant's spot.
@@ -186,8 +224,16 @@ struct Layout {
     /// Positions into `spots`, back rows first so front plants paint over back ones.
     paint_order: Vec<usize>,
     labels: Vec<BedLabel>,
+    /// The wood between the beds, back to front.
+    trees: Vec<Tree>,
+    /// Loose grass on the forest floor.
+    tufts: Vec<(f32, f32)>,
+    /// The world's size; the pane pans over it.
     width: f32,
     height: f32,
+    /// The rem size this was computed for; `None` after a reload, so a pan or a
+    /// hover never redoes the placement.
+    rem: Option<u32>,
 }
 
 struct BedLabel {
@@ -195,6 +241,14 @@ struct BedLabel {
     x: f32,
     y: f32,
     width: f32,
+}
+
+struct Tree {
+    /// Where the trunk meets the ground.
+    x: f32,
+    y: f32,
+    r: f32,
+    pine: bool,
 }
 
 struct Spot {
@@ -209,21 +263,6 @@ struct Spot {
     col: usize,
     row: usize,
     plot: usize,
-}
-
-/// One plot before placement: a bed, or one stacked chunk of a huge bed.
-struct Chunk {
-    label: Option<String>,
-    start: usize,
-    count: usize,
-    cols: usize,
-    rows: usize,
-    /// How far the tallest stem rises above the plot's top corner.
-    headroom: f32,
-    cell: f32,
-    seed: u64,
-    /// How far this plot sits below its shelf's top line, so shelves stagger.
-    drop: f32,
 }
 
 /// One folder bed as a rhombus slab: `top_x/top_y` is its top corner, and the
@@ -244,6 +283,19 @@ impl Plot {
         (self.top_x + (u - v) * dx, self.top_y + (u + v) * dy)
     }
 
+    /// A world point in plot coordinates, the inverse of `at`.
+    fn uv(&self, x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
+        let (a, b) = ((x - self.top_x) / dx, (y - self.top_y) / dy);
+        ((a + b) / 2., (b - a) / 2.)
+    }
+
+    /// Whether a world point lies on the slab, grown by `margin` tiles each way.
+    fn covers(&self, x: f32, y: f32, dx: f32, dy: f32, margin: f32) -> bool {
+        let (u, v) = self.uv(x, y, dx, dy);
+        (-margin..=self.cols as f32 + margin).contains(&u)
+            && (-margin..=self.rows as f32 + margin).contains(&v)
+    }
+
     /// Top, right, bottom, left. Each corner is pushed out a little by the bed's
     /// seed, so no bed is a perfect rhombus; the pushes stay inside the gaps.
     fn corners(&self, dx: f32, dy: f32) -> [(f32, f32); 4] {
@@ -261,141 +313,241 @@ impl Plot {
     }
 }
 
+/// The golden angle in radians: successive spiral probes never line up.
+const GOLDEN_ANGLE: f32 = 2.399_963;
+
+/// The wood's fixed seed, so trees only move when the world's size does.
+const WOOD_SEED: u64 = 0x6A09_E667_F3BC_C908;
+
 impl Layout {
-    /// Lay out folder plots for the current content width: each bed is a
-    /// squarish grid in plot coordinates, projected 2:1. Plots flow left to
-    /// right in shelves, and a bed that outgrows the width wraps into stacked
-    /// plots under its one label.
+    /// Lay the garden out as a small world: each bed is a squarish iso plot,
+    /// placed first-fit on a spiral around the middle with its own gap, so beds
+    /// cluster like clearings instead of filling shelves. Trees and loose grass
+    /// then fill the floor between them, never on a bed or its label.
     ///
-    /// shortcut: plots are recomputed from the loaded garden on every render, upgrade when a profiled 1,000-note vault shows layout cost on the frame path.
-    fn compute(garden: &Garden, width: f32, rem: f32) -> Self {
-        let pad = rem * scale::X5;
+    /// shortcut: first-fit probes every placed bed per spiral step (beds^2 times
+    /// the steps), upgrade to a spatial grid when a vault of hundreds of folders
+    /// shows the placement on a profile.
+    fn compute(garden: &Garden, rem: f32) -> Self {
         let dx = rem * scale::ISO_DX;
         let dy = rem * scale::ISO_DY;
         let bed_label = rem * scale::X6;
         let skirt = rem * scale::X2;
-        // Wider than a corner's push (0.15 DX), so neighbouring beds never merge.
-        let gap = rem * scale::X4;
         // A bloom sits above the stem tip, and a nudged plant can stand half a tile back.
         let tip = rem * scale::X5 + dy * 0.5;
-        let available = (width - pad * 2.).max(dx * 2.);
-        // A plot is `(cols + rows) * DX` wide, so the budget is on that sum.
-        let max_sum = ((available / dx).floor() as usize).max(2);
+        // Room around the outermost beds for the wood.
+        let pad = dx * 2.;
 
-        let mut chunks = Vec::new();
+        struct Placed {
+            cols: usize,
+            rows: usize,
+            headroom: f32,
+            /// Plot, label, headroom and skirt around the top corner.
+            rel: Rect,
+            top_x: f32,
+            top_y: f32,
+        }
+        let mut taken: Vec<Rect> = Vec::new();
+        let mut placed = Vec::new();
         for bed in &garden.beds {
-            // Half the budget keeps a wrapped chunk two rows deep, so a crowded
-            // bed reads as square plots, not thin slivers.
-            let cols = ((bed.len as f32).sqrt().ceil() as usize).min((max_sum / 2).max(1));
-            let capacity = cols * (max_sum - cols);
-            let mut offset = 0;
-            while offset < bed.len {
-                let count = capacity.min(bed.len - offset);
-                let cols = cols.min(count);
-                let rows = count.div_ceil(cols);
-                let start = bed.start + offset;
-                // Only stems taller than their distance from the top corner
-                // reach above the plot, so only they need headroom.
-                let headroom = (0..count)
-                    .map(|k| {
-                        stem_height(garden.plants[start + k].size, rem) + tip
-                            - (k % cols + k / cols + 1) as f32 * dy
-                    })
-                    .fold(0., f32::max);
-                chunks.push(Chunk {
-                    label: (offset == 0)
-                        .then(|| format!("{} - {}", folder_label(&bed.folder), bed.len)),
-                    start,
-                    count,
-                    cols,
-                    rows,
-                    headroom,
-                    // A one-plant bed still leaves room for its folder label.
-                    cell: ((cols + rows) as f32 * dx).max(3. * dx).min(available),
-                    seed: bed.seed.wrapping_add(offset as u64),
-                    drop: jitter(bed.seed.wrapping_add(offset as u64), 7) * rem * scale::X7,
-                });
-                offset += count;
-            }
+            let cols = ((bed.len as f32).sqrt().ceil() as usize).max(1);
+            let rows = bed.len.div_ceil(cols).max(1);
+            // Only stems taller than their distance from the top corner reach
+            // above the plot, so only they need headroom.
+            let headroom = (0..bed.len)
+                .map(|k| {
+                    stem_height(garden.plants[bed.start + k].size, rem) + tip
+                        - (k % cols + k / cols + 1) as f32 * dy
+                })
+                .fold(0., f32::max);
+            let left = -(rows as f32) * dx - dx * 0.15;
+            // A one-plant bed still leaves room for its folder label.
+            let right = (cols as f32 * dx + dx * 0.15).max(left + 3. * dx);
+            let rel = [
+                left,
+                -(headroom + bed_label),
+                right,
+                (cols + rows) as f32 * dy + dy * 0.3 + skirt,
+            ];
+            let (w, h) = (rel[2] - rel[0], rel[3] - rel[1]);
+            let half_gap = dx * (0.4 + jitter(bed.seed, 20) * 0.5);
+            let turn = jitter(bed.seed, 21) * std::f32::consts::TAU;
+            let mut step = 0u32;
+            let (top_x, top_y) = loop {
+                let radius = dx * 1.1 * (step as f32).sqrt();
+                let angle = step as f32 * GOLDEN_ANGLE + turn;
+                // Wider than deep, like the pane it is seen through.
+                let (cx, cy) = (radius * angle.cos(), radius * angle.sin() * 0.75);
+                let (tx, ty) = (cx - rel[0] - w / 2., cy - rel[1] - h / 2.);
+                let grown = [
+                    tx + rel[0] - half_gap,
+                    ty + rel[1] - half_gap,
+                    tx + rel[2] + half_gap,
+                    ty + rel[3] + half_gap,
+                ];
+                if !taken.iter().any(|other| overlaps(other, &grown)) {
+                    taken.push(grown);
+                    break (tx, ty);
+                }
+                step += 1;
+            };
+            placed.push(Placed {
+                cols,
+                rows,
+                headroom,
+                rel,
+                top_x,
+                top_y,
+            });
         }
 
+        let (min_x, min_y, max_x, max_y) = taken.iter().fold(
+            (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+            |(x0, y0, x1, y1), rect| {
+                (
+                    x0.min(rect[0]),
+                    y0.min(rect[1]),
+                    x1.max(rect[2]),
+                    y1.max(rect[3]),
+                )
+            },
+        );
+        let (shift_x, shift_y) = if taken.is_empty() {
+            (pad, pad)
+        } else {
+            (pad - min_x, pad - min_y)
+        };
         let mut layout = Layout {
-            width,
+            width: if taken.is_empty() {
+                pad * 2.
+            } else {
+                max_x - min_x + pad * 2.
+            },
+            height: if taken.is_empty() {
+                pad * 2.
+            } else {
+                max_y - min_y + pad * 2.
+            },
             ..Layout::default()
         };
-        // Room above the first shelf for the selection's name chip.
-        let mut y = rem * scale::X8;
-        let mut rest = &chunks[..];
-        while !rest.is_empty() {
-            let mut used = rest[0].cell;
-            let mut count = 1;
-            while count < rest.len() && used + gap + rest[count].cell <= available {
-                used += gap + rest[count].cell;
-                count += 1;
-            }
-            let (shelf, next) = rest.split_at(count);
-            rest = next;
-            // Plots on a shelf start on one line but sit a little lower by turns, and
-            // each label hugs its own plot, so the shelf reads as a bed, not a table.
-            let headroom = shelf.iter().map(|chunk| chunk.headroom).fold(0., f32::max);
-            let depth = shelf
-                .iter()
-                .map(|chunk| chunk.drop + (chunk.cols + chunk.rows) as f32 * dy)
-                .fold(0., f32::max);
-            let shelf_top = y + bed_label + headroom;
-            let mut x = pad;
-            for chunk in shelf {
-                let top_y = shelf_top + chunk.drop;
-                if let Some(text) = &chunk.label {
-                    layout.labels.push(BedLabel {
-                        text: text.clone(),
-                        x,
-                        y: top_y - chunk.headroom - bed_label,
-                        width: chunk.cell,
-                    });
-                }
-                let top_x = x
-                    + chunk.rows as f32 * dx
-                    + (chunk.cell - (chunk.cols + chunk.rows) as f32 * dx) / 2.;
-                let plot = layout.plots.len();
-                layout.plots.push(Plot {
-                    top_x,
-                    top_y,
-                    cols: chunk.cols,
-                    rows: chunk.rows,
-                    count: chunk.count,
-                    seed: chunk.seed,
+
+        for (bed, placed) in garden.beds.iter().zip(&placed) {
+            let (top_x, top_y) = (placed.top_x + shift_x, placed.top_y + shift_y);
+            let (cols, rows) = (placed.cols, placed.rows);
+            let rel = placed.rel;
+            layout.labels.push(BedLabel {
+                text: format!("{} - {}", folder_label(&bed.folder), bed.len),
+                x: top_x + rel[0],
+                y: top_y - placed.headroom - bed_label,
+                width: rel[2] - rel[0],
+            });
+            let plot = layout.plots.len();
+            layout.plots.push(Plot {
+                top_x,
+                top_y,
+                cols,
+                rows,
+                count: bed.len,
+                seed: bed.seed,
+            });
+            for k in 0..bed.len {
+                let index = bed.start + k;
+                let plant = &garden.plants[index];
+                let (col, row) = (k % cols, k / cols);
+                // The cell's centre, then a nudge of up to a quarter cell each way.
+                let (u, v) = (col as f32 + 0.5, row as f32 + 0.5);
+                let (nu, nv) = (
+                    u + (jitter(plant.seed, 1) - 0.5) * 0.5,
+                    v + (jitter(plant.seed, 2) - 0.5) * 0.5,
+                );
+                let base = top_y + (nu + nv) * dy;
+                layout.spots.push(Spot {
+                    index,
+                    x: top_x + (nu - nv) * dx,
+                    top: base - stem_height(plant.size, rem),
+                    base,
+                    cx: top_x + (u - v) * dx,
+                    cy: top_y + (u + v) * dy,
+                    col,
+                    row,
+                    plot,
                 });
-                for k in 0..chunk.count {
-                    let index = chunk.start + k;
-                    let plant = &garden.plants[index];
-                    let (col, row) = (k % chunk.cols, k / chunk.cols);
-                    // The cell's centre, then a nudge of up to a quarter cell each way.
-                    let (u, v) = (col as f32 + 0.5, row as f32 + 0.5);
-                    let (nu, nv) = (
-                        u + (jitter(plant.seed, 1) - 0.5) * 0.5,
-                        v + (jitter(plant.seed, 2) - 0.5) * 0.5,
-                    );
-                    let base = top_y + (nu + nv) * dy;
-                    layout.spots.push(Spot {
-                        index,
-                        x: top_x + (nu - nv) * dx,
-                        top: base - stem_height(plant.size, rem),
-                        base,
-                        cx: top_x + (u - v) * dx,
-                        cy: top_y + (u + v) * dy,
-                        col,
-                        row,
-                        plot,
-                    });
-                }
-                x += chunk.cell + gap;
             }
-            // The bottom corner may be pushed 0.3 DY past the slab, under the skirt.
-            y = shelf_top + depth + dy * 0.3 + skirt + gap;
         }
+
+        // The wood fills the world, and thickens with the vault: a new vault has a
+        // sparse grove, a few hundred notes a full wood. Canopies do not touch, so
+        // batched fills never paint a back tree over a front one. Trees are painted
+        // before the beds, so a tree may stand behind a bed (its plants grow over
+        // it) but never on or in front of one, and never on a label.
+        let labels: Vec<Rect> = layout
+            .labels
+            .iter()
+            .map(|label| [label.x, label.y, label.x + label.width, label.y + bed_label])
+            .collect();
+        let tree_fits = |x: f32, y: f32, r: f32| {
+            let canopy = [x - r, y - r * 2.9, x + r, y + r * 0.4];
+            if labels.iter().any(|label| overlaps(label, &canopy)) {
+                return false;
+            }
+            layout.plots.iter().all(|plot| {
+                let (u, v) = plot.uv(x, y, dx, dy);
+                // Both back edges are lines of u = 0 and v = 0.
+                let behind = u < -0.3 || v < -0.3;
+                let clear = [0., 1.45, 2.9].iter().all(|up| {
+                    [-r, 0., r]
+                        .iter()
+                        .all(|side| !plot.covers(x + side, y - r * up, dx, dy, 0.5))
+                });
+                clear || (behind && !plot.covers(x, y, dx, dy, 0.3))
+            })
+        };
+        let growth = (0.3 + garden.plants.len() as f32 / 250.).min(1.);
+        let target =
+            ((layout.width * layout.height / (rem * rem * 12.) * growth) as usize).min(1_500);
+        for i in 0..target as u32 * 4 {
+            if layout.trees.len() >= target {
+                break;
+            }
+            let lane = |n: u32| jitter(WOOD_SEED, i * 4 + n);
+            let r = rem * (0.5 + lane(2) * 0.6);
+            let x = r + lane(0) * (layout.width - 2. * r).max(0.);
+            let y = r * 2.9 + lane(1) * (layout.height - r * 3.3).max(0.);
+            let crowded = layout.trees.iter().any(|tree| {
+                let (ex, ey) = (
+                    (tree.x - x) / (tree.r + r),
+                    (tree.y - y) / ((tree.r + r) * 1.4),
+                );
+                ex * ex + ey * ey < 1.
+            });
+            if !crowded && tree_fits(x, y, r) {
+                layout.trees.push(Tree {
+                    x,
+                    y,
+                    r,
+                    pine: lane(3) < 0.4,
+                });
+            }
+        }
+        layout.trees.sort_by(|a, b| a.y.total_cmp(&b.y));
+        for i in 0..layout.trees.len() as u32 * 2 {
+            let lane = |n: u32| jitter(WOOD_SEED ^ 0xF1E1D, i * 2 + n);
+            let (x, y) = (lane(0) * layout.width, lane(1) * layout.height);
+            let on_bed = layout
+                .plots
+                .iter()
+                .any(|plot| plot.covers(x, y, dx, dy, 0.3));
+            let on_label = labels
+                .iter()
+                .any(|label| overlaps(label, &[x - rem * 0.3, y - rem * 0.5, x + rem * 0.3, y]));
+            if !on_bed && !on_label {
+                layout.tufts.push((x, y));
+            }
+        }
+
         let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
-        // Back to front by where each plant really stands, nudges included.
+        // Back to front by where each plant really stands, nudges included. Beds
+        // never overlap, so painting bed by bed is safe.
         paint_order.sort_by(|&a, &b| {
             let (a, b) = (&layout.spots[a], &layout.spots[b]);
             (a.plot.cmp(&b.plot))
@@ -403,8 +555,7 @@ impl Layout {
                 .then(a.x.total_cmp(&b.x))
         });
         layout.paint_order = paint_order;
-        // The last shelf's gap is scroll space nobody can see.
-        layout.height = y - gap;
+        layout.rem = Some(rem.to_bits());
         layout
     }
 
@@ -624,29 +775,34 @@ impl Shell {
                 .into_any_element()
             }
             GardenLoad::Loaded(garden) => {
-                let width = self.content_width(window, rem);
-                *view.layout.borrow_mut() = Layout::compute(garden.as_ref(), width, rem);
-                let height = view.layout.borrow().height;
+                if view.layout.borrow().rem != Some(rem.to_bits()) {
+                    *view.layout.borrow_mut() = Layout::compute(garden.as_ref(), rem);
+                }
+                let (pan_x, pan_y) = view.pan();
                 let selected = view.hover.or(view.focus);
                 let foreground = theme.foreground;
                 let layout = view.layout.clone();
                 let bounds = view.bounds.clone();
                 let paint_garden = garden.clone();
-                let hover_layout = view.layout.clone();
-                let hover_bounds = view.bounds.clone();
-                let click_layout = view.layout.clone();
-                let click_bounds = view.bounds.clone();
-                let scroll = view.scroll.clone();
-                let smooth = self.layout.smooth_scroll;
+                let dragging = view.drag.as_ref().is_some_and(|drag| drag.moved);
 
                 let mut content = div()
                     .id("garden")
                     .test_support()
                     .relative()
+                    .flex_1()
+                    .min_h_0()
                     .w_full()
-                    .h(px(height))
                     .overflow_hidden()
-                    .when(view.hover.is_some(), |garden| garden.cursor_pointer())
+                    .map(|garden| {
+                        if dragging {
+                            garden.cursor_grabbing()
+                        } else if view.hover.is_some() {
+                            garden.cursor_pointer()
+                        } else {
+                            garden
+                        }
+                    })
                     .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                         if !*hovered
                             && let Some(view) = this.garden_view_mut()
@@ -656,32 +812,67 @@ impl Shell {
                         }
                     }))
                     .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                        let hit = garden_hit(&hover_bounds, &hover_layout, event.position, rem);
-                        if let Some(view) = this.garden_view_mut()
-                            && view.hover != hit
+                        let Some(view) = this.garden_view_mut() else {
+                            return;
+                        };
+                        if event.pressed_button == Some(MouseButton::Left)
+                            && let Some(drag) = &mut view.drag
                         {
+                            let delta = event.position - drag.from;
+                            let (x, y) = (f32::from(delta.x), f32::from(delta.y));
+                            // A few pixels of hand shake is still a click.
+                            if !drag.moved && x.hypot(y) > rem * scale::X1 {
+                                drag.moved = true;
+                            }
+                            if drag.moved {
+                                let pan = (drag.pan.0 + x, drag.pan.1 + y);
+                                view.hover = None;
+                                view.pan_to(pan);
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        // A release outside the pane never reached us.
+                        view.drag = None;
+                        let hit = view.hit_at(event.position, rem);
+                        if view.hover != hit {
                             view.hover = hit;
                             cx.notify();
                         }
                     }))
-                    // The pointer stays put while the soil moves, so a wheel turn
-                    // drops the hover instead of naming the plant that left it.
-                    .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
-                        if let Some(view) = this.garden_view_mut()
-                            && view.hover.take().is_some()
-                        {
+                    // The wheel and the touchpad look around; the pointer stays put
+                    // while the world moves, so the hover goes with it.
+                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
+                        let delta = event.delta.pixel_delta(window.line_height());
+                        if let Some(view) = this.garden_view_mut() {
+                            let (x, y) = view.pan();
+                            view.pan_to((x + f32::from(delta.x), y + f32::from(delta.y)));
+                            view.hover = None;
                             cx.notify();
                         }
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            let Some(hit) =
-                                garden_hit(&click_bounds, &click_layout, event.position, rem)
-                            else {
-                                return;
-                            };
+                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                            if let Some(view) = this.garden_view_mut() {
+                                view.drag = Some(Drag {
+                                    from: event.position,
+                                    pan: view.pan(),
+                                    moved: false,
+                                });
+                            }
+                        }),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseUpEvent, window, cx| {
                             let path = this.garden_view_mut().and_then(|view| {
+                                let drag = view.drag.take()?;
+                                if drag.moved {
+                                    cx.notify();
+                                    return None;
+                                }
+                                let hit = view.hit_at(event.position, rem)?;
                                 view.focus = Some(hit);
                                 match &view.state {
                                     GardenLoad::Loaded(garden) => {
@@ -706,20 +897,29 @@ impl Shell {
                     )
                     .child(
                         canvas(
-                            move |canvas_bounds, _, _| {
-                                *bounds.borrow_mut() = Some(canvas_bounds);
+                            move |canvas_bounds, window, _| {
+                                let mut stored = bounds.borrow_mut();
+                                // The pan centres on the pane's size, so a new size
+                                // needs one more frame to place the labels with it.
+                                if stored.map(|old| old.size) != Some(canvas_bounds.size) {
+                                    window.refresh();
+                                }
+                                *stored = Some(canvas_bounds);
                             },
                             move |bounds, _, window, _| {
+                                let origin =
+                                    point(bounds.origin.x + px(pan_x), bounds.origin.y + px(pan_y));
                                 paint(
                                     &layout.borrow(),
                                     &paint_garden,
                                     colors,
                                     selected,
-                                    bounds.origin,
+                                    origin,
                                     window,
                                 );
                             },
                         )
+                        .absolute()
                         .size_full(),
                     );
 
@@ -729,13 +929,11 @@ impl Shell {
                         content = content.child(
                             div()
                                 .absolute()
-                                .left(px(label.x))
-                                .top(px(label.y))
+                                .left(px(label.x + pan_x))
+                                .top(px(label.y + pan_y))
                                 .max_w(px(label.width))
                                 .truncate()
                                 .text_xs()
-                                // Roots pass under the label.
-                                .bg(theme.background)
                                 .text_color(muted)
                                 .child(label.text.clone()),
                         );
@@ -745,13 +943,15 @@ impl Shell {
                     // The wrapper centres the chip on the stem, as wide as the pane
                     // allows around it.
                     if let Some(spot) = selected.and_then(|index| layout.spot(index)) {
+                        let x = spot.x + pan_x;
+                        let pane = view.viewport().map_or(layout.width, |(width, _)| width);
                         let width =
-                            (2. * spot.x.min(layout.width - spot.x)).min(rem * scale::X32 * 2.5);
+                            (2. * x.min(pane - x)).clamp(rem * scale::X8, rem * scale::X32 * 2.5);
                         content = content.child(
                             div()
                                 .absolute()
-                                .left(px(spot.x - width / 2.))
-                                .top(px((spot.top - rem * (scale::X6 + scale::X3)).max(0.)))
+                                .left(px(x - width / 2.))
+                                .top(px(spot.top + pan_y - rem * (scale::X6 + scale::X3)))
                                 .w(px(width))
                                 .flex()
                                 .justify_center()
@@ -777,21 +977,22 @@ impl Shell {
                         );
                     }
                 }
-                div()
-                    .id("garden-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&scroll)
-                    .map(|area| super::motion::smooth_wheel(area, &scroll, smooth))
-                    .child(content)
+                content
+                    .child(self.garden_key_card(view.key_hidden, colors, rem, cx))
                     .into_any_element()
             }
         }
     }
 
     /// Keyboard focus stays in the garden while a plant is selected.
-    pub(super) fn garden_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shift+arrows look around; plain arrows walk plants and the view follows.
+    pub(super) fn garden_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some((state, focus)) = self
             .garden_view()
             .map(|view| (view.state.clone(), view.focus))
@@ -814,6 +1015,21 @@ impl Shell {
             return;
         }
         match key {
+            "left" | "right" | "up" | "down" if shift => {
+                let step = f32::from(window.rem_size()) * scale::ISO_DX * 2.;
+                let (x, y) = match key {
+                    "left" => (step, 0.),
+                    "right" => (-step, 0.),
+                    "up" => (0., step),
+                    _ => (0., -step),
+                };
+                if let Some(view) = self.garden_view_mut() {
+                    let pan = view.pan();
+                    view.hover = None;
+                    view.pan_to((pan.0 + x, pan.1 + y));
+                }
+                cx.notify();
+            }
             "enter" => {
                 if let Some(plant) = focus.and_then(|index| garden.plants.get(index)) {
                     let path = plant.path.clone();
@@ -840,39 +1056,36 @@ impl Shell {
         }
     }
 
-    /// Scroll a keyboard-selected plant into view, with a margin.
-    fn reveal_garden_plant(&self, index: usize, window: &Window) {
-        let Some(view) = self.garden_view() else {
-            return;
-        };
-        let spot = {
-            let layout = view.layout.borrow();
-            layout.spot(index).map(|spot| (spot.top, spot.base))
-        };
-        let Some((top, base)) = spot else {
-            return;
-        };
+    /// Pan a keyboard-selected plant, its tile and its name chip into view.
+    fn reveal_garden_plant(&mut self, index: usize, window: &Window) {
         let rem = f32::from(window.rem_size());
-        let bounds = view.scroll.bounds();
-        let height = f32::from(bounds.size.height);
-        if height <= 0. {
-            return;
-        }
-        let offset = view.scroll.offset();
-        let view_top = -f32::from(offset.y);
-        let margin = rem * 1.5;
-        let target_top = top - margin;
-        let target_bottom = base + margin;
-        let new_top = if target_top < view_top {
-            target_top
-        } else if target_bottom > view_top + height {
-            target_bottom - height
-        } else {
+        let Some(view) = self.garden_view_mut() else {
             return;
         };
-        let max = f32::from(view.scroll.max_offset().y).abs();
-        let y = (-new_top).clamp(-max, 0.);
-        view.scroll.set_offset(point(offset.x, px(y)));
+        let (Some((width, height)), Some(spot)) = (view.viewport(), {
+            let layout = view.layout.borrow();
+            layout.spot(index).map(|spot| (spot.x, spot.top, spot.base))
+        }) else {
+            return;
+        };
+        let (x, top, base) = spot;
+        let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        let margin = rem * scale::X4;
+        let axis = |pan: f32, low: f32, high: f32, view: f32| {
+            if low + pan < margin {
+                margin - low
+            } else if high + pan > view - margin {
+                view - margin - high
+            } else {
+                pan
+            }
+        };
+        let pan = view.pan();
+        let chip = rem * (scale::X6 + scale::X3);
+        view.pan_to((
+            axis(pan.0, x - dx, x + dx, width),
+            axis(pan.1, top - chip, base + dy, height),
+        ));
     }
 
     /// Name, reference count and last edit for the hovered or focused plant.
@@ -897,27 +1110,12 @@ impl Shell {
             None => vec![count_label(garden.plants.len(), "plant")],
         })
     }
-
-    /// Content width in px, mirroring the sidebar and rail layout.
-    fn content_width(&self, window: &Window, rem: f32) -> f32 {
-        let viewport = f32::from(window.viewport_size().width);
-        if self.vault.is_none() && self.error.is_none() {
-            return viewport;
-        }
-        // The rail stays when the sidebar hides, so only the panel's width goes.
-        let panel = if self.layout.sidebar {
-            self.sidebar_width
-        } else {
-            0.
-        };
-        (viewport - rem * (panel + scale::BAR)).max(rem * scale::X32)
-    }
 }
 
 impl GardenView {
     /// Take a load result. A reload can renumber plants (a new note, a rename),
     /// so the keyboard selection follows its note's path, not its old index;
-    /// the next mouse move finds the hover again.
+    /// the next mouse move finds the hover again. The pan stays where it was.
     fn set(&mut self, result: Result<Garden, String>) {
         let focused = match &self.state {
             GardenLoad::Loaded(garden) => self
@@ -928,6 +1126,8 @@ impl GardenView {
         };
         self.hover = None;
         self.focus = None;
+        self.drag = None;
+        self.layout.borrow_mut().rem = None;
         self.state = match result {
             Ok(garden) => {
                 self.focus = focused
@@ -937,19 +1137,127 @@ impl GardenView {
             Err(error) => GardenLoad::Error(error),
         };
     }
+
+    /// The pane's size at the last paint.
+    fn viewport(&self) -> Option<(f32, f32)> {
+        self.bounds
+            .borrow()
+            .map(|bounds| (f32::from(bounds.size.width), f32::from(bounds.size.height)))
+    }
+
+    /// Where the world's origin sits in the pane now.
+    fn pan(&self) -> (f32, f32) {
+        let layout = self.layout.borrow();
+        let world = (layout.width, layout.height);
+        clamp_pan(self.pan, world, self.viewport().unwrap_or(world))
+    }
+
+    fn pan_to(&mut self, pan: (f32, f32)) {
+        self.pan = Some(pan);
+        self.pan = Some(self.pan());
+    }
+
+    /// The plant under a window position.
+    fn hit_at(&self, position: Point<Pixels>, rem: f32) -> Option<usize> {
+        let bounds = (*self.bounds.borrow())?;
+        let (pan_x, pan_y) = self.pan();
+        let x = f32::from(position.x - bounds.origin.x) - pan_x;
+        let y = f32::from(position.y - bounds.origin.y) - pan_y;
+        self.layout.borrow().hit(x, y, rem)
+    }
 }
 
-fn garden_hit(
-    bounds: &Rc<RefCell<Option<Bounds<Pixels>>>>,
-    layout: &Rc<RefCell<Layout>>,
-    position: Point<Pixels>,
-    rem: f32,
-) -> Option<usize> {
-    let bounds = *bounds.borrow();
-    let bounds = bounds?;
-    let x = f32::from(position.x - bounds.origin.x);
-    let y = f32::from(position.y - bounds.origin.y);
-    layout.borrow().hit(x, y, rem)
+impl Shell {
+    /// What the marks mean, in the bottom-left corner; it folds to one button.
+    fn garden_key_card(
+        &self,
+        hidden: bool,
+        colors: PlantColors,
+        rem: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let toggle = |label: &'static str| {
+            Button::new("garden-key-toggle")
+                .label(label)
+                .xsmall()
+                .ghost()
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some(view) = this.garden_view_mut() {
+                        view.key_hidden = !view.key_hidden;
+                    }
+                    cx.notify();
+                }))
+        };
+        let card = div()
+            .id("garden-key")
+            .test_support()
+            .absolute()
+            .left(px(rem * scale::X4))
+            .bottom(px(rem * scale::X4))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_xs()
+            .text_color(theme.muted_foreground)
+            // Presses on the card are not drags or clicks on the world under it.
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        if hidden {
+            return card.child(toggle("Key")).into_any_element();
+        }
+        let swatch = |color: Hsla| div().flex_none().size(px(rem * scale::X2)).bg(color);
+        // One line a mark: the card is a corner note, not a panel.
+        let rows = [
+            (colors.border, "Bed", "a folder"),
+            (colors.green, "Plant", "a note, taller when longer"),
+            (colors.green, "Leaves", "links in; three bloom"),
+            (fade(1., colors, 1.), "Gray", "30 days unedited"),
+            (
+                colors.green.opacity(0.55),
+                "Grass, bushes",
+                "a bed filling in",
+            ),
+            (colors.green.opacity(0.4), "Trees", "grow with the vault"),
+            (colors.accent, "Roots", "links of the pointed plant"),
+        ];
+        card.flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(rem * scale::X4))
+                    .pl(px(rem * scale::X2))
+                    .child(div().text_color(theme.foreground).child("Key"))
+                    .child(toggle("Hide")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .px(px(rem * scale::X2))
+                    .pb(px(rem * scale::X2))
+                    .children(rows.into_iter().map(|(color, name, meaning)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(rem * scale::X2))
+                            .whitespace_nowrap()
+                            .child(swatch(color))
+                            .child(div().text_color(theme.foreground).child(name))
+                            .child(meaning)
+                    }))
+                    .child(
+                        div()
+                            .pt(px(rem * scale::X1))
+                            .whitespace_nowrap()
+                            .child("Drag or Shift+arrows to look around"),
+                    ),
+            )
+            .into_any_element()
+    }
 }
 
 fn folder_label(folder: &str) -> String {
@@ -1025,6 +1333,86 @@ fn paint(
     let dy = rem * scale::ISO_DY;
     let skirt = rem * scale::X2;
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
+    // A slightly lumpy ellipse: canopies and bushes are not compass-drawn.
+    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64| {
+        let ring: Vec<_> = (0..10)
+            .map(|k| {
+                let angle = k as f32 * std::f32::consts::TAU / 10.;
+                let lump = 0.9 + jitter(seed, 40 + k) * 0.2;
+                p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin())
+            })
+            .collect();
+        path.add_polygon(&ring, true);
+    };
+
+    // The wood first: it never touches a bed, so the beds need not sort with it.
+    let mut shadows = PathBuilder::fill();
+    let mut trunks = PathBuilder::fill();
+    let mut canopies = PathBuilder::fill();
+    let mut pines = PathBuilder::fill();
+    let mut sunlit = PathBuilder::fill();
+    let mut floor = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    for &(x, y) in &layout.tufts {
+        for (side, tall) in [(-0.12, 0.6), (0., 1.), (0.12, 0.7)] {
+            floor.move_to(p(x + side * rem, y));
+            floor.line_to(p(x + side * rem * 1.6, y - rem * 0.35 * tall));
+        }
+    }
+    for (i, tree) in layout.trees.iter().enumerate() {
+        let (x, y, r) = (tree.x, tree.y, tree.r);
+        let seed = WOOD_SEED.wrapping_add(i as u64);
+        blob(&mut shadows, x + r * 0.2, y, r * 0.9, r * 0.32, seed);
+        let trunk = rem * 0.07;
+        trunks.add_polygon(
+            &[
+                p(x - trunk, y),
+                p(x + trunk, y),
+                p(x + trunk * 0.7, y - r),
+                p(x - trunk * 0.7, y - r),
+            ],
+            true,
+        );
+        if tree.pine {
+            // One zigzag outline for three tiers, so the tiers never double the fill.
+            let tiers = [(1.9, 0.5), (1.2, 0.75), (0.5, 1.)];
+            let mut outline = vec![p(x, y - r * 2.8)];
+            for (k, (up, half)) in tiers.iter().enumerate() {
+                outline.push(p(x + r * half, y - r * up));
+                if k < 2 {
+                    outline.push(p(x + r * half * 0.5, y - r * up));
+                }
+            }
+            for (k, (up, half)) in tiers.iter().enumerate().rev() {
+                if k < 2 {
+                    outline.push(p(x - r * half * 0.5, y - r * up));
+                }
+                outline.push(p(x - r * half, y - r * up));
+            }
+            pines.add_polygon(&outline, true);
+        } else {
+            blob(&mut canopies, x, y - r * 1.7, r, r * 0.9, seed);
+            blob(
+                &mut sunlit,
+                x - r * 0.3,
+                y - r * 2.0,
+                r * 0.45,
+                r * 0.35,
+                seed ^ 1,
+            );
+        }
+    }
+    for (path, color) in [
+        (shadows, colors.border.opacity(0.35)),
+        (floor, colors.green.opacity(0.35)),
+        (trunks, colors.border),
+        (canopies, colors.green.opacity(0.4)),
+        (pines, colors.green.opacity(0.5)),
+        (sunlit, colors.green.opacity(0.35)),
+    ] {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    }
 
     // Soil slabs: three flat steps of the border token, no tile edges (the
     // outline alone reads cleaner at 1,000 notes).
@@ -1037,15 +1425,6 @@ fn paint(
     let mut pebbles = PathBuilder::fill();
     let mut bush_body = PathBuilder::fill();
     let mut bush_light = PathBuilder::fill();
-    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32| {
-        let ring: Vec<_> = (0..8)
-            .map(|k| {
-                let angle = k as f32 * std::f32::consts::FRAC_PI_4;
-                p(x + rx * angle.cos(), y + ry * angle.sin())
-            })
-            .collect();
-        path.add_polygon(&ring, true);
-    };
     for plot in &layout.plots {
         let corners = plot.corners(dx, dy);
         let [top, right, bottom, left] = corners;
@@ -1110,13 +1489,21 @@ fn paint(
             };
             let (x, y) = plot.at(u, v, dx, dy);
             let rx = rem * (0.4 + lane(3000 + i) * 0.3);
-            blob(&mut bush_body, x, y - rx * 0.3, rx, rx * 0.6);
+            blob(
+                &mut bush_body,
+                x,
+                y - rx * 0.3,
+                rx,
+                rx * 0.6,
+                plot.seed ^ u64::from(i),
+            );
             blob(
                 &mut bush_light,
                 x - rx * 0.2,
                 y - rx * 0.45,
                 rx * 0.55,
                 rx * 0.35,
+                plot.seed ^ u64::from(i),
             );
         }
     }
@@ -1390,7 +1777,7 @@ mod tests {
             (0..5).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 800., 16.);
+        let layout = Layout::compute(&garden, 16.);
         assert_eq!(layout.labels[0].text, "Vault root - 5");
         assert_eq!(layout.plots.len(), 1);
         assert_eq!((layout.plots[0].cols, layout.plots[0].rows), (3, 2));
@@ -1418,33 +1805,102 @@ mod tests {
     }
 
     #[test]
-    fn plots_fit_the_content_width_at_any_vault_size() {
+    fn beds_trees_and_plants_stay_in_the_world_and_off_each_other() {
+        // Several folders of uneven size, so placement has something to pack.
         for count in [0, 1, 12, 100, 1_000] {
             let garden = Garden::build(
                 (0..count)
-                    .map(|index| note(&format!("n{index}.md")))
+                    .map(|index| note(&format!("f{}/n{index}.md", index % (1 + count / 40))))
                     .collect(),
                 Vec::new(),
             );
-            for (width, rem) in [(640., 16.), (1200., 16.), (1200., 20.)] {
-                let layout = Layout::compute(&garden, width, rem);
-                assert_eq!(layout.spots.len(), count, "{count} notes at {width}px");
+            for rem in [14., 16., 20.] {
+                let layout = Layout::compute(&garden, rem);
+                assert_eq!(layout.spots.len(), count, "{count} notes at {rem}");
                 let dx = rem * scale::ISO_DX;
-                for plot in &layout.plots {
-                    assert!(
-                        plot.top_x - plot.rows as f32 * dx >= 0.,
-                        "{count} at {width}"
-                    );
-                    assert!(
-                        plot.top_x + plot.cols as f32 * dx <= width,
-                        "{count} at {width}"
-                    );
-                }
+                let inside = |x: f32, y: f32| {
+                    (0. ..=layout.width).contains(&x) && (0. ..=layout.height).contains(&y)
+                };
                 for spot in &layout.spots {
-                    assert!(spot.x >= 0. && spot.x <= width, "{count} at {width}");
+                    assert!(inside(spot.x, spot.top) && inside(spot.x, spot.base));
+                }
+                let beds: Vec<Rect> = layout
+                    .plots
+                    .iter()
+                    .zip(&layout.labels)
+                    .map(|(plot, label)| {
+                        let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+                        [
+                            plot.top_x - rows * dx,
+                            label.y,
+                            plot.top_x + cols * dx,
+                            plot.top_y + (cols + rows) * rem * scale::ISO_DY,
+                        ]
+                    })
+                    .collect();
+                for (a, first) in beds.iter().enumerate() {
+                    assert!(inside(first[0], first[1]) && inside(first[2], first[3]));
+                    for second in &beds[a + 1..] {
+                        assert!(!overlaps(first, second), "{count} notes: beds overlap");
+                    }
+                }
+                let dy = rem * scale::ISO_DY;
+                for tree in &layout.trees {
+                    let (x, y, r) = (tree.x, tree.y, tree.r);
+                    assert!(inside(x - r, y - r * 2.8) && inside(x + r, y));
+                    for plot in &layout.plots {
+                        assert!(
+                            !plot.covers(x, y, dx, dy, 0.),
+                            "{count} notes: a tree on a bed"
+                        );
+                        // A canopy over a slab is only allowed from behind it.
+                        let (u, v) = plot.uv(x, y, dx, dy);
+                        assert!(
+                            u < 0. || v < 0. || !plot.covers(x, y - r * 2.8, dx, dy, 0.),
+                            "{count} notes: a tree in front of a bed"
+                        );
+                    }
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_wood_thickens_as_the_vault_grows() {
+        let trees = |count: usize| {
+            let garden = Garden::build(
+                (0..count)
+                    .map(|index| note(&format!("f{}/n{index}.md", index % 6)))
+                    .collect(),
+                Vec::new(),
+            );
+            Layout::compute(&garden, 16.).trees.len()
+        };
+        let (few, many) = (trees(6), trees(300));
+        assert!(few >= 3, "a new vault has a few trees, not {few}");
+        assert!(many > few * 3, "{few} trees at 6 notes, {many} at 300");
+    }
+
+    #[test]
+    fn the_pan_centres_a_small_world_and_keeps_a_big_one_on_screen() {
+        // Smaller than the pane: centred, whatever was asked.
+        assert_eq!(
+            clamp_pan(Some((-500., 40.)), (200., 100.), (800., 600.)),
+            (300., 250.)
+        );
+        // Bigger: centred at first, then clamped so no edge comes inside the pane.
+        assert_eq!(
+            clamp_pan(None, (2000., 1000.), (800., 600.)),
+            (-600., -200.)
+        );
+        assert_eq!(
+            clamp_pan(Some((50., -900.)), (2000., 1000.), (800., 600.)),
+            (0., -400.)
+        );
+        assert_eq!(
+            clamp_pan(Some((-5000., -10.)), (2000., 1000.), (800., 600.)),
+            (-1200., -10.)
+        );
     }
 
     #[test]
@@ -1453,7 +1909,7 @@ mod tests {
             (0..12).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 1200., 16.);
+        let layout = Layout::compute(&garden, 16.);
         let sums: Vec<usize> = layout
             .paint_order
             .iter()
@@ -1468,7 +1924,7 @@ mod tests {
     #[test]
     fn a_plants_tile_and_stem_are_its_target() {
         let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
-        let layout = Layout::compute(&garden, 800., 14.);
+        let layout = Layout::compute(&garden, 14.);
         let (back, front) = (&layout.spots[0], &layout.spots[1]);
         assert_eq!(layout.hit(front.x, front.base, 14.), Some(1));
         // Up the stem, clear of the neighbour's tile.
@@ -1485,7 +1941,7 @@ mod tests {
             (0..20).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 1200., 16.);
+        let layout = Layout::compute(&garden, 16.);
         let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
         let nudged = layout
             .spots
@@ -1502,7 +1958,7 @@ mod tests {
             assert!((spot.base - spot.cy).abs() <= dy * 0.5 + 0.01);
         }
         // The same garden lays out the same way.
-        let again = Layout::compute(&garden, 1200., 16.);
+        let again = Layout::compute(&garden, 16.);
         assert!(
             layout
                 .spots
@@ -1530,18 +1986,17 @@ mod tests {
                 .collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 1200., 16.);
+        let layout = Layout::compute(&garden, 16.);
         let plot = &layout.plots[0];
         let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
         let [top, right, _, left] = plot.corners(dx, dy);
         let ruled_top = plot.at(0., 0., dx, dy);
         let ruled_right = plot.at(plot.cols as f32, 0., dx, dy);
         let ruled_left = plot.at(0., plot.rows as f32, dx, dy);
-        // Out, never in, and by less than the gap between beds (X4 = 1rem here).
+        // Out, never in, and by less than the gap between beds.
         assert!(top.1 <= ruled_top.1);
         assert!((0. ..=dx * 0.15 + 0.01).contains(&(right.0 - ruled_right.0)));
         assert!((0. ..=dx * 0.15 + 0.01).contains(&(ruled_left.0 - left.0)));
-        assert!(dx * 0.15 < 16. * scale::X4);
         assert!(
             top != ruled_top,
             "a bed that is a perfect rhombus is not a garden"
@@ -1608,29 +2063,34 @@ mod tests {
     }
 
     #[test]
-    fn small_beds_share_a_shelf_and_their_labels_never_overlap() {
-        let notes = ["a", "b", "c"]
+    fn beds_gather_round_the_middle_not_on_a_shelf_and_labels_never_overlap() {
+        let notes = ["a", "b", "c", "d", "e"]
             .iter()
             .flat_map(|folder| (0..4).map(move |index| note(&format!("{folder}/n{index}.md"))))
             .collect();
         let garden = Garden::build(notes, Vec::new());
-        let layout = Layout::compute(&garden, 1200., 16.);
-        assert_eq!(layout.plots.len(), 3);
-        // Three 2x2 plots fit one 1200px row: staggered by less than a plot's depth,
-        // not stacked.
+        let layout = Layout::compute(&garden, 16.);
+        assert_eq!(layout.plots.len(), 5);
+        // Neither one row nor one column: the beds spread both ways.
+        let spread = |at: fn(&Plot) -> f32| {
+            let values: Vec<f32> = layout.plots.iter().map(at).collect();
+            values.iter().copied().fold(f32::MIN, f32::max)
+                - values.iter().copied().fold(f32::MAX, f32::min)
+        };
         let depth = 16. * scale::ISO_DY * 4.;
+        assert!(spread(|plot| plot.top_y) > depth, "beds on one shelf");
         assert!(
-            layout
-                .plots
-                .iter()
-                .all(|plot| (plot.top_y - layout.plots[0].top_y).abs() < depth)
+            spread(|plot| plot.top_x) > 16. * scale::ISO_DX * 4.,
+            "beds in one column"
         );
-        for pair in layout.labels.windows(2) {
-            assert!(pair[0].x + pair[0].width <= pair[1].x, "labels overlap");
+        for (a, first) in layout.labels.iter().enumerate() {
+            for second in &layout.labels[a + 1..] {
+                let apart = first.x + first.width <= second.x
+                    || second.x + second.width <= first.x
+                    || (first.y - second.y).abs() >= 16. * scale::X6;
+                assert!(apart, "labels overlap");
+            }
         }
-        // At the minimum width they stack instead of clipping.
-        let narrow = Layout::compute(&garden, 400., 16.);
-        assert!(narrow.plots[1].top_y > narrow.plots[0].top_y);
     }
 
     #[test]
@@ -1644,7 +2104,7 @@ mod tests {
             .chain((0..3).map(|index| note(&format!("small/n{index}.md"))))
             .collect();
         let garden = Garden::build(notes, Vec::new());
-        let layout = Layout::compute(&garden, 1200., 16.);
+        let layout = Layout::compute(&garden, 16.);
         for label in &layout.labels {
             let bottom = label.y + 16. * scale::X6;
             for spot in &layout.spots {

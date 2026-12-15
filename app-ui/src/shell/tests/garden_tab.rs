@@ -84,3 +84,42 @@ fn the_garden_has_no_plumbing_plants() {
     paths.sort_unstable();
     assert_eq!(paths, ["alpha.md", "folder/beta.md", "zeta.md"]);
 }
+
+#[gpui_kit::test]
+fn the_garden_key_folds_away_and_comes_back(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            window.try_find("garden-key").is_some(),
+            "the key starts open"
+        );
+        window.click("garden-key-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| view.key_hidden)
+        );
+        // Folded, the card is only its button; a press on it is not a click on a plant.
+        window.click("garden-key-toggle", cx);
+        window.render_frame(cx);
+        assert!(
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| !view.key_hidden)
+        );
+        assert!(shell.read(cx).garden_selected());
+    })
+    .expect("garden key");
+}

@@ -165,13 +165,17 @@ so zoom scales the whole app.
   reveals the caret's construct as source (formatting markers included); Source shows
   the same buffer plain; the mode is per tab and the reading view returns to whichever
   editing mode was active.
-- Garden: a dashboard tab with one isometric soil plot per folder, a muted 12px
-  `folder - count` label above it and a hairline outline around the slab in border steps.
-  Plots flow left to right in shelves and wrap below at the pane width, so a folder of a
-  few notes stays next to its neighbours instead of taking a full row; a crowded plot
-  wraps into stacked plots under the same label. Beds sit close (1rem apart) and are
-  never perfect: each slab corner is pushed out a little by a hash of its folder, and
-  the plots on a shelf are staggered, each label over its own plot. One plant per note
+- Garden: a dashboard tab showing a small world you pan over, with one isometric soil
+  plot per folder, a muted 12px `folder - count` label above it and a hairline outline
+  around the slab in border steps. Beds are clearings in a wood: each is placed
+  first-fit on a golden-angle spiral around the world's middle, with its own gap (0.4
+  to 0.9 tile each side, by its folder's hash), so they cluster without rows or
+  columns. A slab is never perfect: each corner is pushed out a little by the same
+  hash. Trees (round, with a sunlit patch, or three-tier pines, each on a flat shadow)
+  and loose grass fill the floor; a tree may stand behind a bed, so its plants grow
+  over it, but never on or in front of one or on a label. The wood fills about a third
+  of the floor in a new vault and all of it from about 175 notes, so it grows with the
+  vault. Trees are quieter than plants (40 to 50% success green). One plant per note
   on a 2:1 dimetric grid (96px by 48px tile), drawn in code and nudged up to a quarter
   tile off its cell centre by a hash of its path, so no row is ruled and a note keeps
   its place. Resting plants carry no text, so nothing paints over a plant; the hovered
@@ -185,13 +189,19 @@ so zoom scales the whole app.
   three, up to eight), all placed by the bed's hash so they never shuffle. The garden
   opens undimmed; hover, or the first arrow key, draws accent roots along the plot
   axes to every connected plant, outlines the selection's tile with a 1px accent
-  diamond and dims the rest. Arrows walk the grid to the nearest plant on screen,
-  scrolling the selection into view; a click on a plant or its tile, or Enter, opens
+  diamond and dims the rest. Arrows walk the grid to the nearest plant on screen
+  and pan the selection, its tile and its chip into view. Drag, the wheel or touchpad,
+  and Shift+arrows (two tiles a press) pan the world; a world narrower or shorter than
+  the pane stays centred on that axis, and a bigger one never shows past its edge. A
+  press that moves under 4px is a click: a click on a plant or its tile, or Enter, opens
   the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
   on the same note, and a wheel turn drops the hover so the status bar never names a
   plant that has left the pointer. The status bar carries the name, reference count
-  and last edit, and the empty garden offers New note. The content scrolls vertically
-  and uses only theme colours; slab lines are 1px and stems 1.5px.
+  and last edit, and the empty garden offers New note. A key in the bottom-left corner
+  (popover fill, hairline, 12px, one line a mark with a swatch) names bed, plant,
+  leaves, gray, ground, trees and roots and the pan controls; Hide folds it to one Key
+  button, and presses on it never reach the world. The garden uses only theme colours;
+  slab lines are 1px and stems 1.5px.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry
