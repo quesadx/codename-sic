@@ -8,7 +8,7 @@
 //! banner instead of overwriting.
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::collections::BTreeSet;
 
 use app_draw::{Align, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, View};
 use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
@@ -35,6 +35,11 @@ const MIN_SEGMENT_PX: f32 = 1.5;
 /// Text with a smaller font than this on screen is not painted.
 const MIN_TEXT_PX: f32 = 4.0;
 const MESSAGE_NOT_OURS: &str = "This SVG was not made by ksic, so it is left alone.";
+/// Outlined elements per frame at rest and while interacting; the rest are swatches.
+const OUTLINE_BUDGET: usize = 1500;
+const INTERACTION_OUTLINE_BUDGET: usize = 400;
+/// Full detail returns this long after the last pan, zoom or drag.
+const INTERACTION_SETTLE: Duration = Duration::from_millis(120);
 
 /// One drawing tab.
 pub(super) struct DrawingTab {
@@ -87,6 +92,11 @@ struct OpenDrawing {
     cursor: DrawCursor,
     /// A close failed once; the next close discards.
     close_armed: bool,
+    /// Bumped by pan, zoom and drag; the renderer uses the smaller budget until
+    /// `settled_gen` catches up.
+    budget_gen: u64,
+    settled_gen: u64,
+    settle_running: bool,
 }
 
 impl OpenDrawing {
@@ -105,6 +115,9 @@ impl OpenDrawing {
             pointer: Pt::default(),
             cursor: DrawCursor::Default,
             close_armed: false,
+            budget_gen: 0,
+            settled_gen: 0,
+            settle_running: false,
         }
     }
 
@@ -553,6 +566,44 @@ impl Shell {
         cx.notify();
     }
 
+    /// Pan, zoom and drag switch to the smaller outline budget; full detail returns
+    /// 120 ms after the last interaction.
+    fn drawing_interacted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(open) = self.drawing_at_mut(index).and_then(DrawingTab::open_mut) else {
+            return;
+        };
+        open.budget_gen += 1;
+        if open.settle_running {
+            return;
+        }
+        open.settle_running = true;
+        let mut generation = open.budget_gen;
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(INTERACTION_SETTLE).await;
+                let next = this.update_in(cx, |shell, _window, cx| {
+                    let open = shell.drawing_at_mut(index).and_then(DrawingTab::open_mut)?;
+                    if open.budget_gen == generation {
+                        open.settled_gen = generation;
+                        open.settle_running = false;
+                        cx.notify();
+                        None
+                    } else {
+                        Some(open.budget_gen)
+                    }
+                });
+                match next {
+                    Ok(Some(next)) => generation = next,
+                    _ => break,
+                }
+            }
+        })
+        .detach();
+    }
+
     // ---- outside changes ----------------------------------------------------
 
     /// The watcher saw files change: follow the disk for clean drawings, flag the rest.
@@ -788,11 +839,15 @@ impl Shell {
         };
         if event.button == MouseButton::Middle || open.panning {
             open.editor.pan_start(at);
+            self.drawing_interacted(window, cx);
             return;
         }
         let request = open
             .editor
             .pointer_down(at, Mods { shift, ctrl }, event.click_count as u32);
+        if open.editor.dragging() {
+            self.drawing_interacted(window, cx);
+        }
         self.handle_request(request, window, cx);
         cx.notify();
     }
@@ -826,7 +881,9 @@ impl Shell {
         if changed || std::mem::replace(&mut open.cursor, cursor) != cursor {
             cx.notify();
         }
-        let _ = window;
+        if changed || pressed {
+            self.drawing_interacted(window, cx);
+        }
     }
 
     fn drawing_pointer_up(
@@ -846,6 +903,7 @@ impl Shell {
         let request = open.editor.pointer_up(at, Mods { shift, ctrl });
         self.handle_request(request, window, cx);
         self.drawing_changed(window, cx);
+        self.drawing_interacted(window, cx);
         cx.notify();
     }
 
@@ -863,6 +921,7 @@ impl Shell {
         } else {
             open.editor.pan(f32::from(delta.x), f32::from(delta.y));
         }
+        self.drawing_interacted(window, cx);
         cx.notify();
     }
 
@@ -923,6 +982,12 @@ impl Shell {
             foreground,
             background,
             accent,
+            selected: editor.selection.clone(),
+            budget: if open.budget_gen == open.settled_gen {
+                OUTLINE_BUDGET
+            } else {
+                INTERACTION_OUTLINE_BUDGET
+            },
         };
         let cell = open.canvas.clone();
         let cursor = match editor.hover(open.pointer) {
@@ -1532,6 +1597,8 @@ struct Snapshot {
     foreground: Hsla,
     background: Hsla,
     accent: Hsla,
+    selected: BTreeSet<DrawId>,
+    budget: usize,
 }
 
 fn stroke(width: f32) -> PathBuilder {
@@ -1560,10 +1627,14 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
         f32::from(bounds.size.width) / zoom,
         f32::from(bounds.size.height) / zoom,
     );
-    for i in snap.elements.query(&visible) {
+    let indices = snap.elements.query(&visible);
+    let outlined =
+        app_draw::select_outlined(&snap.elements, &indices, zoom, &snap.selected, snap.budget);
+    for (pos, &i) in indices.iter().enumerate() {
         let element = &snap.elements[i];
-        paint_element(element, snap, &to, window, cx);
-        if element.has_label() {
+        let detailed = outlined[pos];
+        paint_element(element, snap, &to, detailed, window, cx);
+        if detailed && element.has_label() {
             let c = element.bounds().center();
             let color = color_of(element.color, snap.foreground);
             paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
@@ -1640,10 +1711,12 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_element(
     e: &Element,
     snap: &Snapshot,
     to: &impl Fn(Pt) -> Point<Pixels>,
+    detailed: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1658,10 +1731,10 @@ fn paint_element(
         if extent < MIN_VISIBLE_PX {
             return;
         }
-        // Zoomed far out, a shape is a speck: a flat swatch of its box says as much as
-        // its outline, and costs a quad instead of a tessellated path (whose vertices
-        // GPUI keeps for the frame, which is most of the memory a big page needs).
-        if extent < SWATCH_PX {
+        // Zoomed far out, a shape is a speck; over the outline budget the rest of the
+        // visible shapes become swatches too. Both cost a quad instead of a tessellated
+        // path (whose vertices GPUI keeps for the frame, most of a big page's memory).
+        if extent < SWATCH_PX || !detailed {
             let top_left = to(Pt::new(b.x, b.y));
             let swatch = Bounds::new(
                 top_left,

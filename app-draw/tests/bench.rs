@@ -1,5 +1,7 @@
-//! Heavy-board fixtures and timings. Ignored by default:
+//! Heavy-board fixtures and timings (native only). Ignored by default:
 //! `cargo test --release -p app-draw --test bench -- --ignored --nocapture`.
+
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -177,7 +179,7 @@ fn timing() {
 
         // Select-all drag: pointer down inside an element and move it.
         ed.key("a", Mods { ctrl: true, shift: false });
-        let first = scene.elements.iter().find(|e| e.kind == Kind::Rect).unwrap();
+        let first = scene.elements.iter().find(|e| e.kind == Kind::Rect).expect("rect");
         let b = first.bounds();
         let c = b.center();
         let screen = ed.view.to_screen(c);

@@ -5,6 +5,7 @@
 //! input to an [`Editor`]; `app-core` only asks [`sniff`] whether a file is ours.
 //! Format and reasoning: D-0059.
 
+mod budget;
 mod doc;
 mod edit;
 mod geom;
@@ -12,6 +13,7 @@ mod index;
 mod model;
 mod svg;
 
+pub use budget::select_outlined;
 pub use doc::Doc;
 pub use edit::{
     Align, Cursor, Editor, Guide, Handle, Keyed, Mods, Request, Stencil, Style, Tool, View,

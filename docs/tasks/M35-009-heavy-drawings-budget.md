@@ -257,3 +257,7 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
   `app-draw/tests/spatial.rs` checks query/visible/hit against linear scans through
   add/remove/move/reverse/undo/redo/reload. After A2: 1,000 hits 1.5 ms / 9.4 ms;
   `snap_lines` near the box 0.01 ms.
+- A3: `app-draw/src/budget.rs` `select_outlined` picks at most 1500 (400 while interacting)
+  visible non-text elements largest on-screen first, selected always; painter draws the rest
+  as swatches and skips their labels. Pan/zoom/drag bump a generation; a 120 ms timer settles
+  it and repaints. Unit tests cover under-budget, largest-first, selected-always and text.
