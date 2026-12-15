@@ -69,6 +69,15 @@ pub struct Element {
     pub size: u8,
     #[serde(skip_serializing_if = "is_false")]
     pub fill: bool,
+    /// A box with rounded corners.
+    #[serde(skip_serializing_if = "is_false")]
+    pub round: bool,
+    /// An arrow starts at this shape and follows it when it moves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<Id>,
+    /// An arrow ends at this shape and follows it when it moves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<Id>,
     /// Fields a newer ksic added; written back untouched.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -134,6 +143,37 @@ impl Element {
         self.bounds().inflate(half)
     }
 
+    /// Corner radius of a rounded box, in scene units.
+    pub fn corner_radius(&self) -> f32 {
+        if self.round && self.kind == Kind::Rect {
+            (self.w.min(self.h) * 0.2).min(16.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Does a closed shape carry text, which makes it pickable from inside?
+    pub fn has_label(&self) -> bool {
+        self.is_boxy() && !self.text.is_empty()
+    }
+
+    /// Where a straight line from the centre of this box towards `p` leaves its outline.
+    pub fn boundary_toward(&self, p: Pt) -> Pt {
+        let b = self.bounds();
+        let c = b.center();
+        let (dx, dy) = (p.x - c.x, p.y - c.y);
+        if (dx == 0.0 && dy == 0.0) || b.w <= 0.0 || b.h <= 0.0 {
+            return c;
+        }
+        let (rx, ry) = (b.w / 2.0, b.h / 2.0);
+        let t = match self.kind {
+            Kind::Ellipse => 1.0 / ((dx / rx).powi(2) + (dy / ry).powi(2)).sqrt(),
+            Kind::Diamond => 1.0 / (dx.abs() / rx + dy.abs() / ry),
+            _ => (rx / dx.abs()).min(ry / dy.abs()),
+        };
+        Pt::new(c.x + dx * t, c.y + dy * t)
+    }
+
     pub fn translated(&self, dx: f32, dy: f32) -> Element {
         let mut e = self.clone();
         e.x += dx;
@@ -153,7 +193,8 @@ impl Element {
             Kind::Text => b.inflate(tol).contains(p),
             Kind::Line | Kind::Arrow | Kind::Path => dist_to_polyline(p, &self.pts) <= slop,
             Kind::Rect => {
-                b.inflate(slop).contains(p) && (self.fill || !b.inflate(-slop).contains(p))
+                b.inflate(slop).contains(p)
+                    && (self.fill || self.has_label() || !b.inflate(-slop).contains(p))
             }
             Kind::Ellipse => {
                 let (rx, ry) = (b.w / 2.0, b.h / 2.0);
@@ -163,7 +204,7 @@ impl Element {
                 let c = b.center();
                 let n = (((p.x - c.x) / rx).powi(2) + ((p.y - c.y) / ry).powi(2)).sqrt();
                 let radius = rx.min(ry);
-                if self.fill {
+                if self.fill || self.has_label() {
                     (n - 1.0) * radius <= slop
                 } else {
                     (n - 1.0).abs() * radius <= slop
@@ -180,7 +221,7 @@ impl Element {
                 let edge = (0..4)
                     .map(|i| dist_to_segment(p, corners[i], corners[(i + 1) % 4]))
                     .fold(f32::INFINITY, f32::min);
-                if self.fill {
+                if self.fill || self.has_label() {
                     let (rx, ry) = (b.w / 2.0, b.h / 2.0);
                     let inside = rx > 0.0
                         && ry > 0.0

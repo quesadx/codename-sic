@@ -124,13 +124,52 @@ fn fill_attrs(e: &Element) -> String {
     }
 }
 
+/// A closed shape's text, centred in the shape.
+fn write_label(out: &mut String, e: &Element) {
+    if !e.has_label() {
+        return;
+    }
+    let (font, lines) = (e.font(), e.text.split('\n'));
+    let count = lines.clone().count();
+    let c = e.bounds().center();
+    let top = c.y - count as f32 * font * 1.25 / 2.0;
+    let _ = write!(
+        out,
+        "<text xml:space=\"preserve\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{}\" fill=\"{}\">",
+        num(font),
+        PALETTE[usize::from(e.color).min(PALETTE.len() - 1)]
+    );
+    for (i, line) in lines.enumerate() {
+        let y = top + font * 0.95 + i as f32 * font * 1.25;
+        let _ = write!(
+            out,
+            "<tspan x=\"{}\" y=\"{}\">{}</tspan>",
+            num(c.x),
+            num(y),
+            esc(line)
+        );
+    }
+    out.push_str("</text>\n");
+}
+
 fn write_element(out: &mut String, e: &Element) {
+    write_shape(out, e);
+    write_label(out, e);
+}
+
+fn write_shape(out: &mut String, e: &Element) {
     let b = e.bounds();
     match e.kind {
         Kind::Rect => {
+            let radius = e.corner_radius();
+            let rounded = if radius > 0.0 {
+                format!(" rx=\"{0}\" ry=\"{0}\"", num(radius))
+            } else {
+                String::new()
+            };
             let _ = writeln!(
                 out,
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" {} {}/>",
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"{rounded} {} {}/>",
                 num(b.x),
                 num(b.y),
                 num(b.w),
@@ -384,5 +423,32 @@ mod tests {
             from_svg(&svg).err(),
             Some(ParseError::Scene(SceneError::TooNew(9)))
         );
+    }
+
+    #[test]
+    fn rounded_boxes_labels_and_bindings_are_in_the_file() {
+        let mut scene = Scene::new();
+        let a = scene.add(Element {
+            kind: Kind::Rect,
+            w: 100.0,
+            h: 50.0,
+            round: true,
+            text: "Start <1>\nnext".to_owned(),
+            ..Element::default()
+        });
+        scene.add(Element {
+            kind: Kind::Arrow,
+            pts: vec![Pt::new(100.0, 25.0), Pt::new(200.0, 25.0)],
+            from: Some(a),
+            ..Element::default()
+        });
+        let svg = to_svg(&scene);
+        assert!(svg.contains("rx=\"10\" ry=\"10\""), "rounded corners");
+        assert!(svg.contains("text-anchor=\"middle\""));
+        assert!(svg.contains("Start &lt;1&gt;"));
+        let back = from_svg(&svg).expect("reads").scene;
+        assert_eq!(*back.elements[0], *scene.elements[0]);
+        assert_eq!(back.elements[1].from, Some(a));
+        assert!(!from_svg(&svg).expect("reads").modified_elsewhere);
     }
 }

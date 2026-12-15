@@ -1061,6 +1061,17 @@ impl Shell {
             .child(size_button(2, "Thick"))
             .child(divider())
             .child(
+                Button::new("drawing-round")
+                    .ghost()
+                    .small()
+                    .label("Round")
+                    .tooltip("Round the corners of boxes")
+                    .selected(editor.style.round)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.drawing_command(Editor::toggle_round, window, cx);
+                    })),
+            )
+            .child(
                 Button::new("drawing-fill")
                     .ghost()
                     .small()
@@ -1201,7 +1212,18 @@ impl Shell {
         if let Some(edit) = &open.text
             && let Some(bounds) = editor.bounds_of(edit.id)
         {
-            let at = editor.view.to_screen(Pt::new(bounds.x, bounds.y));
+            // A shape's label is typed at its centre; free text where it will sit.
+            let boxy = editor.scene().get(edit.id).is_some_and(Element::is_boxy);
+            let anchor = if boxy {
+                let c = bounds.center();
+                Pt::new(c.x, c.y)
+            } else {
+                Pt::new(bounds.x, bounds.y)
+            };
+            let mut at = editor.view.to_screen(anchor);
+            if boxy {
+                at.x -= f32::from(rems(scale::X32).to_pixels(window.rem_size())) / 2.0;
+            }
             surface = surface.child(
                 div()
                     .id("drawing-text-input")
@@ -1366,6 +1388,11 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
             continue;
         }
         paint_element(element, snap, &to, window, cx);
+        if element.has_label() {
+            let c = element.bounds().center();
+            let color = color_of(element.color, snap.foreground);
+            paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+        }
     }
 
     // Selection: one box around everything, with a grip at each handle.
@@ -1450,6 +1477,26 @@ fn paint_element(
     match e.kind {
         Kind::Rect | Kind::Diamond | Kind::Ellipse => {
             let ring: Vec<Point<Pixels>> = match e.kind {
+                Kind::Rect if e.corner_radius() > 0.0 => {
+                    let r = e.corner_radius();
+                    // Four quarter circles, a few segments each, going round the box.
+                    let corners = [
+                        (b.right() - r, b.y + r, -90.0_f32),
+                        (b.right() - r, b.bottom() - r, 0.0),
+                        (b.x + r, b.bottom() - r, 90.0),
+                        (b.x + r, b.y + r, 180.0),
+                    ];
+                    corners
+                        .iter()
+                        .flat_map(|&(cx, cy, start)| {
+                            (0..=6).map(move |k| {
+                                let a = (start + k as f32 * 15.0).to_radians();
+                                (cx + r * a.cos(), cy + r * a.sin())
+                            })
+                        })
+                        .map(|(x, y)| to(Pt::new(x, y)))
+                        .collect()
+                }
                 Kind::Rect => vec![
                     to(Pt::new(b.x, b.y)),
                     to(Pt::new(b.right(), b.y)),
@@ -1524,36 +1571,60 @@ fn paint_element(
                 window.paint_path(path, color);
             }
         }
-        Kind::Text => {
-            // Text too small to read is skipped.
-            if e.font() * zoom < MIN_TEXT_PX {
-                return;
-            }
-            let font_size = px(e.font() * zoom);
-            let line_height = px(e.font() * 1.25 * zoom);
-            let font = window.text_style().font();
-            for (i, text) in e.text.split('\n').enumerate() {
-                if text.is_empty() {
-                    continue;
-                }
-                let run = TextRun {
-                    len: text.len(),
-                    font: font.clone(),
-                    color,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                let line = window.text_system().shape_line(
-                    SharedString::from(text.to_owned()),
-                    font_size,
-                    &[run],
-                    None,
-                );
-                let origin = to(Pt::new(e.x, e.y + i as f32 * e.font() * 1.25));
-                let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
-            }
+        Kind::Text => paint_text(e, e.x, e.y, false, color, zoom, to, window, cx),
+    }
+}
+
+/// Draw `e.text` line by line. A free text box starts at (`x`, `y`); a shape's label is
+/// centred on that point.
+#[allow(clippy::too_many_arguments)]
+fn paint_text(
+    e: &Element,
+    x: f32,
+    y: f32,
+    centred: bool,
+    color: Hsla,
+    zoom: f32,
+    to: &impl Fn(Pt) -> Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // Text too small to read is skipped.
+    if e.font() * zoom < MIN_TEXT_PX {
+        return;
+    }
+    let font_size = px(e.font() * zoom);
+    let line_height = px(e.font() * 1.25 * zoom);
+    let font = window.text_style().font();
+    let lines: Vec<&str> = e.text.split('\n').collect();
+    let top = if centred {
+        y - lines.len() as f32 * e.font() * 1.25 / 2.0
+    } else {
+        y
+    };
+    for (i, text) in lines.into_iter().enumerate() {
+        if text.is_empty() {
+            continue;
         }
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(
+            SharedString::from(text.to_owned()),
+            font_size,
+            &[run],
+            None,
+        );
+        let mut origin = to(Pt::new(x, top + i as f32 * e.font() * 1.25));
+        if centred {
+            origin.x -= line.width() / 2.0;
+        }
+        let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
     }
 }
 
@@ -1577,6 +1648,22 @@ impl Shell {
             .and_then(|i| self.drawing_at(i))
             .and_then(DrawingTab::open)
             .is_some_and(OpenDrawing::dirty)
+    }
+
+    /// Confirm the open label box with `text`, as Enter in it does.
+    pub(super) fn drawing_set_label_for_test(
+        &mut self,
+        id: DrawId,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(open) = self.selected_open() {
+            if let Some(edit) = open.text.take() {
+                let _ = edit;
+            }
+            open.editor.finish_text(id, text);
+        }
+        cx.notify();
     }
 
     pub(super) fn drawing_paths(&self) -> Vec<String> {

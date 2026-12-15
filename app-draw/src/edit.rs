@@ -3,7 +3,7 @@
 //! everything that decides what an interaction *means* lives here, where it can be
 //! tested without a window.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use crate::doc::Doc;
@@ -45,6 +45,8 @@ pub struct Style {
     pub color: u8,
     pub size: u8,
     pub fill: bool,
+    /// New and selected rectangles get rounded corners.
+    pub round: bool,
 }
 
 impl Default for Style {
@@ -53,6 +55,7 @@ impl Default for Style {
             color: 0,
             size: 1,
             fill: false,
+            round: false,
         }
     }
 }
@@ -374,7 +377,11 @@ impl Editor {
                 } else {
                     Kind::Arrow
                 };
-                let id = self.add(kind, |e| e.pts = vec![p, p]);
+                let from = (kind == Kind::Arrow).then(|| self.bind_target(p)).flatten();
+                let id = self.add(kind, |e| {
+                    e.pts = vec![p, p];
+                    e.from = from;
+                });
                 self.drag = Drag::Create { id, start: p };
                 None
             }
@@ -401,8 +408,12 @@ impl Editor {
         }
         match self.doc.scene.hit(p, self.tol()) {
             Some(id) => {
-                let is_text = self.doc.scene.get(id).is_some_and(|e| e.kind == Kind::Text);
-                if clicks >= 2 && is_text {
+                let editable = self
+                    .doc
+                    .scene
+                    .get(id)
+                    .is_some_and(|e| e.kind == Kind::Text || e.is_boxy());
+                if clicks >= 2 && editable {
                     self.selection = BTreeSet::from([id]);
                     self.doc.begin();
                     return Some(Request::EditText(id));
@@ -452,6 +463,13 @@ impl Editor {
                     .iter()
                     .position(|e| self.selection.contains(&e.id))?;
                 self.doc.begin();
+                // The end being dragged comes off its shape; it may land on another.
+                let arrow = Arc::make_mut(&mut self.doc.scene.elements[element]);
+                if index == 0 {
+                    arrow.from = None;
+                } else {
+                    arrow.to = None;
+                }
                 self.drag = Drag::Endpoint { index, element };
             }
             handle => {
@@ -541,6 +559,9 @@ impl Editor {
                 for (index, original) in orig {
                     self.doc.scene.elements[index] = Arc::new(original.translated(dx, dy));
                 }
+                // The originals still carry their bindings, so this runs on every move.
+                detach(&mut self.doc.scene, &self.selection);
+                reflow(&mut self.doc.scene);
                 true
             }
             Drag::Resize {
@@ -554,6 +575,7 @@ impl Editor {
                     self.doc.scene.elements[index] =
                         Arc::new(map_into(&original, start_box, target));
                 }
+                reflow(&mut self.doc.scene);
                 true
             }
             Drag::Endpoint { index, element } => {
@@ -566,6 +588,7 @@ impl Editor {
                         _ => p,
                     };
                 }
+                reflow(&mut self.doc.scene);
                 true
             }
             Drag::Marquee { start, base } => {
@@ -592,6 +615,7 @@ impl Editor {
             Drag::Idle | Drag::Pan { .. } => {}
             Drag::Create { id, start } => {
                 let e = self.doc.scene.get(id)?;
+                let (kind, from, end) = (e.kind, e.from, e.pts.last().copied());
                 let tiny = match e.kind {
                     Kind::Line | Kind::Arrow => e
                         .pts
@@ -611,6 +635,12 @@ impl Editor {
                             e.x = start.x - e.w / 2.0;
                             e.y = start.y - e.h / 2.0;
                         });
+                    }
+                    if let (Kind::Arrow, Some(end)) = (kind, end) {
+                        // Dropped on a shape, the arrow's end follows it from now on.
+                        let to = self.bind_target(end).filter(|target| Some(*target) != from);
+                        self.update(id, |e| e.to = to);
+                        reflow(&mut self.doc.scene);
                     }
                     self.doc.commit();
                     self.selection = BTreeSet::from([id]);
@@ -637,7 +667,27 @@ impl Editor {
                     self.selection = BTreeSet::from([clicked]);
                 }
             }
-            Drag::Resize { .. } | Drag::Endpoint { .. } => self.doc.commit(),
+            Drag::Endpoint { index, element } => {
+                let arrow = &self.doc.scene.elements[element];
+                if arrow.kind == Kind::Arrow {
+                    let id = arrow.id;
+                    let end = arrow.pts.get(index).copied();
+                    let other = if index == 0 { arrow.to } else { arrow.from };
+                    if let Some(end) = end {
+                        let target = self.bind_target(end).filter(|t| Some(*t) != other);
+                        self.update(id, |e| {
+                            if index == 0 {
+                                e.from = target;
+                            } else {
+                                e.to = target;
+                            }
+                        });
+                        reflow(&mut self.doc.scene);
+                    }
+                }
+                self.doc.commit();
+            }
+            Drag::Resize { .. } => self.doc.commit(),
             Drag::Marquee { .. } => self.marquee = None,
         }
         let _ = screen;
@@ -680,9 +730,14 @@ impl Editor {
 
     /// The text box was confirmed. Blank text removes the element.
     pub fn finish_text(&mut self, id: Id, text: &str) {
-        if text.trim().is_empty() {
+        let is_text = self.doc.scene.get(id).is_some_and(|e| e.kind == Kind::Text);
+        if text.trim().is_empty() && is_text {
             self.doc.scene.remove(&BTreeSet::from([id]));
             self.selection.remove(&id);
+            reflow(&mut self.doc.scene);
+        } else if text.trim().is_empty() {
+            // A shape stays when its label is cleared.
+            self.update(id, |e| e.text.clear());
         } else {
             self.update(id, |e| e.text = text.trim_end().to_owned());
         }
@@ -708,7 +763,10 @@ impl Editor {
             return;
         }
         let ids = std::mem::take(&mut self.selection);
-        self.doc.edit(|scene| scene.remove(&ids));
+        self.doc.edit(|scene| {
+            scene.remove(&ids);
+            reflow(scene);
+        });
     }
 
     pub fn duplicate_selected(&mut self) {
@@ -723,11 +781,31 @@ impl Editor {
         if copies.is_empty() {
             return;
         }
+        let originals: Vec<Id> = self
+            .doc
+            .scene
+            .elements
+            .iter()
+            .filter(|e| self.selection.contains(&e.id))
+            .map(|e| e.id)
+            .collect();
         let mut ids = BTreeSet::new();
         self.doc.edit(|scene| {
-            for copy in copies {
-                ids.insert(scene.add(copy));
+            let mut renamed = BTreeMap::new();
+            for (copy, old) in copies.into_iter().zip(originals) {
+                let new = scene.add(copy);
+                renamed.insert(old, new);
+                ids.insert(new);
             }
+            // A copied arrow follows the copy of its shape; with no copy it stays free.
+            for e in &mut scene.elements {
+                if ids.contains(&e.id) && e.kind == Kind::Arrow {
+                    let arrow = Arc::make_mut(e);
+                    arrow.from = arrow.from.and_then(|id| renamed.get(&id).copied());
+                    arrow.to = arrow.to.and_then(|id| renamed.get(&id).copied());
+                }
+            }
+            reflow(scene);
         });
         self.selection = ids;
     }
@@ -743,6 +821,8 @@ impl Editor {
                     *e = Arc::new(e.translated(dx, dy));
                 }
             }
+            detach(scene, &selected);
+            reflow(scene);
         });
     }
 
@@ -779,6 +859,16 @@ impl Editor {
         self.restyle(|e| {
             if e.is_boxy() {
                 e.fill = fill;
+            }
+        });
+    }
+
+    pub fn toggle_round(&mut self) {
+        let round = !self.style.round;
+        self.style.round = round;
+        self.restyle(|e| {
+            if e.kind == Kind::Rect {
+                e.round = round;
             }
         });
     }
@@ -841,6 +931,22 @@ impl Editor {
             "p" | "7" => self.set_tool(Tool::Pen),
             "t" | "8" => self.set_tool(Tool::Text),
             "1" => return Keyed::Request(Request::Fit),
+            "enter" => {
+                let mut chosen = self
+                    .doc
+                    .scene
+                    .elements
+                    .iter()
+                    .filter(|e| self.selection.contains(&e.id));
+                if let (Some(only), None) = (chosen.next(), chosen.next())
+                    && (only.is_boxy() || only.kind == Kind::Text)
+                {
+                    let id = only.id;
+                    self.doc.begin();
+                    return Keyed::Request(Request::EditText(id));
+                }
+                return Keyed::Ignored;
+            }
             "escape" => {
                 if self.busy() {
                     self.cancel_gesture();
@@ -868,15 +974,105 @@ impl Editor {
             color: self.style.color,
             size: self.style.size,
             fill: self.style.fill && matches!(kind, Kind::Rect | Kind::Ellipse | Kind::Diamond),
+            round: self.style.round && kind == Kind::Rect,
             ..Element::default()
         };
         init(&mut e);
         self.doc.scene.add(e)
     }
 
+    /// The box an arrow end dropped at `p` attaches to: the smallest one under it.
+    fn bind_target(&self, p: Pt) -> Option<Id> {
+        let tol = self.tol();
+        self.doc
+            .scene
+            .elements
+            .iter()
+            .filter(|e| e.is_boxy() && e.bounds().inflate(tol).contains(p))
+            .min_by(|a, b| {
+                let area = |e: &Element| e.w * e.h;
+                area(a).total_cmp(&area(b))
+            })
+            .map(|e| e.id)
+    }
+
     fn update(&mut self, id: Id, change: impl FnOnce(&mut Element)) {
         if let Some(index) = self.doc.scene.index_of(id) {
             change(Arc::make_mut(&mut self.doc.scene.elements[index]));
+        }
+    }
+}
+
+/// An arrow that moves without the shape it is bound to comes off that shape.
+fn detach(scene: &mut Scene, moving: &BTreeSet<Id>) {
+    for e in &mut scene.elements {
+        if e.kind != Kind::Arrow || !moving.contains(&e.id) {
+            continue;
+        }
+        let stays = |end: Option<Id>| end.is_none_or(|id| moving.contains(&id));
+        if !stays(e.from) || !stays(e.to) {
+            let arrow = Arc::make_mut(e);
+            if !stays(arrow.from) {
+                arrow.from = None;
+            }
+            if !stays(arrow.to) {
+                arrow.to = None;
+            }
+        }
+    }
+}
+
+/// Keep every bound arrow glued to its shapes: each end sits where the line to the other
+/// end leaves the shape's outline. A binding to a shape that is gone is dropped, which
+/// leaves that end where it was.
+pub(crate) fn reflow(scene: &mut Scene) {
+    let bound = |e: &Element| e.kind == Kind::Arrow && (e.from.is_some() || e.to.is_some());
+    if !scene.elements.iter().any(|e| bound(e)) {
+        return;
+    }
+    let boxes: HashMap<Id, usize> = scene
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.is_boxy())
+        .map(|(i, e)| (e.id, i))
+        .collect();
+    for i in 0..scene.elements.len() {
+        let change = {
+            let arrow = &scene.elements[i];
+            if !bound(arrow) {
+                continue;
+            }
+            let (Some(&a), Some(&b)) = (arrow.pts.first(), arrow.pts.last()) else {
+                continue;
+            };
+            let shape = |id: Option<Id>| {
+                id.and_then(|id| boxes.get(&id))
+                    .map(|&k| &scene.elements[k])
+            };
+            let (from, to) = (shape(arrow.from), shape(arrow.to));
+            let centre = |s: Option<&Arc<Element>>| s.map(|s| s.bounds().center());
+            let new_a = from.map_or(a, |s| s.boundary_toward(centre(to).unwrap_or(b)));
+            let new_b = to.map_or(b, |s| s.boundary_toward(centre(from).unwrap_or(a)));
+            let lost_from = arrow.from.is_some() && from.is_none();
+            let lost_to = arrow.to.is_some() && to.is_none();
+            (new_a != a || new_b != b || lost_from || lost_to)
+                .then_some((new_a, new_b, lost_from, lost_to))
+        };
+        if let Some((a, b, lost_from, lost_to)) = change {
+            let arrow = Arc::make_mut(&mut scene.elements[i]);
+            if lost_from {
+                arrow.from = None;
+            }
+            if lost_to {
+                arrow.to = None;
+            }
+            if let Some(first) = arrow.pts.first_mut() {
+                *first = a;
+            }
+            if let Some(last) = arrow.pts.last_mut() {
+                *last = b;
+            }
         }
     }
 }
@@ -1316,5 +1512,173 @@ mod tests {
         );
         assert_eq!(ed.hover(at(corner.x + 60.0, corner.y)), Cursor::Default);
         let _ = id;
+    }
+
+    fn two_boxes_and_an_arrow() -> (Editor, Id, Id, Id) {
+        let mut ed = Editor::default();
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(0.0, 0.0), at(100.0, 60.0));
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(300.0, 0.0), at(400.0, 60.0));
+        ed.set_tool(Tool::Arrow);
+        drag(&mut ed, at(50.0, 30.0), at(350.0, 30.0));
+        let ids: Vec<Id> = ed.scene().elements.iter().map(|e| e.id).collect();
+        (ed, ids[0], ids[1], ids[2])
+    }
+
+    #[test]
+    fn an_arrow_dropped_on_shapes_binds_and_sits_on_their_outlines() {
+        let (ed, a, b, arrow) = two_boxes_and_an_arrow();
+        let arrow = ed.scene().get(arrow).expect("arrow");
+        assert_eq!((arrow.from, arrow.to), (Some(a), Some(b)));
+        assert_eq!(arrow.pts, vec![at(100.0, 30.0), at(300.0, 30.0)]);
+    }
+
+    #[test]
+    fn a_bound_arrow_follows_its_shapes_through_move_resize_and_undo() {
+        let (mut ed, a, b, arrow) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([b]);
+        ed.nudge(0.0, 90.0);
+        let moved = ed.scene().get(arrow).expect("arrow").pts.clone();
+        assert_eq!(moved[1].x, 300.0, "still on the left edge of the moved box");
+        assert!(moved[1].y > 30.0 && moved[1].y <= 150.0);
+        assert!(moved[0].y > 30.0, "the other end turns towards it too");
+
+        // Dragging the first box wider pushes the arrow's start out with its edge.
+        ed.selection = BTreeSet::from([a]);
+        drag(&mut ed, at(100.0, 30.0), at(150.0, 30.0));
+        let widened = ed.scene().get(arrow).expect("arrow").pts[0];
+        assert!(
+            (widened.x - 150.0).abs() < 1.0,
+            "start follows the new edge: {widened:?}"
+        );
+
+        ed.undo();
+        ed.undo();
+        assert_eq!(
+            ed.scene().get(arrow).expect("arrow").pts,
+            vec![at(100.0, 30.0), at(300.0, 30.0)]
+        );
+    }
+
+    #[test]
+    fn deleting_a_shape_frees_the_arrow_where_it_was() {
+        let (mut ed, a, _, arrow) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([a]);
+        ed.delete_selected();
+        let arrow = ed.scene().get(arrow).expect("arrow survives");
+        assert_eq!(arrow.from, None);
+        assert!(arrow.to.is_some());
+        assert_eq!(arrow.pts[0], at(100.0, 30.0), "the free end stays put");
+    }
+
+    #[test]
+    fn moving_an_arrow_by_itself_unbinds_it() {
+        let (mut ed, _, _, arrow) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([arrow]);
+        ed.nudge(0.0, 10.0);
+        let arrow = ed.scene().get(arrow).expect("arrow");
+        assert_eq!((arrow.from, arrow.to), (None, None));
+        assert_eq!(arrow.pts[0].y, 40.0);
+    }
+
+    #[test]
+    fn dragging_an_end_onto_another_shape_rebinds_it() {
+        let (mut ed, a, b, arrow) = two_boxes_and_an_arrow();
+        ed.set_tool(Tool::Ellipse);
+        drag(&mut ed, at(150.0, 200.0), at(250.0, 260.0));
+        let c = ed.scene().elements.last().expect("ellipse").id;
+        ed.selection = BTreeSet::from([arrow]);
+        drag(&mut ed, at(300.0, 30.0), at(200.0, 230.0));
+        let rebound = ed.scene().get(arrow).expect("arrow").clone();
+        assert_eq!((rebound.from, rebound.to), (Some(a), Some(c)));
+        let _ = b;
+        // And off every shape, it comes loose.
+        drag(&mut ed, rebound.pts[1], at(600.0, 600.0));
+        assert_eq!(ed.scene().elements[2].to, None);
+    }
+
+    #[test]
+    fn duplicating_shapes_with_their_arrow_rewires_the_copy() {
+        let (mut ed, _, _, _) = two_boxes_and_an_arrow();
+        ed.select_all();
+        ed.duplicate_selected();
+        assert_eq!(ed.scene().elements.len(), 6);
+        let copies: Vec<_> = ed.scene().elements[3..].to_vec();
+        let arrow = copies
+            .iter()
+            .find(|e| e.kind == Kind::Arrow)
+            .expect("copy of the arrow");
+        let ids: Vec<Id> = copies
+            .iter()
+            .filter(|e| e.is_boxy())
+            .map(|e| e.id)
+            .collect();
+        assert_eq!((arrow.from, arrow.to), (Some(ids[0]), Some(ids[1])));
+        // Copying only the arrow leaves it free instead of tied to the originals.
+        let (mut ed, _, _, arrow_id) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([arrow_id]);
+        ed.duplicate_selected();
+        let copy = ed.scene().elements.last().expect("copy");
+        assert_eq!((copy.from, copy.to), (None, None));
+    }
+
+    #[test]
+    fn labels_live_on_shapes_and_survive_clearing() {
+        let (mut ed, a, _, _) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([a]);
+        let Keyed::Request(Request::EditText(id)) = ed.key("enter", NONE) else {
+            panic!("enter edits the selected shape's label");
+        };
+        assert_eq!(id, a);
+        ed.finish_text(id, "Start");
+        assert_eq!(ed.text_of(a), Some("Start"));
+        // A labelled box is picked from inside, not only on its outline.
+        ed.selection.clear();
+        ed.pointer_down(at(50.0, 20.0), NONE, 1);
+        ed.pointer_up(at(50.0, 20.0), NONE);
+        assert_eq!(ed.selection, BTreeSet::from([a]));
+        // Double-click edits it; clearing the text keeps the shape.
+        let Some(Request::EditText(again)) = ed.pointer_down(at(50.0, 20.0), NONE, 2) else {
+            panic!("double-click edits a shape's label");
+        };
+        ed.finish_text(again, "");
+        assert_eq!(ed.text_of(a), Some(""));
+        assert!(ed.scene().get(a).is_some());
+    }
+
+    #[test]
+    fn round_corners_apply_to_selected_and_new_boxes() {
+        let (mut ed, a, _, _) = two_boxes_and_an_arrow();
+        ed.selection = BTreeSet::from([a]);
+        ed.toggle_round();
+        assert!(ed.scene().get(a).expect("box").round);
+        ed.set_tool(Tool::Rect);
+        drag(&mut ed, at(0.0, 300.0), at(80.0, 360.0));
+        assert!(ed.scene().elements.last().expect("new box").round);
+        ed.set_tool(Tool::Ellipse);
+        drag(&mut ed, at(0.0, 400.0), at(80.0, 460.0));
+        assert!(!ed.scene().elements.last().expect("ellipse").round);
+    }
+
+    #[test]
+    fn outlines_are_found_for_every_box_kind() {
+        let at_x = |kind, toward: Pt| {
+            let e = Element {
+                kind,
+                w: 100.0,
+                h: 60.0,
+                ..Element::default()
+            };
+            e.boundary_toward(toward)
+        };
+        assert_eq!(at_x(Kind::Rect, at(500.0, 30.0)), at(100.0, 30.0));
+        assert_eq!(at_x(Kind::Rect, at(50.0, -500.0)), at(50.0, 0.0));
+        assert_eq!(at_x(Kind::Ellipse, at(500.0, 30.0)), at(100.0, 30.0));
+        assert_eq!(at_x(Kind::Diamond, at(50.0, 500.0)), at(50.0, 60.0));
+        let diagonal = at_x(Kind::Diamond, at(500.0, 500.0));
+        assert!((diagonal.x - 50.0).abs() / 50.0 + (diagonal.y - 30.0).abs() / 30.0 - 1.0 < 1e-3);
+        // From the very centre there is no direction: stay at the centre.
+        assert_eq!(at_x(Kind::Rect, at(50.0, 30.0)), at(50.0, 30.0));
     }
 }

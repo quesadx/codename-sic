@@ -49,6 +49,11 @@ fn element() -> impl Strategy<Value = Element> {
                 _ => {
                     (e.x, e.y, e.w, e.h) = (x, y, w as f32 / 10.0, h as f32 / 10.0);
                     e.fill = fill;
+                    // Labels and rounded corners are stored on any box.
+                    e.round = !fill;
+                    if w % 2 == 0 {
+                        e.text = text;
+                    }
                 }
             }
             e

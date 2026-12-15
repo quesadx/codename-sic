@@ -472,3 +472,60 @@ fn tool_and_style_buttons_drive_the_editor(cx: &mut TestAppContext) {
     })
     .expect("buttons");
 }
+
+#[gpui_kit::test]
+fn a_flowchart_keeps_its_labels_and_bound_arrows_in_the_file(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "chart", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, _| {
+            let ed = shell.drawing_editor().expect("open");
+            ed.toggle_round();
+            ed.set_tool(Tool::Rect);
+            ed.pointer_down(at(0.0, 0.0), NONE, 1);
+            ed.pointer_move(at(100.0, 60.0), NONE);
+            ed.pointer_up(at(100.0, 60.0), NONE);
+            ed.set_tool(Tool::Diamond);
+            ed.pointer_down(at(300.0, 0.0), NONE, 1);
+            ed.pointer_move(at(400.0, 80.0), NONE);
+            ed.pointer_up(at(400.0, 80.0), NONE);
+            ed.set_tool(Tool::Arrow);
+            ed.pointer_down(at(50.0, 30.0), NONE, 1);
+            ed.pointer_move(at(350.0, 40.0), NONE);
+            ed.pointer_up(at(350.0, 40.0), NONE);
+            // Select the box and press Enter: the label box opens.
+            let first = ed.scene().elements[0].id;
+            ed.selection = std::collections::BTreeSet::from([first]);
+        });
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("drawing-text-input").is_some(),
+            "Enter opens the label box"
+        );
+        shell.update(cx, |shell, cx| {
+            shell.drawing_editor().expect("open");
+            let index = shell.selected.expect("selected");
+            // Confirm the box with a label, the way Enter in it does.
+            let id = shell.drawing_editor().expect("open").scene().elements[0].id;
+            shell.drawing_set_label_for_test(id, "Start", cx);
+            assert!(shell.flush_drawing(index, cx));
+        });
+    })
+    .expect("flowchart");
+
+    let scene = read_scene(temp.path(), "chart.svg").scene;
+    let [boxed, diamond, arrow] = [0, 1, 2].map(|i| (*scene.elements[i]).clone());
+    assert_eq!(boxed.text, "Start");
+    assert!(boxed.round);
+    assert_eq!(diamond.kind, Kind::Diamond);
+    assert_eq!((arrow.from, arrow.to), (Some(boxed.id), Some(diamond.id)));
+    let svg = fs::read_to_string(temp.path().join("chart.svg")).expect("file");
+    assert!(svg.contains("text-anchor=\"middle\"") && svg.contains("rx="));
+}
