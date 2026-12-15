@@ -2,9 +2,9 @@
 id: M34-004
 title: The workspace runs in a browser on an in-memory vault
 phase: M34
-status: todo
+status: doing
 depends_on: [M34-003]
-branch: ""
+branch: "task/M34-004-web-entry"
 ---
 
 ## Goal
