@@ -13,8 +13,12 @@
 
 use std::fmt::Write as _;
 
-use crate::geom::{Pt, Rect, arrow_head, round1};
-use crate::model::{Element, FILL_ALPHA, Kind, PALETTE, Scene, SceneError};
+use crate::geom::{HeadShape, Pt, Rect, arrow_head, head_shape, round1};
+use crate::hatch::hatch_segments;
+use crate::model::{
+    ArrowHead, Element, FILL_ALPHA, FontFamily, Kind, PALETTE, Scene, SceneError, TRANSPARENT,
+    TextAlign, text_size,
+};
 
 const MARKER: &str = "data-ksic=\"1\"";
 const HASH_ATTR: &str = "data-ksic-h=\"";
@@ -106,6 +110,9 @@ fn path_data(points: &[Pt]) -> String {
 }
 
 fn color_at(index: u8, ink: Option<&str>) -> &str {
+    if index == TRANSPARENT {
+        return "none";
+    }
     if index == 0
         && let Some(ink) = ink
     {
@@ -115,50 +122,82 @@ fn color_at(index: u8, ink: Option<&str>) -> &str {
 }
 
 fn stroke_attrs(e: &Element, ink: Option<&str>) -> String {
+    let dash = e
+        .dash_pattern()
+        .map(|(a, b)| format!(" stroke-dasharray=\"{} {}\"", num(a), num(b)))
+        .unwrap_or_default();
     format!(
-        "stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
-        color_at(e.color, ink),
+        "stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"{dash}",
+        color_at(e.stroke_index(), ink),
         num(e.stroke())
     )
 }
 
 fn fill_attrs(e: &Element, ink: Option<&str>) -> String {
-    if e.fill {
+    if e.fill && !e.is_hatched() && e.bg_index() != TRANSPARENT {
         format!(
             "fill=\"{}\" fill-opacity=\"{FILL_ALPHA}\"",
-            color_at(e.color, ink)
+            color_at(e.bg_index(), ink)
         )
     } else {
         "fill=\"none\"".to_owned()
     }
 }
 
-/// A closed shape's text, centred in the shape.
+fn font_family_attr(e: &Element) -> &'static str {
+    match e.font_family.unwrap_or(FontFamily::Sans) {
+        FontFamily::Sans => "sans-serif",
+        FontFamily::Mono => "monospace",
+        FontFamily::Serif => "serif",
+    }
+}
+
+fn opacity_group(e: &Element) -> Option<String> {
+    e.opacity
+        .filter(|o| *o < 100)
+        .map(|o| format!("<g opacity=\"{}\">", num(f32::from(o) / 100.0)))
+}
+
+/// A closed shape's text, centred in the shape unless aligned otherwise.
 fn write_label(out: &mut String, e: &Element) {
     if !e.has_label() {
         return;
     }
+    let group = opacity_group(e);
+    if let Some(g) = &group {
+        let _ = writeln!(out, "{g}");
+    }
     let (font, lines) = (e.font(), e.text.split('\n'));
     let count = lines.clone().count();
-    let c = e.bounds().center();
+    let b = e.bounds();
+    let c = b.center();
     let top = c.y - count as f32 * font * 1.25 / 2.0;
+    let (anchor, x) = match e.text_align.unwrap_or(TextAlign::Center) {
+        TextAlign::Left => ("start", b.x),
+        TextAlign::Center => ("middle", c.x),
+        TextAlign::Right => ("end", b.right()),
+    };
     let _ = write!(
         out,
-        "<text xml:space=\"preserve\" text-anchor=\"middle\" font-family=\"sans-serif\" font-size=\"{}\" fill=\"{}\">",
+        "<text xml:space=\"preserve\" text-anchor=\"{anchor}\" font-family=\"{}\" font-size=\"{}\" fill=\"{}\">",
+        font_family_attr(e),
         num(font),
-        PALETTE[usize::from(e.color).min(PALETTE.len() - 1)]
+        PALETTE[usize::from(e.stroke_index()).min(PALETTE.len() - 1)]
     );
     for (i, line) in lines.enumerate() {
         let y = top + font * 0.95 + i as f32 * font * 1.25;
         let _ = write!(
             out,
             "<tspan x=\"{}\" y=\"{}\">{}</tspan>",
-            num(c.x),
+            num(x),
             num(y),
             esc(line)
         );
     }
     out.push_str("</text>\n");
+    if group.is_some() {
+        out.push_str("</g>\n");
+    }
 }
 
 fn write_element(out: &mut String, e: &Element) {
@@ -167,6 +206,17 @@ fn write_element(out: &mut String, e: &Element) {
 }
 
 fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
+    let group = opacity_group(e);
+    if let Some(g) = &group {
+        let _ = writeln!(out, "{g}");
+    }
+    write_shape_inner(out, e, ink);
+    if group.is_some() {
+        out.push_str("</g>\n");
+    }
+}
+
+fn write_shape_inner(out: &mut String, e: &Element, ink: Option<&str>) {
     let b = e.bounds();
     match e.kind {
         Kind::Rect => {
@@ -225,21 +275,35 @@ fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
             );
         }
         Kind::Arrow => {
-            let mut d = path_data(&e.pts);
-            if let [.., from, tip] = e.pts.as_slice() {
-                let [a, c] = arrow_head(*from, *tip, e.stroke());
-                let _ = write!(
-                    d,
-                    " M{} {} L{} {} L{} {}",
-                    num(a.x),
-                    num(a.y),
-                    num(tip.x),
-                    num(tip.y),
-                    num(c.x),
-                    num(c.y)
+            if e.head_start.is_none() && e.head_end.is_none() {
+                let mut d = path_data(&e.pts);
+                if let [.., from, tip] = e.pts.as_slice() {
+                    let [a, c] = arrow_head(*from, *tip, e.stroke());
+                    let _ = write!(
+                        d,
+                        " M{} {} L{} {} L{} {}",
+                        num(a.x),
+                        num(a.y),
+                        num(tip.x),
+                        num(tip.y),
+                        num(c.x),
+                        num(c.y)
+                    );
+                }
+                let _ = writeln!(out, "<path d=\"{d}\" fill=\"none\" {}/>", stroke_attrs(e, ink));
+            } else {
+                let _ = writeln!(
+                    out,
+                    "<polyline points=\"{}\" fill=\"none\" {}/>",
+                    points(&e.pts),
+                    stroke_attrs(e, ink)
                 );
+                if e.pts.len() >= 2 {
+                    let n = e.pts.len();
+                    write_head(out, e.pts[n - 2], e.pts[n - 1], e, e.head_end_kind(), ink);
+                    write_head(out, e.pts[1], e.pts[0], e, e.head_start_kind(), ink);
+                }
             }
-            let _ = writeln!(out, "<path d=\"{d}\" fill=\"none\" {}/>", stroke_attrs(e, ink));
         }
         Kind::Path => {
             let _ = writeln!(
@@ -254,11 +318,24 @@ fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
                 return;
             }
             let font = e.font();
+            let align = e.text_align;
+            let (attr, x) = match align {
+                None => (String::new(), e.x),
+                Some(a) => {
+                    let w = text_size(&e.text, font).0;
+                    match a {
+                        TextAlign::Left => (" text-anchor=\"start\"".to_owned(), e.x),
+                        TextAlign::Center => (" text-anchor=\"middle\"".to_owned(), e.x + w / 2.0),
+                        TextAlign::Right => (" text-anchor=\"end\"".to_owned(), e.x + w),
+                    }
+                }
+            };
             let _ = write!(
                 out,
-                "<text xml:space=\"preserve\" font-family=\"sans-serif\" font-size=\"{}\" fill=\"{}\">",
+                "<text xml:space=\"preserve\"{attr} font-family=\"{}\" font-size=\"{}\" fill=\"{}\">",
+                font_family_attr(e),
                 num(font),
-                PALETTE[usize::from(e.color).min(PALETTE.len() - 1)]
+                PALETTE[usize::from(e.stroke_index()).min(PALETTE.len() - 1)]
             );
             for (i, line) in e.text.split('\n').enumerate() {
                 // Baseline of the first line sits about 0.95 em below the box top.
@@ -266,12 +343,93 @@ fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
                 let _ = write!(
                     out,
                     "<tspan x=\"{}\" y=\"{}\">{}</tspan>",
-                    num(e.x),
+                    num(x),
                     num(y),
                     esc(line)
                 );
             }
             out.push_str("</text>\n");
+        }
+    }
+    if e.is_hatched() && e.bg_index() != TRANSPARENT {
+        let segs = hatch_segments(e);
+        if !segs.is_empty() {
+            let mut d = String::new();
+            for (i, (a, b)) in segs.iter().enumerate() {
+                if i > 0 {
+                    d.push(' ');
+                }
+                let _ = write!(
+                    d,
+                    "M{} {} L{} {}",
+                    num(a.x),
+                    num(a.y),
+                    num(b.x),
+                    num(b.y)
+                );
+            }
+            let _ = writeln!(
+                out,
+                "<path d=\"{d}\" fill=\"none\" stroke=\"{}\" stroke-width=\"1\" stroke-linecap=\"round\"/>",
+                color_at(e.bg_index(), ink)
+            );
+        }
+    }
+}
+
+fn write_head(
+    out: &mut String,
+    from: Pt,
+    tip: Pt,
+    e: &Element,
+    head: ArrowHead,
+    ink: Option<&str>,
+) {
+    let color = color_at(e.stroke_index(), ink);
+    if color == "none" {
+        return;
+    }
+    match head_shape(from, tip, e.stroke(), head) {
+        None => {}
+        Some(HeadShape::Open([a, tip, b])) => {
+            let _ = writeln!(
+                out,
+                "<path d=\"M{} {} L{} {} L{} {}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                num(a.x),
+                num(a.y),
+                num(tip.x),
+                num(tip.y),
+                num(b.x),
+                num(b.y),
+                num(e.stroke())
+            );
+        }
+        Some(HeadShape::Triangle([tip, a, b])) => {
+            let _ = writeln!(
+                out,
+                "<polygon points=\"{}\" fill=\"{color}\" stroke=\"none\"/>",
+                points(&[tip, a, b])
+            );
+        }
+        Some(HeadShape::Dot(c, r)) => {
+            let _ = writeln!(
+                out,
+                "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{color}\" stroke=\"none\"/>",
+                num(c.x),
+                num(c.y),
+                num(r)
+            );
+        }
+        Some(HeadShape::Bar([a, b])) => {
+            let _ = writeln!(
+                out,
+                "<path d=\"M{} {} L{} {}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{}\" stroke-linecap=\"round\"/>",
+                num(a.x),
+                num(a.y),
+                num(b.x),
+                num(b.y),
+                num(e.stroke())
+            );
         }
     }
 }

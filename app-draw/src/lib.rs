@@ -10,6 +10,7 @@ mod clipboard;
 mod doc;
 mod edit;
 mod geom;
+mod hatch;
 mod index;
 mod model;
 mod svg;
@@ -20,7 +21,11 @@ pub use doc::Doc;
 pub use edit::{
     Align, Cursor, Editor, Guide, Handle, Keyed, Mods, Request, Stencil, Style, Tool, View,
 };
-pub use geom::{Pt, Rect, arrow_head, simplify};
+pub use geom::{HeadShape, Pt, Rect, arrow_head, head_shape, simplify};
+pub use hatch::hatch_segments;
 pub use model::SceneError;
-pub use model::{Element, Elements, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};
+pub use model::{
+    ArrowHead, Dash, Element, Elements, FILL_ALPHA, FONT, FillStyle, FontFamily, HATCH_SPACING, Id,
+    Kind, PALETTE, STROKE, Scene, TEXT_SIZES, TRANSPARENT, TextAlign, text_size,
+};
 pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg, to_svg_region};

@@ -147,6 +147,8 @@ pub fn dist_to_polyline(p: Pt, points: &[Pt]) -> f32 {
     }
 }
 
+use crate::model::ArrowHead;
+
 /// The two barbs of an arrowhead whose tip is `tip`, for a line arriving from
 /// `from`. Painter and SVG writer both use it, so the two agree.
 pub fn arrow_head(from: Pt, tip: Pt, stroke: f32) -> [Pt; 2] {
@@ -158,6 +160,38 @@ pub fn arrow_head(from: Pt, tip: Pt, stroke: f32) -> [Pt; 2] {
         Pt::new(tip.x + length * a.cos(), tip.y + length * a.sin())
     };
     [barb(1.0), barb(-1.0)]
+}
+
+/// The shape of one arrowhead end, shared by the painter and the SVG writer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HeadShape {
+    Open([Pt; 3]),
+    Triangle([Pt; 3]),
+    Dot(Pt, f32),
+    Bar([Pt; 2]),
+}
+
+pub fn head_shape(from: Pt, tip: Pt, stroke: f32, head: ArrowHead) -> Option<HeadShape> {
+    match head {
+        ArrowHead::None => None,
+        ArrowHead::Arrow => {
+            let [a, b] = arrow_head(from, tip, stroke);
+            Some(HeadShape::Open([a, tip, b]))
+        }
+        ArrowHead::Triangle => {
+            let [a, b] = arrow_head(from, tip, stroke);
+            Some(HeadShape::Triangle([tip, a, b]))
+        }
+        ArrowHead::Dot => Some(HeadShape::Dot(tip, 3.0 + 1.5 * stroke)),
+        ArrowHead::Bar => {
+            let angle = (tip.y - from.y).atan2(tip.x - from.x) + std::f32::consts::FRAC_PI_2;
+            let half = 4.0 + 1.5 * stroke;
+            Some(HeadShape::Bar([
+                Pt::new(tip.x + half * angle.cos(), tip.y + half * angle.sin()),
+                Pt::new(tip.x - half * angle.cos(), tip.y - half * angle.sin()),
+            ]))
+        }
+    }
 }
 
 /// Ramer-Douglas-Peucker with an explicit stack, so a long stroke cannot overflow it.

@@ -1,0 +1,14 @@
+<svg data-ksic="1" data-ksic-h="117ee13502c11f8557438045e9fe8a86" xmlns="http://www.w3.org/2000/svg" viewBox="-5.5 3.5 571 335.5" width="571" height="335.5">
+<metadata id="ksic-scene">{"v":1,"elements":[{"id":1,"kind":"rect","x":20.0,"y":30.0,"w":140.0,"h":80.0,"text":"Hello\nworld","color":4,"size":1,"fill":true,"round":true},{"id":2,"kind":"ellipse","x":220.0,"y":40.0,"w":110.0,"h":70.0,"color":2,"size":0},{"id":3,"kind":"diamond","x":380.0,"y":30.0,"w":90.0,"h":70.0,"color":1,"size":2,"fill":true},{"id":4,"kind":"path","pts":[[30.0,180.0],[80.0,150.0],[140.0,200.0]],"color":3,"size":1},{"id":5,"kind":"line","pts":[[220.0,180.0],[320.0,180.0]],"color":5,"size":0},{"id":6,"kind":"rect","x":420.0,"y":160.0,"w":120.0,"h":60.0,"color":0,"size":1},{"id":7,"kind":"arrow","pts":[[160.0,70.0],[220.0,75.0]],"color":0,"size":1,"from":1},{"id":8,"kind":"arrow","pts":[[350.0,70.0],[380.0,65.0]],"color":4,"size":1,"to":6},{"id":9,"kind":"text","x":30.0,"y":260.0,"text":"Plain \u003ctext\u003e \u0026 \"quotes\"\nsecond line","color":0,"size":1}]}</metadata>
+<rect x="-5.5" y="3.5" width="571" height="335.5" fill="#ffffff"/>
+<rect x="20" y="30" width="140" height="80" rx="16" ry="16" fill="#1971c2" fill-opacity="0.15" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#1971c2"><tspan x="90" y="63.4">Hello</tspan><tspan x="90" y="90.9">world</tspan></text>
+<ellipse cx="275" cy="75" rx="55" ry="35" fill="none" stroke="#f08c00" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="425,30 470,65 425,100 380,65" fill="#e03131" fill-opacity="0.15" stroke="#e03131" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M30 180 L80 150 L140 200" fill="none" stroke="#2f9e44" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="220,180 320,180" fill="none" stroke="#9c36b5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="420" y="160" width="120" height="60" fill="none" stroke="#1e1e1e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M160 70 L220 75 M205.4 66.3 L220 75 L204.2 81.2" fill="none" stroke="#1e1e1e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M350 70 L380 65 M363.7 60.2 L380 65 L366.2 74.9" fill="none" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" font-family="sans-serif" font-size="22" fill="#1e1e1e"><tspan x="30" y="280.9">Plain &lt;text&gt; &amp; &quot;quotes&quot;</tspan><tspan x="30" y="308.4">second line</tspan></text>
+</svg>

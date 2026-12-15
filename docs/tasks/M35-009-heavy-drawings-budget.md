@@ -280,3 +280,16 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
   `paste_text`) with id/group/binding remap, pointer or offset placement, paste in place and
   plain-text paste; `=`/`-`/`Shift+0` zoom requests; `?` shortcut help skeleton and the
   empty-canvas hint. Tests: `app-draw/tests/tools.rs`, shell test `c1_hand_eraser_...`.
+
+### 2026-12-15 — C2 style model
+
+- Palette appended to 14 entries: ink (0), 12 hues, transparent (`no`/index 13).
+  New optional `Element` fields: `stroke`, `bg`, `dash` (solid/dashed/dotted),
+  `opacity` (0-100 step 10), `fill_style` (hatch/cross-hatch), `head_start`/`head_end`
+  (none/arrow/triangle/dot/bar), `font_family` (sans/mono/serif), `text_align`
+  (left/center/right), `text_size` (S/M/L/XL). `hatch_segments` and `head_shape` are
+  shared geometry used by both painter and SVG writer; old fields and default values
+  write unchanged. `tests/fixtures/legacy.svg` (written by the pre-change writer)
+  round-trips byte-identically; proptest strategy covers every new field; `tests/style.rs`
+  checks SVG attributes. Palette expanded in the temporary bottom bar capped at six
+  swatches until C3 replaces it.

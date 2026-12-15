@@ -9,7 +9,9 @@ use std::sync::Arc;
 use crate::clipboard;
 use crate::doc::Doc;
 use crate::geom::{Pt, Rect, simplify};
-use crate::model::{Element, Elements, Id, Kind, Scene};
+use crate::model::{
+    ArrowHead, Dash, Element, Elements, FillStyle, FontFamily, Id, Kind, Scene, TextAlign,
+};
 
 mod tidy;
 pub use tidy::{Align, Guide, Stencil};
@@ -45,7 +47,7 @@ pub enum Tool {
     Eraser,
 }
 
-/// What new shapes look like, and what the style bar edits.
+/// What new shapes look like, and what the properties panel edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Style {
     pub color: u8,
@@ -53,6 +55,16 @@ pub struct Style {
     pub fill: bool,
     /// New and selected rectangles get rounded corners.
     pub round: bool,
+    pub bg: Option<u8>,
+    pub dash: Dash,
+    /// 0-100 in steps of 10.
+    pub opacity: u8,
+    pub fill_style: Option<FillStyle>,
+    pub head_start: Option<ArrowHead>,
+    pub head_end: Option<ArrowHead>,
+    pub font_family: Option<FontFamily>,
+    pub text_align: Option<TextAlign>,
+    pub text_size: Option<u8>,
 }
 
 impl Default for Style {
@@ -62,6 +74,15 @@ impl Default for Style {
             size: 1,
             fill: false,
             round: false,
+            bg: None,
+            dash: Dash::Solid,
+            opacity: 100,
+            fill_style: None,
+            head_start: None,
+            head_end: None,
+            font_family: None,
+            text_align: None,
+            text_size: None,
         }
     }
 }
@@ -1070,7 +1091,98 @@ impl Editor {
 
     pub fn set_color(&mut self, color: u8) {
         self.style.color = color;
-        self.restyle(|e| e.color = color);
+        self.restyle(|e| {
+            e.color = color;
+            e.stroke = None;
+        });
+    }
+
+    /// Stroke colour is the legacy `color` field, canonicalised on edit.
+    pub fn set_stroke(&mut self, color: u8) {
+        self.set_color(color);
+    }
+
+    pub fn set_bg(&mut self, bg: u8) {
+        self.style.bg = Some(bg);
+        self.restyle(|e| {
+            if e.is_boxy() {
+                e.bg = Some(bg);
+            }
+        });
+    }
+
+    pub fn set_dash(&mut self, dash: Dash) {
+        self.style.dash = dash;
+        self.restyle(|e| {
+            if e.kind != Kind::Text {
+                e.dash = dash;
+            }
+        });
+    }
+
+    pub fn set_opacity(&mut self, opacity: u8) {
+        let opacity = opacity.min(100) / 10 * 10;
+        self.style.opacity = opacity;
+        let value = (opacity < 100).then_some(opacity);
+        self.restyle(|e| e.opacity = value);
+    }
+
+    pub fn set_fill_style(&mut self, fill_style: Option<FillStyle>) {
+        self.style.fill_style = fill_style;
+        self.restyle(|e| {
+            if e.is_boxy() {
+                e.fill_style = fill_style;
+                if fill_style.is_some() {
+                    e.fill = true;
+                }
+            }
+        });
+    }
+
+    pub fn set_head(&mut self, start: bool, head: ArrowHead) {
+        if start {
+            self.style.head_start = Some(head);
+        } else {
+            self.style.head_end = Some(head);
+        }
+        self.restyle(|e| {
+            if e.kind == Kind::Arrow {
+                if start {
+                    e.head_start = Some(head);
+                } else {
+                    e.head_end = Some(head);
+                }
+            }
+        });
+    }
+
+    pub fn set_font_family(&mut self, family: FontFamily) {
+        let value = (family != FontFamily::Sans).then_some(family);
+        self.style.font_family = value;
+        self.restyle(|e| {
+            if e.kind == Kind::Text || e.is_boxy() {
+                e.font_family = value;
+            }
+        });
+    }
+
+    pub fn set_text_align(&mut self, align: TextAlign) {
+        self.style.text_align = Some(align);
+        self.restyle(|e| {
+            if e.kind == Kind::Text || e.is_boxy() {
+                e.text_align = Some(align);
+            }
+        });
+    }
+
+    pub fn set_text_size(&mut self, size: u8) {
+        let size = size.min(3);
+        self.style.text_size = Some(size);
+        self.restyle(|e| {
+            if e.kind == Kind::Text || e.is_boxy() {
+                e.text_size = Some(size);
+            }
+        });
     }
 
     pub fn set_size(&mut self, size: u8) {
@@ -1201,12 +1313,48 @@ impl Editor {
     // ---- helpers ------------------------------------------------------------
 
     fn add(&mut self, kind: Kind, init: impl FnOnce(&mut Element)) -> Id {
+        let boxy = matches!(kind, Kind::Rect | Kind::Ellipse | Kind::Diamond);
+        let fill = self.style.fill && boxy;
+        let text_like = kind == Kind::Text || boxy;
         let mut e = Element {
             kind,
             color: self.style.color,
             size: self.style.size,
-            fill: self.style.fill && matches!(kind, Kind::Rect | Kind::Ellipse | Kind::Diamond),
+            fill,
             round: self.style.round && kind == Kind::Rect,
+            bg: if boxy { self.style.bg } else { None },
+            dash: if kind == Kind::Text {
+                Dash::Solid
+            } else {
+                self.style.dash
+            },
+            opacity: (self.style.opacity < 100).then_some(self.style.opacity),
+            fill_style: if fill { self.style.fill_style } else { None },
+            head_start: if kind == Kind::Arrow {
+                self.style.head_start
+            } else {
+                None
+            },
+            head_end: if kind == Kind::Arrow {
+                self.style.head_end
+            } else {
+                None
+            },
+            font_family: if text_like {
+                self.style.font_family
+            } else {
+                None
+            },
+            text_align: if text_like {
+                self.style.text_align
+            } else {
+                None
+            },
+            text_size: if text_like {
+                self.style.text_size
+            } else {
+                None
+            },
             ..Element::default()
         };
         init(&mut e);

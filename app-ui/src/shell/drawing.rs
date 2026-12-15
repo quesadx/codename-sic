@@ -10,7 +10,9 @@
 use std::cell::Cell;
 use std::collections::BTreeSet;
 
-use app_draw::{Align, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, View};
+use app_draw::{
+    Align, FontFamily, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, TRANSPARENT, TextAlign as DrawAlign, View,
+};
 use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
 use gpui_kit::ClipboardItem;
 use gpui_kit::base::Disableable as _;
@@ -242,6 +244,9 @@ fn ink_hex(color: Hsla) -> String {
 }
 
 fn color_of(index: u8, foreground: Hsla) -> Hsla {
+    if index == TRANSPARENT {
+        return foreground.opacity(0.0);
+    }
     if index == 0 {
         return foreground;
     }
@@ -1388,7 +1393,7 @@ impl Shell {
             .bg(popover)
             .border_1()
             .border_color(border)
-            .children((0..PALETTE.len() as u8).map(swatch))
+            .children((0..6u8).map(swatch))
             .child(divider())
             .child(size_button(0, "Thin"))
             .child(size_button(1, "Medium"))
@@ -1558,9 +1563,10 @@ impl Shell {
                     .id("drawing-empty-hint")
                     .test_support()
                     .absolute()
-                    .inset_0()
+                    .top(rems(scale::X18))
+                    .left(rems(scale::X2))
+                    .right(rems(scale::X2))
                     .flex()
-                    .items_center()
                     .justify_center()
                     .text_color(muted)
                     .child("Pick a tool, or press R"),
@@ -1930,13 +1936,13 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
             for &i in &indices {
                 let element = &snap.elements[i];
                 if element.kind == Kind::Text {
-                    let color = color_of(element.color, snap.foreground);
+                    let color = color_of(element.stroke_index(), snap.foreground);
                     paint_text(
                         element, element.x, element.y, false, color, zoom, &to, window, cx,
                     );
                 } else if element.has_label() {
                     let c = element.bounds().center();
-                    let color = color_of(element.color, snap.foreground);
+                    let color = color_of(element.stroke_index(), snap.foreground);
                     paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
                 }
             }
@@ -1969,7 +1975,7 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
                 let element = &snap.elements[i];
                 if element.has_label() {
                     let c = element.bounds().center();
-                    let color = color_of(element.color, snap.foreground);
+                    let color = color_of(element.stroke_index(), snap.foreground);
                     paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
                 }
             }
@@ -1988,7 +1994,7 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
             paint_element(element, snap, &to, detailed, window, cx);
             if detailed && element.has_label() {
                 let c = element.bounds().center();
-                let color = color_of(element.color, snap.foreground);
+                let color = color_of(element.stroke_index(), snap.foreground);
                 paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
             }
         }
@@ -2116,6 +2122,82 @@ fn paint_tile(
     );
 }
 
+fn stroke_for(e: &Element, zoom: f32) -> PathBuilder {
+    let width = (e.stroke() * zoom).max(1.0);
+    let builder = stroke(width);
+    if let Some((a, b)) = e.dash_pattern() {
+        builder.dash_array(&[px(a * zoom), px(b * zoom)])
+    } else {
+        builder
+    }
+}
+
+fn paint_hatch(
+    e: &Element,
+    zoom: f32,
+    to: &impl Fn(Pt) -> Point<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let segs = app_draw::hatch_segments(e);
+    if segs.is_empty() {
+        return;
+    }
+    let mut path = stroke(zoom.max(1.0));
+    for (a, b) in segs {
+        path.add_polygon(&[to(a), to(b)], false);
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+fn paint_head(
+    shape: app_draw::HeadShape,
+    color: Hsla,
+    width: f32,
+    to: &impl Fn(Pt) -> Point<Pixels>,
+    window: &mut Window,
+) {
+    match shape {
+        app_draw::HeadShape::Open([a, tip, b]) => {
+            let mut line = stroke(width);
+            line.add_polygon(&[to(a), to(tip), to(b)], false);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, color);
+            }
+        }
+        app_draw::HeadShape::Triangle([tip, a, b]) => {
+            let mut area = PathBuilder::fill();
+            area.add_polygon(&[to(tip), to(a), to(b)], true);
+            if let Ok(path) = area.build() {
+                window.paint_path(path, color);
+            }
+        }
+        app_draw::HeadShape::Dot(c, r) => {
+            let steps = 16;
+            let ring: Vec<Point<Pixels>> = (0..steps)
+                .map(|k| {
+                    let a = k as f32 / steps as f32 * std::f32::consts::TAU;
+                    to(Pt::new(c.x + r * a.cos(), c.y + r * a.sin()))
+                })
+                .collect();
+            let mut area = PathBuilder::fill();
+            area.add_polygon(&ring, true);
+            if let Ok(path) = area.build() {
+                window.paint_path(path, color);
+            }
+        }
+        app_draw::HeadShape::Bar([a, b]) => {
+            let mut line = stroke(width);
+            line.add_polygon(&[to(a), to(b)], false);
+            if let Ok(path) = line.build() {
+                window.paint_path(path, color);
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_element(
     e: &Element,
@@ -2126,7 +2208,11 @@ fn paint_element(
     cx: &mut App,
 ) {
     let zoom = snap.view.zoom;
-    let color = color_of(e.color, snap.foreground);
+    let stroke_idx = e.stroke_index();
+    let bg_idx = e.bg_index();
+    let color = color_of(stroke_idx, snap.foreground);
+    let bg = color_of(bg_idx, snap.foreground);
+    let opacity = e.opacity_alpha();
     let width = (e.stroke() * zoom).max(1.0);
     let b = e.bounds();
     // Level of detail: below a pixel there is nothing to see, and tessellating thousands
@@ -2145,7 +2231,9 @@ fn paint_element(
                 top_left,
                 gpui_kit::size(px((b.w * zoom).max(1.0)), px((b.h * zoom).max(1.0))),
             );
-            window.paint_quad(fill(swatch, color.opacity(if e.fill { 0.55 } else { 0.4 })));
+            let base = if stroke_idx == TRANSPARENT { bg } else { color };
+            let alpha = if e.fill { 0.55 } else { 0.4 } * opacity;
+            window.paint_quad(fill(swatch, base.opacity(alpha)));
             return;
         }
     }
@@ -2199,20 +2287,28 @@ fn paint_element(
                         .collect()
                 }
             };
-            if e.fill {
+            if e.fill && !e.is_hatched() && bg_idx != TRANSPARENT {
                 let mut area = PathBuilder::fill();
                 area.add_polygon(&ring, true);
                 if let Ok(path) = area.build() {
-                    window.paint_path(path, color.opacity(app_draw::FILL_ALPHA));
+                    window.paint_path(path, bg.opacity(app_draw::FILL_ALPHA * opacity));
                 }
             }
-            let mut outline = stroke(width);
-            outline.add_polygon(&ring, true);
-            if let Ok(path) = outline.build() {
-                window.paint_path(path, color);
+            if e.is_hatched() && bg_idx != TRANSPARENT {
+                paint_hatch(e, zoom, to, bg.opacity(opacity), window);
+            }
+            if stroke_idx != TRANSPARENT {
+                let mut outline = stroke_for(e, zoom);
+                outline.add_polygon(&ring, true);
+                if let Ok(path) = outline.build() {
+                    window.paint_path(path, color.opacity(opacity));
+                }
             }
         }
         Kind::Line | Kind::Arrow | Kind::Path => {
+            if stroke_idx == TRANSPARENT {
+                return;
+            }
             // Points closer than a pixel to the last kept one draw the same line.
             let mut points: Vec<Point<Pixels>> = Vec::with_capacity(e.pts.len().min(64));
             for (i, p) in e.pts.iter().enumerate() {
@@ -2225,25 +2321,43 @@ fn paint_element(
                     points.push(at);
                 }
             }
+            let paint = color.opacity(opacity);
             if let [only] = points.as_slice() {
                 // A dot: a short stroke with round caps.
-                let mut dot = stroke(width);
+                let mut dot = stroke_for(e, zoom);
                 dot.add_polygon(&[*only, *only + point(px(0.01), px(0.0))], false);
                 if let Ok(path) = dot.build() {
-                    window.paint_path(path, color);
+                    window.paint_path(path, paint);
                 }
                 return;
             }
-            let mut line = stroke(width);
+            let legacy_heads = e.kind == Kind::Arrow && e.head_start.is_none() && e.head_end.is_none();
+            let mut line = stroke_for(e, zoom);
             line.add_polygon(&points, false);
-            if e.kind == Kind::Arrow
+            if legacy_heads
                 && let [.., from, tip] = e.pts.as_slice()
             {
                 let [a, c] = app_draw::arrow_head(*from, *tip, e.stroke());
                 line.add_polygon(&[to(a), to(*tip), to(c)], false);
             }
             if let Ok(path) = line.build() {
-                window.paint_path(path, color);
+                window.paint_path(path, paint);
+            }
+            if e.kind == Kind::Arrow && !legacy_heads && e.pts.len() >= 2 {
+                let n = e.pts.len();
+                if let Some(shape) = app_draw::head_shape(
+                    e.pts[n - 2],
+                    e.pts[n - 1],
+                    e.stroke(),
+                    e.head_end_kind(),
+                ) {
+                    paint_head(shape, paint, width, to, window);
+                }
+                if let Some(shape) =
+                    app_draw::head_shape(e.pts[1], e.pts[0], e.stroke(), e.head_start_kind())
+                {
+                    paint_head(shape, paint, width, to, window);
+                }
             }
         }
         Kind::Text => paint_text(e, e.x, e.y, false, color, zoom, to, window, cx),
@@ -2264,18 +2378,43 @@ fn paint_text(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let font_px = e.font();
     // Text too small to read is skipped.
-    if e.font() * zoom < MIN_TEXT_PX {
+    if font_px * zoom < MIN_TEXT_PX {
         return;
     }
-    let font_size = px(e.font() * zoom);
-    let line_height = px(e.font() * 1.25 * zoom);
-    let font = window.text_style().font();
+    let color = color.opacity(e.opacity_alpha());
+    let font_size = px(font_px * zoom);
+    let line_height = px(font_px * 1.25 * zoom);
+    let theme = cx.theme();
+    let font = match e.font_family.unwrap_or(FontFamily::Sans) {
+        FontFamily::Sans => window.text_style().font(),
+        FontFamily::Mono => gpui_kit::font(theme.mono_font_family.clone()),
+        FontFamily::Serif => gpui_kit::font("serif"),
+    };
     let lines: Vec<&str> = e.text.split('\n').collect();
     let top = if centred {
-        y - lines.len() as f32 * e.font() * 1.25 / 2.0
+        y - lines.len() as f32 * font_px * 1.25 / 2.0
     } else {
         y
+    };
+    let align = e
+        .text_align
+        .unwrap_or(if centred { DrawAlign::Center } else { DrawAlign::Left });
+    let anchor_x = if centred {
+        let b = e.bounds();
+        match align {
+            DrawAlign::Left => b.x,
+            DrawAlign::Center => x,
+            DrawAlign::Right => b.right(),
+        }
+    } else {
+        let w = app_draw::text_size(&e.text, font_px).0;
+        match align {
+            DrawAlign::Left => x,
+            DrawAlign::Center => x + w / 2.0,
+            DrawAlign::Right => x + w,
+        }
     };
     for (i, text) in lines.into_iter().enumerate() {
         if text.is_empty() {
@@ -2295,9 +2434,11 @@ fn paint_text(
             &[run],
             None,
         );
-        let mut origin = to(Pt::new(x, top + i as f32 * e.font() * 1.25));
-        if centred {
-            origin.x -= line.width() / 2.0;
+        let mut origin = to(Pt::new(anchor_x, top + i as f32 * font_px * 1.25));
+        match align {
+            DrawAlign::Left => {}
+            DrawAlign::Center => origin.x -= line.width() / 2.0,
+            DrawAlign::Right => origin.x -= line.width(),
         }
         let _ = line.paint(origin, line_height, TextAlign::Left, None, window, cx);
     }

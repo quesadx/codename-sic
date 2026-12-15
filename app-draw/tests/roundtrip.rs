@@ -1,7 +1,10 @@
 //! Any scene survives a write and a read, and the file is always well-formed enough
 //! for the reader to find its own metadata.
 
-use app_draw::{Element, Kind, Pt, Scene, from_svg, sniff, to_svg};
+use app_draw::{
+    ArrowHead, Dash, Element, FillStyle, FontFamily, Kind, Pt, Scene, TextAlign, from_svg, sniff,
+    to_svg,
+};
 use proptest::prelude::*;
 
 fn kind() -> impl Strategy<Value = Kind> {
@@ -21,6 +24,17 @@ fn coord() -> impl Strategy<Value = f32> {
     (-100_000i32..100_000).prop_map(|n| n as f32 / 10.0)
 }
 
+fn opt_head() -> impl Strategy<Value = Option<ArrowHead>> {
+    prop_oneof![
+        Just(None),
+        Just(Some(ArrowHead::None)),
+        Just(Some(ArrowHead::Arrow)),
+        Just(Some(ArrowHead::Triangle)),
+        Just(Some(ArrowHead::Dot)),
+        Just(Some(ArrowHead::Bar)),
+    ]
+}
+
 fn element() -> impl Strategy<Value = Element> {
     (
         kind(),
@@ -28,14 +42,61 @@ fn element() -> impl Strategy<Value = Element> {
         prop::collection::vec((coord(), coord()), 2..12),
         // Anything printable, including the characters XML and our own format care about.
         "[ -~\u{e9}\u{4e2d}\n<>&\"'\\\\]{1,40}",
-        (0u8..6, 0u8..3, any::<bool>()),
+        (0u8..14, 0u8..3, any::<bool>()),
+        (
+            0u8..14,
+            0u8..14,
+            0u8..3,
+            0u8..11,
+            0u8..2,
+            opt_head(),
+            opt_head(),
+            0u8..3,
+            0u8..3,
+            0u8..4,
+        ),
     )
-        .prop_map(|(kind, (x, y, w, h), pts, text, (color, size, fill))| {
+        .prop_map(
+            |(
+                kind,
+                (x, y, w, h),
+                pts,
+                text,
+                (color, size, fill),
+                (stroke, bg, dash, opacity, fill_style, head_start, head_end, family, align, text_size),
+            )| {
             let mut e = Element {
                 kind,
                 color,
                 size,
                 fill,
+                stroke: (stroke != color).then_some(stroke),
+                bg: (bg != stroke).then_some(bg),
+                dash: match dash {
+                    0 => Dash::Solid,
+                    1 => Dash::Dashed,
+                    _ => Dash::Dotted,
+                },
+                opacity: (opacity > 0).then_some(opacity * 10),
+                fill_style: match fill_style {
+                    0 => None,
+                    1 => Some(FillStyle::Hatch),
+                    _ => Some(FillStyle::CrossHatch),
+                },
+                head_start,
+                head_end,
+                font_family: match family {
+                    0 => None,
+                    1 => Some(FontFamily::Mono),
+                    _ => Some(FontFamily::Serif),
+                },
+                text_align: match align {
+                    0 => None,
+                    1 => Some(TextAlign::Left),
+                    2 => Some(TextAlign::Center),
+                    _ => Some(TextAlign::Right),
+                },
+                text_size: (text_size > 0).then_some(text_size),
                 ..Element::default()
             };
             match kind {
@@ -58,7 +119,8 @@ fn element() -> impl Strategy<Value = Element> {
                 }
             }
             e
-        })
+        },
+        )
 }
 
 proptest! {
@@ -91,4 +153,12 @@ proptest! {
         let _ = from_svg(&format!("<svg data-ksic=\"1\">{text}"));
         let _ = from_svg(&format!("<svg data-ksic=\"1\"><metadata id=\"ksic-scene\">{text}</metadata></svg>"));
     }
+}
+
+#[test]
+fn legacy_fixture_is_written_byte_identically() {
+    let text = include_str!("fixtures/legacy.svg");
+    let parsed = from_svg(text).expect("fixture reads");
+    assert!(!parsed.modified_elsewhere);
+    assert_eq!(to_svg(&parsed.scene), text, "old files must not change on save");
 }

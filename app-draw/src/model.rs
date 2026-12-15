@@ -17,9 +17,13 @@ pub type Id = u32;
 
 /// Colours by index. In the file they are these hex values on a white page; the app
 /// maps index 0 (ink) to the theme foreground so a dark theme stays readable.
-pub const PALETTE: [&str; 6] = [
+pub const PALETTE: [&str; 14] = [
     "#1e1e1e", "#e03131", "#f08c00", "#2f9e44", "#1971c2", "#9c36b5",
+    "#f59f00", "#74b816", "#0c8599", "#15aabf", "#d6336c", "#795548",
+    "#868e96", "none",
 ];
+/// Palette index that means no paint (stroke or background).
+pub const TRANSPARENT: u8 = 13;
 /// Stroke widths by size index.
 pub const STROKE: [f32; 3] = [1.5, 3.0, 5.0];
 /// Text sizes by size index.
@@ -43,6 +47,58 @@ pub enum Kind {
     Path,
     Text,
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dash {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl Dash {
+    pub fn is_solid(&self) -> bool {
+        *self == Dash::Solid
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FillStyle {
+    Hatch,
+    CrossHatch,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArrowHead {
+    None,
+    Arrow,
+    Triangle,
+    Dot,
+    Bar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FontFamily {
+    Sans,
+    Mono,
+    Serif,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// Text sizes S, M, L, XL for the explicit `text_size` field.
+pub const TEXT_SIZES: [f32; 4] = [16.0, 22.0, 32.0, 48.0];
+pub const HATCH_SPACING: f32 = 12.0;
 
 /// One thing on the page. Flat on purpose: it is the JSON in the file, and a field a
 /// kind does not use is simply absent.
@@ -84,6 +140,35 @@ pub struct Element {
     /// Elements with the same group select, move and delete together.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<Id>,
+    /// Stroke colour index (falls back to `color`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<u8>,
+    /// Fill/background colour index (falls back to the stroke colour).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg: Option<u8>,
+    /// Stroke pattern; solid is omitted.
+    #[serde(skip_serializing_if = "Dash::is_solid")]
+    pub dash: Dash,
+    /// Opacity 0-100 in steps of 10; 100 is omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<u8>,
+    /// Hatch or cross-hatch fill; absent with `fill` is solid.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_style: Option<FillStyle>,
+    /// Arrowheads; absent means none at the start and an open arrow at the end.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_start: Option<ArrowHead>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head_end: Option<ArrowHead>,
+    /// Text family; absent is sans (the UI font).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<FontFamily>,
+    /// Text alignment; absent keeps the old behaviour (labels centred, text left).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_align: Option<TextAlign>,
+    /// Text size scale S/M/L/XL; absent uses the legacy `size` index.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<u8>,
     /// Fields a newer ksic added; written back untouched.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -115,8 +200,45 @@ impl Element {
         STROKE[usize::from(self.size).min(STROKE.len() - 1)]
     }
 
+    pub fn stroke_index(&self) -> u8 {
+        self.stroke.unwrap_or(self.color)
+    }
+
+    pub fn bg_index(&self) -> u8 {
+        self.bg.unwrap_or(self.stroke_index())
+    }
+
+    pub fn opacity_alpha(&self) -> f32 {
+        f32::from(self.opacity.unwrap_or(100)) / 100.0
+    }
+
+    pub fn dash_pattern(&self) -> Option<(f32, f32)> {
+        let w = self.stroke();
+        match self.dash {
+            Dash::Solid => None,
+            Dash::Dashed => Some((w * 4.0, w * 3.0)),
+            Dash::Dotted => Some((w, w * 2.0)),
+        }
+    }
+
+    pub fn head_start_kind(&self) -> ArrowHead {
+        self.head_start.unwrap_or(ArrowHead::None)
+    }
+
+    pub fn head_end_kind(&self) -> ArrowHead {
+        self.head_end.unwrap_or(ArrowHead::Arrow)
+    }
+
     pub fn font(&self) -> f32 {
-        FONT[usize::from(self.size).min(FONT.len() - 1)]
+        if let Some(size) = self.text_size {
+            TEXT_SIZES[usize::from(size).min(TEXT_SIZES.len() - 1)]
+        } else {
+            FONT[usize::from(self.size).min(FONT.len() - 1)]
+        }
+    }
+
+    pub fn is_hatched(&self) -> bool {
+        self.fill && matches!(self.fill_style, Some(FillStyle::Hatch | FillStyle::CrossHatch))
     }
 
     pub fn is_boxy(&self) -> bool {
@@ -273,6 +395,19 @@ impl Element {
             clean(&mut p.y);
         }
         self.color = self.color.min(PALETTE.len() as u8 - 1);
+        if let Some(stroke) = &mut self.stroke {
+            *stroke = (*stroke).min(PALETTE.len() as u8 - 1);
+        }
+        if let Some(bg) = &mut self.bg {
+            *bg = (*bg).min(PALETTE.len() as u8 - 1);
+        }
+        if let Some(opacity) = &mut self.opacity {
+            let step = (*opacity).min(100) / 10 * 10;
+            *opacity = step;
+        }
+        if let Some(size) = &mut self.text_size {
+            *size = (*size).min(TEXT_SIZES.len() as u8 - 1);
+        }
         self.size = self.size.min(STROKE.len() as u8 - 1);
         if self.text.chars().count() > MAX_TEXT_CHARS {
             self.text = self.text.chars().take(MAX_TEXT_CHARS).collect();
