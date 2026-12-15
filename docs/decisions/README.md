@@ -67,3 +67,4 @@ names the newer one.
 | [D-0058](0058-web-build-nextcloud.md) | ksic in the browser on one `fs` seam; Nextcloud sync wakes up | accepted |
 | [D-0059](0059-drawing-format.md) | Drawings are SVG files with the scene embedded | accepted |
 | [D-0060](0060-math-rendering.md) | Math typeset with ratex-svg, edited in a pane-scoped form | accepted |
+| [D-0061](0061-png-export-image-dependency.md) | `image` as a direct `app-ui` dependency, for PNG export | accepted |

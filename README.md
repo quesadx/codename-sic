@@ -28,7 +28,8 @@ telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are p
 - **Drawings:** right-click a folder, *New drawing…*. Rectangles, diamonds, ellipses, arrows
   that stay attached to their shapes, pen, text and labels; snapping, align, groups and
   flowchart/UML stencils (right-click the page). A drawing is a plain `.svg` that opens in any
-  browser or editor and that ksic reopens for editing; it saves itself.
+  browser or editor and that ksic reopens for editing; it saves itself. `![](drawing.svg)`
+  shows it in a note, and *Export as PNG* writes a picture.
 - **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
   hub lists its notes, tasks, linked events and read-only git status.
 

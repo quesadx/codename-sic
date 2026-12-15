@@ -3,7 +3,7 @@
 
 use super::motion::{ENTER, row_enter};
 use super::*;
-use gpui_kit::{MouseButton, MouseDownEvent};
+use gpui_kit::{ClipboardItem, MouseButton, MouseDownEvent};
 
 /// The badge a project folder row carries after its name.
 ///
@@ -838,9 +838,16 @@ fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -
     let move_path = path.clone();
     let reveal_path = path.clone();
     let trash_path = path.clone();
+    let embed_path = path.clone();
     menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
         let _ = open.update(cx, |this, cx| this.open_drawing(&open_path, window, cx));
     }))
+    .item(
+        PopupMenuItem::new("Copy Markdown embed").on_click(move |_, _, cx| {
+            // `![](path)` shows the drawing inside a note.
+            cx.write_to_clipboard(ClipboardItem::new_string(format!("![]({embed_path})")));
+        }),
+    )
     .separator()
     .item(
         PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {

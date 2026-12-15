@@ -9,16 +9,9 @@ Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vaul
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
 CalDAV stay dormant (D-0034).
 
-**M35 is open**: drawings ([D-0059](decisions/0059-drawing-format.md)), SVG files that ksic
-reopens and edits. Gate: draw, save, close, reopen and edit a flowchart; the same file opens in a
-browser and in Inkscape.
-
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
 ## Next
-
-The drawing track, independent of M34 (001–007 done): [M35-008](tasks/M35-008-drawings-in-notes-png-export.md)
-(drawings in notes, PNG export).
 
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
@@ -89,5 +82,6 @@ Every phase below is done. The task files are the evidence.
 | M31 | Docs cleanup: one architecture doc, short plan, archive | 2026-12-14 |
 | M32 | Performance run 5 and RAM run 2 (in-use memory -45%); the Garden as a pannable small world | 2026-12-15 |
 | M33 | Math: formulas typeset in Live mode; one form to insert and edit them, as LaTeX or Word-style boxes with a gallery (D-0060) | 2026-12-15 |
+| M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

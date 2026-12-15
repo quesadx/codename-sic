@@ -17,6 +17,7 @@ use gpui_kit::{
     Bounds, CursorStyle, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, PathStyle, Point, StrokeOptions, TextAlign, TextRun, canvas, fill,
 };
+use image::ImageEncoder as _;
 
 use super::*;
 
@@ -164,6 +165,30 @@ impl DrawingTab {
             _ => None,
         }
     }
+}
+
+/// The drawing rendered as PNG bytes: the SVG renderer draws it at 2x, so the picture is
+/// twice the drawing's size and sharp on a HiDPI screen.
+fn png_of(renderer: &gpui_kit::SvgRenderer, svg: &str) -> Result<Vec<u8>, String> {
+    let image = renderer
+        .render_single_frame(svg.as_bytes(), 1.0)
+        .map_err(|error| error.to_string())?;
+    let size = image.size(0);
+    let (width, height) = (size.width.0 as u32, size.height.0 as u32);
+    let mut rgba = image
+        .as_bytes(0)
+        .ok_or_else(|| "the drawing rendered to nothing".to_owned())?
+        .to_vec();
+    // The renderer's pixels are BGRA; PNG wants RGBA. The page is opaque white, so there
+    // is no premultiplied alpha to undo.
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let mut out = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut out)
+        .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
+        .map_err(|error| error.to_string())?;
+    Ok(out)
 }
 
 /// `{stem} copy.svg`, `{stem} copy 2.svg`… the first free sibling name.
@@ -418,6 +443,54 @@ impl Shell {
             }
         }
         self.close_view_tab(index, window, cx);
+    }
+
+    /// Write the open drawing as a PNG next to it, never replacing an earlier export.
+    pub(super) fn export_drawing_png(&mut self, cx: &mut Context<Self>) {
+        let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
+            return;
+        };
+        let renderer = cx.svg_renderer();
+        let Some(index) = self.selected else {
+            return;
+        };
+        let Some(tab) = self.drawing_at(index) else {
+            return;
+        };
+        let (path, Some(open)) = (tab.path.clone(), tab.open()) else {
+            return;
+        };
+        let stem = path.strip_suffix(".svg").unwrap_or(&path).to_owned();
+        let notice = match png_of(&renderer, &app_draw::to_svg(open.editor.scene())) {
+            Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
+            Ok(bytes) => {
+                let mut result = Err("Too many exports with the same name.".to_owned());
+                for attempt in 1..=999 {
+                    let name = if attempt == 1 {
+                        format!("{stem}.png")
+                    } else {
+                        format!("{stem} {attempt}.png")
+                    };
+                    match vault.create_note_bytes(&name, &bytes) {
+                        Ok(_) => {
+                            result = Ok(name);
+                            break;
+                        }
+                        Err(VaultError::AlreadyExists(_)) => continue,
+                        Err(error) => {
+                            result = Err(error.to_string());
+                            break;
+                        }
+                    }
+                }
+                match result {
+                    Ok(name) => Notice::info(format!("Exported {name}.")),
+                    Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
+                }
+            }
+        };
+        self.show_notice(notice, cx);
+        cx.notify();
     }
 
     /// Ctrl-S on a drawing: write at once.
@@ -1428,17 +1501,24 @@ fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, state: MenuState) -> 
             .item(run("Ungroup", &shell, |ed, _| ed.ungroup_selected()))
             .separator();
     }
-    menu.item(run("Select all", &shell, |ed, _| ed.select_all()))
-        .item(PopupMenuItem::new("Fit to window").on_click({
-            let shell = shell.clone();
-            move |_, window, cx| {
-                let _ = shell.update(cx, |this, cx| {
-                    this.fit_drawing();
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                });
-            }
-        }))
+    menu.item(PopupMenuItem::new("Export as PNG").on_click({
+        let shell = shell.clone();
+        move |_, _, cx| {
+            let _ = shell.update(cx, |this, cx| this.export_drawing_png(cx));
+        }
+    }))
+    .separator()
+    .item(run("Select all", &shell, |ed, _| ed.select_all()))
+    .item(PopupMenuItem::new("Fit to window").on_click({
+        let shell = shell.clone();
+        move |_, window, cx| {
+            let _ = shell.update(cx, |this, cx| {
+                this.fit_drawing();
+                window.focus(&this.focus, cx);
+                cx.notify();
+            });
+        }
+    }))
 }
 
 /// Everything the paint closure needs, copied out of the tab so it owns it.

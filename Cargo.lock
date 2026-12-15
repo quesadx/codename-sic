@@ -505,6 +505,7 @@ dependencies = [
  "app-runtime",
  "blake3",
  "gpui-kit",
+ "image",
  "jiff 1.0.3",
  "notify-rust",
  "nucleo-matcher",

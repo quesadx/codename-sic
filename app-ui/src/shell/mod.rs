@@ -195,6 +195,7 @@ enum CommandId {
     SearchNotes,
     NewNote,
     NewDrawing,
+    ExportDrawingPng,
     NewFolder,
     NewProject,
     UseFolder,

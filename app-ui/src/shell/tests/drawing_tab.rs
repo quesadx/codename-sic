@@ -579,3 +579,37 @@ fn the_right_click_menu_inserts_a_stencil_and_groups_and_aligns(cx: &mut TestApp
     })
     .expect("group and align");
 }
+
+#[gpui_kit::test]
+fn a_drawing_exports_to_png_beside_itself_and_never_replaces_an_export(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "pic", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, _, cx| {
+        draw_rect(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            shell.export_drawing_png(cx);
+            shell.export_drawing_png(cx);
+        });
+    })
+    .expect("export twice");
+
+    for name in ["pic.png", "pic 2.png"] {
+        let bytes = fs::read(temp.path().join(name)).expect("an export");
+        assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "{name} is a PNG");
+        // IHDR: width and height, big endian, at bytes 16 and 20.
+        let (w, h) = (
+            u32::from_be_bytes(bytes[16..20].try_into().expect("w")),
+            u32::from_be_bytes(bytes[20..24].try_into().expect("h")),
+        );
+        assert!(w > 200 && h > 100, "{name} is {w}x{h}");
+    }
+    cx.update_window(handle, |_, _, cx| {
+        assert!(shell.read(cx).drawing_dirty() || !shell.read(cx).drawing_paths().is_empty());
+    })
+    .expect("still open");
+}

@@ -371,6 +371,10 @@ impl Shell {
                     }
                     CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
                     CommandId::NewDrawing => self.open_palette(PaletteMode::NewDrawing, window, cx),
+                    CommandId::ExportDrawingPng => {
+                        self.close_palette(window, cx);
+                        self.export_drawing_png(cx);
+                    }
                     CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
                     CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
                     CommandId::UseFolder => self.open_palette(PaletteMode::UseFolder, window, cx),

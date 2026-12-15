@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use gpui_kit::{ClipboardEntry, Global, Image, ImageFormat, RenderImage};
 
@@ -21,9 +22,13 @@ const ATTACHMENTS: &str = "attachments";
 #[derive(Default)]
 pub(super) struct ImageStore {
     root: RefCell<Option<PathBuf>>,
-    // shortcut: keyed by path text and never evicted or refreshed, so an image edited
-    // on disk shows its old pixels until restart; upgrade when images are edited in place.
+    // shortcut: keyed by path text and never evicted, and a raster image edited on disk
+    // shows its old pixels until restart; upgrade when such images are edited in place.
+    // A drawing (`.svg`) is the exception: it is edited while a note shows it, so its
+    // file's modified time is checked on every load.
     cache: RefCell<HashMap<String, Option<Arc<RenderImage>>>>,
+    /// The file and modified time each cached drawing was rendered from.
+    stamps: RefCell<HashMap<String, (PathBuf, SystemTime)>>,
 }
 
 #[derive(Clone, Default)]
@@ -58,11 +63,35 @@ impl ImageStore {
     ) -> Option<Arc<RenderImage>> {
         let key = format!("{note_dir}\0{src}");
         if let Some(hit) = self.cache.borrow().get(&key) {
-            return hit.clone();
+            let stale = self
+                .stamps
+                .borrow()
+                .get(&key)
+                .is_some_and(|(path, stamp)| modified(path).is_some_and(|now| now != *stamp));
+            if !stale {
+                return hit.clone();
+            }
         }
         let image = self.decode(note_dir, src, renderer);
-        self.cache.borrow_mut().insert(key, image.clone());
+        self.cache.borrow_mut().insert(key.clone(), image.clone());
+        match self.resolved_drawing(note_dir, src) {
+            Some(path) => {
+                if let Some(stamp) = modified(&path) {
+                    self.stamps.borrow_mut().insert(key, (path, stamp));
+                }
+            }
+            None => {
+                self.stamps.borrow_mut().remove(&key);
+            }
+        }
         image
+    }
+
+    /// The file `src` names when it is an `.svg`.
+    fn resolved_drawing(&self, note_dir: &str, src: &str) -> Option<PathBuf> {
+        let root = app_core::fs::canonicalize(self.root.borrow().clone()?).ok()?;
+        let path = resolve_image(&root, note_dir, src)?;
+        is_svg(&path).then_some(path)
     }
 
     fn decode(
@@ -73,10 +102,16 @@ impl ImageStore {
     ) -> Option<Arc<RenderImage>> {
         let root = app_core::fs::canonicalize(self.root.borrow().clone()?).ok()?;
         let path = resolve_image(&root, note_dir, src)?;
-        let format = format_of(&path)?;
         if app_core::fs::metadata(&path).ok()?.len() > MAX_IMAGE_BYTES {
             return None;
         }
+        // A drawing, or any SVG, goes through the vector renderer; it draws at 2x, so it
+        // stays sharp on HiDPI.
+        if is_svg(&path) {
+            let bytes = app_core::fs::read(path).ok()?;
+            return renderer.render_single_frame(&bytes, 1.0).ok();
+        }
+        let format = format_of(&path)?;
         let bytes = app_core::fs::read(path).ok()?;
         Image::from_bytes(format, bytes)
             .to_image_data(renderer.clone())
@@ -99,6 +134,16 @@ fn resolve_image(root: &Path, note_dir: &str, src: &str) -> Option<PathBuf> {
         let found = app_core::fs::canonicalize(root.join(dir).join(src)).ok()?;
         (found.starts_with(root) && app_core::fs::is_file(&found)).then_some(found)
     })
+}
+
+fn is_svg(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+}
+
+fn modified(path: &Path) -> Option<SystemTime> {
+    app_core::fs::metadata(path).ok()?.modified().ok()
 }
 
 fn format_of(path: &Path) -> Option<ImageFormat> {
@@ -292,5 +337,46 @@ mod tests {
         assert_eq!(image.size(0).width.0, 1);
         assert!(store.load("", "attachments/none.png", &renderer).is_none());
         assert_eq!(store.cache.borrow().len(), 2, "misses are cached too");
+    }
+
+    fn drawing_with(width: f32) -> String {
+        let mut scene = app_draw::Scene::new();
+        scene.add(app_draw::Element {
+            kind: app_draw::Kind::Rect,
+            w: width,
+            h: 40.0,
+            ..app_draw::Element::default()
+        });
+        app_draw::to_svg(&scene)
+    }
+
+    #[gpui_kit::test]
+    fn a_drawing_shows_in_a_note_and_follows_its_edits(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().expect("vault");
+        let file = temp.path().join("flow.svg");
+        app_core::fs::write(&file, drawing_with(100.0)).expect("drawing");
+        let store = ImageStore::default();
+        *store.root.borrow_mut() = Some(temp.path().to_path_buf());
+        let renderer = cx.update(|cx| cx.svg_renderer());
+
+        let first = store.load("", "flow.svg", &renderer).expect("rendered");
+        assert!(
+            first.size(0).width.0 > 100,
+            "the page is wider than the box"
+        );
+        // Unchanged, the same picture comes back from the cache.
+        let again = store.load("", "flow.svg", &renderer).expect("cached");
+        assert!(Arc::ptr_eq(&first, &again));
+
+        // Editing the drawing changes the file's time, and the note shows the new one.
+        app_core::fs::write(&file, drawing_with(400.0)).expect("edit");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        app_core::fs::File::options()
+            .write(true)
+            .open(&file)
+            .and_then(|f| f.set_modified(later))
+            .expect("touch");
+        let second = store.load("", "flow.svg", &renderer).expect("re-rendered");
+        assert!(second.size(0).width.0 > first.size(0).width.0 * 2);
     }
 }
