@@ -171,9 +171,30 @@ pub(super) fn typeset_svg(
     Ok((svg, width as f32, height as f32))
 }
 
+/// `{}` in each empty cell that ends a row (`& \\` or `& \end`): ratex drops a last
+/// row whose final cell is empty, which KaTeX draws. Render-only; the note is untouched.
+fn pad_empty_cells(latex: &str) -> std::borrow::Cow<'_, str> {
+    let mut out = String::new();
+    let mut last = 0;
+    for (at, _) in latex.match_indices('&') {
+        let rest = latex[at + 1..].trim_start();
+        if rest.starts_with(r"\\") || rest.starts_with(r"\end") {
+            out.push_str(&latex[last..=at]);
+            out.push_str("{}");
+            last = at + 1;
+        }
+    }
+    if last == 0 {
+        return latex.into();
+    }
+    out.push_str(&latex[last..]);
+    out.into()
+}
+
 /// Lay `latex` out as display math in `rgba`.
 fn display_list(latex: &str, rgba: [f32; 4]) -> Result<DisplayList, String> {
-    let ast = ratex_parser::parser::parse(latex).map_err(|error| sentence(&error.message))?;
+    let latex = pad_empty_cells(latex);
+    let ast = ratex_parser::parser::parse(&latex).map_err(|error| sentence(&error.message))?;
     let [r, g, b, a] = rgba;
     let options = LayoutOptions::default()
         .with_style(MathStyle::Display)
@@ -459,6 +480,30 @@ mod tests {
         assert!(
             (height - two_rows).abs() < 1.0,
             "{latex}: {height} vs {two_rows}"
+        );
+    }
+
+    #[test]
+    fn hand_written_empty_last_cells_keep_their_row() {
+        let full = typeset_svg(
+            "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}",
+            INK,
+            20.0,
+        )
+        .expect("typesets")
+        .2;
+        let empty = typeset_svg(
+            "\\begin{pmatrix} a & b \\\\ c & \n\\end{pmatrix}",
+            INK,
+            20.0,
+        )
+        .expect("typesets")
+        .2;
+        assert!((full - empty).abs() < 1.0, "{full} vs {empty}");
+        assert_eq!(pad_empty_cells("a & b"), "a & b");
+        assert_eq!(
+            pad_empty_cells(r"a & \\ b &\end{x}"),
+            r"a &{} \\ b &{}\end{x}"
         );
     }
 
