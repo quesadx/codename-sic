@@ -1,5 +1,5 @@
+use app_core::fs;
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 

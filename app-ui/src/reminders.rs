@@ -237,7 +237,7 @@ fn notify(reminder: &DueReminder) -> Result<(), notify_rust::error::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use app_core::fs;
 
     #[test]
     fn the_start_in_a_reminder_is_on_the_viewers_clock() {

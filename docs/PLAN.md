@@ -13,12 +13,11 @@ CalDAV stay dormant (D-0034).
 
 ## Next
 
-1. [M34-002](tasks/M34-002-fs-seam.md) — all file access through `app_core::fs`.
-2. [M34-003](tasks/M34-003-wasm-compiles.md) — `app-ui` compiles for wasm32 on stable.
-3. [M34-004](tasks/M34-004-web-entry.md) — `app-web`: the workspace in a browser, in-memory vault.
-4. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
-5. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
-6. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
+1. [M34-003](tasks/M34-003-wasm-compiles.md) — `app-ui` compiles for wasm32 on stable.
+2. [M34-004](tasks/M34-004-web-entry.md) — `app-web`: the workspace in a browser, in-memory vault.
+3. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
+4. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
+5. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
 
 Then the release track:
 

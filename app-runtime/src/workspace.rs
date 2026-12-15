@@ -4,8 +4,8 @@
 //! versioned. The note walk skips dot-directories, so the file never counts as a
 //! note; a missing or malformed file is an empty workspace.
 
+use app_core::fs;
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};

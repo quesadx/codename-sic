@@ -5,8 +5,8 @@
 //! decode (D-0018). Every write carries a content hash, so a stale editor cannot overwrite a
 //! concurrent change.
 
+use app_core::fs::{self, File, OpenOptions};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 

@@ -15,7 +15,10 @@ fn recent_notes(root: &Path, notes: &[String], limit: usize) -> Vec<String> {
     let mut stamped: Vec<_> = notes
         .iter()
         .filter_map(|path| {
-            let modified = std::fs::metadata(root.join(path)).ok()?.modified().ok()?;
+            let modified = app_core::fs::metadata(root.join(path))
+                .ok()?
+                .modified()
+                .ok()?;
             Some((modified, path))
         })
         .collect();
@@ -586,7 +589,7 @@ mod tests {
             .map(|name| (*name).to_owned())
             .collect();
         for (name, age) in [("a.md", 30), ("b.md", 10), ("c.md", 20)] {
-            let file = std::fs::File::create(dir.path().join(name)).expect("file");
+            let file = app_core::fs::File::create(dir.path().join(name)).expect("file");
             file.set_modified(now - std::time::Duration::from_secs(age))
                 .expect("mtime");
         }

@@ -4,8 +4,8 @@
 //! database can be deleted and rebuilt at any time. Bodies live only in the FTS
 //! tables; the other tables hold lookup facts.
 
+use crate::fs;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
@@ -1371,7 +1371,7 @@ impl IndexError {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use crate::fs;
 
     use tempfile::{TempDir, tempdir};
 

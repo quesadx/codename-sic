@@ -40,7 +40,7 @@ impl Shell {
         }
         window.refresh();
         if let Some(path) = &self.zoom_path
-            && let Err(error) = std::fs::write(path, format!("{zoom:.2}\n"))
+            && let Err(error) = app_core::fs::write(path, format!("{zoom:.2}\n"))
         {
             tracing::warn!(%error, path = %path.display(), "could not save zoom");
         }
@@ -78,7 +78,7 @@ impl Shell {
         // shortcut: one small state write per drag step; debounce if a slow
         // state directory makes it visible.
         if let Some(path) = &self.sidebar_width_path
-            && let Err(error) = std::fs::write(path, format!("{width:.2}\n"))
+            && let Err(error) = app_core::fs::write(path, format!("{width:.2}\n"))
         {
             tracing::warn!(%error, path = %path.display(), "could not save sidebar width");
         }
@@ -94,7 +94,7 @@ pub(super) fn clamp_zoom(zoom: f32) -> f32 {
 }
 
 pub(super) fn load_zoom(path: &Path) -> f32 {
-    std::fs::read_to_string(path)
+    app_core::fs::read_to_string(path)
         .ok()
         .and_then(|raw| raw.trim().parse::<f32>().ok())
         .map_or(1.0, clamp_zoom)
@@ -108,7 +108,7 @@ pub(super) fn clamp_sidebar_width(width: f32) -> f32 {
 }
 
 pub(super) fn load_sidebar_width(path: &Path) -> f32 {
-    std::fs::read_to_string(path)
+    app_core::fs::read_to_string(path)
         .ok()
         .and_then(|raw| raw.trim().parse::<f32>().ok())
         .map_or(SIDEBAR_WIDTH, clamp_sidebar_width)
@@ -152,7 +152,7 @@ impl Default for Layout {
 
 impl Layout {
     pub(super) fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
+        app_core::fs::read_to_string(path)
             .ok()
             .map(|raw| Self::parse(&raw))
             .unwrap_or_default()
@@ -197,7 +197,7 @@ impl Layout {
         let Some(path) = path else {
             return;
         };
-        if let Err(error) = std::fs::write(path, self.encode()) {
+        if let Err(error) = app_core::fs::write(path, self.encode()) {
             tracing::warn!(%error, path = %path.display(), "could not save layout");
         }
     }

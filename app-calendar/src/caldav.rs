@@ -7,9 +7,9 @@
 //! remote version is pulled. The state is rebuildable: a missing or invalid file only
 //! forces a full reconcile and never deletes from an unknown baseline.
 
+use app_core::fs;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 

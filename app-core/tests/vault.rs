@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
+use app_core::fs;
 use std::ffi::OsStr;
-use std::fs;
 use std::path::Path;
 
 use app_core::vault::{Vault, VaultError};

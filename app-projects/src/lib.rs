@@ -86,7 +86,7 @@ impl Registry {
     /// not be saved over: the caller keeps the user's file as it is.
     pub fn load(root: &Path) -> Result<Self, RegistryError> {
         let path = app_runtime::workspace::ksic_dir(root).join(REGISTRY_FILE);
-        match std::fs::read_to_string(&path) {
+        match app_core::fs::read_to_string(&path) {
             Ok(text) => serde_json_lenient::from_str::<Self>(&text)
                 .map(Self::validated)
                 .map_err(|error| RegistryError::Parse(error.to_string())),
@@ -437,7 +437,7 @@ impl FolderProject {
             .notes
             .iter()
             .filter_map(|path| {
-                let modified = std::fs::metadata(vault.root().join(path))
+                let modified = app_core::fs::metadata(vault.root().join(path))
                     .ok()?
                     .modified()
                     .ok()?;
@@ -470,7 +470,7 @@ fn notes_under(paths: &[String], folder: &str) -> Vec<String> {
 /// sorted by name. A missing or unreadable folder is an empty list.
 // shortcut: one level only, upgrade when repos are kept in nested groups.
 pub fn scan_repos(root: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = std::fs::read_dir(root) else {
+    let Ok(entries) = app_core::fs::read_dir(root) else {
         return Vec::new();
     };
     let mut repos: Vec<PathBuf> = entries
@@ -524,7 +524,7 @@ pub fn repo_path(vault_root: &Path, declared: &str) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use app_core::fs;
 
     use app_core::vault::Vault;
     use proptest::prelude::*;

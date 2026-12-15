@@ -83,10 +83,10 @@ mod tests {
         drop(runtime);
 
         let log_dir = paths.log_dir();
-        let contents = std::fs::read_dir(&log_dir)
+        let contents = app_core::fs::read_dir(&log_dir)
             .expect("log dir")
             .filter_map(Result::ok)
-            .map(|entry| std::fs::read_to_string(entry.path()).unwrap_or_default())
+            .map(|entry| app_core::fs::read_to_string(entry.path()).unwrap_or_default())
             .collect::<String>();
 
         assert!(contents.contains("runtime-test-marker"), "log: {contents}");
@@ -95,7 +95,7 @@ mod tests {
         // A panic leaves a readable line in panic.log, written before any unwinding.
         let _ = std::panic::catch_unwind(|| panic!("panic-test-marker"));
         let _ = std::panic::take_hook();
-        let panic_log = std::fs::read_to_string(log_dir.join("panic.log")).expect("panic.log");
+        let panic_log = app_core::fs::read_to_string(log_dir.join("panic.log")).expect("panic.log");
         assert!(panic_log.contains("panic-test-marker"), "{panic_log}");
     }
 }

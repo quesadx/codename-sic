@@ -2344,7 +2344,7 @@ fn the_calendar_header_keeps_every_action_at_the_minimum_window(cx: &mut TestApp
     let (temp, _, _) = calendar_fixture();
     // The category filter is the widest action; the header must still fit it.
     let events = temp.path().join("calendar/one.ics");
-    let text = std::fs::read_to_string(&events).expect("fixture calendar");
+    let text = app_core::fs::read_to_string(&events).expect("fixture calendar");
     write(
         &events,
         &text.replacen(

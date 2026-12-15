@@ -1,5 +1,5 @@
 use super::*;
-use std::fs;
+use app_core::fs;
 
 use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::test::{ClickOptions, TestQueryExt, TestWindowExt};

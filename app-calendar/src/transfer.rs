@@ -5,8 +5,8 @@
 //! calendar. Both directions clone parsed components, so unknown properties and nested
 //! alarms survive (D-0018). Nothing is ever overwritten.
 
+use app_core::fs;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 

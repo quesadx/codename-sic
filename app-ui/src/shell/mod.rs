@@ -1396,7 +1396,8 @@ impl Shell {
             // shortcut: one small state write per resize or move event, debounce if a
             // slow state directory makes it visible.
             if let Some(path) = &window_path
-                && let Err(error) = std::fs::write(path, crate::window_text(window.window_bounds()))
+                && let Err(error) =
+                    app_core::fs::write(path, crate::window_text(window.window_bounds()))
             {
                 tracing::warn!(%error, path = %path.display(), "could not save the window size");
             }

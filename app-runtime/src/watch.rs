@@ -241,7 +241,7 @@ fn classify(root: &Path, ignore: &Gitignore, path: &Path) -> Option<Touch> {
     if note.is_empty() {
         return None;
     }
-    let is_dir = std::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir());
+    let is_dir = app_core::fs::metadata(path).is_ok_and(|metadata| metadata.is_dir());
     if ignore.matched_path_or_any_parents(path, is_dir).is_ignore() {
         return None;
     }
@@ -271,7 +271,7 @@ pub enum WatchError {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use app_core::fs;
     use std::time::Instant;
 
     use notify::event::{CreateKind, DataChange, ModifyKind, RemoveKind, RenameMode};

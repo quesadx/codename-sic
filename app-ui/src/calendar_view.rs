@@ -432,7 +432,7 @@ pub(crate) fn week_label(days: &[Date]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use app_core::fs;
 
     use jiff::civil::{Weekday, date};
 

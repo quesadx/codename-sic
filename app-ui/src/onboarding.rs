@@ -98,7 +98,7 @@ impl Onboarding {
                 None => Some("Choose where to create the vault.".to_owned()),
                 Some(parent) => {
                     let target = parent.join(&name);
-                    match std::fs::create_dir(&target) {
+                    match app_core::fs::create_dir(&target) {
                         Ok(()) => {
                             self.open_vault(target, MessageSlot::Create, window, cx);
                             return;
@@ -190,7 +190,7 @@ impl Onboarding {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let root = match std::fs::canonicalize(&path) {
+        let root = match app_core::fs::canonicalize(&path) {
             Ok(root) => root,
             Err(error) => {
                 let message = format!("Could not open {}: {error}", path.display());
@@ -524,8 +524,8 @@ fn field(label: &'static str, id: &'static str, color: Hsla, input: AnyElement) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use app_core::fs;
     use std::cell::RefCell;
-    use std::fs;
     use std::path::PathBuf;
     use std::rc::Rc;
 

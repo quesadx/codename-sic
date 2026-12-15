@@ -38,4 +38,13 @@ for crate in openssl-sys aws-lc-sys; do
     fi
 done
 
+echo "==> file seam (D-0058)"
+# Crates that run on the web build reach files only through app_core::fs.
+# app-git, app-cli and app-sync are desktop-only.
+if grep -rn 'std::fs' app-core app-runtime app-projects app-calendar app-ui --include='*.rs' \
+    | grep -v '^app-core/src/fs.rs:'; then
+    echo "error: use app_core::fs, not std::fs" >&2
+    exit 1
+fi
+
 echo "all checks passed"

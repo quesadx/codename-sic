@@ -80,7 +80,7 @@ impl AppPaths {
         // Callers may pass a configured path with `.` or `..`; the CLI hashes the
         // canonical root, so normalize here or the two processes use different indexes.
         let vault_root =
-            std::fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+            app_core::fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
         let key = blake3::hash(vault_root.as_os_str().as_encoded_bytes()).to_hex();
         self.data.join(format!("index-{key}.sqlite3"))
     }
@@ -115,7 +115,7 @@ fn resolve_dir<F: Fn(&str) -> Option<OsString>>(
 }
 
 fn create_dir(kind: &'static str, path: &Path) -> Result<(), RuntimeError> {
-    std::fs::create_dir_all(path).map_err(|source| RuntimeError::CreateDir {
+    app_core::fs::create_dir_all(path).map_err(|source| RuntimeError::CreateDir {
         kind,
         path: path.to_path_buf(),
         source,
@@ -124,7 +124,7 @@ fn create_dir(kind: &'static str, path: &Path) -> Result<(), RuntimeError> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use app_core::fs;
 
     use super::*;
 

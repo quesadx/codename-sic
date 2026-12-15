@@ -77,7 +77,7 @@ impl ImageStore {
         if path.metadata().ok()?.len() > MAX_IMAGE_BYTES {
             return None;
         }
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = app_core::fs::read(path).ok()?;
         Image::from_bytes(format, bytes)
             .to_image_data(renderer.clone())
             .ok()
@@ -234,12 +234,12 @@ mod tests {
     fn only_local_files_inside_the_vault_resolve() {
         let temp = tempfile::tempdir().expect("vault");
         let root = temp.path().canonicalize().expect("root");
-        std::fs::create_dir_all(root.join("attachments")).expect("dir");
-        std::fs::write(root.join("attachments/a.png"), TINY_PNG).expect("png");
-        std::fs::create_dir_all(root.join("Course/attachments")).expect("dir");
-        std::fs::write(root.join("Course/attachments/b.png"), TINY_PNG).expect("png");
+        app_core::fs::create_dir_all(root.join("attachments")).expect("dir");
+        app_core::fs::write(root.join("attachments/a.png"), TINY_PNG).expect("png");
+        app_core::fs::create_dir_all(root.join("Course/attachments")).expect("dir");
+        app_core::fs::write(root.join("Course/attachments/b.png"), TINY_PNG).expect("png");
         let outside = tempfile::tempdir().expect("outside");
-        std::fs::write(outside.path().join("c.png"), TINY_PNG).expect("png");
+        app_core::fs::write(outside.path().join("c.png"), TINY_PNG).expect("png");
         // shortcut: the symlink escape is only exercised on unix; on Windows `link/c.png`
         // is just a missing file, upgrade when CI has a runner that can create symlinks.
         #[cfg(unix)]
@@ -273,7 +273,7 @@ mod tests {
         assert_eq!(first, "attachments/shot.png");
         assert_eq!(second, "attachments/shot-2.png");
         assert_eq!(
-            std::fs::read(temp.path().join(&first)).expect("read"),
+            app_core::fs::read(temp.path().join(&first)).expect("read"),
             b"one"
         );
     }
@@ -281,8 +281,8 @@ mod tests {
     #[gpui_kit::test]
     fn a_png_under_the_vault_decodes_and_is_cached(cx: &mut TestAppContext) {
         let temp = tempfile::tempdir().expect("vault");
-        std::fs::create_dir_all(temp.path().join("attachments")).expect("dir");
-        std::fs::write(temp.path().join("attachments/a.png"), TINY_PNG).expect("png");
+        app_core::fs::create_dir_all(temp.path().join("attachments")).expect("dir");
+        app_core::fs::write(temp.path().join("attachments/a.png"), TINY_PNG).expect("png");
         let store = ImageStore::default();
         *store.root.borrow_mut() = Some(temp.path().to_path_buf());
         let renderer = cx.update(|cx| cx.svg_renderer());

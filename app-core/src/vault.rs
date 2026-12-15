@@ -4,8 +4,8 @@
 //! that folder and never rewrites a note without going through the atomic write
 //! path.
 
+use crate::fs::{self, File, OpenOptions};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 

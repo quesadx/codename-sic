@@ -24,7 +24,7 @@ sync with Nextcloud too. This partly reverses D-0034. In a trial `cargo check -p
 ## Decision
 
 - **One file seam, not a storage rewrite.** `app_core::fs` mirrors the subset of
-  `std::fs` that we use. On desktop it is `pub use std::fs::*`. Every crate imports it
+  `std::fs` that we use. On desktop it is `pub use std::fs::*`. Every crate that runs on web imports it
   instead of `std::fs`, which is a mechanical change with no change in behaviour. On wasm it is an
   in-memory tree: the vault is downloaded over WebDAV when it opens, and each write updates memory, then
   queues a conditional PUT (`If-Match`/`If-None-Match: *`, the D-0030 rules). Markdown
@@ -58,8 +58,8 @@ sync with Nextcloud too. This partly reverses D-0034. In a trial `cargo check -p
 
 The UI code is shared and only the entry point and the platform edges differ. Every future
 `std::fs` call must go through `app_core::fs`, or the web build breaks at run time
-instead of at compile time. A clippy `disallowed-methods`/`disallowed-types` rule enforces
-this. Git panes, notifications and the file watcher are missing on web; another tab
+instead of at compile time. A grep in `scripts/check.sh` enforces this (a clippy
+`disallowed-methods` rule cannot tell the desktop re-export from `std::fs` itself). Git panes, notifications and the file watcher are missing on web; another tab
 or device editing the same vault is noticed on the next open, not live. Upstream says
 the GPUI web target is "showcase only", so browser input, IME, fonts and first-load size
 must be checked by hand. D-0034 now covers only CalDAV and Google Drive.

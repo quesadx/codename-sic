@@ -173,7 +173,7 @@ fn open_workspace(
     let index_path = Some(paths.index_path(&vault));
     let zoom_path = Some(paths.state_dir().join("zoom"));
     let sidebar_width_path = Some(paths.state_dir().join("sidebar-width"));
-    let saved = std::fs::read_to_string(paths.state_dir().join("window"))
+    let saved = app_core::fs::read_to_string(paths.state_dir().join("window"))
         .ok()
         .and_then(|text| parse_window(&text));
     let opened = gpui_kit::open_window(workspace_options(saved, cx), cx, move |window, cx| {
