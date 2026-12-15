@@ -196,6 +196,7 @@ impl Render for Shell {
                 root.child(self.top_menu_panel(menu, cx))
             })
             .children(self.link_complete_overlay(window, cx))
+            .children(self.math_menu_view())
             .child(self.palette(cx))
             .children(self.date_picker_overlay(cx))
     }

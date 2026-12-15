@@ -33,6 +33,7 @@ impl Shell {
             theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
         });
         window.set_rem_size(px(BASE_FONT_SIZE * zoom));
+        self.refresh_math_look(cx);
         // Zoom changes the strip's item widths; the kit does not reveal again on a
         // layout change, so ask before the next prepaint measures the new sizes.
         if let Some(index) = self.selected {

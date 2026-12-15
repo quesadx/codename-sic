@@ -157,7 +157,11 @@ impl Shell {
 
     /// Hand keyboard focus to the active tab's editor when its buffer is visible.
     pub(super) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
+        if self.palette.is_some()
+            || self.calendar_editor.is_some()
+            || self.view_selected()
+            || self.math_form_visible()
+        {
             return;
         }
         if let Some(note) = self.active_tab()
@@ -171,7 +175,7 @@ impl Shell {
     /// Focus the visible buffer, or the shell while it is loading, failed, or in
     /// preview, a view tab or an empty pane.
     pub(super) fn focus_active_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() || self.calendar_editor.is_some() {
+        if self.palette.is_some() || self.calendar_editor.is_some() || self.math_form_visible() {
             return;
         }
         let editor_visible = !self.view_selected()

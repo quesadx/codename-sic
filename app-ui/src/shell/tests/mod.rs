@@ -747,6 +747,7 @@ mod chrome;
 mod garden_tab;
 mod home;
 mod links;
+mod math;
 mod note_tabs;
 mod notes;
 mod palette_search;

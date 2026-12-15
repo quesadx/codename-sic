@@ -165,7 +165,8 @@ impl Shell {
                             )
                             .into_any_element(),
                     };
-                    let mut pane = div().flex().flex_col().flex_1().min_h_0();
+                    // Relative, so the math form can cover the note it writes into.
+                    let mut pane = div().relative().flex().flex_col().flex_1().min_h_0();
                     if let NoteBody::Loaded { editor, .. } = &note.body
                         && !note.preview
                     {
@@ -243,7 +244,10 @@ impl Shell {
                                 ),
                         );
                     }
-                    pane.child(body).into_any_element()
+                    let form = self
+                        .math_form_visible()
+                        .then(|| self.math_form_view(window, cx));
+                    pane.child(body).children(form).into_any_element()
                 }
             }
         };

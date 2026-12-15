@@ -471,6 +471,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.open_find(&FindInNote, window, cx);
                     }
+                    CommandId::InsertMath => {
+                        self.close_palette(window, cx);
+                        self.insert_math_command(window, cx);
+                    }
                     CommandId::TogglePreview => {
                         self.close_palette(window, cx);
                         self.toggle_preview(&TogglePreview, window, cx);
@@ -994,6 +998,9 @@ fn command_item(label: &'static str, id: CommandId) -> CommandItem {
     // Labels name the result ("Move note to trash"); "delete" is what people type.
     if label.contains("trash") || label.starts_with("Remove") {
         item = item.keywords(["delete"]);
+    }
+    if id == CommandId::InsertMath {
+        item = item.keywords(["latex", "equation", "formula"]);
     }
     let Some(action) = command_action(id) else {
         return item;

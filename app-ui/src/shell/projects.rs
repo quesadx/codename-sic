@@ -571,6 +571,9 @@ impl Shell {
         let mut commands = COMMANDS.to_vec();
         if self.active_tab().is_some() && !self.view_selected() {
             commands.extend(NOTE_COMMANDS);
+            if self.active_tab().is_some_and(|tab| !tab.preview) {
+                commands.push(("Insert math block", CommandId::InsertMath));
+            }
             // The "changed on disk" bar's two buttons, so a conflict needs no pointer.
             if self.active_tab().is_some_and(|tab| tab.conflict) {
                 commands.push(("Reload note from disk", CommandId::ReloadFromDisk));

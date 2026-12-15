@@ -217,6 +217,7 @@ enum CommandId {
     ImportIcs,
     ExportIcs,
     FindInNote,
+    InsertMath,
     TogglePreview,
     RenameNote,
     TrashNote,
@@ -588,6 +589,10 @@ pub struct Shell {
     calendar_load_id: u64,
     /// Event form over the calendar; None when closed.
     calendar_editor: Option<CalendarEditor>,
+    /// Math form over a note; None when closed.
+    math_form: Option<math_form::MathForm>,
+    /// A formula's right-click menu; None when closed.
+    math_menu: Option<math_form::MathMenu>,
     /// Persistent index shared by search and backlinks.
     index_path: Option<PathBuf>,
     /// The index has been opened and rescanned for the current vault.
@@ -1003,6 +1008,7 @@ impl NoteView {
                     // ksic hides the gutter drag grip; see vendor/zorite-editor.
                     editor.set_grip_visible(false);
                     images::install_image_provider(&mut editor, &self.path, cx);
+                    math::install_math_provider(&mut editor, cx);
                     editor
                 });
                 if self.live {
@@ -1029,9 +1035,39 @@ impl NoteView {
                             EditorEvent::OpenLink(target) => {
                                 shell.open_markdown_link(target, window, cx)
                             }
-                            // ksic has no structural math or property editor, and the
-                            // widget would otherwise stop the caret dead. Step it past
-                            // the construct in the direction it was moving.
+                            // A click on a formula opens the math form on it.
+                            EditorEvent::EditMath {
+                                range,
+                                source,
+                                inline,
+                                pointer: true,
+                                ..
+                            } => {
+                                let target = math_form::MathTarget::Edit {
+                                    range: range.clone(),
+                                    source: source.to_string(),
+                                    inline: *inline,
+                                };
+                                shell.open_math_form(editor.clone(), target, window, cx);
+                            }
+                            EditorEvent::InsertMath => {
+                                shell.open_math_insert(editor.clone(), window, cx);
+                            }
+                            EditorEvent::MathMenu {
+                                range,
+                                source,
+                                position,
+                            } => shell.open_math_menu(
+                                editor.clone(),
+                                range.clone(),
+                                source.clone(),
+                                *position,
+                                window,
+                                cx,
+                            ),
+                            // The form is modal and the property editor does not exist,
+                            // so a caret arriving by arrow or word-jump steps past the
+                            // construct in the direction it was moving.
                             EditorEvent::EditMath { range, at_end, .. }
                             | EditorEvent::EditProperties { range, at_end, .. } => {
                                 let offset = if *at_end { range.start } else { range.end };
@@ -1324,6 +1360,8 @@ impl Shell {
             calendar_data: CalendarLoad::Loading,
             calendar_load_id: 0,
             calendar_editor: None,
+            math_form: None,
+            math_menu: None,
             index_path,
             index_ready: false,
             index_rescanning: false,
@@ -1740,6 +1778,9 @@ mod images;
 mod item_row;
 mod layout;
 mod link_complete;
+mod math;
+mod math_form;
+mod math_palette;
 mod motion;
 mod palette;
 mod panel;

@@ -529,6 +529,7 @@ impl Shell {
             theme.font_size = px(BASE_FONT_SIZE * self.zoom);
             theme.mono_font_size = px(BASE_MONO_SIZE * self.zoom);
         });
+        self.refresh_math_look(cx);
         // Zorite keeps its palette per editor, so every Live tab takes the new one.
         let style = crate::theme::syntax_style(cx);
         for tab in self.notes() {
