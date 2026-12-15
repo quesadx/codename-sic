@@ -2,9 +2,9 @@
 id: M35-009
 title: Finish the drawing module: heavy-board performance and Excalidraw-level features
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-008]
-branch: ""
+branch: task/M35-009-finish-drawing
 ---
 
 ## Goal
