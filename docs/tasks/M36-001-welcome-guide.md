@@ -2,7 +2,7 @@
 id: M36-001
 title: Welcome guide
 phase: M36
-status: doing
+status: done
 depends_on: []
 branch: "task/M36-001-welcome-guide"
 ---
@@ -40,15 +40,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The guide auto-opens once after a vault is open and stays closed on later
+- [x] The guide auto-opens once after a vault is open and stays closed on later
   launches; Help replays it.
-- [ ] All four stages are interactive, do not write to the vault, and follow
+- [x] All four stages are interactive, do not write to the vault, and follow
   the dialog anatomy and tokens.
-- [ ] Keyboard: Enter advances/finishes, Escape/backdrop skip, focus starts off
+- [x] Keyboard: Enter advances/finishes, Escape/backdrop skip, focus starts off
   the demo input.
-- [ ] Tests cover persistence, replay, navigation, demos and top-bar layout;
+- [x] Tests cover persistence, replay, navigation, demos and top-bar layout;
   `./scripts/check.sh` passes.
-- [ ] UI verified under Xephyr in light/dark, minimum window and zoom.
+- [x] UI verified under Xephyr in light/dark, minimum window and zoom.
 
 ## Verification
 
@@ -63,7 +63,28 @@ zoom.
 ## Log
 
 - 2026-12-15 agent: started; branch created.
+- 2026-12-15 agent: implemented `shell/welcome.rs` with the four live stages
+  (notes mode switch, real capture input/parser/preview with a toggleable task,
+  real month grid with clickable days, and clickable rail previews). Added the
+  app-state `welcome-seen` marker and `AppPaths` helpers, `ShellPaths.welcome`
+  auto-open deferred until the window root exists, and the top-bar `Help` menu.
+  `welcome.rs` stages reuse theme/scale/kit controls, the real capture parser
+  and `capture_preview`, `calendar_view::month_days`, and the rail icons; no
+  vault writes.
+- Tests: `shell::tests::welcome` (auto-open once, marker, Help replay, full
+  navigation, live demo interactions, Enter/Escape, capture input focus/typing,
+  no vault writes) and updated top-bar cell expectations; `app-runtime` marker
+  round-trip. `nix develop -c ./scripts/check.sh` passed (fmt, clippy, nextest,
+  doctests, machete, deny, audit, task board, dependency policy, file seam).
+- Xephyr (`DISPLAY=:87`, fresh state + vault): verified the dialog opens on
+  first launch in dark and light themes, all four stages, the Help menu
+  (`Show welcome guide`) replays at Step 1, the marker is written on Done/Skip/
+  Escape, the 640x480 minimum window fits, and 200% zoom stays usable. Fixed
+  the initial focus to stay on the guide so Enter advances while typing in the
+  demo input stays local.
 
 ## Result
 
-Filled when done.
+Shipped the first-run welcome guide, its `welcome-seen` state marker, and
+Help > Show welcome guide replay. All acceptance criteria and the full quality
+gate pass.

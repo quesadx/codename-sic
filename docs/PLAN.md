@@ -7,7 +7,8 @@
 release. **M34 is open**: the same app in the browser on a Nextcloud vault, and desktop
 Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vault edited
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
-CalDAV stay dormant (D-0034).
+CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (four live steps
+after a vault opens, replayable from Help).
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
@@ -86,5 +87,6 @@ Every phase below is done. The task files are the evidence.
 | M32 | Performance run 5 and RAM run 2 (in-use memory -45%); the Garden as a pannable small world | 2026-12-15 |
 | M33 | Math: formulas typeset in Live mode; one form to insert and edit them, as LaTeX or Word-style boxes with a gallery (D-0060) | 2026-12-15 |
 | M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export | 2026-12-15 |
+| M36 | First-run welcome guide: four live demo steps, `welcome-seen` marker, Help replay | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

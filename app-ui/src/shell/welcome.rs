@@ -1,5 +1,7 @@
 //! The first-run welcome guide: four short steps with live, clickable stages
 //! built from the app's own primitives. Nothing here writes to the vault.
+// shortcut: the stages mirror the panes with shared tokens and primitives instead
+// of extracting production pane widgets; upgrade if those become shared components.
 
 use super::*;
 use gpui_kit::{HighlightStyle, StyledText};
