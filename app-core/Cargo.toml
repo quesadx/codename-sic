@@ -22,6 +22,10 @@ thiserror = "2"
 tracing = "0.1"
 winnow = { version = "1", default-features = false, features = ["ascii", "parser", "std"] }
 
+# Web build (D-0058): SQLite compiled for the browser; the index lives in memory there.
+[target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
+rusqlite = { version = "0.41.1", default-features = false, features = ["ffi-sqlite-wasm-rs"] }
+
 [dev-dependencies]
 proptest = "1"
 tempfile = "3"

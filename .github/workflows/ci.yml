@@ -30,12 +30,16 @@ jobs:
             libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
             wayland-protocols libx11-dev libx11-xcb-dev libxcb1-dev \
             libxcursor-dev libxext-dev libxi-dev libxkbcommon-dev \
-            libxkbcommon-x11-dev libxrandr-dev libvulkan-dev
+            libxkbcommon-x11-dev libxrandr-dev libvulkan-dev clang llvm
+          # The web build check (D-0058) compiles SQLite for wasm32 with clang.
+          echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
+          echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100.0"
           components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@v2
 

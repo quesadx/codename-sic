@@ -141,6 +141,11 @@
               ]
               ++ linuxLibs;
 
+            # Web build (D-0058): SQLite's C for wasm32 needs a clang with the wasm
+            # target; the host gcc cannot emit it.
+            CC_wasm32_unknown_unknown = "${pkgs.llvmPackages.clang-unwrapped}/bin/clang";
+            AR_wasm32_unknown_unknown = "${pkgs.llvmPackages.llvm}/bin/llvm-ar";
+
             shellHook = ''
               # GPUI loads Vulkan/EGL at runtime via dlopen, which does not use the
               # linker's rpath. Put the dev-shell libraries on the loader path.

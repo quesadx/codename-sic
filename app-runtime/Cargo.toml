@@ -13,12 +13,14 @@ app-core = { version = "=0.1.0-preview", path = "../app-core" }
 blake3 = "1"
 dirs = "6"
 ignore = "0.4"
-notify = "8.2"
-notify-debouncer-full = "0.6.0"
 serde = { version = "1", features = ["derive"] }
 serde_json_lenient = "0.2.4"
 thiserror = "2"
 tracing = "0.1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+notify = "8.2"
+notify-debouncer-full = "0.6.0"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 

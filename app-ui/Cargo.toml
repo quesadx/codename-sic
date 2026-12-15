@@ -15,12 +15,18 @@ app-git = { version = "=0.1.0-preview", path = "../app-git" }
 app-projects = { version = "=0.1.0-preview", path = "../app-projects" }
 app-runtime = { version = "=0.1.0-preview", path = "../app-runtime" }
 blake3 = "1"
-gpui-kit = { version = "=0.13.0", features = ["syntect"] }
 jiff = "1"
 nucleo-matcher = "0.3.1"
-notify-rust = "4"
 tracing = "0.1"
 zorite-editor = "=0.11.13"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+notify-rust = "4"
+gpui-kit = { version = "=0.13.0", features = ["syntect"] }
+
+# Web build (D-0058): no `web-threads` (it needs nightly) and no `x11`.
+[target.'cfg(target_family = "wasm")'.dependencies]
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "syntect"] }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.13.0", features = ["test-support"] }

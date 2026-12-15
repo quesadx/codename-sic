@@ -225,12 +225,19 @@ fn start_label(time: &EventTime) -> String {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn notify(reminder: &DueReminder) -> Result<(), notify_rust::error::Error> {
     notify_rust::Notification::new()
         .appname("ksic")
         .summary(&reminder.summary)
         .body(&reminder.body)
         .show()?;
+    Ok(())
+}
+
+// shortcut: no reminder pop-ups on web, use the browser Notification API when asked for.
+#[cfg(target_family = "wasm")]
+fn notify(_reminder: &DueReminder) -> Result<(), std::convert::Infallible> {
     Ok(())
 }
 

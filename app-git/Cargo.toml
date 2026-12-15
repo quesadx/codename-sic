@@ -9,9 +9,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-git2 = { version = "0.21", default-features = false }
 jiff = "1"
 thiserror = "2"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+git2 = { version = "0.21", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"

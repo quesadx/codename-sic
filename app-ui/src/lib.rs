@@ -21,7 +21,9 @@ use gpui_kit::{
 
 /// The kit's component icon subset plus the Lucide icons ksic's own panes use.
 /// Keeping the bundle small matters more than pulling in the full catalogue.
-struct AppAssets;
+// The kit's icons: built in on desktop, fetched from `{endpoint}/assets/icons/` on web,
+// where the bundle serves them from its own origin (D-0058).
+struct AppAssets(gpui_kit::assets::Assets);
 
 impl gpui_kit::AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
@@ -62,11 +64,11 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/branding/ksic-original.png"
             ))));
         }
-        gpui_kit::assets::Assets.load(path)
+        self.0.load(path)
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        gpui_kit::assets::Assets.list(path)
+        self.0.list(path)
     }
 }
 
@@ -115,7 +117,7 @@ pub fn run() {
     let keymap = config.keymap;
     let theme = config.settings.theme;
     gpui_kit::application()
-        .with_assets(AppAssets)
+        .with_assets(AppAssets(gpui_kit::assets::Assets::new("")))
         .run(move |cx: &mut App| {
             cx.set_global(AppRuntime { _runtime: runtime });
             gpui_kit::init(cx);

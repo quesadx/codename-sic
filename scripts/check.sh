@@ -9,6 +9,15 @@ cargo fmt --all -- --check
 echo "==> clippy"
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+echo "==> web build (D-0058)"
+# SQLite's C needs a wasm-capable clang: the dev shell and Linux CI set CC_wasm32_unknown_unknown.
+if [ -n "${CC_wasm32_unknown_unknown:-}" ]; then
+    # shortcut: check, not clippy: std::fs::File is a no-Drop stub on wasm until M34-004 replaces it.
+    cargo check -p app-ui --target wasm32-unknown-unknown
+else
+    echo "skipped: CC_wasm32_unknown_unknown is not set (Linux CI and the dev shell run it)"
+fi
+
 echo "==> tests"
 # All features: dormant code (D-0034) is off by default but stays compiled and tested.
 cargo nextest run --workspace --all-features --no-fail-fast
