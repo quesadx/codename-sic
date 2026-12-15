@@ -2,7 +2,7 @@
 id: M34-001
 title: Decide the web build and Nextcloud plan
 phase: M34
-status: doing
+status: done
 depends_on: []
 branch: "task/M34-001-web-nextcloud-adr"
 ---
@@ -28,9 +28,9 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] D-0058 accepted and indexed; D-0034 marked as narrowed by it.
-- [ ] M34 tasks listed in PLAN "Next".
-- [ ] `./scripts/check.sh` passes.
+- [x] D-0058 accepted and indexed; D-0034 marked as narrowed by it.
+- [x] M34 tasks listed in PLAN "Next".
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -49,3 +49,9 @@ nix develop -c ./scripts/check.sh
   same-domain hosting).
 
 ## Result
+
+D-0058 accepted; D-0034 narrowed to Google Drive and CalDAV; AGENTS.md now requires
+`app_core::fs` and says Nextcloud is live again. Phase M34 has tasks 002–007 in PLAN
+"Next" (renumbered from M33, which a parallel session uses for math blocks). Evidence:
+`./scripts/status.sh` lists M34-001…007 with no duplicate IDs; `./scripts/check.sh`
+green. Next: M34-002.
