@@ -2,9 +2,9 @@
 id: M35-002
 title: Drawings in the vault: list, create, rename, trash
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-001]
-branch: ""
+branch: "task/M35-002-drawings-in-the-vault"
 ---
 
 ## Goal

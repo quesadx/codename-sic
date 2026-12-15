@@ -2,9 +2,9 @@
 id: M35-003
 title: Drawing tab: open, view, shapes, save
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-002]
-branch: ""
+branch: "task/M35-002-drawings-in-the-vault"
 ---
 
 ## Goal
