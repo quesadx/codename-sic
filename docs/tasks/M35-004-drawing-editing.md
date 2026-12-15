@@ -2,9 +2,9 @@
 id: M35-004
 title: Drawing: selection, pen, text, style, undo
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-003]
-branch: ""
+branch: "task/M35-004-drawing-editing"
 ---
 
 ## Goal
