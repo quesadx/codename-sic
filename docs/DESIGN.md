@@ -244,7 +244,8 @@ so zoom scales the whole app.
   dims the last good one to 35% while the draft does not typeset; one 12px status line
   under it (the parser's sentence in the danger colour, else a muted hint: Tab and
   Ctrl/Cmd+Enter); then the gallery: six text tabs (Structures, Greek, Operators,
-  Relations, Arrows, Accents and fonts) over a wrapping grid of 2.5rem ghost buttons.
+  Relations, Arrows, Accents) over a wrapping grid; the form's fields scroll as one when
+  the window is short of 2.5rem ghost buttons.
   Structures and accents show their own typeset face with empty boxes; symbols show the
   glyph; every button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only
   when editing, `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter

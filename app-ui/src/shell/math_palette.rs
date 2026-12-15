@@ -36,7 +36,7 @@ impl Category {
             Category::Operators => "Operators",
             Category::Relations => "Relations",
             Category::Arrows => "Arrows",
-            Category::Accents => "Accents and fonts",
+            Category::Accents => "Accents",
         }
     }
 

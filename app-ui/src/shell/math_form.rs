@@ -430,6 +430,7 @@ impl Shell {
             .flex()
             .items_center()
             .justify_center()
+            .flex_shrink_0()
             .min_h(rems(4.5))
             .p_2()
             .overflow_hidden()
@@ -506,9 +507,8 @@ impl Shell {
             .test_support()
             .flex()
             .flex_wrap()
+            .flex_shrink_0()
             .gap_1()
-            .max_h(rems(10.0))
-            .overflow_y_scroll()
             .children(
                 form.category
                     .items()
@@ -646,6 +646,7 @@ impl Shell {
                                             div()
                                                 .id("math-form-source")
                                                 .test_support()
+                                                .flex_shrink_0()
                                                 .font_family(mono)
                                                 .child(
                                                     Textarea::new(&form.input)
