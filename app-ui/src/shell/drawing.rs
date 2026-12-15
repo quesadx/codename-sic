@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 
 use app_draw::{Align, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, View};
 use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
+use gpui_kit::ClipboardItem;
 use gpui_kit::base::Disableable as _;
 use gpui_kit::{
     Bounds, CursorStyle, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -19,6 +20,7 @@ use gpui_kit::{
 };
 use image::ImageEncoder as _;
 
+use super::drawing_tiles::{self, Tile, TileCache, TileKey};
 use super::*;
 
 /// Wait after the last change before the drawing is written.
@@ -97,6 +99,12 @@ struct OpenDrawing {
     budget_gen: u64,
     settled_gen: u64,
     settle_running: bool,
+    /// The shortcut help panel is open.
+    help: bool,
+    /// Cached raster tiles for heavy drawings, and the state that invalidates them.
+    tiles: TileCache,
+    tile_rev: u64,
+    tile_ink: String,
 }
 
 impl OpenDrawing {
@@ -118,6 +126,10 @@ impl OpenDrawing {
             budget_gen: 0,
             settled_gen: 0,
             settle_running: false,
+            help: false,
+            tiles: TileCache::new(),
+            tile_rev: 0,
+            tile_ink: String::new(),
         }
     }
 
@@ -219,6 +231,16 @@ fn copy_name(vault: &Vault, path: &str) -> String {
 }
 
 /// How a palette index looks on screen: ink follows the theme, the rest are fixed.
+fn ink_hex(color: Hsla) -> String {
+    let rgb = color.to_rgb();
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        (rgb.r * 255.0).round() as u8,
+        (rgb.g * 255.0).round() as u8,
+        (rgb.b * 255.0).round() as u8
+    )
+}
+
 fn color_of(index: u8, foreground: Hsla) -> Hsla {
     if index == 0 {
         return foreground;
@@ -757,7 +779,18 @@ impl Shell {
     ) {
         match request {
             Some(Request::EditText(id)) => self.begin_drawing_text(id, window, cx),
-            Some(Request::Fit) => self.fit_drawing(),
+            Some(Request::Fit) => {
+                self.fit_drawing();
+                self.drawing_interacted(window, cx);
+            }
+            Some(Request::ZoomIn) => self.zoom_drawing(1.25, window, cx),
+            Some(Request::ZoomOut) => self.zoom_drawing(0.8, window, cx),
+            Some(Request::ZoomReset) => {
+                if let Some(open) = self.selected_open() {
+                    let factor = 1.0 / open.editor.view.zoom;
+                    self.zoom_drawing(factor, window, cx);
+                }
+            }
             None => {}
         }
     }
@@ -774,13 +807,112 @@ impl Shell {
         }
     }
 
-    /// Fit a freshly opened drawing once its canvas has a size.
-    pub(super) fn settle_drawing(&mut self) {
+    /// Fit a freshly opened drawing once its canvas has a size, then top up tiles.
+    pub(super) fn settle_drawing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.selected_open()
             && !open.placed
             && open.canvas.get().is_some()
         {
             self.fit_drawing();
+        }
+        self.prepare_drawing_tiles(window, cx);
+    }
+
+    /// Invalidate stale tiles and launch background renders for missing visible ones,
+    /// at most `MAX_IN_FLIGHT` at once, nearest to the view centre first.
+    fn prepare_drawing_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.selected else {
+            return;
+        };
+        let ink = ink_hex(cx.theme().foreground);
+        let renderer = cx.svg_renderer();
+        let mut jobs = Vec::new();
+        {
+            let Some(open) = self.drawing_at_mut(index).and_then(DrawingTab::open_mut) else {
+                return;
+            };
+            let rev = open.editor.doc.rev;
+            if open.tile_rev != rev || open.tile_ink != ink {
+                open.tile_rev = rev;
+                open.tile_ink.clone_from(&ink);
+                open.tiles.bump();
+            }
+            if open.editor.busy() {
+                return;
+            }
+            let Some(bounds) = open.canvas.get() else {
+                return;
+            };
+            let zoom = open.editor.view.zoom;
+            let visible = Rect::new(
+                open.editor.view.origin.x,
+                open.editor.view.origin.y,
+                f32::from(bounds.size.width) / zoom,
+                f32::from(bounds.size.height) / zoom,
+            );
+            if open.editor.scene().query(&visible).len() < drawing_tiles::LIVE_MIN_VISIBLE {
+                return;
+            }
+            let level = drawing_tiles::level_for_zoom(zoom);
+            let scale = drawing_tiles::scale_of_level(level);
+            let ring = drawing_tiles::tile_world_size(level);
+            let (tx0, tx1, ty0, ty1) =
+                drawing_tiles::tile_range(level, &visible.inflate(ring));
+            let generation = open.tiles.generation();
+            let center = visible.center();
+            let cx_tile = (center.x / ring).floor() as i64;
+            let cy_tile = (center.y / ring).floor() as i64;
+            let mut coords: Vec<(i64, i64)> = Vec::new();
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    if coords.len() >= 64 {
+                        break;
+                    }
+                    coords.push((tx, ty));
+                }
+            }
+            coords.sort_by_key(|&(tx, ty)| {
+                let dx = tx - cx_tile;
+                let dy = ty - cy_tile;
+                dx * dx + dy * dy
+            });
+            for (tx, ty) in coords {
+                let key = TileKey {
+                    generation,
+                    level,
+                    tx,
+                    ty,
+                };
+                if open.tiles.contains(key) {
+                    continue;
+                }
+                if open.tiles.begin_in_flight(key) {
+                    let region = drawing_tiles::tile_region(level, tx, ty);
+                    let svg = app_draw::to_svg_region(open.editor.scene(), region, scale, &ink);
+                    jobs.push((key, svg));
+                }
+            }
+        }
+        for (key, svg) in jobs {
+            let renderer = renderer.clone();
+            cx.spawn_in(window, async move |this, cx| {
+                let image = cx
+                    .background_spawn(async move {
+                        // The renderer applies a 2x smoothing factor, so 0.5 gives one
+                        // pixel per tile pixel.
+                        renderer.render_single_frame(svg.as_bytes(), 0.5).ok()
+                    })
+                    .await;
+                let _ = this.update_in(cx, |shell, _window, cx| {
+                    if let Some(open) =
+                        shell.drawing_at_mut(index).and_then(DrawingTab::open_mut)
+                    {
+                        open.tiles.complete(key, image);
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
         }
     }
 
@@ -795,15 +927,62 @@ impl Shell {
         let Some(open) = self.selected_open() else {
             return;
         };
+        if key == "?" || (key == "/" && shift) {
+            open.help = !open.help;
+            cx.notify();
+            return;
+        }
+        if open.help && key == "escape" {
+            open.help = false;
+            cx.notify();
+            return;
+        }
+        if ctrl && matches!(key, "c" | "x" | "v") {
+            match key {
+                "c" => {
+                    if let Some(text) = open.editor.copy_selection() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    return;
+                }
+                "x" => {
+                    if let Some(text) = open.editor.cut_selection() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    self.drawing_changed(window, cx);
+                    cx.notify();
+                    return;
+                }
+                "v" => {
+                    let text = cx.read_from_clipboard().and_then(|item| item.text());
+                    if let Some(text) = text {
+                        let at = open.editor.view.to_scene(open.pointer);
+                        if open.editor.paste_text(&text, Some(at), shift) {
+                            self.drawing_changed(window, cx);
+                            cx.notify();
+                        }
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         if key == "space" {
             open.panning = true;
             return;
         }
         let keyed = open.editor.key(key, Mods { shift, ctrl });
+        let view_changed = matches!(
+            keyed,
+            Keyed::Request(Request::Fit | Request::ZoomIn | Request::ZoomOut | Request::ZoomReset)
+        );
         match keyed {
             Keyed::Ignored => return,
             Keyed::Handled => {}
             Keyed::Request(request) => self.handle_request(Some(request), window, cx),
+        }
+        if view_changed {
+            self.drawing_interacted(window, cx);
         }
         self.drawing_changed(window, cx);
         cx.notify();
@@ -983,6 +1162,9 @@ impl Shell {
             background,
             accent,
             selected: editor.selection.clone(),
+            erasing: editor.erasing.clone(),
+            tiles: open.tiles.snapshot(),
+            allow_tiles: !editor.busy(),
             budget: if open.budget_gen == open.settled_gen {
                 OUTLINE_BUDGET
             } else {
@@ -1065,6 +1247,18 @@ impl Shell {
                         "icons/mouse-pointer-2.svg",
                         "Select (V)",
                         Tool::Select,
+                    ))
+                    .child(tool_button(
+                        "tool-hand",
+                        "icons/hand.svg",
+                        "Hand (H)",
+                        Tool::Hand,
+                    ))
+                    .child(tool_button(
+                        "tool-eraser",
+                        "icons/eraser.svg",
+                        "Eraser (E)",
+                        Tool::Eraser,
                     ))
                     .child(tool_button(
                         "tool-rect",
@@ -1358,6 +1552,56 @@ impl Shell {
             .child(style_bar)
             .child(zoom_bar);
 
+        if editor.scene().is_empty() {
+            surface = surface.child(
+                div()
+                    .id("drawing-empty-hint")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(muted)
+                    .child("Pick a tool, or press R"),
+            );
+        }
+        if open.help {
+            let lines = [
+                "V / 1  Select      H  Hand",
+                "R / 2  Rectangle   D / 3  Diamond",
+                "O / 4  Ellipse     A / 5  Arrow",
+                "L / 6  Line        P / 7  Pen",
+                "T / 8  Text        E / 0  Eraser",
+                "Space drag / middle drag: pan",
+                "Ctrl+C / X / V: copy, cut, paste; Shift+V in place",
+                "Ctrl+A, D, Z, Shift+Z, G, Shift+G",
+                "Delete / Backspace: delete; arrows nudge",
+                "Enter: edit label; Esc: cancel",
+                "= / -: zoom; Shift+0: 100%; Shift+1: fit",
+                "? : close this help",
+            ];
+            let mut panel = div()
+                .id("drawing-help")
+                .test_support()
+                .absolute()
+                .top(rems(scale::X18))
+                .right(rems(scale::X2))
+                .p_3()
+                .bg(popover)
+                .border_1()
+                .border_color(border)
+                .text_xs()
+                .occlude()
+                .flex()
+                .flex_col()
+                .gap_1();
+            for line in lines {
+                panel = panel.child(line);
+            }
+            surface = surface.child(panel);
+        }
+
         if let Some(edit) = &open.text
             && let Some(bounds) = editor.bounds_of(edit.id)
         {
@@ -1489,6 +1733,7 @@ impl Shell {
             });
             open.editor.zoom_at(centre, factor);
         }
+        self.drawing_interacted(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -1598,6 +1843,9 @@ struct Snapshot {
     background: Hsla,
     accent: Hsla,
     selected: BTreeSet<DrawId>,
+    erasing: BTreeSet<DrawId>,
+    tiles: Vec<Tile>,
+    allow_tiles: bool,
     budget: usize,
 }
 
@@ -1628,16 +1876,144 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
         f32::from(bounds.size.height) / zoom,
     );
     let indices = snap.elements.query(&visible);
-    let outlined =
-        app_draw::select_outlined(&snap.elements, &indices, zoom, &snap.selected, snap.budget);
-    for (pos, &i) in indices.iter().enumerate() {
-        let element = &snap.elements[i];
-        let detailed = outlined[pos];
-        paint_element(element, snap, &to, detailed, window, cx);
-        if detailed && element.has_label() {
-            let c = element.bounds().center();
-            let color = color_of(element.color, snap.foreground);
-            paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+    let tiled = snap.allow_tiles && indices.len() >= drawing_tiles::LIVE_MIN_VISIBLE;
+    if tiled {
+        let level = drawing_tiles::level_for_zoom(zoom);
+        let (tx0, tx1, ty0, ty1) = drawing_tiles::tile_range(level, &visible);
+        let target_count = ((tx1 - tx0 + 1).max(0) * (ty1 - ty0 + 1).max(0)) as usize;
+        let target_tiles: Vec<&Tile> = snap
+            .tiles
+            .iter()
+            .filter(|t| {
+                t.key.level == level
+                    && t.key.tx >= tx0
+                    && t.key.tx <= tx1
+                    && t.key.ty >= ty0
+                    && t.key.ty <= ty1
+            })
+            .collect();
+        let full = target_tiles.len() >= target_count;
+        if !full {
+            // A neighbouring level's tile, scaled, covers the gap while the right one
+            // renders; live vectors are painted on top for anything still missing.
+            for tile in &snap.tiles {
+                if tile.key.level != level && (tile.key.level - level).abs() <= 2 {
+                    let world = drawing_tiles::tile_rect(tile.key.level, tile.key.tx, tile.key.ty);
+                    if world.intersects(&visible) {
+                        paint_tile(tile, &world, &to, zoom, window);
+                    }
+                }
+            }
+        }
+        for tile in &target_tiles {
+            let world = drawing_tiles::tile_rect(level, tile.key.tx, tile.key.ty);
+            paint_tile(tile, &world, &to, zoom, window);
+        }
+        let mut missing = Vec::new();
+        if !full {
+            for ty in ty0..=ty1 {
+                for tx in tx0..=tx1 {
+                    if !target_tiles.iter().any(|t| t.key.tx == tx && t.key.ty == ty) {
+                        missing.push(drawing_tiles::tile_rect(level, tx, ty));
+                    }
+                }
+            }
+        }
+        if full {
+            // Tiles cover the screen: only selected elements and live text/labels remain.
+            for &i in &indices {
+                let element = &snap.elements[i];
+                if snap.selected.contains(&element.id) {
+                    paint_element(element, snap, &to, true, window, cx);
+                }
+            }
+            for &i in &indices {
+                let element = &snap.elements[i];
+                if element.kind == Kind::Text {
+                    let color = color_of(element.color, snap.foreground);
+                    paint_text(
+                        element, element.x, element.y, false, color, zoom, &to, window, cx,
+                    );
+                } else if element.has_label() {
+                    let c = element.bounds().center();
+                    let color = color_of(element.color, snap.foreground);
+                    paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+                }
+            }
+        } else {
+            let live: Vec<usize> = indices
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    let e = &snap.elements[i];
+                    e.kind == Kind::Text
+                        || snap.selected.contains(&e.id)
+                        || {
+                            let b = e.painted_bounds();
+                            missing.iter().any(|m| b.intersects(m))
+                        }
+                })
+                .collect();
+            let outlined = app_draw::select_outlined(
+                &snap.elements,
+                &live,
+                zoom,
+                &snap.selected,
+                snap.budget,
+            );
+            for (pos, &i) in live.iter().enumerate() {
+                paint_element(&snap.elements[i], snap, &to, outlined[pos], window, cx);
+            }
+            // Labels stay live on top of tiles (resvg glyphs differ from GPUI's).
+            for &i in &indices {
+                let element = &snap.elements[i];
+                if element.has_label() {
+                    let c = element.bounds().center();
+                    let color = color_of(element.color, snap.foreground);
+                    paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+                }
+            }
+        }
+    } else {
+        let outlined = app_draw::select_outlined(
+            &snap.elements,
+            &indices,
+            zoom,
+            &snap.selected,
+            snap.budget,
+        );
+        for (pos, &i) in indices.iter().enumerate() {
+            let element = &snap.elements[i];
+            let detailed = outlined[pos];
+            paint_element(element, snap, &to, detailed, window, cx);
+            if detailed && element.has_label() {
+                let c = element.bounds().center();
+                let color = color_of(element.color, snap.foreground);
+                paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+            }
+        }
+    }
+
+    // The eraser tints what it is about to delete.
+    for id in &snap.erasing {
+        if let Some(element) = snap.elements.iter().find(|e| e.id == *id) {
+            let b = element.painted_bounds();
+            let corners = [
+                to(Pt::new(b.x, b.y)),
+                to(Pt::new(b.right(), b.y)),
+                to(Pt::new(b.right(), b.bottom())),
+                to(Pt::new(b.x, b.bottom())),
+            ];
+            let mut band = PathBuilder::fill();
+            band.add_polygon(&corners, true);
+            if let Ok(path) = band.build() {
+                window.paint_path(path, snap.accent.opacity(0.18));
+            }
+            let mut edge = stroke(scale::HAIRLINE_PX);
+            edge.add_polygon(&corners, true);
+            if let Ok(path) = edge.build() {
+                window.paint_path(path, snap.accent);
+            }
         }
     }
 
@@ -1709,6 +2085,35 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
             window.paint_path(path, snap.accent);
         }
     }
+}
+
+fn paint_tile(
+    tile: &Tile,
+    world: &Rect,
+    to: &impl Fn(Pt) -> Point<Pixels>,
+    zoom: f32,
+    window: &mut Window,
+) {
+    let px_size = world.w * zoom;
+    let bounds = Bounds::new(
+        to(Pt::new(world.x, world.y)),
+        gpui_kit::size(px(px_size), px(px_size)),
+    );
+    let pad = drawing_tiles::OVERLAP_PX as f32 / drawing_tiles::scale_of_level(tile.key.level);
+    let region = world.inflate(pad);
+    let image_size = region.w * zoom;
+    let image_bounds = Bounds::new(
+        to(Pt::new(region.x, region.y)),
+        gpui_kit::size(px(image_size), px(image_size)),
+    );
+    let _ = window.paint_image(
+        bounds,
+        image_bounds,
+        gpui_kit::Corners::default(),
+        std::sync::Arc::clone(&tile.image),
+        0,
+        false,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]

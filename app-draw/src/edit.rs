@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
+use crate::clipboard;
 use crate::doc::Doc;
 use crate::geom::{Pt, Rect, simplify};
 use crate::model::{Element, Elements, Id, Kind, Scene};
@@ -19,7 +20,7 @@ const HIT_SLOP_PX: f32 = 6.0;
 const HANDLE_PX: f32 = 9.0;
 /// Movement under this is a click, in screen pixels.
 const DRAG_PX: f32 = 3.0;
-const MIN_ZOOM: f32 = 0.05;
+const MIN_ZOOM: f32 = 0.005;
 const MAX_ZOOM: f32 = 16.0;
 /// A box smaller than this on both sides, in screen pixels, was a click.
 const MIN_BOX_PX: f32 = 6.0;
@@ -40,6 +41,8 @@ pub enum Tool {
     Arrow,
     Pen,
     Text,
+    Hand,
+    Eraser,
 }
 
 /// What new shapes look like, and what the style bar edits.
@@ -111,6 +114,9 @@ pub enum Request {
     EditText(Id),
     /// Fit the page to the window (the window knows its own size).
     Fit,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
 }
 
 /// The outcome of [`Editor::key`].
@@ -183,6 +189,9 @@ enum Drag {
     Pan {
         last: Pt,
     },
+    Erase {
+        last: Pt,
+    },
 }
 
 pub struct Editor {
@@ -195,6 +204,8 @@ pub struct Editor {
     pub marquee: Option<Rect>,
     /// Alignment lines to paint while a drag is snapped to other elements.
     pub guides: Vec<Guide>,
+    /// Elements the eraser is passing over, highlighted until the release.
+    pub erasing: BTreeSet<Id>,
     drag: Drag,
 }
 
@@ -214,6 +225,7 @@ impl Editor {
             view: View::default(),
             marquee: None,
             guides: Vec::new(),
+            erasing: BTreeSet::new(),
             drag: Drag::Idle,
         }
     }
@@ -222,9 +234,14 @@ impl Editor {
         &self.doc.scene
     }
 
-    /// A gesture is under way (a drag or an open text box): do not save yet.
+    /// An edit gesture is under way (a changing drag or an open text box): do not save
+    /// yet. Panning and the selection marquee do not change the drawing.
     pub fn busy(&self) -> bool {
-        self.doc.is_open() || !matches!(self.drag, Drag::Idle)
+        self.doc.is_open()
+            || !matches!(
+                self.drag,
+                Drag::Idle | Drag::Pan { .. } | Drag::Marquee { .. }
+            )
     }
 
     /// A pointer drag is under way: the window should deliver the release.
@@ -238,6 +255,7 @@ impl Editor {
 
     pub fn set_tool(&mut self, tool: Tool) {
         self.cancel_gesture();
+        self.erasing.clear();
         self.tool = tool;
         if tool != Tool::Select {
             self.selection.clear();
@@ -355,6 +373,8 @@ impl Editor {
                 }
             }
             Tool::Text => Cursor::Text,
+            Tool::Hand => Cursor::Grab,
+            Tool::Eraser => Cursor::Crosshair,
             _ => Cursor::Crosshair,
         }
     }
@@ -405,6 +425,19 @@ impl Editor {
                     e.y = p.y;
                 });
                 self.drag = Drag::Create { id, start: p };
+                None
+            }
+            Tool::Hand => {
+                self.pan_start(screen);
+                None
+            }
+            Tool::Eraser => {
+                self.doc.begin();
+                self.erasing.clear();
+                if let Some(id) = self.doc.scene.hit(p, self.tol()) {
+                    self.erasing.insert(id);
+                }
+                self.drag = Drag::Erase { last: p };
                 None
             }
         }
@@ -518,6 +551,12 @@ impl Editor {
                 let (dx, dy) = (screen.x - last.x, screen.y - last.y);
                 *last = screen;
                 self.pan(dx, dy);
+                true
+            }
+            Drag::Erase { last } => {
+                let from = *last;
+                *last = p;
+                self.erase_segment(from, p);
                 true
             }
             Drag::Create { id, start } => {
@@ -650,6 +689,14 @@ impl Editor {
         self.guides.clear();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
             Drag::Idle | Drag::Pan { .. } => {}
+            Drag::Erase { .. } => {
+                let ids = std::mem::take(&mut self.erasing);
+                if !ids.is_empty() {
+                    erase_in_scene(&mut self.doc.scene, &ids);
+                    self.doc.commit();
+                    self.drop_missing();
+                }
+            }
             Drag::Create { id, start } => {
                 let e = self.doc.scene.get(id)?;
                 let (kind, from, end) = (e.kind, e.from, e.pts.last().copied());
@@ -756,6 +803,7 @@ impl Editor {
         self.drag = Drag::Idle;
         self.marquee = None;
         self.guides.clear();
+        self.erasing.clear();
         self.drop_missing();
     }
 
@@ -815,10 +863,127 @@ impl Editor {
             return;
         }
         let ids = std::mem::take(&mut self.selection);
+        self.doc.edit(|scene| erase_in_scene(scene, &ids));
+        self.erasing.clear();
+    }
+
+    /// Delete `ids` as one undo step; arrows bound to them stay and unbind.
+    pub fn erase(&mut self, ids: &BTreeSet<Id>) {
+        if ids.is_empty() {
+            return;
+        }
+        self.doc.edit(|scene| erase_in_scene(scene, ids));
+        self.erasing.clear();
+        self.drop_missing();
+    }
+
+    /// Mark everything the eraser swept between two scene points.
+    fn erase_segment(&mut self, from: Pt, to: Pt) {
+        let zoom = self.view.zoom;
+        let tol = self.tol();
+        let dist = Pt::new((to.x - from.x) * zoom, (to.y - from.y) * zoom).dist(Pt::default());
+        let steps = ((dist / HIT_SLOP_PX).ceil() as usize).clamp(1, 512);
+        let scene = &self.doc.scene;
+        let mut hits = Vec::new();
+        for k in 1..=steps {
+            let t = k as f32 / steps as f32;
+            let p = Pt::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            if let Some(id) = scene.hit(p, tol) {
+                hits.push(id);
+            }
+        }
+        self.erasing.extend(hits);
+    }
+
+    /// The selection as clipboard text, or `None` when empty.
+    pub fn copy_selection(&self) -> Option<String> {
+        clipboard::encode(&self.doc.scene, &self.selection)
+    }
+
+    /// Copy the selection and delete it as one undo step.
+    pub fn cut_selection(&mut self) -> Option<String> {
+        let text = self.copy_selection()?;
+        self.delete_selected();
+        Some(text)
+    }
+
+    /// Paste clipboard text at `at` (or offset when `None`) or in place; plain text
+    /// becomes a text element. Returns whether anything was pasted.
+    pub fn paste_text(&mut self, text: &str, at: Option<Pt>, in_place: bool) -> bool {
+        if let Some(elements) = clipboard::decode(text) {
+            return self.paste_elements(elements, at, in_place);
+        }
+        if text.starts_with(clipboard::PREFIX) {
+            return false;
+        }
+        let content = text.trim_end_matches(['\r', '\n']);
+        if content.trim().is_empty() {
+            return false;
+        }
+        let p = at.unwrap_or_else(|| self.view.to_scene(Pt::new(DUPLICATE_OFFSET, DUPLICATE_OFFSET)));
+        let style = self.style;
+        let mut new_id = None;
         self.doc.edit(|scene| {
-            scene.remove(&ids);
-            reflow(scene);
+            new_id = Some(scene.add(Element {
+                kind: Kind::Text,
+                x: p.x,
+                y: p.y,
+                text: content.to_owned(),
+                color: style.color,
+                size: style.size,
+                ..Element::default()
+            }));
         });
+        if let Some(id) = new_id {
+            self.selection = BTreeSet::from([id]);
+            self.tool = Tool::Select;
+        }
+        true
+    }
+
+    fn paste_elements(&mut self, elements: Vec<Element>, at: Option<Pt>, in_place: bool) -> bool {
+        let bounds = elements
+            .iter()
+            .map(Element::bounds)
+            .reduce(|a, b| a.union(&b))
+            .unwrap_or_default();
+        let (dx, dy) = if in_place {
+            (0.0, 0.0)
+        } else if let Some(p) = at {
+            let c = bounds.center();
+            (p.x - c.x, p.y - c.y)
+        } else {
+            (DUPLICATE_OFFSET, DUPLICATE_OFFSET)
+        };
+        let mut ids = BTreeSet::new();
+        self.doc.edit(|scene| {
+            let start = scene.elements.len();
+            let mut renamed = BTreeMap::new();
+            for mut e in elements {
+                let old = e.id;
+                if dx != 0.0 || dy != 0.0 {
+                    e = e.translated(dx, dy);
+                }
+                let new = scene.add(e);
+                renamed.insert(old, new);
+                ids.insert(new);
+            }
+            let mut groups: BTreeMap<Id, Id> = BTreeMap::new();
+            for e in &mut scene.elements[start..] {
+                if let Some(old_group) = e.group {
+                    let group = *groups.entry(old_group).or_insert(e.id);
+                    Arc::make_mut(e).group = Some(group);
+                }
+                if e.kind == Kind::Arrow {
+                    let arrow = Arc::make_mut(e);
+                    arrow.from = arrow.from.and_then(|id| renamed.get(&id).copied());
+                    arrow.to = arrow.to.and_then(|id| renamed.get(&id).copied());
+                }
+            }
+        });
+        self.selection = ids;
+        self.tool = Tool::Select;
+        true
     }
 
     pub fn duplicate_selected(&mut self) {
@@ -984,6 +1149,11 @@ impl Editor {
         }
         let step = if mods.shift { 10.0 } else { 1.0 };
         match key {
+            "0" if mods.shift => return Keyed::Request(Request::ZoomReset),
+            "=" | "+" => return Keyed::Request(Request::ZoomIn),
+            "-" | "_" => return Keyed::Request(Request::ZoomOut),
+            "h" if !mods.shift => self.set_tool(Tool::Hand),
+            "e" | "0" if !mods.shift => self.set_tool(Tool::Eraser),
             "v" | "1" if !mods.shift => self.set_tool(Tool::Select),
             "r" | "2" => self.set_tool(Tool::Rect),
             "d" | "3" => self.set_tool(Tool::Diamond),
@@ -1063,6 +1233,12 @@ impl Editor {
             change(Arc::make_mut(&mut self.doc.scene.elements[index]));
         }
     }
+}
+
+/// Remove elements and unbind arrows that pointed at them.
+fn erase_in_scene(scene: &mut Scene, ids: &BTreeSet<Id>) {
+    scene.remove(ids);
+    reflow(scene);
 }
 
 /// An arrow that moves without the shape it is bound to comes off that shape.

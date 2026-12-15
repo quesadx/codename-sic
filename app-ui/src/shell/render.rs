@@ -8,7 +8,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_word_counts(cx);
         self.reveal_caret(window, cx);
-        self.settle_drawing();
+        self.settle_drawing(window, cx);
         // Today, Upcoming and Overdue follow the clock: the first frame after midnight
         // lists the new day, while Home's own lists already recompute per render.
         let title = self.title_text();

@@ -132,6 +132,16 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/trash.svg"
             ))));
         }
+        if path == "icons/hand.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/hand.svg"
+            ))));
+        }
+        if path == "icons/eraser.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/eraser.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.

@@ -59,7 +59,10 @@ impl Index {
         let w = i64::from(x1) - i64::from(x0) + 1;
         let h = i64::from(y1) - i64::from(y0) + 1;
         let mut out = Vec::new();
-        if w <= 0 || h <= 0 || w.saturating_mul(h) > self.cells.len().max(1) as i64 {
+        // A query covering many cells scans the already z-ordered bounds list instead
+        // of collecting and sorting candidates.
+        let linear_limit = (self.bounds.len() / 8).max(1) as i64;
+        if w <= 0 || h <= 0 || w.saturating_mul(h) > linear_limit {
             out.extend(
                 self.bounds
                     .iter()

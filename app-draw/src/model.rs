@@ -247,7 +247,7 @@ impl Element {
 
     /// Repair what a hand-edited or damaged file can hold. `None` means the element
     /// cannot be drawn at all; the caller keeps its raw JSON instead of dropping it.
-    fn sanitized(mut self) -> Option<Element> {
+    pub(crate) fn sanitized(mut self) -> Option<Element> {
         let clean = |v: &mut f32| {
             *v = if v.is_finite() {
                 v.clamp(-COORD_LIMIT, COORD_LIMIT)

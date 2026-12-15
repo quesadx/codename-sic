@@ -6,6 +6,7 @@
 //! Format and reasoning: D-0059.
 
 mod budget;
+mod clipboard;
 mod doc;
 mod edit;
 mod geom;
@@ -14,6 +15,7 @@ mod model;
 mod svg;
 
 pub use budget::select_outlined;
+pub use clipboard::{PREFIX as CLIPBOARD_PREFIX, decode as decode_clipboard, encode as encode_clipboard};
 pub use doc::Doc;
 pub use edit::{
     Align, Cursor, Editor, Guide, Handle, Keyed, Mods, Request, Stencil, Style, Tool, View,
@@ -21,4 +23,4 @@ pub use edit::{
 pub use geom::{Pt, Rect, arrow_head, simplify};
 pub use model::SceneError;
 pub use model::{Element, Elements, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};
-pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg};
+pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg, to_svg_region};

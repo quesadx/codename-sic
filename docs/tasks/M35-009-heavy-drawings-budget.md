@@ -261,3 +261,22 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
   visible non-text elements largest on-screen first, selected always; painter draws the rest
   as swatches and skips their labels. Pan/zoom/drag bump a generation; a 120 ms timer settles
   it and repaints. Unit tests cover under-budget, largest-first, selected-always and text.
+
+### 2026-12-15 — A4 and C1
+
+- A4: `app_draw::to_svg_region` writes standalone transparent tile SVGs (no text,
+  metadata or marker; ink override for palette 0), reusing `write_shape`. `drawing_tiles.rs`
+  caches 516 px (512 + 2 px overlap) `RenderImage` tiles in an LRU bounded by 96 tiles /
+  96 MB (test), renders in the background (renderer is `Send + Sync`) at most 4 in flight,
+  and paints them under live text, labels, selection, handles, guides, marquee and eraser.
+  Edits (`Doc::rev`), theme ink, undo/redo and reload bump the generation; a nearby level
+  paints scaled while missing tiles use budgeted live vectors; under 300 visible elements
+  stays live. `Editor::busy` ignores pan and marquee so tiles work while panning.
+  Measured on Xephyr release, `huge100k` fit (100,000 visible): steady pan paint 3.5-4.9 ms
+  (was 24-42 ms after A3 alone, so A4 was needed); RSS about 536 MB with tiles.
+- C1: hand tool (H / toolbar), eraser (E / 0 / toolbar) with live highlight, drag deletes
+  on release as one undo step and unbinds arrows; clipboard `ksic-draw:{json}`
+  (`app_draw::encode_clipboard`/`decode_clipboard`, `Editor::copy_selection`/`cut_selection`/
+  `paste_text`) with id/group/binding remap, pointer or offset placement, paste in place and
+  plain-text paste; `=`/`-`/`Shift+0` zoom requests; `?` shortcut help skeleton and the
+  empty-canvas hint. Tests: `app-draw/tests/tools.rs`, shell test `c1_hand_eraser_...`.

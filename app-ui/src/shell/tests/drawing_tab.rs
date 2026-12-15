@@ -613,3 +613,63 @@ fn a_drawing_exports_to_png_beside_itself_and_never_replaces_an_export(cx: &mut 
     })
     .expect("still open");
 }
+
+#[gpui_kit::test]
+fn c1_hand_eraser_clipboard_zoom_help_and_empty_hint(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "c1", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    let count = |shell: &Entity<Shell>, cx: &mut gpui_kit::App| {
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").scene().elements.len()
+        })
+    };
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-empty-hint").is_some(), "empty drawing hint");
+        window.click("tool-hand", cx);
+        assert_eq!(
+            shell.update(cx, |shell, _| shell.drawing_editor().expect("open").tool),
+            Tool::Hand
+        );
+        window.click("tool-eraser", cx);
+        assert_eq!(
+            shell.update(cx, |shell, _| shell.drawing_editor().expect("open").tool),
+            Tool::Eraser
+        );
+        window.press("v", cx);
+        draw_rect(&shell, cx);
+        window.press("ctrl-a", cx);
+        window.press("ctrl-c", cx);
+        window.press("ctrl-v", cx);
+        assert_eq!(count(&shell, cx), 2, "ctrl-c then ctrl-v pastes a copy");
+        window.press("ctrl-z", cx);
+        assert_eq!(count(&shell, cx), 1, "paste is one undo step");
+
+        let zoom = shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").view.zoom
+        });
+        window.press("=", cx);
+        let zoomed = shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").view.zoom
+        });
+        assert!(zoomed > zoom, "= zooms in");
+        window.press("-", cx);
+        window.press("shift-0", cx);
+        let reset = shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").view.zoom
+        });
+        assert!((reset - 1.0).abs() < 0.001, "shift-0 resets to 100%");
+
+        window.press("?", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-help").is_some(), "? opens shortcut help");
+        window.press("escape", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-help").is_none(), "escape closes shortcut help");
+    })
+    .expect("c1");
+}

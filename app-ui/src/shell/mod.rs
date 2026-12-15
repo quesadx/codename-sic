@@ -1814,6 +1814,7 @@ mod content;
 mod date_picker;
 mod dialogs;
 pub(super) mod drawing;
+mod drawing_tiles;
 mod editor;
 mod find;
 pub(crate) mod format;

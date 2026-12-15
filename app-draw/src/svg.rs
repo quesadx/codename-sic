@@ -105,19 +105,28 @@ fn path_data(points: &[Pt]) -> String {
     out
 }
 
-fn stroke_attrs(e: &Element) -> String {
+fn color_at(index: u8, ink: Option<&str>) -> &str {
+    if index == 0
+        && let Some(ink) = ink
+    {
+        return ink;
+    }
+    PALETTE[usize::from(index).min(PALETTE.len() - 1)]
+}
+
+fn stroke_attrs(e: &Element, ink: Option<&str>) -> String {
     format!(
         "stroke=\"{}\" stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"",
-        PALETTE[usize::from(e.color).min(PALETTE.len() - 1)],
+        color_at(e.color, ink),
         num(e.stroke())
     )
 }
 
-fn fill_attrs(e: &Element) -> String {
+fn fill_attrs(e: &Element, ink: Option<&str>) -> String {
     if e.fill {
         format!(
             "fill=\"{}\" fill-opacity=\"{FILL_ALPHA}\"",
-            PALETTE[usize::from(e.color).min(PALETTE.len() - 1)]
+            color_at(e.color, ink)
         )
     } else {
         "fill=\"none\"".to_owned()
@@ -153,11 +162,11 @@ fn write_label(out: &mut String, e: &Element) {
 }
 
 fn write_element(out: &mut String, e: &Element) {
-    write_shape(out, e);
+    write_shape(out, e, None);
     write_label(out, e);
 }
 
-fn write_shape(out: &mut String, e: &Element) {
+fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
     let b = e.bounds();
     match e.kind {
         Kind::Rect => {
@@ -174,8 +183,8 @@ fn write_shape(out: &mut String, e: &Element) {
                 num(b.y),
                 num(b.w),
                 num(b.h),
-                fill_attrs(e),
-                stroke_attrs(e)
+                fill_attrs(e, ink),
+                stroke_attrs(e, ink)
             );
         }
         Kind::Ellipse => {
@@ -187,8 +196,8 @@ fn write_shape(out: &mut String, e: &Element) {
                 num(c.y),
                 num(b.w / 2.0),
                 num(b.h / 2.0),
-                fill_attrs(e),
-                stroke_attrs(e)
+                fill_attrs(e, ink),
+                stroke_attrs(e, ink)
             );
         }
         Kind::Diamond => {
@@ -203,8 +212,8 @@ fn write_shape(out: &mut String, e: &Element) {
                 out,
                 "<polygon points=\"{}\" {} {}/>",
                 points(&corners),
-                fill_attrs(e),
-                stroke_attrs(e)
+                fill_attrs(e, ink),
+                stroke_attrs(e, ink)
             );
         }
         Kind::Line => {
@@ -212,7 +221,7 @@ fn write_shape(out: &mut String, e: &Element) {
                 out,
                 "<polyline points=\"{}\" fill=\"none\" {}/>",
                 points(&e.pts),
-                stroke_attrs(e)
+                stroke_attrs(e, ink)
             );
         }
         Kind::Arrow => {
@@ -230,14 +239,14 @@ fn write_shape(out: &mut String, e: &Element) {
                     num(c.y)
                 );
             }
-            let _ = writeln!(out, "<path d=\"{d}\" fill=\"none\" {}/>", stroke_attrs(e));
+            let _ = writeln!(out, "<path d=\"{d}\" fill=\"none\" {}/>", stroke_attrs(e, ink));
         }
         Kind::Path => {
             let _ = writeln!(
                 out,
                 "<path d=\"{}\" fill=\"none\" {}/>",
                 path_data(&e.pts),
-                stroke_attrs(e)
+                stroke_attrs(e, ink)
             );
         }
         Kind::Text => {
@@ -300,6 +309,29 @@ pub fn to_svg(scene: &Scene) -> String {
         num(page.w),
         num(page.h),
         scene.to_json()
+    )
+}
+
+/// A standalone SVG of one scene region for raster tile rendering: transparent
+/// background, no metadata or marker, no text (text stays live), and palette index 0
+/// drawn in `ink` because the app uses the theme foreground.
+pub fn to_svg_region(scene: &Scene, region: Rect, px_per_unit: f32, ink: &str) -> String {
+    let mut body = String::from("\n");
+    for i in scene.query(&region) {
+        let e = &scene.elements[i];
+        if e.kind == Kind::Text {
+            continue;
+        }
+        write_shape(&mut body, e, Some(ink));
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n{body}</svg>\n",
+        region.x,
+        region.y,
+        region.w,
+        region.h,
+        region.w * px_per_unit,
+        region.h * px_per_unit
     )
 }
 
