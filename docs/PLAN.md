@@ -4,11 +4,23 @@
 
 **0.1.0-preview is built and on `main`** (gate: [M30](#history)). Publishing it is
 [M30-005](tasks/M30-005-public-release.md), which waits on the user's go-ahead to tag and
-release. Remote sync stays dormant until after v1 (D-0034).
+release. **M34 is open**: the same app in the browser on a Nextcloud vault, and desktop
+Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vault edited
+in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
+CalDAV stay dormant (D-0034).
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
 ## Next
+
+1. [M34-002](tasks/M34-002-fs-seam.md) — all file access through `app_core::fs`.
+2. [M34-003](tasks/M34-003-wasm-compiles.md) — `app-ui` compiles for wasm32 on stable.
+3. [M34-004](tasks/M34-004-web-entry.md) — `app-web`: the workspace in a browser, in-memory vault.
+4. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
+5. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
+6. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
+
+Then the release track:
 
 1. [M30-005](tasks/M30-005-public-release.md) — tag and publish the preview (user go-ahead).
 2. [M32-003](tasks/M32-003-capture-backslash-round-trip.md) — capture title of a lone `\` does not read back.
@@ -22,7 +34,7 @@ Backlog, unscheduled (each needs a task file before work starts):
 - A time-zone picker for new events.
 - Screen-reader text for the editors.
 - Exports (HTML, PDF, DOCX, CSV), an updater, AppImage and platform installers.
-- Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV): post-v1, decide keep or delete.
+- Google Drive and CalDAV sync: post-v1, decide keep or delete (Nextcloud is M34).
 - Markdown span highlighter instead of syntect:
   [proposal](archive/spikes/markdown-highlighter.md) (needs an ADR).
 

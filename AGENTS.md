@@ -60,9 +60,11 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
   boundary inside `app-calendar`.
 - `app-git` stays read-only; network and git writes go through the user's `git` CLI
   (D-0028).
-- Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is dormant until after v1
-  (D-0034): the code and tests stay, but no app setting, command, keybinding or UI may
-  call it.
+- Google Drive and CalDAV sync are dormant until after v1 (D-0034): the code and tests
+  stay, but no app setting, command, keybinding or UI may call them. WebDAV/Nextcloud
+  is live again for the desktop sync and the web build (D-0058).
+- All file access goes through `app_core::fs`, never `std::fs` (D-0058); on the web
+  build `std::fs` compiles but fails at run time.
 - `unsafe` is forbidden in our crates.
 
 ## Environment (NixOS)
