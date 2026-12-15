@@ -5,7 +5,10 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 profile=debug
-flags=()
+# Dev: no debug info and a light optimiser. Unoptimised wasm with DWARF is 925 MB and
+# wasm-bindgen alone takes 11 s on it; this is 58 MB and a 6 s rebuild (measured). Scoped to
+# this script, so desktop dev builds keep their debug info.
+flags=(--config profile.dev.debug=0 --config profile.dev.opt-level=1)
 if [ "${1:-}" = "--release" ]; then
     profile=release
     flags=(--release)

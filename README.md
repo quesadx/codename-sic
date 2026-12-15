@@ -104,13 +104,18 @@ nix develop -c ./scripts/check.sh
 
 ### Web build
 
-The workspace also runs in a browser (D-0058, work in progress: a sample vault today, a
-Nextcloud vault next):
+The workspace also runs in a browser (D-0058, work in progress: a sample vault today, your
+Nextcloud next). In the dev shell:
 
 ```sh
-nix develop -c ./scripts/build-web.sh          # add --release for a size build
-python3 -m http.server -d target/web 8765      # then open http://localhost:8765/
+run-web                    # build the bundle and serve http://localhost:8765/
+run-web --release          # the optimised 36 MB build (about 15 minutes cold)
+KSIC_NEXTCLOUD_URL=https://cloud.example.com run-web   # also forward /dav/ to your Nextcloud
 ```
+
+`KSIC_WEB_PORT` changes the port. The forwarding exists because a browser may only call
+the site that served the page; credentials pass through in each request and are never
+logged. Without Nix: `scripts/build-web.sh` then `scripts/dev-serve.py`.
 
 ### UI testing
 

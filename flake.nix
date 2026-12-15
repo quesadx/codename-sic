@@ -134,6 +134,7 @@
                 cargo-machete
                 # Web build (D-0058): must match the locked wasm-bindgen crate (0.2.130).
                 wasm-bindgen-cli
+                python3
                 # rustc from nixpkgs has no bundled rust-lld, which the wasm link needs.
                 lld
               ])
@@ -141,6 +142,10 @@
                 # `run` builds and launches the app; extra args pass through.
                 (pkgs.writeShellScriptBin "run" ''
                   exec cargo run -p app-ui -- "$@"
+                '')
+                # `run-web` builds the browser bundle and serves it (D-0058).
+                (pkgs.writeShellScriptBin "run-web" ''
+                  exec "$(git rev-parse --show-toplevel)/scripts/dev-web.sh" "$@"
                 '')
               ]
               ++ linuxLibs;
