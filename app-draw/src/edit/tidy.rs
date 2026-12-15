@@ -43,7 +43,7 @@ pub enum Stencil {
 impl Editor {
     /// The x and y lines (left, centre, right; top, middle, bottom) of every element
     /// that is not in `exclude`. Arrows are left out: they follow their shapes.
-    fn snap_lines(&self, exclude: &BTreeSet<Id>) -> (Vec<f32>, Vec<f32>) {
+    pub fn snap_lines(&self, exclude: &BTreeSet<Id>) -> (Vec<f32>, Vec<f32>) {
         let mut xs = Vec::new();
         let mut ys = Vec::new();
         for e in &self.doc.scene.elements {

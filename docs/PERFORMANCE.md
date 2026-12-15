@@ -445,3 +445,26 @@ cursor shape changes (it repainted the whole page on every pointer move). Tried 
 kept: painting rectangles as bordered quads, which showed no gain over paths and made the
 page differ from the saved SVG. Ceiling: about 1,500 outlined elements per 60 fps frame;
 upgrade path is a tessellated-path cache per zoom (`shortcut` in `drawing.rs`).
+
+## Run 7 - 2026-12-15 (task M35-009): heavy drawings, before and after
+
+Fixtures (`app-draw/tests/bench.rs`, deterministic grid): `big20k` 20,000 elements
+(7.9 MB SVG), `huge100k` 100,000 elements (40.4 MB SVG); rectangles, ellipses,
+40-point pens, labelled boxes, text, straight and bound arrows. Release
+(CARGO_PROFILE_RELEASE_LTO=off, codegen-units=16), `MALLOC_ARENA_MAX=1`, `cargo test
+--release -p app-draw --test bench -- --ignored --nocapture`.
+
+Baseline (before any change):
+
+| Measure | big20k | huge100k |
+|---|---:|---:|
+| `to_svg` | 55 ms | 323 ms |
+| `from_svg` | 29 ms | 155 ms |
+| 1,000 `Scene::hit` | 752 ms | 4,111 ms |
+| `snap_lines` for one drag | 0.20 ms | 3.67 ms |
+| select-all pointer down | 3.8 ms | 26.7 ms |
+| select-all pointer move | 2.3 ms | 25.4 ms |
+
+Painting baseline is Run 6's 8 us per outlined element: the 100k grid fully zoomed out
+puts about 100,000 elements on screen, so live paths cannot reach the frame target
+without the budget and tiles.
