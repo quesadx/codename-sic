@@ -378,6 +378,7 @@ fn the_rail_is_six_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Tes
             "rail-sidebar",
             "rail-new-note",
             "rail-new-folder",
+            "rail-new-drawing",
         ];
         let mut bottom = rail.top();
         for id in ids {
@@ -420,6 +421,15 @@ fn the_rail_is_six_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Tes
         assert_eq!(
             shell.read(cx).palette.as_ref().map(|palette| palette.mode),
             Some(PaletteMode::NewFolder)
+        );
+        window.press("escape", cx);
+        window.render_frame(cx);
+
+        window.click("rail-new-drawing", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).palette.as_ref().map(|palette| palette.mode),
+            Some(PaletteMode::NewDrawing)
         );
     })
     .expect("rail cells");

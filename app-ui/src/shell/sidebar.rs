@@ -400,7 +400,7 @@ impl Shell {
     }
 
     /// The vertical rail down the window edge: the six view cells, then,
-    /// pinned to the bottom behind hairlines, the sidebar toggle and the two
+    /// pinned to the bottom behind hairlines, the sidebar toggle and the
     /// create actions. It sits
     /// outside the sidebar, so the sidebar's outer edge stays the one the
     /// resize handle rides.
@@ -439,7 +439,7 @@ impl Shell {
 
         // Six navigation cells (D-0045): Notes reveals the tree, the rest open a view
         // tab. A selected view lights its own cell. The bottom group holds the sidebar
-        // toggle and the two create actions (D-0049).
+        // toggle and the create actions (D-0049).
         let cells = vec![
             rail_cell(
                 "tab-home",
@@ -546,6 +546,17 @@ impl Shell {
                 cx,
                 |this, window, cx| {
                     this.open_entry_prompt(PaletteMode::NewFolder, None, None, window, cx);
+                },
+            ))
+            .child(rail_cell(
+                "rail-new-drawing",
+                "New drawing",
+                Icon::default().path("icons/pen-line.svg"),
+                "New drawing - Create a drawing".to_owned(),
+                None,
+                cx,
+                |this, window, cx| {
+                    this.open_entry_prompt(PaletteMode::NewDrawing, None, None, window, cx);
                 },
             ))
             .into_any_element()
