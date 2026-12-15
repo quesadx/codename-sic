@@ -158,7 +158,7 @@ impl DrawingTab {
 /// `{stem} copy.svg`, `{stem} copy 2.svg`… the first free sibling name.
 fn copy_name(vault: &Vault, path: &str) -> String {
     let stem = path.strip_suffix(".svg").unwrap_or(path);
-    let taken = |name: &str| vault.root().join(name).symlink_metadata().is_ok();
+    let taken = |name: &str| app_core::fs::symlink_metadata(vault.root().join(name)).is_ok();
     let first = format!("{stem} copy.svg");
     if !taken(&first) {
         return first;
