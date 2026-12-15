@@ -441,6 +441,26 @@ mod tests {
     }
 
     #[test]
+    fn a_grid_with_an_empty_last_cell_keeps_its_last_row() {
+        use super::super::math_tree::{Formula, GridEdit};
+        let mut formula = Formula::default();
+        formula.insert_latex(r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}");
+        let two_rows = typeset_svg(&formula.latex(), INK, 20.0)
+            .expect("typesets")
+            .2;
+        formula.move_left();
+        assert!(formula.grid_edit(GridEdit::AddColumn));
+        // ratex drops a last row that ends in an empty cell; empty cells are written `{}`.
+        let latex = formula.latex();
+        assert!(latex.contains("{}"), "{latex}");
+        let height = typeset_svg(&latex, INK, 20.0).expect("typesets").2;
+        assert!(
+            (height - two_rows).abs() < 1.0,
+            "{latex}: {height} vs {two_rows}"
+        );
+    }
+
+    #[test]
     fn one_formula_typesets_quickly() {
         // Warm the font parse once, as the first formula in a session pays it.
         typeset_svg("x", INK, 20.0).expect("a value");

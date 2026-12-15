@@ -567,3 +567,15 @@ fn the_source_and_the_visual_editor_stay_in_sync(cx: &mut TestAppContext) {
     keys(handle, &["end", "-", "1"], cx);
     assert_eq!(source(&shell, cx), r"\alpha+x^2-1");
 }
+
+#[gpui_kit::test]
+fn tab_in_the_visual_editor_walks_boxes_not_focus(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    keys(
+        handle,
+        &["/", "a", "tab", "b", "tab", "+", "shift-tab", "2"],
+        cx,
+    );
+    assert_eq!(source(&shell, cx), r"\frac{a}{b2}+");
+}

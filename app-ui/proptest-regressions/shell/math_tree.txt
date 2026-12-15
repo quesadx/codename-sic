@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5e8995b9ad8f8908f3b2442357798edfde6b2b8adda6988b06f0bc8c3d3d4cb5 # shrinks to row = [Group(Group { kind: Env { name: "pmatrix", cols: 2 }, slots: [[], [], [Group(Group { kind: Brace, slots: [[]] })], []] })]

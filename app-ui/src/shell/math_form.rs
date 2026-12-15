@@ -22,6 +22,9 @@ use super::math_tree::{Formula, GridEdit};
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
+/// Key context of the visual editor, for its Tab bindings.
+pub(super) const VISUAL_CONTEXT: &str = "MathVisual";
+
 /// What the form commits to.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum MathTarget {
@@ -281,13 +284,6 @@ impl Shell {
             "down" => self.math_visual(
                 |f| {
                     f.move_vertical(true);
-                },
-                window,
-                cx,
-            ),
-            "tab" => self.math_visual(
-                |f| {
-                    f.next_box(modifiers.shift);
                 },
                 window,
                 cx,
@@ -613,7 +609,26 @@ impl Shell {
                 _ if form.formula.root.is_empty() => "Preview, empty".to_owned(),
                 _ => "Preview".to_owned(),
             })
+            .key_context(VISUAL_CONTEXT)
             .track_focus(&form.visual_focus)
+            .on_action(cx.listener(|this, _: &MathNextBox, window, cx| {
+                this.math_visual(
+                    |f| {
+                        f.next_box(false);
+                    },
+                    window,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &MathPreviousBox, window, cx| {
+                this.math_visual(
+                    |f| {
+                        f.next_box(true);
+                    },
+                    window,
+                    cx,
+                );
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.math_visual_key(event, window, cx) {
                     cx.stop_propagation();
@@ -685,6 +700,7 @@ impl Shell {
         let status_line = div()
             .id("math-form-status")
             .test_support()
+            .flex_shrink_0()
             .min_h(rems(scale::ROW))
             .text_xs()
             .map(|line| match status {
@@ -693,9 +709,9 @@ impl Shell {
                     .aria_label(text.clone())
                     .text_color(color)
                     .child(text),
-                None if form.visual_active => line.text_color(muted).child(format!(
-                    "Type to fill the boxes: / fraction, ^ power, _ index, \\name then Space for a symbol. Tab moves on. {commit_key} saves."
-                )),
+                None if form.visual_active => line
+                    .text_color(muted)
+                    .child("Type to fill the boxes: / fraction, ^ power, _ index, Tab next box."),
                 None => line.text_color(muted).child(format!(
                     "Tab moves to the next empty box. {commit_key} saves."
                 )),
@@ -744,6 +760,7 @@ impl Shell {
 
         let tabs = div()
             .id("math-form-tabs")
+            .flex_shrink_0()
             .flex()
             .flex_wrap()
             .gap_1()

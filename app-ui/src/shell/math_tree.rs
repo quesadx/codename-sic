@@ -359,7 +359,8 @@ impl Parser {
                 self.skip_space();
                 if self.peek() == Some(&Token::Char('[')) {
                     self.at += 1;
-                    slots.push(self.row(Stop::Bracket));
+                    let index = self.row(Stop::Bracket);
+                    slots.push(unwrap_brace(index));
                     opt = true;
                 }
             }
@@ -481,7 +482,7 @@ impl Parser {
         };
         let mut rows: Vec<Vec<Row>> = vec![Vec::new()];
         loop {
-            let cell = self.row(Stop::Cell);
+            let cell = unwrap_brace(self.row(Stop::Cell));
             if let Some(last) = rows.last_mut() {
                 last.push(cell);
             }
@@ -531,6 +532,23 @@ impl Parser {
             }
         }
         Some(name)
+    }
+}
+
+/// A box holding only `{…}` is that group's box: `{} & {}` cells and `\sqrt[{}]`
+/// indexes are one box each, so Tab lands inside them.
+fn unwrap_brace(row: Row) -> Row {
+    match <[Node; 1]>::try_from(row) {
+        Ok(
+            [
+                Node::Group(Group {
+                    kind: Kind::Brace,
+                    mut slots,
+                }),
+            ],
+        ) => slots.pop().unwrap_or_default(),
+        Ok([node]) => vec![node],
+        Err(row) => row,
     }
 }
 
@@ -783,7 +801,12 @@ impl Writer<'_> {
                             }
                             self.after_word = false;
                         }
-                        self.slot(cell, path, (index, slot), None);
+                        if plain && cell.is_empty() {
+                            // ratex drops a last row whose final cell is empty.
+                            self.push("{}");
+                        } else {
+                            self.slot(cell, path, (index, slot), None);
+                        }
                     }
                     if plain {
                         self.out.push('\n');
@@ -1626,6 +1649,20 @@ mod tests {
     }
 
     #[test]
+    fn tab_fills_a_gallery_matrix_cell_by_cell() {
+        let mut f = Formula::default();
+        f.insert_latex("\\begin{pmatrix}\n{} & {} \\\\\n{} & {}\n\\end{pmatrix}");
+        for ch in ['a', 'b', 'c', 'd'] {
+            f.type_char(ch);
+            f.next_box(false);
+        }
+        assert_eq!(
+            f.latex(),
+            "\\begin{pmatrix}\na & b \\\\\nc & d\n\\end{pmatrix}"
+        );
+    }
+
+    #[test]
     fn grids_grow_and_shrink() {
         let mut f = Formula::default();
         f.insert_latex("\\begin{pmatrix}\n{} & {} \\\\\n{} & {}\n\\end{pmatrix}");
@@ -1741,9 +1778,12 @@ mod tests {
     proptest! {
         #[test]
         fn written_latex_parses_back_to_the_same_latex(row in arb_row(3)) {
+            // One parse may drop a redundant `{…}` around a whole box; after that the
+            // LaTeX is a fixed point, and it always typesets.
             let formula = Formula { root: row, cursor: Cursor::default() };
-            let latex = formula.latex();
-            prop_assert_eq!(Formula::parse(&latex).latex(), latex);
+            let latex = Formula::parse(&formula.latex()).latex();
+            prop_assert_eq!(Formula::parse(&latex).latex(), latex.clone());
+            prop_assert!(ratex_parser::parser::parse(&latex).is_ok(), "{}", latex);
         }
 
         #[test]

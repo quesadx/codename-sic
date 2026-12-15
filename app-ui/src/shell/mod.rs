@@ -76,6 +76,7 @@ gpui_kit::actions!(
 gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
 gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
+gpui_kit::actions!(math, [MathNextBox, MathPreviousBox]);
 
 /// Shown when a task toggle would race an unsaved buffer in its note.
 /// The current local date as `YYYY-MM-DD`, the form the index stores.
@@ -293,6 +294,13 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
+        // Tab walks the visual math editor's boxes; the kit's root binds it to focus.
+        KeyBinding::new("tab", MathNextBox, Some(math_form::VISUAL_CONTEXT)),
+        KeyBinding::new(
+            "shift-tab",
+            MathPreviousBox,
+            Some(math_form::VISUAL_CONTEXT),
+        ),
     ];
     bindings.extend(bind_action(
         cx,
