@@ -334,7 +334,9 @@ pub(super) fn edit_formula(
     } else {
         block_text(latex)?
     };
-    let caret = range.start + text.len();
+    // A block's caret goes past its closing fence's newline, so the block shows typeset
+    // (the editor clamps it at the end of the note).
+    let caret = range.start + text.len() + usize::from(!inline);
     Ok(Splice { range, text, caret })
 }
 

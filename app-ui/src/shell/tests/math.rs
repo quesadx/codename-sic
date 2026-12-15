@@ -234,10 +234,10 @@ fn clicking_a_formula_edits_it_in_place_and_keeps_its_marker(cx: &mut TestAppCon
     press(handle, "secondary-a", cx);
     type_in(handle, "y^3", cx);
     click(handle, "math-form-save", cx);
-    assert_eq!(
-        note_text(&shell, cx),
-        "Intro\n\n<!-- math:left -->\n$$\ny^3\n$$\n\nEnd\n"
-    );
+    let text = note_text(&shell, cx);
+    assert_eq!(text, "Intro\n\n<!-- math:left -->\n$$\ny^3\n$$\n\nEnd\n");
+    let caret = cx.update(|cx| active_editor(shell.read(cx)).read(cx).cursor());
+    assert_eq!(&text[caret..], "\nEnd\n", "the caret lands after the block");
 }
 
 #[gpui_kit::test]

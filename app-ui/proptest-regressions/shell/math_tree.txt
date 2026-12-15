@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 5e8995b9ad8f8908f3b2442357798edfde6b2b8adda6988b06f0bc8c3d3d4cb5 # shrinks to row = [Group(Group { kind: Env { name: "pmatrix", cols: 2 }, slots: [[], [], [Group(Group { kind: Brace, slots: [[]] })], []] })]
+cc be33b2e870e7a7ea11cdee964964f0ebe8f8f99de094014bf39f9f92b2a825df # shrinks to row = [Group(Group { kind: Env { name: "pmatrix", cols: 2 }, slots: [[], [], [], [Group(Group { kind: Brace, slots: [[Group(Group { kind: Brace, slots: [[Char('a')]] })]] })]] })]
