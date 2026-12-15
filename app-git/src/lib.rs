@@ -3,6 +3,8 @@
 //! Only opening, status, branch/upstream and log are exposed. Network and write
 //! operations stay with the system `git` CLI so credentials, hooks and SSH config
 //! match the user's environment.
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 
 use jiff::Timestamp;
 

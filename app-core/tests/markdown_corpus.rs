@@ -1,4 +1,6 @@
 //! Obsidian-style fixture corpus for the Markdown parser.
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 
 use app_core::markdown::MarkdownFacts;
 use app_core::note;

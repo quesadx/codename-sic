@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ksic</title>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      body { overflow: hidden; width: 100vw; height: 100vh; background: #fff; color: #000;
+        font-family: system-ui, sans-serif; }
+      @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
+      /* GPUI appends its own <canvas> to the body. */
+      body > canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+      #status { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        text-align: center; pointer-events: none; }
+      #status.error { color: #d32f2f; }
+    </style>
+  </head>
+  <body>
+    <p id="status">Loading ksic…</p>
+    <script type="module">
+      // Firefox can report devicePixelContentBoxSize in CSS pixels, which makes GPUI
+      // shrink its bounds so clicks land up and to the left of what is drawn. Trust the
+      // size only when it agrees with the CSS box scaled by devicePixelRatio.
+      const proto = window.ResizeObserverEntry?.prototype;
+      const descriptor = proto && Object.getOwnPropertyDescriptor(proto, 'devicePixelContentBoxSize');
+      if (descriptor?.get) {
+        Object.defineProperty(proto, 'devicePixelContentBoxSize', {
+          ...descriptor,
+          get() {
+            const sizes = descriptor.get.call(this);
+            const device = sizes?.[0];
+            const dpr = window.devicePixelRatio || 1;
+            const w = this.contentRect.width * dpr, h = this.contentRect.height * dpr;
+            if (device && Math.abs(device.inlineSize - w) <= 1 && Math.abs(device.blockSize - h) <= 1) return sizes;
+            return [{ inlineSize: Math.round(w), blockSize: Math.round(h) }];
+          },
+        });
+      }
+
+      const status = document.getElementById('status');
+      try {
+        const wasm = await import('./pkg/ksic.js');
+        await wasm.default();
+        // Icons are fetched from <this directory>/assets/icons/, so any subpath works.
+        wasm.run(new URL('.', location.href).href.replace(/\/$/, ''));
+        status.remove();
+      } catch (error) {
+        console.error(error);
+        status.className = 'error';
+        status.textContent = `Failed to start ksic: ${error.message ?? error}`;
+      }
+    </script>
+  </body>
+</html>

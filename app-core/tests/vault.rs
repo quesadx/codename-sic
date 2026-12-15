@@ -1,3 +1,5 @@
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 #![allow(clippy::unwrap_used)]
 
 use app_core::fs;
@@ -140,6 +142,31 @@ fn a_parent_ignore_file_does_not_hide_vault_notes() {
     let vault = Vault::open(&root).unwrap();
 
     assert_eq!(vault.list_notes().unwrap(), ["kept.md"]);
+}
+
+#[test]
+fn ignore_files_apply_per_folder_and_dot_ignore_outranks_gitignore() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("notes");
+    write_file(&root.join("a.md"), "a");
+    write_file(&root.join("drafts/b.md"), "b");
+    write_file(&root.join("drafts/keep.md"), "keep");
+    write_file(&root.join("drafts/sub/c.md"), "c");
+    write_file(&root.join("other/b.md"), "b");
+    // The root hides every `b.md` and the drafts folder's own file hides `sub/`.
+    write_file(&root.join(".gitignore"), "b.md\n");
+    write_file(&root.join("drafts/.gitignore"), "sub/\nkeep.md\n");
+    // `.ignore` is closer than `.gitignore`, so it brings `keep.md` back.
+    write_file(&root.join("drafts/.ignore"), "!keep.md\n");
+
+    let vault = Vault::open(&root).unwrap();
+
+    assert_eq!(
+        vault.list_notes().unwrap(),
+        ["a.md", "drafts/keep.md"],
+        "nested rules apply below their folder only"
+    );
+    assert_eq!(vault.list_folders().unwrap(), ["drafts", "other"]);
 }
 
 #[test]

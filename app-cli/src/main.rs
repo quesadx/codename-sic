@@ -1,3 +1,5 @@
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

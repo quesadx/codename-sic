@@ -15,6 +15,7 @@ derived or disposable. Only `app-ui` knows GPUI; the domain crates exchange plai
 ```
 app-ui ──► app-core, app-runtime, app-calendar, app-projects, app-git, app-draw
 app-cli ─► app-core, app-runtime, app-sync (keyring only)
+app-web ─► app-ui (wasm only; the browser entry point)
 app-projects ─► app-core, app-runtime
 app-runtime ─► app-core
 app-core ─► app-draw (marker sniff only)
@@ -23,7 +24,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 
 | Crate | Owns | Key dependencies |
 |---|---|---|
-| `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags, tasks), capture grammar, SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `winnow`, `rusqlite` (bundled), `ignore`, `blake3`, `jiff` |
+| `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags, tasks), capture grammar, SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `winnow`, `rusqlite` (bundled; `sqlite-wasm-rs` on web), `ignore` (matcher only), `blake3`, `jiff` |
 | `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
 | `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
@@ -31,6 +32,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 | `app-git` | Read-only repository snapshot: branch, upstream, change counts, last commits | `git2` without network features |
 | `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
 | `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
+| `app-web` | `wasm-bindgen` entry point: `run(base_url)` calls `app_ui::web::run`; empty off wasm | `wasm-bindgen`, `console_error_panic_hook` |
 | `app-cli` | `ksic` CLI for scripting: vault, search, secret commands | `clap` |
 
 ## On disk
@@ -101,6 +103,26 @@ editors), `palette.rs` and `commands.rs` (palette and actions), one file per vie
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
 
+## The browser build
+
+The same workspace runs in a browser tab (D-0058): `scripts/build-web.sh [--release]`
+writes a static bundle to `target/web` (`index.html`, `pkg/ksic.js`, `pkg/ksic_bg.wasm`,
+`assets/icons/`); serve it with any static server. `gpui-kit` renders to one `<canvas>`
+through WebGPU, falling back to WebGL2. Stable Rust 1.100 builds it because the web
+`gpui-kit` has default features off (its `web-threads` feature needs nightly).
+
+- **Files.** `app_core::fs` is `std::fs` on desktop and an in-memory tree
+  (`app-core/src/fs/mem.rs`) on wasm. Every crate that runs on web goes through it, and
+  `scripts/check.sh` fails on `std::fs` there; `clippy.toml` bans the `Path` methods,
+  `SystemTime::now`, `Instant::now` and `process::id` that compile but fail on wasm.
+  The vault walk is ours (`Vault::walk`), not the `ignore` crate's, for the same reason.
+- **Entry.** `app_ui::web::run` builds the web platform, seeds a sample vault at `/vault`
+  and starts the same `startup` closure as the desktop. `app-web` only exports it.
+- **Stand-ins.** Desktop-only pieces swap a stub module in through `#[cfg_attr(target_family
+  = "wasm", path = ...)]`: `app-git` (no repositories), the vault watcher, file logging and
+  reminder pop-ups. The SQLite index lives in memory.
+- **Not yet.** Nothing persists across a reload, and there is no remote vault until M34-005.
+
 ## Pins, patches and dormant code
 
 - Exact pins: `gpui-kit =0.13.0` (pins `gpui-pre 0.3.16`; needs Rust 1.100),
@@ -131,4 +153,6 @@ logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
 - Linux needs Vulkan (GL fallback only when no Vulkan adapter exists).
 - The editors paint their own text and expose nothing to screen readers.
 - Reminders fire only while the app is running.
+- The web build exposes nothing to screen readers, like the editors, has no git, file
+  watcher or reminder pop-ups, and is tested in Chromium only (Firefox and Safari: unchecked).
 - macOS and Windows build and test in CI but are not used by anyone yet.

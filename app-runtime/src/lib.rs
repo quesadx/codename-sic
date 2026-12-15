@@ -3,6 +3,8 @@
 //! This crate owns logging, filesystem locations and background index maintenance.
 //! It must never depend on GPUI; UI code calls into it through plain paths and
 //! functions.
+// Tests run on the desktop only; D-0058 limits apply to code the web build runs.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod config;
 // The web build has no log files and no file watcher (D-0058).

@@ -411,3 +411,13 @@ Run 2 makes the word count and dirty reads O(1).
 - **Why stop:** idle is now idle and startup's app-side work is about 25 ms. What is left
   per frame is the pinned editor's layout for large notes and the outline row cost on
   heading-heavy notes; both are in the backlog with numbers.
+
+## Web bundle (M34-004, 2026-12-15)
+
+`./scripts/build-web.sh --release` (fat LTO, as the desktop release): `ksic_bg.wasm`
+36.4 MB, 11.3 MB gzipped; `ksic.js` 174 KB (26 KB gzipped). Plus the kit's icons, fetched one
+at a time (about 7 MB on disk, a few KB each when used). A cold release build takes about
+15 minutes. Chromium (headless, software WebGPU) starts the app, opens a note, types,
+saves, and opens every pane. Load time is not measured yet: the text sits in a canvas, so
+the page cannot tell when it is ready; measure with a trace in M34-005. Size is the main
+cost to watch; `wasm-opt` and trimming the syntect grammars are the first levers.

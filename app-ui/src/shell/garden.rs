@@ -5,7 +5,7 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use super::panes::pane_index;
 use gpui_kit::{
@@ -499,7 +499,7 @@ impl Layout {
                 clear || (behind && !plot.covers(x, y, dx, dy, 0.3))
             })
         };
-        let now = SystemTime::now()
+        let now = app_core::fs::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as i64);
         let resting = 30 * 86_400 * 1_000_000_000_i64;
@@ -1336,7 +1336,7 @@ fn paint(
     let rem = f32::from(window.rem_size());
     let ox = f32::from(origin.x);
     let oy = f32::from(origin.y);
-    let now = SystemTime::now()
+    let now = app_core::fs::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos() as i64);
 
@@ -1825,7 +1825,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let now = SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as i64);
         let notes = [bed("a", 5, 0), bed("b", 12, 0), bed("c", 30, now)].concat();

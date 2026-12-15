@@ -1,6 +1,8 @@
 //! GPUI shell for ksic.
 //!
 //! This is the only crate allowed to depend on GPUI. See D-0003 and M0-002.
+// Tests run on the desktop only; D-0058 limits apply to code the web build runs.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod calendar_view;
 mod onboarding;
@@ -8,6 +10,8 @@ mod reminders;
 mod scale;
 mod shell;
 mod theme;
+#[cfg(target_family = "wasm")]
+pub mod web;
 
 use std::path::PathBuf;
 
@@ -24,6 +28,12 @@ use gpui_kit::{
 // The kit's icons: built in on desktop, fetched from `{endpoint}/assets/icons/` on web,
 // where the bundle serves them from its own origin (D-0058).
 struct AppAssets(gpui_kit::assets::Assets);
+
+impl AppAssets {
+    fn new(endpoint: &str) -> Self {
+        Self(gpui_kit::assets::Assets::new(endpoint.to_owned()))
+    }
+}
 
 impl gpui_kit::AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
@@ -109,6 +119,16 @@ pub fn run() {
     };
 
     let cli_vault = std::env::args_os().nth(1).map(PathBuf::from);
+    gpui_kit::application()
+        .with_assets(AppAssets::new(""))
+        .run(startup(runtime, cli_vault));
+}
+
+/// What runs once the platform is up: the shared start of the desktop and web builds.
+fn startup(
+    runtime: app_runtime::Runtime,
+    cli_vault: Option<PathBuf>,
+) -> impl FnOnce(&mut App) + 'static {
     // The vault about to open supplies its own keymap and theme; the shell shows any
     // file warnings when it loads the same files.
     let config = app_runtime::Config::load_for(&runtime.paths, cli_vault.as_deref());
@@ -116,22 +136,20 @@ pub fn run() {
     let vault = startup_vault(cli_vault, &config.settings);
     let keymap = config.keymap;
     let theme = config.settings.theme;
-    gpui_kit::application()
-        .with_assets(AppAssets(gpui_kit::assets::Assets::new("")))
-        .run(move |cx: &mut App| {
-            cx.set_global(AppRuntime { _runtime: runtime });
-            gpui_kit::init(cx);
-            shell::init(cx, &keymap);
-            theme::init(cx, theme);
+    move |cx: &mut App| {
+        cx.set_global(AppRuntime { _runtime: runtime });
+        gpui_kit::init(cx);
+        shell::init(cx, &keymap);
+        theme::init(cx, theme);
 
-            // A first run never builds the shell: the vault form owns its own
-            // small window, then hands over to the workspace window.
-            match vault {
-                Some(vault) => open_workspace(vault, paths.clone(), None, cx),
-                None => open_onboarding(paths, cx),
-            }
-            cx.activate(true);
-        });
+        // A first run never builds the shell: the vault form owns its own
+        // small window, then hands over to the workspace window.
+        match vault {
+            Some(vault) => open_workspace(vault, paths.clone(), None, cx),
+            None => open_onboarding(paths, cx),
+        }
+        cx.activate(true);
+    }
 }
 
 /// The first-run window: one form, with the workspace waiting behind it.

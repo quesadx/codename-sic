@@ -280,7 +280,7 @@ impl Shell {
         };
         if is_vault_relative(link) {
             let target = root.join(link);
-            if target.is_dir() {
+            if app_core::fs::is_dir(&target) {
                 if let Some(folder) = self.nearest_project_folder(link) {
                     self.open_project_folder(&folder, window, cx);
                 } else {
@@ -288,7 +288,7 @@ impl Shell {
                 }
                 return;
             }
-            if target.is_file() && link.ends_with(".md") {
+            if app_core::fs::is_file(&target) && link.ends_with(".md") {
                 let known = self.vault.as_ref().is_some_and(|view| {
                     view.notes
                         .binary_search_by(|note| note.as_str().cmp(link))
@@ -331,7 +331,7 @@ impl Shell {
         // Reading happens before any store write; check first so a typo cannot
         // create the empty `calendar/` folder as a side effect.
         let path = PathBuf::from(input);
-        if !path.is_file() {
+        if !app_core::fs::is_file(&path) {
             self.ics_message = Some(format!("No .ics file at {input}."));
             cx.notify();
             return;
@@ -706,7 +706,7 @@ impl Shell {
         let Some(view) = &self.vault else {
             return Err("No vault is open.".to_owned());
         };
-        if view.vault.root().join(raw).is_dir() {
+        if app_core::fs::is_dir(view.vault.root().join(raw)) {
             return Ok(Some(raw.to_owned()));
         }
         let note = if raw.ends_with(".md") {
@@ -2739,7 +2739,7 @@ pub(super) fn new_event_uid() -> String {
     format!(
         "{}-{}@ksic",
         jiff::Timestamp::now().as_nanosecond(),
-        std::process::id()
+        app_core::fs::process_tag()
     )
 }
 

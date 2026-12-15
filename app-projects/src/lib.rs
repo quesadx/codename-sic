@@ -3,6 +3,8 @@
 //! The registry is the only thing ksic writes about a project, and never inside the
 //! project's folder, so a repository stays `git status` clean (D-0046). Notes and the
 //! folder stay the source of truth; this crate reads the registry and the vault walk.
+// Tests run on the desktop only; D-0058 limits apply to code the web build runs.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -196,7 +198,7 @@ pub fn set_repo(root: &Path, folder: &str, repo: Option<&str>) -> Result<(), Reg
 /// detected again, so it is hidden instead.
 pub fn remove(root: &Path, folder: &str) -> Result<(), RegistryError> {
     update(root, |registry| {
-        if root.join(folder).join(".git").exists() {
+        if app_core::fs::path_exists(root.join(folder).join(".git")) {
             registry.entry_mut(folder).hidden = true;
         } else {
             registry.projects.retain(|entry| entry.path != folder);
@@ -224,7 +226,7 @@ pub enum CreateError {
 /// "New project": create the folder chain and register it. No file goes in the folder.
 pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     let folder = normalize_folder(folder)?;
-    let existed = vault.root().join(&folder).is_dir();
+    let existed = app_core::fs::is_dir(vault.root().join(&folder));
     let mut prefix = String::new();
     for part in folder.split('/') {
         if !prefix.is_empty() {
@@ -248,14 +250,14 @@ pub fn create(vault: &Vault, folder: &str) -> Result<String, CreateError> {
 pub fn register(vault: &Vault, folder: &str) -> Result<String, CreateError> {
     let folder = normalize_folder(folder)?;
     let root = vault.root();
-    if !root.join(&folder).is_dir() {
+    if !app_core::fs::is_dir(root.join(&folder)) {
         return Err(CreateError::NotFound(folder));
     }
     // A repository inside another one is not detected, so it needs an entry.
     let nested = folder
         .match_indices('/')
-        .any(|(end, _)| root.join(&folder[..end]).join(".git").exists());
-    let is_repo = !nested && root.join(&folder).join(".git").exists();
+        .any(|(end, _)| app_core::fs::path_exists(root.join(&folder[..end]).join(".git")));
+    let is_repo = !nested && app_core::fs::path_exists(root.join(&folder).join(".git"));
     let added = update(root, |registry| {
         match registry
             .projects
@@ -378,7 +380,7 @@ fn project_list(
         .iter()
         .filter(|entry| !entry.hidden && usable(&entry.path).as_ref() == Some(&entry.path))
     {
-        let is_repo = vault.root().join(&entry.path).join(".git").exists();
+        let is_repo = app_core::fs::path_exists(vault.root().join(&entry.path).join(".git"));
         folders.push(project(vault, entry, is_repo, paths));
     }
     folders.sort_by(|a, b| {
@@ -419,7 +421,7 @@ fn project(vault: &Vault, entry: &Entry, is_repo: bool, paths: &[String]) -> Fol
             .clone()
             .or_else(|| is_repo.then(|| entry.path.clone())),
         is_repo,
-        missing: !vault.root().join(&entry.path).is_dir(),
+        missing: !app_core::fs::is_dir(vault.root().join(&entry.path)),
         recent: Vec::new(),
         last_activity: None,
         notes: notes_under(paths, &entry.path),
@@ -476,7 +478,7 @@ pub fn scan_repos(root: &Path) -> Vec<PathBuf> {
     let mut repos: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.join(".git").exists())
+        .filter(|path| app_core::fs::path_exists(path.join(".git")))
         .collect();
     repos.sort();
     repos

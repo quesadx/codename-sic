@@ -25,6 +25,14 @@ winnow = { version = "1", default-features = false, features = ["ascii", "parser
 # Web build (D-0058): SQLite compiled for the browser; the index lives in memory there.
 [target.'cfg(all(target_family = "wasm", target_os = "unknown"))'.dependencies]
 rusqlite = { version = "0.41.1", default-features = false, features = ["ffi-sqlite-wasm-rs"] }
+# The clock: without `js`, `Timestamp::now` panics on wasm32.
+jiff = { version = "1", features = ["js"] }
+# rusqlite builds it without the JS host functions (clock, random) it needs at link time.
+sqlite-wasm-rs = { version = ">=0.5.1, <0.7.0", default-features = false, features = ["wasm-bindgen"] }
+
+# Only enables a feature of rusqlite's wasm backend; never named in code.
+[package.metadata.cargo-machete]
+ignored = ["sqlite-wasm-rs"]
 
 [dev-dependencies]
 proptest = "1"

@@ -394,7 +394,7 @@ impl Onboarding {
         );
         // The config folder is the recovery path when settings need editing; it
         // is a quiet link on the column's foot line, below both vault actions.
-        if self.paths.config_dir().is_dir() {
+        if app_core::fs::is_dir(self.paths.config_dir()) {
             pane = pane.child(
                 div().w_full().px_7().pb_7().child(
                     div()

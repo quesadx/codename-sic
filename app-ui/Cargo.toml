@@ -22,6 +22,7 @@ ratex-parser = { version = "=0.1.16", default-features = false }
 ratex-svg = { version = "=0.1.16", default-features = false, features = ["embed-fonts"] }
 ratex-types = "=0.1.16"
 tracing = "0.1"
+web-time = "1.1.0"
 zorite-editor = "=0.11.13"
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

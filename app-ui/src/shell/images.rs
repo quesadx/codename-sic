@@ -71,10 +71,10 @@ impl ImageStore {
         src: &str,
         renderer: &gpui_kit::SvgRenderer,
     ) -> Option<Arc<RenderImage>> {
-        let root = self.root.borrow().clone()?.canonicalize().ok()?;
+        let root = app_core::fs::canonicalize(self.root.borrow().clone()?).ok()?;
         let path = resolve_image(&root, note_dir, src)?;
         let format = format_of(&path)?;
-        if path.metadata().ok()?.len() > MAX_IMAGE_BYTES {
+        if app_core::fs::metadata(&path).ok()?.len() > MAX_IMAGE_BYTES {
             return None;
         }
         let bytes = app_core::fs::read(path).ok()?;
@@ -96,8 +96,8 @@ fn resolve_image(root: &Path, note_dir: &str, src: &str) -> Option<PathBuf> {
         return None;
     }
     [note_dir, ""].iter().find_map(|dir| {
-        let found = root.join(dir).join(src).canonicalize().ok()?;
-        (found.starts_with(root) && found.is_file()).then_some(found)
+        let found = app_core::fs::canonicalize(root.join(dir).join(src)).ok()?;
+        (found.starts_with(root) && app_core::fs::is_file(&found)).then_some(found)
     })
 }
 

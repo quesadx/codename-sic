@@ -20,10 +20,9 @@ browser and in Inkscape.
 The drawing track, independent of M34: [M35-001](tasks/M35-001-app-draw.md) → 002 → 003 → 004 → 005,
 then 006 → 007 (diagrams) and 008 (notes, PNG).
 
-1. [M34-004](tasks/M34-004-web-entry.md) — `app-web`: the workspace in a browser, in-memory vault.
-2. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
-3. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
-4. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
+1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
+2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
+3. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
 
 Then the release track:
 

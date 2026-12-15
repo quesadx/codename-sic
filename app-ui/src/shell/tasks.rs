@@ -508,7 +508,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let exists = vault.root().join(target).is_file();
+        let exists = app_core::fs::is_file(vault.root().join(target));
         let existing = if exists {
             match vault.read_note(target) {
                 Ok(content) => content.text,
@@ -662,7 +662,7 @@ pub(super) struct CaptureRoute {
 pub(super) fn repo_folder(root: &Path, note: &str) -> Option<String> {
     let mut folder = note.rsplit_once('/').map(|(parent, _)| parent)?;
     loop {
-        if root.join(folder).join(".git").exists() {
+        if app_core::fs::path_exists(root.join(folder).join(".git")) {
             return Some(folder.to_owned());
         }
         folder = folder.rsplit_once('/').map(|(parent, _)| parent)?;

@@ -9,7 +9,8 @@ use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use ignore::WalkBuilder;
+use ignore::Match;
+use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 /// A note's text plus the hash of the exact bytes that were read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +75,7 @@ impl Vault {
     pub fn create(path: impl Into<PathBuf>) -> Result<Self, VaultError> {
         let path = path.into();
         if let Err(source) = fs::create_dir_all(&path) {
-            if path.is_file() {
+            if crate::fs::is_file(&path) {
                 return Err(VaultError::NotADirectory(path));
             }
             return Err(VaultError::Io {
@@ -103,39 +104,7 @@ impl Vault {
     // shortcut: non-UTF-8 note names are omitted, upgrade when paths leave `String`.
     pub fn list_entries(&self) -> Result<VaultEntries, VaultError> {
         let mut entries = VaultEntries::default();
-        for entry in self.walk().build() {
-            let entry = match entry {
-                Ok(entry) => entry,
-                // An unreadable root means there is no vault to list; anything deeper
-                // (a folder without permission, one deleted mid-walk) loses only that
-                // entry, not the whole listing.
-                Err(error) if error.depth() == Some(0) => return Err(error.into()),
-                Err(error) => {
-                    tracing::warn!(%error, "skipping unreadable vault entry");
-                    continue;
-                }
-            };
-            let Some(kind) = entry.file_type() else {
-                continue;
-            };
-            let Ok(relative) = entry.path().strip_prefix(&self.root) else {
-                continue;
-            };
-            let Some(relative) = relative_string(relative) else {
-                continue;
-            };
-            if kind.is_dir() {
-                // Depth zero is the root itself.
-                if entry.depth() > 0 {
-                    if entry.path().join(".git").exists() {
-                        entries.repos.push(relative.clone());
-                    }
-                    entries.folders.push(relative);
-                }
-            } else if kind.is_file() && entry.path().extension() == Some(OsStr::new("md")) {
-                entries.notes.push(relative);
-            }
-        }
+        self.walk(&self.root, "", &[], &mut entries)?;
         entries.notes.sort();
         entries.folders.sort();
         entries.repos.sort();
@@ -156,30 +125,77 @@ impl Vault {
         self.list_entries().map(|entries| entries.folders)
     }
 
-    /// One walk policy for notes and folders: vault-local ignore rules only.
-    fn walk(&self) -> WalkBuilder {
-        let mut builder = WalkBuilder::new(&self.root);
-        builder
-            .require_git(false)
-            .git_global(false)
-            .git_exclude(false)
-            // Only ignore files inside the vault: a parent repository's rules must not
-            // hide notes, because sync treats unlisted notes as local deletions.
-            .parents(false)
-            .filter_entry(|entry| {
-                if entry.depth() == 0 {
-                    return true;
+    /// One folder of the walk, then its subfolders. Notes and folders share this one
+    /// policy. `rules` are the ignore files of the folders above, outermost first;
+    /// only the vault's own files count, because a parent repository's rules must not
+    /// hide notes (sync treats unlisted notes as local deletions).
+    ///
+    /// This is our own walk, not the `ignore` crate's, because that reads the disk
+    /// itself and the web build has none (D-0058); only its matcher is used.
+    fn walk(
+        &self,
+        dir: &Path,
+        relative: &str,
+        rules: &[Gitignore],
+        out: &mut VaultEntries,
+    ) -> Result<(), VaultError> {
+        let listing = match fs::read_dir(dir) {
+            Ok(listing) => listing,
+            // An unreadable root means there is no vault to list; a folder deeper down
+            // (no permission, deleted mid-walk) loses only itself.
+            Err(source) if relative.is_empty() => {
+                return Err(VaultError::Io {
+                    action: "list vault",
+                    path: dir.to_path_buf(),
+                    source,
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "skipping unreadable vault folder");
+                return Ok(());
+            }
+        };
+        let mut rules = rules.to_vec();
+        rules.extend(ignore_rules(dir));
+        for entry in listing {
+            let Ok(entry) = entry else {
+                tracing::warn!("skipping unreadable vault entry");
+                continue;
+            };
+            // `file_type` does not follow symlinks, so a link is neither dir nor file.
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            // shortcut: non-UTF-8 names are omitted, upgrade when paths leave `String`.
+            let Some(name) = path.file_name().and_then(OsStr::to_str) else {
+                continue;
+            };
+            let hidden = name.starts_with('.');
+            // ksic plumbing: events live in the root `calendar/` and app state in
+            // `.ksic/`. Neither is a note or a folder the user browses. Only the
+            // root one: a `calendar` folder deeper down is the user's own.
+            let plumbing =
+                relative.is_empty() && matches!(name, PLUMBING_CALENDAR | PLUMBING_STATE);
+            if hidden || plumbing || name == "target" || ignored(&rules, &path, kind.is_dir()) {
+                continue;
+            }
+            let child = if relative.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{relative}/{name}")
+            };
+            if kind.is_dir() {
+                if fs::path_exists(path.join(".git")) {
+                    out.repos.push(child.clone());
                 }
-                let name = entry.file_name().to_str();
-                if matches!(name, Some(".git" | ".obsidian" | "target")) {
-                    return false;
-                }
-                // ksic plumbing: events live in the root `calendar/` and app state in
-                // `.ksic/`. Neither is a note or a folder the user browses. Only the
-                // root one: a `calendar` folder deeper down is the user's own.
-                !(entry.depth() == 1 && matches!(name, Some(PLUMBING_CALENDAR | PLUMBING_STATE)))
-            });
-        builder
+                out.folders.push(child.clone());
+                self.walk(&path, &child, &rules, out)?;
+            } else if kind.is_file() && path.extension() == Some(OsStr::new("md")) {
+                out.notes.push(child);
+            }
+        }
+        Ok(())
     }
 
     /// Read a note as UTF-8. The hash covers the exact on-disk bytes.
@@ -452,6 +468,35 @@ fn free_name(dir: &Path, name: &Path) -> Option<PathBuf> {
     None
 }
 
+/// The `.gitignore` and `.ignore` files of one folder, in precedence order: the last
+/// one wins, as in git tooling, where `.ignore` outranks `.gitignore`.
+fn ignore_rules(dir: &Path) -> Vec<Gitignore> {
+    [".gitignore", ".ignore"]
+        .into_iter()
+        .filter_map(|name| {
+            let text = fs::read_to_string(dir.join(name)).ok()?;
+            let mut builder = GitignoreBuilder::new(dir);
+            for line in text.lines() {
+                // A malformed pattern drops only itself.
+                let _ = builder.add_line(None, line);
+            }
+            builder.build().ok()
+        })
+        .collect()
+}
+
+/// The nearest rule that matches decides; no match means listed.
+fn ignored(rules: &[Gitignore], path: &Path, is_dir: bool) -> bool {
+    rules
+        .iter()
+        .rev()
+        .find_map(|rules| match rules.matched(path, is_dir) {
+            Match::None => None,
+            matched => Some(matched.is_ignore()),
+        })
+        .unwrap_or(false)
+}
+
 fn relative_string(relative: &Path) -> Option<String> {
     let mut result = String::new();
     for component in relative.components() {
@@ -505,7 +550,7 @@ fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
     loop {
         let mut temp_name = OsString::from(".");
         temp_name.push(name);
-        temp_name.push(format!(".{}.{attempt}.tmp", std::process::id()));
+        temp_name.push(format!(".{}.{attempt}.tmp", crate::fs::process_tag()));
         let candidate = parent.join(temp_name);
         match OpenOptions::new()
             .write(true)
@@ -584,6 +629,4 @@ pub enum VaultError {
         #[source]
         source: io::Error,
     },
-    #[error(transparent)]
-    Walk(#[from] ignore::Error),
 }

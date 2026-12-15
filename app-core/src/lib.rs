@@ -2,6 +2,8 @@
 //!
 //! This crate must never depend on GPUI. UI types stay in `app-ui`; this crate exchanges
 //! plain strings, byte offsets and file paths.
+// Tests run on the desktop only; D-0058 limits apply to code the web build runs.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 pub mod capture;
 pub mod frontmatter;

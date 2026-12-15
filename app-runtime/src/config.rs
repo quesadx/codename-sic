@@ -126,7 +126,7 @@ impl AppPaths {
     pub fn vault_file(&self, vault: Option<&Path>, name: &str) -> PathBuf {
         vault
             .map(|root| crate::workspace::ksic_dir(root).join(name))
-            .filter(|path| path.exists())
+            .filter(|path| app_core::fs::path_exists(path))
             .unwrap_or_else(|| self.config_dir().join(name))
     }
 
@@ -141,7 +141,7 @@ impl AppPaths {
         starter: &str,
     ) -> std::io::Result<PathBuf> {
         let existing = self.vault_file(vault, name);
-        if existing.exists() {
+        if app_core::fs::path_exists(&existing) {
             return Ok(existing);
         }
         let path = vault
@@ -192,7 +192,10 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     // a stale or planted temp name is skipped instead of written through.
     let mut attempt = 0u32;
     let (temp, mut file) = loop {
-        let candidate = parent.join(format!(".{name}.{}.{attempt}.tmp", std::process::id()));
+        let candidate = parent.join(format!(
+            ".{name}.{}.{attempt}.tmp",
+            app_core::fs::process_tag()
+        ));
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)

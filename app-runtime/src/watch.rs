@@ -4,6 +4,9 @@
 //! through [`Index::sync_paths`], which re-reads and hashes each candidate before
 //! touching rows. Events for directories or unknown paths fall back to a full
 //! [`Index::rescan`], which is also the explicit fallback when watching fails.
+// Desktop-only module (dormant CalDAV, file watcher, log files): D-0058 web limits
+// do not apply.
+#![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeSet;
 use std::ffi::OsStr;

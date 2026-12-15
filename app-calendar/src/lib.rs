@@ -6,6 +6,8 @@
 //! unknown properties are never dropped. `CalendarStore` keeps those files in a vdir
 //! collection. This crate owns the `calcard`/`chrono` boundary; its public API uses
 //! `jiff` types only.
+// Tests run on the desktop only; D-0058 limits apply to code the web build runs.
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 #[cfg(feature = "caldav")]
 mod caldav;

@@ -430,7 +430,7 @@ impl Shell {
         let Some(path) = app_projects::repo_path(&root, declared) else {
             return;
         };
-        if !path.is_dir() {
+        if !app_core::fs::is_dir(&path) {
             self.repo_message = Some(format!("No repository at {}", path.display()));
             cx.notify();
             return;

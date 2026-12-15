@@ -6,6 +6,9 @@
 //! an ETag, and a both-sides edit copies the local resource into `conflicts/` before the
 //! remote version is pulled. The state is rebuildable: a missing or invalid file only
 //! forces a full reconcile and never deletes from an unknown baseline.
+// Desktop-only module (dormant CalDAV, file watcher, log files): D-0058 web limits
+// do not apply.
+#![allow(clippy::disallowed_methods)]
 
 use app_core::fs;
 use std::borrow::Cow;

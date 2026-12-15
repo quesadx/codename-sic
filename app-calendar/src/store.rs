@@ -54,7 +54,7 @@ impl CalendarStore {
     pub fn create(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let path = path.into();
         if let Err(source) = fs::create_dir_all(&path) {
-            if path.is_file() {
+            if app_core::fs::is_file(&path) {
                 return Err(StoreError::NotADirectory(path));
             }
             return Err(StoreError::Io {
@@ -268,7 +268,7 @@ fn temp_file(path: &Path) -> io::Result<(PathBuf, File)> {
     loop {
         let mut temp_name = OsString::from(".");
         temp_name.push(name);
-        temp_name.push(format!(".{}.{attempt}.tmp", std::process::id()));
+        temp_name.push(format!(".{}.{attempt}.tmp", app_core::fs::process_tag()));
         let candidate = parent.join(temp_name);
         match OpenOptions::new()
             .write(true)

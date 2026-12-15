@@ -9,7 +9,10 @@
 //! the last click. GPUI renders the settled frame when the platform asks for
 //! reduced motion.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+// std's Instant panics on wasm32 (D-0058); web-time is std's on the desktop.
+use web_time::Instant;
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::{
@@ -88,6 +91,8 @@ pub(super) fn smooth_wheel<E: InteractiveElement>(
         }
         let offset = handle.offset();
         handle.set_offset(point(offset.x, offset.y - step));
+        // web_time's Instant: std's on the desktop, a JS clock on wasm (D-0058).
+        #[allow(clippy::disallowed_methods)]
         glide(handle.clone(), step, Instant::now(), px(0.), window);
     })
 }

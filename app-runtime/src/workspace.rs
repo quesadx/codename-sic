@@ -105,7 +105,7 @@ fn ensure_ksic_dir(root: &Path) -> std::io::Result<PathBuf> {
     let dir = ksic_dir(root);
     fs::create_dir_all(&dir)?;
     let ignore = dir.join(".gitignore");
-    if !ignore.exists() {
+    if !app_core::fs::path_exists(&ignore) {
         crate::config::write_atomic(&ignore, b"workspace.json\n")?;
     }
     Ok(dir)

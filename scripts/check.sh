@@ -12,8 +12,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 echo "==> web build (D-0058)"
 # SQLite's C needs a wasm-capable clang: the dev shell and Linux CI set CC_wasm32_unknown_unknown.
 if [ -n "${CC_wasm32_unknown_unknown:-}" ]; then
-    # shortcut: check, not clippy: std::fs::File is a no-Drop stub on wasm until M34-004 replaces it.
-    cargo check -p app-ui --target wasm32-unknown-unknown
+    cargo clippy -p app-web --target wasm32-unknown-unknown -- -D warnings
 else
     echo "skipped: CC_wasm32_unknown_unknown is not set (Linux CI and the dev shell run it)"
 fi
@@ -51,7 +50,7 @@ echo "==> file seam (D-0058)"
 # Crates that run on the web build reach files only through app_core::fs.
 # app-git, app-cli and app-sync are desktop-only.
 if grep -rn 'std::fs' app-core app-runtime app-projects app-calendar app-ui --include='*.rs' \
-    | grep -v '^app-core/src/fs.rs:'; then
+    | grep -v '^app-core/src/fs\(\.rs\|/\)'; then
     echo "error: use app_core::fs, not std::fs" >&2
     exit 1
 fi

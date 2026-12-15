@@ -1,3 +1,6 @@
+// Desktop-only module (dormant CalDAV, file watcher, log files): D-0058 web limits
+// do not apply.
+#![allow(clippy::disallowed_methods)]
 use std::io::{self, Write};
 use std::path::Path;
 

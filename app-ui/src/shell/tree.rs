@@ -1267,7 +1267,7 @@ impl Shell {
                 .folders
                 .binary_search_by(|folder| folder.as_str().cmp(destination))
                 .is_err()
-            && !view.vault.root().join(destination).is_dir()
+            && !app_core::fs::is_dir(view.vault.root().join(destination))
         {
             self.entry_message = Some(format!("Folder {destination} was not found in the vault."));
             cx.notify();
@@ -1516,7 +1516,7 @@ impl Shell {
             return;
         };
         let full = view.vault.root().join(path);
-        let target = if full.is_dir() {
+        let target = if app_core::fs::is_dir(&full) {
             full
         } else {
             full.parent().map(Path::to_path_buf).unwrap_or(full)

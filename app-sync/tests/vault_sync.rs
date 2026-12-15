@@ -1,3 +1,5 @@
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 #![allow(clippy::unwrap_used)]
 
 use std::cell::{Cell, RefCell};

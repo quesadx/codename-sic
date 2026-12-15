@@ -2,6 +2,8 @@
 //!
 //! This crate has no GPUI dependency. It exchanges plain paths and byte ranges with
 //! the rest of the app; secrets are passed in, never stored in config types.
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 
 pub mod secrets;
 pub use secrets::{Secret, SecretError, SecretKind};

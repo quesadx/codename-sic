@@ -132,6 +132,10 @@
                 cargo-deny
                 cargo-audit
                 cargo-machete
+                # Web build (D-0058): must match the locked wasm-bindgen crate (0.2.130).
+                wasm-bindgen-cli
+                # rustc from nixpkgs has no bundled rust-lld, which the wasm link needs.
+                lld
               ])
               ++ [
                 # `run` builds and launches the app; extra args pass through.

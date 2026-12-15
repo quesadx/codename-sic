@@ -97,6 +97,16 @@ Without an interactive shell:
 nix develop -c ./scripts/check.sh
 ```
 
+### Web build
+
+The workspace also runs in a browser (D-0058, work in progress: a sample vault today, a
+Nextcloud vault next):
+
+```sh
+nix develop -c ./scripts/build-web.sh          # add --release for a size build
+python3 -m http.server -d target/web 8765      # then open http://localhost:8765/
+```
+
 ### UI testing
 
 Agents run the app under Xephyr, a nested X server on a private display, so parallel

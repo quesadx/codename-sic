@@ -6,6 +6,8 @@
 //! KSIC_WEBDAV_ROOT=sic-test KSIC_WEBDAV_USERNAME=admin KSIC_WEBDAV_PASSWORD=secret \
 //!   cargo test -p app-sync -- --ignored
 //! ```
+// Desktop-only: D-0058 web limits do not apply.
+#![allow(clippy::disallowed_methods)]
 
 use app_sync::secrets::{self, SecretKind};
 use app_sync::{RemoteStore, WebDavStore, WriteCondition};

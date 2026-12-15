@@ -1,0 +1,17 @@
+# D-0058: the web build has no disk and no process. These calls compile on wasm32 but
+# fail or panic at run time; the replacements go through app_core::fs.
+disallowed-methods = [
+    { path = "std::path::Path::exists", reason = "use app_core::fs::path_exists (D-0058)" },
+    { path = "std::path::Path::try_exists", reason = "use app_core::fs::exists (D-0058)" },
+    { path = "std::path::Path::is_dir", reason = "use app_core::fs::is_dir (D-0058)" },
+    { path = "std::path::Path::is_file", reason = "use app_core::fs::is_file (D-0058)" },
+    { path = "std::path::Path::is_symlink", reason = "use app_core::fs::symlink_metadata (D-0058)" },
+    { path = "std::path::Path::canonicalize", reason = "use app_core::fs::canonicalize (D-0058)" },
+    { path = "std::path::Path::metadata", reason = "use app_core::fs::metadata (D-0058)" },
+    { path = "std::path::Path::symlink_metadata", reason = "use app_core::fs::symlink_metadata (D-0058)" },
+    { path = "std::path::Path::read_dir", reason = "use app_core::fs::read_dir (D-0058)" },
+    { path = "std::path::Path::read_link", reason = "no symlinks on web (D-0058)" },
+    { path = "std::time::SystemTime::now", reason = "panics on wasm32; use app_core::fs::now (D-0058)" },
+    { path = "std::time::Instant::now", reason = "panics on wasm32; use web_time::Instant (D-0058)" },
+    { path = "std::process::id", reason = "panics on wasm32; use app_core::fs::process_tag (D-0058)" },
+]
