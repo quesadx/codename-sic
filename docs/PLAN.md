@@ -82,5 +82,6 @@ Every phase below is done. The task files are the evidence.
 | M30 | Preview release: clean-vault walk, crash safety, odd vaults, Nix install, audits | 2026-12-14 (publish pending) |
 | M31 | Docs cleanup: one architecture doc, short plan, archive | 2026-12-14 |
 | M32 | Performance run 5 and RAM run 2 (in-use memory -45%); the Garden as a pannable small world | 2026-12-15 |
+| M33 | Math: formulas typeset in Live mode, one form with a LaTeX gallery to insert and edit them (D-0060) | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

@@ -5,6 +5,22 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Math rendering - 2026-12-15 (task M33-001)
+
+Release (fat LTO) builds of `main` before and after M33-001, same build directory, under
+Xephyr (llvmpipe, so the absolute numbers sit above Run 2's real-GPU ones; only the
+delta counts). 3 runs each, `RssAnon` 12 s after launch:
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Stripped binary | 51.85 MB | 53.94 MB | +2.08 MB (KaTeX fonts, layout tables, `ratex`) |
+| Idle, 5 notes, no math | 34.2-35.3 MB | 34.5-34.8 MB | 0 (within spread) |
+| One note open with 5 formulas | 35.6-36.5 MB | 37.0-40.8 MB | +1.4 to +4 MB (2x rasters and the parsed font set) |
+
+A vault with no math pays only the binary size: nothing is typeset until a formula is
+painted. One formula typesets in about 1.3 ms in a debug build
+(`shell::math::tests::one_formula_typesets_quickly`).
+
 ## Run 2 - 2026-12-14 (task M32-002)
 
 ### Result

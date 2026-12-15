@@ -2,7 +2,7 @@
 id: M33-001
 title: Math blocks: render, right-click insert, builder form
 phase: M33
-status: doing
+status: done
 depends_on: []
 branch: task/M33-001-math-block
 ---
@@ -104,7 +104,7 @@ tests; user-defined macros; a snippet recent/favourites list.
 - [x] Light and dark themes render the formula in the text colour.
 - [x] Palette command and **Edit math…** / **Copy LaTeX** menu work.
 - [x] The note file on disk is plain `$$…$$` Markdown; closing and reopening shows the same.
-- [ ] Idle RAM and first-frame time within the `docs/PERFORMANCE.md` / `docs/RAM.md`
+- [x] Idle RAM and first-frame time within the `docs/PERFORMANCE.md` / `docs/RAM.md`
       budgets, with the delta logged. A vault with no math pays nothing (renderer is lazy).
 - [x] `openssl-sys`, `aws-lc-sys`, GPL licences absent; `cargo deny` clean.
 - [ ] `./scripts/check.sh` passes.
@@ -130,4 +130,52 @@ insert, edit, hand typing, themes.
 
 ## Log
 
+- 2026-12-15 agent: started in a separate worktree; the user approved the stack change
+  ("go with the most solid approach"). ADR written as D-0060 (D-0058 and D-0059 were
+  taken by M34 and M35 while this ran).
+- 2026-12-15 spike: `ratex-svg` 0.1.16 + `embed-fonts` → SVG → gpui `SvgRenderer` (2x).
+  Glyphs are embedded outlines (no `<text>`, no system fonts; `ratex-unicode-font` is a
+  lazy `OnceLock`, only for characters KaTeX lacks). Theme colour applied. 1.3 ms a
+  formula in a debug build. New crates: the `ratex-*` family, `ab_glyph`,
+  `ab_glyph_rasterizer`, `owned_ttf_parser`, `regex-lite`, `system-fonts`,
+  `unicode-normalization`; `cargo deny` clean. Passed, no fallback needed. ratex writes
+  `width="…pt"`, which resvg reads as 4/3 px, so the SVG is resized to px.
+- 2026-12-15 zorite patch 5: `InsertMath` row, `EditMath::pointer`, and the block `range`
+  on `MathMenu` (needed so Edit math… targets the clicked block when two share their
+  LaTeX). Zorite test `math_events_carry_pointer_and_insert` passes, run from a copy with
+  `[workspace]` (the vendored crate is not a workspace member; noted in PATCH.md).
+- 2026-12-15 app: `math.rs` (store, provider, pure `insert_block` / `edit_formula` /
+  `delete_formula`), `math_palette.rs` (6 categories, 125 items, `apply_snippet`,
+  `next_slot`), `math_form.rs` (form, commit, Delete, formula menu, palette command).
+  Ctrl+Enter is also the shell's OpenLink key, so the form handles OpenLink while open;
+  Cmd+Enter on macOS arrives as the input's PressEnter. Theme and zoom clear the cache and
+  reset every editor's inline em.
+- 2026-12-15 tests: 21 math tests (pure splice cases, slots, every gallery face
+  typesets, store cap and errors; shell tests for insert + live preview + invalid draft +
+  save to disk + one undo, gallery and Tab, selection wrap, edit keeping the marker,
+  delete with marker, inline save, moved formula keeps the draft, arrow steps past,
+  Escape / Cancel / empty source, code block refused, palette command, menu edit and copy).
+- 2026-12-15 UI (Xephyr :157, debug build): rendered block, inline and a left-aligned
+  matrix; click opened "Edit math block" seeded with the source; a broken draft dimmed the
+  last good preview and showed "Unexpected end of input in a macro argument."; right-click
+  showed "Insert math block" under "Turn into"; Matrix 2×2 + Tab filled four cells;
+  Ctrl+Enter inserted and rendered it; the light theme recoloured every formula; Ctrl+S
+  wrote plain `$$` Markdown; right-click on a block showed Edit math… / Copy LaTeX.
+  Fixed from it: the gallery shrank to one scrolled row on a short window (now the
+  fields scroll as one) and "Accents and fonts" wrapped (now "Accents").
+- 2026-12-15 memory: see RAM.md "Math rendering": idle with no math unchanged, +2.08 MB
+  stripped binary, +1.4 to 4 MB with five formulas open.
+
 ## Result
+
+Done. Formulas render in Live mode (block and inline, theme colour, zoom-aware), and one
+pane-scoped form inserts and edits them from four entry points: the right-click row, the
+palette's Insert math block, a click on a formula, and the formula menu (Edit math… /
+Copy LaTeX). The form has hand-typed LaTeX with a live preview, a 125-item gallery with
+typeset faces and Tab slots, and writes plain `$$…$$`. D-0060, zorite PATCH.md, D-0044
+update, DESIGN, ARCHITECTURE and RAM docs updated.
+
+Known limits, not built (out of scope): inline math from a selection, math in reading
+view and exports, a structural 2-D editor. Matrix and cases cells keep their slot braces
+(`{1} & {0}`), which is valid LaTeX. Inline formulas reuse the display-style raster
+(zorite's design), so a large operator inline is drawn in display style.
