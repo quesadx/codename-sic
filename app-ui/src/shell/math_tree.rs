@@ -33,11 +33,21 @@ pub(super) enum Kind {
     Sub,
     /// `\name[opt]{…}{…}`; with `opt` the first slot is the bracketed index. `text`
     /// slots hold literal text, not math.
-    Cmd { name: String, opt: bool, text: bool },
+    Cmd {
+        name: String,
+        opt: bool,
+        text: bool,
+    },
     /// `\left( … \right)`.
-    Delim { left: String, right: String },
+    Delim {
+        left: String,
+        right: String,
+    },
     /// `\begin{name} … \end{name}`, cells row-major, `cols` per row.
-    Env { name: String, cols: usize },
+    Env {
+        name: String,
+        cols: usize,
+    },
 }
 
 /// Where the caret is: the slots walked from the root (`(node index, slot index)`) and
@@ -52,7 +62,10 @@ pub(super) struct Cursor {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Target {
     /// The atom at `index` in the row at `path`.
-    Atom { path: Vec<(usize, usize)>, index: usize },
+    Atom {
+        path: Vec<(usize, usize)>,
+        index: usize,
+    },
     /// An empty box.
     Slot { path: Vec<(usize, usize)> },
 }
@@ -69,12 +82,10 @@ fn cmd_spec(name: &str) -> Option<(usize, bool, bool)> {
         "frac" | "dfrac" | "tfrac" | "cfrac" | "binom" | "dbinom" | "tbinom" | "overset"
         | "underset" | "stackrel" => (2, false, false),
         "sqrt" => (1, true, false),
-        "hat" | "bar" | "vec" | "dot" | "ddot" | "tilde" | "widehat" | "widetilde"
-        | "overline" | "underline" | "overbrace" | "underbrace" | "overrightarrow"
-        | "overleftarrow" | "mathbb" | "mathcal" | "mathbf" | "mathrm" | "mathit" | "mathsf"
-        | "mathtt" | "mathfrak" | "boldsymbol" | "operatorname" | "cancel" | "boxed" => {
-            (1, false, false)
-        }
+        "hat" | "bar" | "vec" | "dot" | "ddot" | "tilde" | "widehat" | "widetilde" | "overline"
+        | "underline" | "overbrace" | "underbrace" | "overrightarrow" | "overleftarrow"
+        | "mathbb" | "mathcal" | "mathbf" | "mathrm" | "mathit" | "mathsf" | "mathtt"
+        | "mathfrak" | "boldsymbol" | "operatorname" | "cancel" | "boxed" => (1, false, false),
         "text" | "textrm" | "textbf" | "textit" | "textsf" | "texttt" | "mbox" => (1, false, true),
         _ => return None,
     })
@@ -106,13 +117,57 @@ fn is_grid_env(name: &str) -> bool {
 
 /// Symbols a `/` does not take into its numerator: operators, relations, arrows.
 const STOP_SYMS: &[&str] = &[
-    r"\pm", r"\mp", r"\times", r"\div", r"\cdot", r"\circ", r"\ast", r"\oplus", r"\otimes",
-    r"\cup", r"\cap", r"\setminus", r"\wedge", r"\vee", r"\neg", r"\neq", r"\leq", r"\geq",
-    r"\ll", r"\gg", r"\approx", r"\equiv", r"\sim", r"\simeq", r"\cong", r"\propto", r"\in",
-    r"\notin", r"\subset", r"\subseteq", r"\supset", r"\supseteq", r"\mid", r"\parallel",
-    r"\perp", r"\to", r"\leftarrow", r"\leftrightarrow", r"\longrightarrow", r"\mapsto",
-    r"\Rightarrow", r"\Leftarrow", r"\Leftrightarrow", r"\implies", r"\iff", r"\quad",
-    r"\qquad", r"\,", r"\;", r"\:", r"\!",
+    r"\pm",
+    r"\mp",
+    r"\times",
+    r"\div",
+    r"\cdot",
+    r"\circ",
+    r"\ast",
+    r"\oplus",
+    r"\otimes",
+    r"\cup",
+    r"\cap",
+    r"\setminus",
+    r"\wedge",
+    r"\vee",
+    r"\neg",
+    r"\neq",
+    r"\leq",
+    r"\geq",
+    r"\ll",
+    r"\gg",
+    r"\approx",
+    r"\equiv",
+    r"\sim",
+    r"\simeq",
+    r"\cong",
+    r"\propto",
+    r"\in",
+    r"\notin",
+    r"\subset",
+    r"\subseteq",
+    r"\supset",
+    r"\supseteq",
+    r"\mid",
+    r"\parallel",
+    r"\perp",
+    r"\to",
+    r"\leftarrow",
+    r"\leftrightarrow",
+    r"\longrightarrow",
+    r"\mapsto",
+    r"\Rightarrow",
+    r"\Leftarrow",
+    r"\Leftrightarrow",
+    r"\implies",
+    r"\iff",
+    r"\quad",
+    r"\qquad",
+    r"\,",
+    r"\;",
+    r"\:",
+    r"\!",
 ];
 
 /// Two typed characters Word's math autocorrect turns into one symbol.
@@ -263,7 +318,11 @@ impl Parser {
                 Token::Amp => row.push(Node::Raw("&".into())),
                 Token::NewRow => row.push(Node::Raw(r"\\".into())),
                 Token::Sup | Token::Sub => {
-                    let kind = if token == Token::Sup { Kind::Sup } else { Kind::Sub };
+                    let kind = if token == Token::Sup {
+                        Kind::Sup
+                    } else {
+                        Kind::Sub
+                    };
                     let slot = self.argument();
                     row.push(Node::Group(Group {
                         kind,
@@ -595,7 +654,13 @@ impl Writer<'_> {
         }
         let mut pending_caret = false;
         for (index, node) in row.iter().enumerate() {
-            let script = matches!(node, Node::Group(Group { kind: Kind::Sup | Kind::Sub, .. }));
+            let script = matches!(
+                node,
+                Node::Group(Group {
+                    kind: Kind::Sup | Kind::Sub,
+                    ..
+                })
+            );
             if self.caret_here(path, index) {
                 // A caret between a base and its script would steal the script; draw
                 // it after the scripts instead.
@@ -796,7 +861,10 @@ impl Formula {
                 pos: 0,
             },
         };
-        if self.row_at(&cursor.path).is_some_and(|row| cursor.pos <= row.len()) {
+        if self
+            .row_at(&cursor.path)
+            .is_some_and(|row| cursor.pos <= row.len())
+        {
             self.cursor = cursor;
         }
     }
@@ -848,7 +916,10 @@ impl Formula {
         };
         matches!(
             self.group_at(parent, index),
-            Some(Group { kind: Kind::Cmd { text: true, .. }, .. })
+            Some(Group {
+                kind: Kind::Cmd { text: true, .. },
+                ..
+            })
         )
     }
 
@@ -916,7 +987,9 @@ impl Formula {
             '/' => self.fraction(),
             '^' => self.script(Kind::Sup),
             '_' => self.script(Kind::Sub),
-            '{' | '}' | '%' | '#' | '&' | '$' => self.insert_nodes(vec![Node::Sym(format!("\\{ch}"))]),
+            '{' | '}' | '%' | '#' | '&' | '$' => {
+                self.insert_nodes(vec![Node::Sym(format!("\\{ch}"))])
+            }
             '~' => self.insert_nodes(vec![Node::Sym(r"\sim".into())]),
             ch => {
                 self.insert_nodes(vec![Node::Char(ch)]);
@@ -1029,7 +1102,12 @@ impl Formula {
             numerator.pop();
         }
         // Word drops the parentheses around a numerator: (a+b)/2.
-        if let [Node::Group(Group { kind: Kind::Delim { left, right }, slots })] = numerator.as_slice()
+        if let [
+            Node::Group(Group {
+                kind: Kind::Delim { left, right },
+                slots,
+            }),
+        ] = numerator.as_slice()
             && left == "("
             && right == ")"
         {
@@ -1047,7 +1125,9 @@ impl Formula {
             }),
         );
         let numerator_empty = matches!(&row[start], Node::Group(g) if g.slots[0].is_empty());
-        self.cursor.path.push((start, usize::from(!numerator_empty)));
+        self.cursor
+            .path
+            .push((start, usize::from(!numerator_empty)));
         self.cursor.pos = 0;
     }
 
@@ -1081,12 +1161,19 @@ impl Formula {
         self.cursor.pos = 0;
     }
 
+    pub(super) fn move_end(&mut self) {
+        self.cursor.pos = self.row_len();
+    }
+
     pub(super) fn move_right(&mut self) {
         let pos = self.cursor.pos;
         let len = self.row_len();
         if pos < len {
             let path = self.cursor.path.clone();
-            if self.group_at(&path, pos).is_some_and(|g| !g.slots.is_empty()) {
+            if self
+                .group_at(&path, pos)
+                .is_some_and(|g| !g.slots.is_empty())
+            {
                 self.cursor.path.push((pos, 0));
                 self.cursor.pos = 0;
             } else {
@@ -1097,7 +1184,9 @@ impl Formula {
         let Some((index, slot)) = self.cursor.path.pop() else {
             return;
         };
-        let slots = self.group_at(&self.cursor.path, index).map_or(0, |g| g.slots.len());
+        let slots = self
+            .group_at(&self.cursor.path, index)
+            .map_or(0, |g| g.slots.len());
         if slot + 1 < slots {
             self.cursor.path.push((index, slot + 1));
             self.cursor.pos = 0;
@@ -1110,7 +1199,10 @@ impl Formula {
         let pos = self.cursor.pos;
         if pos > 0 {
             let path = self.cursor.path.clone();
-            if let Some(group) = self.group_at(&path, pos - 1).filter(|g| !g.slots.is_empty()) {
+            if let Some(group) = self
+                .group_at(&path, pos - 1)
+                .filter(|g| !g.slots.is_empty())
+            {
                 let last = group.slots.len() - 1;
                 let len = group.slots[last].len();
                 self.cursor.path.push((pos - 1, last));
@@ -1209,10 +1301,11 @@ impl Formula {
         let here = key(&self.cursor.path, self.cursor.pos);
         let slots = self.all_slots();
         let pick = if back {
-            slots
-                .iter()
-                .rev()
-                .find(|path| key(path, 0) < here && **path != self.cursor.path && !self.cursor.path.starts_with(path))
+            slots.iter().rev().find(|path| {
+                key(path, 0) < here
+                    && **path != self.cursor.path
+                    && !self.cursor.path.starts_with(path)
+            })
         } else {
             slots.iter().find(|path| key(path, 0) > here)
         };
@@ -1462,19 +1555,52 @@ mod tests {
     #[test]
     fn arrows_enter_and_leave_structures() {
         let mut f = Formula::parse(r"a\frac{b}{c}d");
-        f.cursor = Cursor { path: vec![], pos: 1 };
+        f.cursor = Cursor {
+            path: vec![],
+            pos: 1,
+        };
         f.move_right();
-        assert_eq!(f.cursor, Cursor { path: vec![(1, 0)], pos: 0 });
+        assert_eq!(
+            f.cursor,
+            Cursor {
+                path: vec![(1, 0)],
+                pos: 0
+            }
+        );
         f.move_right();
         f.move_right();
-        assert_eq!(f.cursor, Cursor { path: vec![(1, 1)], pos: 0 });
+        assert_eq!(
+            f.cursor,
+            Cursor {
+                path: vec![(1, 1)],
+                pos: 0
+            }
+        );
         f.move_right();
         f.move_right();
-        assert_eq!(f.cursor, Cursor { path: vec![], pos: 2 });
+        assert_eq!(
+            f.cursor,
+            Cursor {
+                path: vec![],
+                pos: 2
+            }
+        );
         f.move_left();
-        assert_eq!(f.cursor, Cursor { path: vec![(1, 1)], pos: 1 });
+        assert_eq!(
+            f.cursor,
+            Cursor {
+                path: vec![(1, 1)],
+                pos: 1
+            }
+        );
         assert!(f.move_vertical(false));
-        assert_eq!(f.cursor, Cursor { path: vec![(1, 0)], pos: 1 });
+        assert_eq!(
+            f.cursor,
+            Cursor {
+                path: vec![(1, 0)],
+                pos: 1
+            }
+        );
     }
 
     #[test]
@@ -1487,7 +1613,11 @@ mod tests {
         let mut f = typed("1/2");
         f.move_right();
         f.backspace();
-        assert_eq!(f.cursor.path, vec![(0, 1)], "a full fraction is stepped into");
+        assert_eq!(
+            f.cursor.path,
+            vec![(0, 1)],
+            "a full fraction is stepped into"
+        );
         f.backspace();
         f.backspace();
         f.backspace();
@@ -1506,7 +1636,13 @@ mod tests {
             panic!("a matrix");
         };
         assert_eq!(group.slots.len(), 9);
-        assert_eq!(group.kind, Kind::Env { name: "pmatrix".into(), cols: 3 });
+        assert_eq!(
+            group.kind,
+            Kind::Env {
+                name: "pmatrix".into(),
+                cols: 3
+            }
+        );
         assert!(f.grid_edit(GridEdit::RemoveRow));
         assert!(f.grid_edit(GridEdit::RemoveColumn));
         let Node::Group(group) = &f.root[0] else {
@@ -1529,7 +1665,10 @@ mod tests {
         ] {
             let latex = Formula::parse(source).latex();
             assert_eq!(Formula::parse(&latex).latex(), latex, "{source}");
-            assert!(ratex_parser::parser::parse(&latex).is_ok(), "{source} -> {latex}");
+            assert!(
+                ratex_parser::parser::parse(&latex).is_ok(),
+                "{source} -> {latex}"
+            );
         }
         assert_eq!(Formula::parse(r"\text{if } x").latex(), r"\text{if }x");
     }
@@ -1545,9 +1684,15 @@ mod tests {
         assert!(ratex_parser::parser::parse(&hit).is_ok(), "{hit}");
         assert!(targets.iter().any(|t| matches!(t, Target::Slot { .. })));
         let mut f = typed("x^2");
-        f.cursor = Cursor { path: vec![], pos: 1 };
+        f.cursor = Cursor {
+            path: vec![],
+            pos: 1,
+        };
         let visual = f.visual_latex(true, "|", r"\square");
-        assert!(visual.starts_with("x^"), "the caret does not split base and script: {visual}");
+        assert!(
+            visual.starts_with("x^"),
+            "the caret does not split base and script: {visual}"
+        );
     }
 
     fn arb_row(depth: u32) -> impl Strategy<Value = Row> {
@@ -1562,16 +1707,30 @@ mod tests {
             let row = prop::collection::vec(inner, 0..3);
             prop_oneof![
                 (row.clone(), row.clone()).prop_map(|(a, b)| Node::Group(Group {
-                    kind: Kind::Cmd { name: "frac".into(), opt: false, text: false },
+                    kind: Kind::Cmd {
+                        name: "frac".into(),
+                        opt: false,
+                        text: false
+                    },
                     slots: vec![a, b],
                 })),
                 row.clone().prop_map(|a| Node::Group(Group {
-                    kind: Kind::Cmd { name: "sqrt".into(), opt: false, text: false },
+                    kind: Kind::Cmd {
+                        name: "sqrt".into(),
+                        opt: false,
+                        text: false
+                    },
                     slots: vec![a],
                 })),
-                row.clone().prop_map(|a| Node::Group(Group { kind: Kind::Brace, slots: vec![a] })),
+                row.clone().prop_map(|a| Node::Group(Group {
+                    kind: Kind::Brace,
+                    slots: vec![a]
+                })),
                 prop::collection::vec(row, 4).prop_map(|cells| Node::Group(Group {
-                    kind: Kind::Env { name: "pmatrix".into(), cols: 2 },
+                    kind: Kind::Env {
+                        name: "pmatrix".into(),
+                        cols: 2
+                    },
                     slots: cells,
                 })),
             ]

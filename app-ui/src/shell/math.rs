@@ -13,6 +13,7 @@ use gpui_kit::{App, Global, RenderImage, Rgba, SvgRenderer};
 use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
 use ratex_svg::{SvgOptions, render_to_svg};
 use ratex_types::color::Color;
+use ratex_types::display_item::{DisplayItem, DisplayList};
 use ratex_types::math_style::MathStyle;
 use zorite_editor::EditorState;
 
@@ -100,6 +101,11 @@ pub(super) fn install_math_provider(editor: &mut EditorState, cx: &mut App) {
 }
 
 impl MathStore {
+    /// The em formulas are typeset at, in logical px.
+    pub(super) fn em(&self) -> f32 {
+        self.look.get().em
+    }
+
     /// The typeset formula, or the reason it cannot be typeset (for the form).
     pub(super) fn render(&self, latex: &str, renderer: &SvgRenderer) -> Result<Typeset, String> {
         if let Some(hit) = self.cache.borrow().get(latex) {
@@ -143,14 +149,7 @@ pub(super) fn typeset_svg(
             MAX_SOURCE / 1024
         ));
     }
-    let ast = ratex_parser::parser::parse(latex).map_err(|error| sentence(&error.message))?;
-    let [r, g, b, a] = rgba;
-    let options = LayoutOptions::default()
-        .with_style(MathStyle::Display)
-        .with_color(Color::new(r, g, b, a));
-    let laid_out = layout(&ast, &options);
-    validate_layout(&laid_out).map_err(|error| sentence(&error))?;
-    let list = to_display_list(&laid_out);
+    let list = display_list(latex, rgba)?;
     let em = f64::from(em);
     let width = list.width * em + 2.0 * PAD;
     let height = (list.height + list.depth) * em + 2.0 * PAD;
@@ -170,6 +169,80 @@ pub(super) fn typeset_svg(
     // ratex sizes the document in `pt`, which resvg reads as 4/3 px; size it in px.
     let svg = svg.replacen("pt\"", "\"", 2);
     Ok((svg, width as f32, height as f32))
+}
+
+/// Lay `latex` out as display math in `rgba`.
+fn display_list(latex: &str, rgba: [f32; 4]) -> Result<DisplayList, String> {
+    let ast = ratex_parser::parser::parse(latex).map_err(|error| sentence(&error.message))?;
+    let [r, g, b, a] = rgba;
+    let options = LayoutOptions::default()
+        .with_style(MathStyle::Display)
+        .with_color(Color::new(r, g, b, a));
+    let laid_out = layout(&ast, &options);
+    validate_layout(&laid_out).map_err(|error| sentence(&error))?;
+    Ok(to_display_list(&laid_out))
+}
+
+/// Which atom of a hit-test layout (see `math_tree::Formula::hit_latex`, atom `n` drawn
+/// in colour `#n`) is nearest the point `(x, y)`, in logical px of a formula typeset at
+/// `em`; and whether the point is right of the atom's middle.
+pub(super) fn hit_test(latex: &str, em: f32, x: f32, y: f32) -> Option<(usize, bool)> {
+    let list = display_list(latex, [0.0, 0.0, 0.0, 1.0]).ok()?;
+    let em = f64::from(em);
+    let (x, y) = ((f64::from(x) - PAD) / em, (f64::from(y) - PAD) / em);
+    // shortcut: glyph boxes are estimated from the origin and scale, not the font's
+    // metrics, which is close enough to pick the nearest atom; upgrade if clicks between
+    // wide glyphs land on the wrong one.
+    let boxes = list.items.iter().map(|item| match item {
+        DisplayItem::GlyphPath {
+            x, y, scale, color, ..
+        } => (
+            *color,
+            *x,
+            *y - 0.7 * scale,
+            *x + 0.55 * scale,
+            *y + 0.2 * scale,
+        ),
+        DisplayItem::Line {
+            x,
+            y,
+            width,
+            thickness,
+            color,
+            ..
+        } => (
+            *color,
+            *x,
+            *y - thickness - 0.15,
+            *x + width,
+            *y + thickness + 0.15,
+        ),
+        DisplayItem::Rect {
+            x,
+            y,
+            width,
+            height,
+            color,
+        } => (*color, *x, *y, *x + width, *y + height),
+        DisplayItem::Path { x, y, color, .. } => (*color, *x, *y - 0.8, *x + 0.5, *y + 0.2),
+    });
+    let mut best: Option<(f64, f64, usize, bool)> = None;
+    for (color, x0, y0, x1, y1) in boxes {
+        let byte = |channel: f32| (channel * 255.0).round().clamp(0.0, 255.0) as usize;
+        let id = (byte(color.r) << 16) | (byte(color.g) << 8) | byte(color.b);
+        if id == 0 {
+            continue;
+        }
+        let dx = (x0 - x).max(x - x1).max(0.0);
+        let dy = (y0 - y).max(y - y1).max(0.0);
+        let distance = dx.hypot(dy);
+        let area = (x1 - x0) * (y1 - y0);
+        let after = x > (x0 + x1) / 2.0;
+        if best.is_none_or(|(d, a, _, _)| distance < d || (distance == d && area < a)) {
+            best = Some((distance, area, id - 1, after));
+        }
+    }
+    best.map(|(_, _, index, after)| (index, after))
 }
 
 /// A note edit: replace `range` with `text`, then put the caret at `caret`.
@@ -349,6 +422,22 @@ mod tests {
                 .expect_err("an error")
                 .contains("KB")
         );
+    }
+
+    #[test]
+    fn a_click_finds_the_box_under_it() {
+        use super::super::math_tree::{Formula, Target};
+        let mut formula = Formula::default();
+        formula.insert_latex(r"\frac{}{}");
+        let (latex, targets) = formula.hit_latex();
+        let (svg_w, svg_h) = typeset_svg(&latex, INK, 20.0)
+            .map(|(_, w, h)| (w, h))
+            .expect("typesets");
+        // The top half of a fraction is its numerator box, the bottom half the denominator.
+        let top = hit_test(&latex, 20.0, svg_w / 2.0, svg_h * 0.25).expect("hit");
+        let bottom = hit_test(&latex, 20.0, svg_w / 2.0, svg_h * 0.8).expect("hit");
+        assert_eq!(targets[top.0], Target::Slot { path: vec![(0, 0)] });
+        assert_eq!(targets[bottom.0], Target::Slot { path: vec![(0, 1)] });
     }
 
     #[test]

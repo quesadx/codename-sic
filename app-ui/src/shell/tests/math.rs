@@ -55,6 +55,17 @@ fn type_in(handle: AnyWindowHandle, text: &str, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
+/// Click into the LaTeX box, as someone who types the source does.
+fn open_source(handle: AnyWindowHandle, cx: &mut TestAppContext) {
+    click(handle, "math-form-source", cx);
+}
+
+fn keys(handle: AnyWindowHandle, keys: &[&str], cx: &mut TestAppContext) {
+    for key in keys {
+        press(handle, key, cx);
+    }
+}
+
 fn press(handle: AnyWindowHandle, key: &str, cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -115,6 +126,7 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
         Some("Preview, empty")
     );
 
+    open_source(handle, cx);
     type_in(handle, r"\frac{a}{b}", cx);
     assert_eq!(
         label(handle, "math-form-preview", cx).as_deref(),
@@ -158,6 +170,7 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
 fn the_gallery_inserts_slots_and_tab_walks_them(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note("", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -194,6 +207,7 @@ fn the_gallery_inserts_slots_and_tab_walks_them(cx: &mut TestAppContext) {
 fn a_selection_is_wrapped_by_a_structure(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note("", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
     type_in(handle, "x+1", cx);
     press(handle, "secondary-a", cx);
     cx.update_window(handle, |_, window, cx| {
@@ -216,6 +230,7 @@ fn clicking_a_formula_edits_it_in_place_and_keeps_its_marker(cx: &mut TestAppCon
     );
     assert_eq!(form_source(&shell, cx).as_deref(), Some("x^2"));
 
+    open_source(handle, cx);
     press(handle, "secondary-a", cx);
     type_in(handle, "y^3", cx);
     click(handle, "math-form-save", cx);
@@ -253,6 +268,7 @@ fn an_inline_formula_saves_back_as_one_dollar_span(cx: &mut TestAppContext) {
         label(handle, "math-form", cx).as_deref(),
         Some("Edit inline formula")
     );
+    open_source(handle, cx);
     press(handle, "secondary-a", cx);
     type_in(handle, r"\pi r^2", cx);
     press(handle, "ctrl-enter", cx);
@@ -266,6 +282,7 @@ fn a_formula_that_moved_keeps_the_draft(cx: &mut TestAppContext) {
     // Another edit removes the formula while the form is open.
     let editor = cx.update(|cx| active_editor(shell.read(cx)));
     cx.update(|cx| editor.update(cx, |editor, cx| editor.set_text("gone", cx)));
+    open_source(handle, cx);
     press(handle, "secondary-a", cx);
     type_in(handle, "z", cx);
     click(handle, "math-form-save", cx);
@@ -289,6 +306,7 @@ fn arrowing_into_a_formula_opens_nothing(cx: &mut TestAppContext) {
 fn escape_and_cancel_drop_the_draft_and_empty_source_cannot_commit(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note("Note", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
     press(handle, "ctrl-enter", cx);
     assert!(
         cx.update(|cx| shell.read(cx).math_form.is_some()),
@@ -298,6 +316,7 @@ fn escape_and_cancel_drop_the_draft_and_empty_source_cannot_commit(cx: &mut Test
     assert!(cx.update(|cx| shell.read(cx).math_form.is_none()));
 
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
     type_in(handle, "x", cx);
     click(handle, "math-form-cancel", cx);
     assert!(cx.update(|cx| shell.read(cx).math_form.is_none()));
@@ -318,6 +337,7 @@ fn insert_inside_a_code_block_is_refused(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note(text, cx);
     set_caret(&shell, 6, cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
     type_in(handle, "x", cx);
     press(handle, "ctrl-enter", cx);
     let status = label(handle, "math-form-status", cx).expect("status");
@@ -409,4 +429,141 @@ fn the_editor_typesets_formulas_through_the_store(cx: &mut TestAppContext) {
             }
         }
     });
+}
+
+fn source(shell: &Entity<Shell>, cx: &mut TestAppContext) -> String {
+    form_source(shell, cx).expect("form open")
+}
+
+#[gpui_kit::test]
+fn typing_in_the_visual_editor_builds_a_fraction_without_latex(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    let focused = cx
+        .update_window(handle, |_, window, cx| {
+            let shell = shell.read(cx);
+            shell
+                .math_form
+                .as_ref()
+                .is_some_and(|form| form.visual_focus.is_focused(window))
+        })
+        .expect("focus");
+    assert!(focused, "Insert opens on the visual editor");
+
+    keys(handle, &["1", "/", "2"], cx);
+    assert_eq!(source(&shell, cx), r"\frac{1}{2}");
+    assert_eq!(
+        label(handle, "math-form-preview", cx).as_deref(),
+        Some("Preview")
+    );
+    keys(handle, &["right", "+", "x", "^", "2"], cx);
+    assert_eq!(source(&shell, cx), r"\frac{1}{2}+x^2");
+    keys(handle, &["right", "<", "="], cx);
+    assert_eq!(source(&shell, cx), r"\frac{1}{2}+x^2\leq");
+
+    press(handle, "ctrl-enter", cx);
+    assert_eq!(note_text(&shell, cx), "$$\n\\frac{1}{2}+x^2\\leq\n$$\n");
+}
+
+#[gpui_kit::test]
+fn a_gallery_structure_fills_box_by_box(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("math-tab-structures", 0usize), cx);
+    })
+    .expect("fraction");
+    cx.run_until_parked();
+    assert_eq!(source(&shell, cx), r"\frac{}{}");
+    keys(handle, &["a", "down", "b", "right", "="], cx);
+    assert_eq!(source(&shell, cx), r"\frac{a}{b}=");
+    // Backspace on a full structure steps in; emptied, the structure goes.
+    keys(handle, &["backspace", "backspace"], cx);
+    assert_eq!(source(&shell, cx), r"\frac{a}{b}");
+    keys(handle, &["backspace"], cx);
+    assert_eq!(source(&shell, cx), r"\frac{a}{}");
+    keys(handle, &["backspace", "backspace", "backspace"], cx);
+    assert_eq!(source(&shell, cx), "");
+}
+
+#[gpui_kit::test]
+fn a_matrix_grows_and_shrinks(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Matrix 2×2.
+        window.click(("math-tab-structures", 15usize), cx);
+    })
+    .expect("matrix");
+    cx.run_until_parked();
+    keys(handle, &["1"], cx);
+    click(handle, "math-grid-add-column", cx);
+    click(handle, "math-grid-add-row", cx);
+    let rows = |text: &str| text.matches("\\\\").count() + 1;
+    let cells_in_first_row = |text: &str| {
+        text.lines()
+            .nth(1)
+            .map_or(0, |line| line.matches('&').count() + 1)
+    };
+    let text = source(&shell, cx);
+    assert_eq!((rows(&text), cells_in_first_row(&text)), (3, 3), "{text}");
+    press(handle, "enter", cx);
+    assert_eq!(rows(&source(&shell, cx)), 4, "Enter adds a row");
+    click(handle, "math-grid-remove-row", cx);
+    click(handle, "math-grid-remove-row", cx);
+    click(handle, "math-grid-remove-column", cx);
+    let text = source(&shell, cx);
+    assert_eq!((rows(&text), cells_in_first_row(&text)), (2, 2), "{text}");
+    assert!(text.starts_with("\\begin{pmatrix}\n"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_click_on_a_box_puts_the_caret_there(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    keys(handle, &["/"], cx);
+    let (width, height) = cx.update(|cx| {
+        let shell = shell.read(cx);
+        let form = shell.math_form.as_ref().expect("form");
+        let typeset = form.preview.as_ref().expect("typeset");
+        let fit = form.image_fit.get();
+        (typeset.width * fit, typeset.height * fit)
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click_at(
+            "math-form-preview-image",
+            point(px(width / 2.0), px(height * 0.8)),
+            cx,
+        );
+    })
+    .expect("click the denominator");
+    cx.run_until_parked();
+    keys(handle, &["7"], cx);
+    assert_eq!(source(&shell, cx), r"\frac{}{7}");
+}
+
+#[gpui_kit::test]
+fn the_source_and_the_visual_editor_stay_in_sync(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    keys(handle, &["\\", "a", "l", "p", "h", "a", "space"], cx);
+    assert_eq!(source(&shell, cx), r"\alpha");
+
+    open_source(handle, cx);
+    type_in(handle, "+x^2", cx);
+    let root = cx.update(|cx| {
+        shell
+            .read(cx)
+            .math_form
+            .as_ref()
+            .map(|form| form.formula.latex())
+    });
+    assert_eq!(root.as_deref(), Some(r"\alpha+x^2"), "the source re-parses");
+
+    click(handle, "math-form-preview", cx);
+    keys(handle, &["end", "-", "1"], cx);
+    assert_eq!(source(&shell, cx), r"\alpha+x^2-1");
 }

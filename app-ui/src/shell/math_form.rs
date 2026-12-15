@@ -1,17 +1,24 @@
-//! The math form: type LaTeX or build it from the gallery, with a live typeset
-//! preview. A pane-scoped form over the note (D-0060); it writes plain `$$…$$`
-//! Markdown through the note's editor, so undo and saving work as for typing.
+//! The math form: build a formula in the typeset view (Word-style boxes) or type its
+//! LaTeX, the two kept in sync, with a gallery of structures and symbols. A pane-scoped
+//! form over the note (D-0060); it writes plain `$$…$$` Markdown through the note's
+//! editor, so undo and saving work as for typing.
 
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
 
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::input::{IndentInline, InputEvent, Textarea, TextareaState};
-use gpui_kit::{ClipboardItem, DismissEvent, ObjectFit, Point, anchored, deferred, img};
+use gpui_kit::{
+    Bounds, ClipboardItem, DismissEvent, MouseButton, MouseDownEvent, ObjectFit, Point, Rgba,
+    anchored, canvas, deferred, img,
+};
 use zorite_editor::MathAlign;
 
 use super::dialogs::dialog_footer;
 use super::math::{self, Typeset};
 use super::math_palette::{self, Category, Item};
+use super::math_tree::{Formula, GridEdit};
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
@@ -33,6 +40,16 @@ pub(super) struct MathForm {
     pub(super) editor: Entity<EditorState>,
     pub(super) target: MathTarget,
     pub(super) input: Entity<TextareaState>,
+    /// The visual editor's tree; the source box is its LaTeX.
+    pub(super) formula: Formula,
+    pub(super) visual_focus: FocusHandle,
+    /// The visual editor was used last, so it shows its caret and takes the gallery.
+    pub(super) visual_active: bool,
+    /// The source the tree last wrote, so its own echo is not parsed back.
+    synced: String,
+    /// Where the typeset image was painted and its scale, for mapping a click.
+    image_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(super) image_fit: Rc<Cell<f32>>,
     pub(super) category: Category,
     /// The last source that typeset, kept (dimmed) while the draft is invalid.
     pub(super) preview: Option<Typeset>,
@@ -69,20 +86,35 @@ impl Shell {
         };
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
-                .auto_grow(3, 10)
+                .auto_grow(2, 8)
                 .placeholder(r"\frac{a}{b}")
                 .default_value(source.clone())
         });
         let end = source.len();
-        input.update(cx, |input, cx| {
-            input.set_selected_range(end..end, cx);
-            input.focus(window, cx);
-        });
+        input.update(cx, |input, cx| input.set_selected_range(end..end, cx));
+        let visual_focus = cx.focus_handle();
+        window.focus(&visual_focus, cx);
         let events = vec![cx.subscribe_in(
             &input,
             window,
-            |shell, _, event: &InputEvent, window, cx| match event {
-                InputEvent::Change => shell.refresh_math_preview(cx),
+            |shell, input, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    let value = input.read(cx).value().to_string();
+                    if let Some(form) = &mut shell.math_form
+                        && form.synced != value
+                    {
+                        form.formula = Formula::parse(&value);
+                        form.synced = value;
+                        form.visual_active = false;
+                    }
+                    shell.refresh_math_preview(cx);
+                }
+                InputEvent::Focus => {
+                    if let Some(form) = &mut shell.math_form {
+                        form.visual_active = false;
+                    }
+                    shell.refresh_math_preview(cx);
+                }
                 InputEvent::PressEnter {
                     secondary: true, ..
                 } => shell.commit_math_form(window, cx),
@@ -93,6 +125,12 @@ impl Shell {
             editor,
             target,
             input,
+            formula: Formula::parse(&source),
+            visual_focus,
+            visual_active: true,
+            synced: source,
+            image_bounds: Rc::default(),
+            image_fit: Rc::new(Cell::new(1.0)),
             category: Category::default(),
             preview: None,
             error: None,
@@ -157,27 +195,159 @@ impl Shell {
         self.refresh_math_preview(cx);
     }
 
+    /// Retypeset the visual editor and check the source. A source that does not
+    /// typeset keeps the last good picture, dimmed, with the reason under it.
     fn refresh_math_preview(&mut self, cx: &mut Context<Self>) {
         let store = math::store(cx);
         let renderer = cx.svg_renderer();
+        let accent = hex(crate::theme::accent(cx.theme()));
+        let muted = hex(cx.theme().muted_foreground);
         let Some(form) = &mut self.math_form else {
             return;
         };
         let source = form.input.read(cx).value();
         form.message = None;
-        if source.trim().is_empty() {
-            form.preview = None;
-            form.error = None;
+        form.error = if source.trim().is_empty() {
+            None
         } else {
-            match store.render(&source, &renderer) {
-                Ok(typeset) => {
-                    form.preview = Some(typeset);
-                    form.error = None;
-                }
-                Err(error) => form.error = Some(error),
-            }
+            store.render(&source, &renderer).err()
+        };
+        let caret =
+            format!(r"\mathrlap{{\textcolor{{{accent}}}{{\rule[-0.3em]{{0.07em}}{{1.25em}}}}}}");
+        let empty = format!(r"\textcolor{{{muted}}}{{\square}}");
+        let visual = form
+            .formula
+            .visual_latex(form.visual_active, &caret, &empty);
+        if let Ok(typeset) = store.render(&visual, &renderer) {
+            form.preview = Some(typeset);
         }
         cx.notify();
+    }
+
+    /// An edit in the visual editor: apply it, write the LaTeX into the source box.
+    pub(super) fn math_visual(
+        &mut self,
+        edit: impl FnOnce(&mut Formula),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(form) = &mut self.math_form else {
+            return;
+        };
+        edit(&mut form.formula);
+        form.visual_active = true;
+        let latex = form.formula.latex();
+        if latex != form.synced {
+            form.synced = latex.clone();
+            let end = latex.len();
+            form.input.update(cx, |input, cx| {
+                input.replace_all(latex, window, cx);
+                input.set_selected_range(end..end, cx);
+            });
+        }
+        let focus = form.visual_focus.clone();
+        window.focus(&focus, cx);
+        self.refresh_math_preview(cx);
+    }
+
+    /// Keys in the visual editor. Returns whether the key was used.
+    fn math_visual_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.control || modifiers.platform || modifiers.alt {
+            return false;
+        }
+        let in_grid = self
+            .math_form
+            .as_ref()
+            .is_some_and(|form| form.formula.in_grid());
+        match keystroke.key.as_str() {
+            "home" => self.math_visual(|f| f.cursor.pos = 0, window, cx),
+            "end" => self.math_visual(Formula::move_end, window, cx),
+            "left" => self.math_visual(Formula::move_left, window, cx),
+            "right" => self.math_visual(Formula::move_right, window, cx),
+            "up" => self.math_visual(
+                |f| {
+                    f.move_vertical(false);
+                },
+                window,
+                cx,
+            ),
+            "down" => self.math_visual(
+                |f| {
+                    f.move_vertical(true);
+                },
+                window,
+                cx,
+            ),
+            "tab" => self.math_visual(
+                |f| {
+                    f.next_box(modifiers.shift);
+                },
+                window,
+                cx,
+            ),
+            "backspace" => self.math_visual(Formula::backspace, window, cx),
+            "delete" => self.math_visual(Formula::delete, window, cx),
+            "enter" if in_grid => self.math_visual(
+                |f| {
+                    f.grid_edit(GridEdit::AddRow);
+                },
+                window,
+                cx,
+            ),
+            "escape" | "enter" => return false,
+            _ => match keystroke.key_char.as_deref() {
+                // shortcut: typed characters come from key events, not the platform's
+                // input method, so dead keys and IME composition do not reach the
+                // visual editor; upgrade by giving it an InputHandler when needed.
+                Some(text) if !text.is_empty() => {
+                    let text = text.to_owned();
+                    self.math_visual(|f| text.chars().for_each(|ch| f.type_char(ch)), window, cx);
+                }
+                _ => return false,
+            },
+        }
+        true
+    }
+
+    /// A click in the typeset formula puts the caret in the box or beside the atom
+    /// under it.
+    fn math_visual_click(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let em = math::store(cx).em();
+        let Some(form) = &self.math_form else {
+            return;
+        };
+        let Some(bounds) = form.image_bounds.get() else {
+            self.math_visual(|_| {}, window, cx);
+            return;
+        };
+        let fit = form.image_fit.get().max(0.01);
+        let x = f32::from(position.x - bounds.origin.x) / fit;
+        let y = f32::from(position.y - bounds.origin.y) / fit;
+        let (latex, targets) = form.formula.hit_latex();
+        let hit = math::hit_test(&latex, em, x, y);
+        self.math_visual(
+            |f| {
+                if let Some((index, after)) = hit
+                    && let Some(target) = targets.get(index)
+                {
+                    f.place(target, after);
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     /// Put a gallery item into the source at its caret or over its selection.
@@ -190,6 +360,11 @@ impl Shell {
         let Some(form) = &self.math_form else {
             return;
         };
+        if form.visual_active {
+            let latex = item.latex;
+            self.math_visual(|f| f.insert_latex(latex), window, cx);
+            return;
+        }
         form.input.update(cx, |input, cx| {
             let text = input.value();
             let (next, caret) =
@@ -224,7 +399,12 @@ impl Shell {
     ) {
         if let Some(form) = &mut self.math_form {
             form.category = category;
-            form.input.update(cx, |input, cx| input.focus(window, cx));
+            if form.visual_active {
+                let focus = form.visual_focus.clone();
+                window.focus(&focus, cx);
+            } else {
+                form.input.update(cx, |input, cx| input.focus(window, cx));
+            }
         }
         cx.notify();
     }
@@ -419,14 +599,33 @@ impl Shell {
         // The preview never grows past the form: wide formulas shrink to fit.
         let preview_max_w = rem * (scale::DIALOG - 2.0);
         let preview_max_h = rem * 8.0;
+        // The visual editor: the typeset formula with its caret and boxes. It never
+        // grows past the form; wide formulas shrink to fit.
+        let focused = form.visual_focus.is_focused(window);
+        let accent = crate::theme::accent(cx.theme());
+        let bounds_cell = form.image_bounds.clone();
         let preview = div()
             .id("math-form-preview")
             .test_support()
+            .role(Role::TextInput)
             .aria_label(match (&form.preview, &form.error) {
                 (_, Some(error)) => format!("Preview, not updated: {error}"),
-                (Some(_), None) => "Preview".to_owned(),
-                (None, None) => "Preview, empty".to_owned(),
+                _ if form.formula.root.is_empty() => "Preview, empty".to_owned(),
+                _ => "Preview".to_owned(),
             })
+            .track_focus(&form.visual_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.math_visual_key(event, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.math_visual_click(event.position, window, cx);
+                }),
+            )
+            .cursor_text()
             .flex()
             .items_center()
             .justify_center()
@@ -435,20 +634,34 @@ impl Shell {
             .p_2()
             .overflow_hidden()
             .border_1()
-            .border_color(border)
+            .border_color(if focused { accent } else { border })
             .bg(background)
             .map(|area| match &form.preview {
                 Some(typeset) => {
                     let fit = (f32::from(preview_max_w) / typeset.width)
                         .min(f32::from(preview_max_h) / typeset.height)
                         .min(1.0);
+                    form.image_fit.set(fit);
                     area.child(
-                        img(typeset.image.clone())
-                            .id("math-form-preview-image")
-                            .w(px(typeset.width * fit))
-                            .h(px(typeset.height * fit))
-                            .object_fit(ObjectFit::Contain)
-                            .when(form.error.is_some(), |image| image.opacity(0.35)),
+                        div()
+                            .relative()
+                            .child(
+                                img(typeset.image.clone())
+                                    .id("math-form-preview-image")
+                                    .w(px(typeset.width * fit))
+                                    .h(px(typeset.height * fit))
+                                    .object_fit(ObjectFit::Contain)
+                                    .when(form.error.is_some(), |image| image.opacity(0.35))
+                                    .test_support(),
+                            )
+                            .child(
+                                canvas(
+                                    move |bounds, _, _| bounds_cell.set(Some(bounds)),
+                                    |_, _, _, _| {},
+                                )
+                                .absolute()
+                                .inset_0(),
+                            ),
                     )
                 }
                 None => area.child(
@@ -480,10 +693,54 @@ impl Shell {
                     .aria_label(text.clone())
                     .text_color(color)
                     .child(text),
+                None if form.visual_active => line.text_color(muted).child(format!(
+                    "Type to fill the boxes: / fraction, ^ power, _ index, \\name then Space for a symbol. Tab moves on. {commit_key} saves."
+                )),
                 None => line.text_color(muted).child(format!(
                     "Tab moves to the next empty box. {commit_key} saves."
                 )),
             });
+
+        // Rows and columns for the matrix, cases or aligned block the caret is in.
+        let grid_bar = form.formula.in_grid().then(|| {
+            let button = |id: &'static str, label: &'static str, edit: GridEdit| {
+                Button::new(id)
+                    .label(label)
+                    .ghost()
+                    .small()
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.math_visual(
+                            |f| {
+                                f.grid_edit(edit);
+                            },
+                            window,
+                            cx,
+                        );
+                    }))
+            };
+            div()
+                .id("math-form-grid")
+                .test_support()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .child(button("math-grid-add-row", "Add row", GridEdit::AddRow))
+                .child(button(
+                    "math-grid-add-column",
+                    "Add column",
+                    GridEdit::AddColumn,
+                ))
+                .child(button(
+                    "math-grid-remove-row",
+                    "Remove row",
+                    GridEdit::RemoveRow,
+                ))
+                .child(button(
+                    "math-grid-remove-column",
+                    "Remove column",
+                    GridEdit::RemoveColumn,
+                ))
+        });
 
         let tabs = div()
             .id("math-form-tabs")
@@ -642,11 +899,28 @@ impl Shell {
                                         .flex_col()
                                         .gap_2()
                                         .child(DialogTitle::new().child(title))
+                                        .child(preview)
+                                        .children(grid_bar)
                                         .child(
                                             div()
                                                 .id("math-form-source")
                                                 .test_support()
                                                 .flex_shrink_0()
+                                                // A click into the source makes it the
+                                                // gallery's target (the input's own focus
+                                                // event does not reach the form).
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(
+                                                        |this, _: &MouseDownEvent, _, cx| {
+                                                            if let Some(form) = &mut this.math_form
+                                                            {
+                                                                form.visual_active = false;
+                                                            }
+                                                            this.refresh_math_preview(cx);
+                                                        },
+                                                    ),
+                                                )
                                                 .font_family(mono)
                                                 .child(
                                                     Textarea::new(&form.input)
@@ -654,7 +928,6 @@ impl Shell {
                                                         .text_sm(),
                                                 ),
                                         )
-                                        .child(preview)
                                         .child(status_line)
                                         .child(tabs)
                                         .child(gallery),
@@ -671,6 +944,18 @@ impl Shell {
         )
         .into_any_element()
     }
+}
+
+/// `#rrggbb` for a theme colour, for `\textcolor`.
+fn hex(color: Hsla) -> String {
+    let rgba = Rgba::from(color);
+    let byte = |channel: f32| (channel * 255.0).round().clamp(0.0, 255.0) as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        byte(rgba.r),
+        byte(rgba.g),
+        byte(rgba.b)
+    )
 }
 
 /// Shown when the formula being edited is no longer in the note.
