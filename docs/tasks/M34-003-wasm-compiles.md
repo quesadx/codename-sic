@@ -2,9 +2,9 @@
 id: M34-003
 title: app-ui compiles for wasm32 on stable Rust
 phase: M34
-status: todo
+status: doing
 depends_on: [M34-002]
-branch: ""
+branch: "task/M34-003-wasm-compiles"
 ---
 
 ## Goal
