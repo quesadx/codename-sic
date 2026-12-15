@@ -2,9 +2,9 @@
 id: M35-007
 title: Diagrams: snapping, alignment, groups, stencils
 phase: M35
-status: todo
+status: doing
 depends_on: [M35-006]
-branch: ""
+branch: "task/M35-007-diagrams-tidy"
 ---
 
 ## Goal
