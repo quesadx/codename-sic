@@ -281,6 +281,15 @@ so zoom scales the whole app.
   cancels, the backdrop does not dismiss. A click on a formula opens the form; an arrow
   or word-jump steps past it. Right-clicking a block offers `Edit math…` and `Copy
   LaTeX`; the note's right-click menu has `Insert math block` under `Turn into`.
+- Drawing tab: the toolbar is a flush 32px bar on the content fill under the tab
+  strip, with tools and history divided by a full-height hairline. The properties
+  inspector is snapped to the drawing's left edge at the vertical middle: 14rem wide,
+  content height capped to the canvas with scrolling, sidebar fill, one right hairline
+  and no floating card. Its header names the tool or selection and carries the hide
+  toggle; its sections are divided by hairlines. Hidden, the show toggle is the same
+  32px icon cell snapped to the same middle-left edge. A flush 32px bar at the bottom
+  carries zoom, Fit and Export as sections divided by full-height hairlines. The
+  export popover and shortcut help remain overlays.
 - Empty content states carry their next step: no note offers New note and Go to note, an
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no
@@ -316,8 +325,8 @@ writes no marker or metadata inside a project folder, and never creates a file i
 
 One figure, 150 ms on the kit dropdown's ease-out curve. The top bar's menu strip
 slides out from behind its trigger and the trigger's icon fades into a close mark;
-floating surfaces (top-bar menus, the command palette, the event form, the drawing
-properties inspector) fade in while settling 0.5 rem from above, run the same curve
+floating surfaces (top-bar menus, the command palette, the event form) and the drawing
+properties inspector fade in while settling 0.5 rem from above, run the same curve
 backwards when hidden, and a backdrop fades with its panel. Opening a folder in
 the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
 settles 0.5 rem down into the bottom corner; its time bar drains linearly over the four

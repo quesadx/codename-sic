@@ -1576,6 +1576,7 @@ impl Shell {
         let border = theme.border;
         let popover = theme.popover;
         let hover_bg = theme.list_hover;
+        let sidebar = theme.sidebar;
 
         let snapshot = Snapshot {
             elements: editor.scene().elements.clone(),
@@ -1649,121 +1650,118 @@ impl Shell {
         let toolbar = div()
             .id("drawing-tools")
             .test_support()
-            .absolute()
-            .top(rems(scale::X2))
-            .left_0()
-            .right_0()
             .flex()
-            .justify_center()
+            .flex_shrink_0()
+            .items_center()
+            .h(rems(scale::BAR))
+            .px_2()
+            .bg(background)
+            .border_b_1()
+            .border_color(border)
             .child(
                 div()
                     .flex()
-                    .bg(popover)
-                    .border_1()
-                    .border_color(border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .child(tool_button(
-                                "tool-select",
-                                "icons/mouse-pointer-2.svg",
-                                "Select (V)",
-                                Tool::Select,
-                            ))
-                            .child(tool_button(
-                                "tool-hand",
-                                "icons/hand.svg",
-                                "Hand (H)",
-                                Tool::Hand,
-                            ))
-                            .child(tool_button(
-                                "tool-eraser",
-                                "icons/eraser.svg",
-                                "Eraser (E)",
-                                Tool::Eraser,
-                            ))
-                            .child(tool_button(
-                                "tool-rect",
-                                "icons/square.svg",
-                                "Rectangle (R)",
-                                Tool::Rect,
-                            ))
-                            .child(tool_button(
-                                "tool-diamond",
-                                "icons/diamond.svg",
-                                "Diamond (D)",
-                                Tool::Diamond,
-                            ))
-                            .child(tool_button(
-                                "tool-ellipse",
-                                "icons/circle.svg",
-                                "Ellipse (O)",
-                                Tool::Ellipse,
-                            ))
-                            .child(tool_button(
-                                "tool-arrow",
-                                "icons/move-up-right.svg",
-                                "Arrow (A)",
-                                Tool::Arrow,
-                            ))
-                            .child(tool_button(
-                                "tool-line",
-                                "icons/minus.svg",
-                                "Line (L)",
-                                Tool::Line,
-                            ))
-                            .child(tool_button(
-                                "tool-pen",
-                                "icons/pencil.svg",
-                                "Pen (P)",
-                                Tool::Pen,
-                            ))
-                            .child(tool_button(
-                                "tool-text",
-                                "icons/type.svg",
-                                "Text (T)",
-                                Tool::Text,
-                            )),
-                    )
-                    .child(divider(cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .p_1()
-                            .child(action_button(
-                                "drawing-undo",
-                                "icons/undo-2.svg",
-                                "Undo (Ctrl+Z)",
-                                editor.doc.can_undo(),
-                                Editor::undo,
-                            ))
-                            .child(action_button(
-                                "drawing-redo",
-                                "icons/redo-2.svg",
-                                "Redo (Ctrl+Shift+Z)",
-                                editor.doc.can_redo(),
-                                Editor::redo,
-                            ))
-                            .child(action_button(
-                                "drawing-duplicate",
-                                "icons/copy.svg",
-                                "Duplicate (Ctrl+D)",
-                                !editor.selection.is_empty(),
-                                Editor::duplicate_selected,
-                            ))
-                            .child(action_button(
-                                "drawing-delete",
-                                "icons/trash.svg",
-                                "Delete (Delete)",
-                                !editor.selection.is_empty(),
-                                Editor::delete_selected,
-                            )),
-                    ),
+                    .items_center()
+                    .gap_1()
+                    .h_full()
+                    .px_1()
+                    .child(tool_button(
+                        "tool-select",
+                        "icons/mouse-pointer-2.svg",
+                        "Select (V)",
+                        Tool::Select,
+                    ))
+                    .child(tool_button(
+                        "tool-hand",
+                        "icons/hand.svg",
+                        "Hand (H)",
+                        Tool::Hand,
+                    ))
+                    .child(tool_button(
+                        "tool-eraser",
+                        "icons/eraser.svg",
+                        "Eraser (E)",
+                        Tool::Eraser,
+                    ))
+                    .child(tool_button(
+                        "tool-rect",
+                        "icons/square.svg",
+                        "Rectangle (R)",
+                        Tool::Rect,
+                    ))
+                    .child(tool_button(
+                        "tool-diamond",
+                        "icons/diamond.svg",
+                        "Diamond (D)",
+                        Tool::Diamond,
+                    ))
+                    .child(tool_button(
+                        "tool-ellipse",
+                        "icons/circle.svg",
+                        "Ellipse (O)",
+                        Tool::Ellipse,
+                    ))
+                    .child(tool_button(
+                        "tool-arrow",
+                        "icons/move-up-right.svg",
+                        "Arrow (A)",
+                        Tool::Arrow,
+                    ))
+                    .child(tool_button(
+                        "tool-line",
+                        "icons/minus.svg",
+                        "Line (L)",
+                        Tool::Line,
+                    ))
+                    .child(tool_button(
+                        "tool-pen",
+                        "icons/pencil.svg",
+                        "Pen (P)",
+                        Tool::Pen,
+                    ))
+                    .child(tool_button(
+                        "tool-text",
+                        "icons/type.svg",
+                        "Text (T)",
+                        Tool::Text,
+                    )),
+            )
+            .child(divider(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h_full()
+                    .px_1()
+                    .child(action_button(
+                        "drawing-undo",
+                        "icons/undo-2.svg",
+                        "Undo (Ctrl+Z)",
+                        editor.doc.can_undo(),
+                        Editor::undo,
+                    ))
+                    .child(action_button(
+                        "drawing-redo",
+                        "icons/redo-2.svg",
+                        "Redo (Ctrl+Shift+Z)",
+                        editor.doc.can_redo(),
+                        Editor::redo,
+                    ))
+                    .child(action_button(
+                        "drawing-duplicate",
+                        "icons/copy.svg",
+                        "Duplicate (Ctrl+D)",
+                        !editor.selection.is_empty(),
+                        Editor::duplicate_selected,
+                    ))
+                    .child(action_button(
+                        "drawing-delete",
+                        "icons/trash.svg",
+                        "Delete (Delete)",
+                        !editor.selection.is_empty(),
+                        Editor::delete_selected,
+                    )),
             );
 
         let selected: Vec<&Element> = editor
@@ -2318,8 +2316,8 @@ impl Shell {
                 .max_h(relative(1.0))
                 .overflow_y_scroll()
                 .occlude()
-                .bg(popover)
-                .border_1()
+                .bg(sidebar)
+                .border_r_1()
                 .border_color(border)
                 .flex()
                 .flex_col()
@@ -2338,40 +2336,54 @@ impl Shell {
             };
             div()
                 .absolute()
-                .top(rems(scale::X10))
+                .left_0()
+                .top(rems(scale::X2))
                 .bottom(rems(scale::X2))
-                .left(rems(scale::X2))
                 .flex()
-                .flex_col()
-                .items_start()
+                .items_center()
                 .child(panel)
                 .into_any_element()
         } else {
             div()
                 .absolute()
+                .left_0()
                 .top(rems(scale::X2))
-                .left(rems(scale::X2))
+                .bottom(rems(scale::X2))
+                .flex()
+                .items_center()
                 .occlude()
-                .child(props_toggle_button(cx, false))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(rems(scale::BAR))
+                        .px_1()
+                        .bg(sidebar)
+                        .border_r_1()
+                        .border_color(border)
+                        .child(props_toggle_button(cx, false)),
+                )
                 .into_any_element()
         };
         let zoom_percent = (editor.view.zoom * 100.0).round() as i32;
         let zoom_bar = div()
             .id("drawing-zoom")
             .test_support()
-            .absolute()
-            .right(rems(scale::X2))
-            .bottom(rems(scale::X2))
             .flex()
-            .bg(popover)
-            .border_1()
+            .flex_shrink_0()
+            .items_center()
+            .justify_end()
+            .h(rems(scale::BAR))
+            .bg(sidebar)
+            .border_t_1()
             .border_color(border)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .p_1()
+                    .h_full()
+                    .px_3()
                     .child(
                         Button::new("zoom-out")
                             .ghost()
@@ -2418,7 +2430,7 @@ impl Shell {
             )
             .child(divider(cx))
             .child(
-                div().flex().items_center().p_1().child(
+                div().flex().items_center().h_full().px_3().child(
                     Button::new("zoom-fit")
                         .ghost()
                         .small()
@@ -2433,7 +2445,7 @@ impl Shell {
             )
             .child(divider(cx))
             .child(
-                div().flex().items_center().p_1().child(
+                div().flex().items_center().h_full().px_3().child(
                     Button::new("drawing-export")
                         .ghost()
                         .small()
@@ -2511,9 +2523,7 @@ impl Shell {
                 .absolute()
                 .size_full(),
             )
-            .child(toolbar)
-            .child(props_panel)
-            .child(zoom_bar);
+            .child(props_panel);
 
         if editor.scene().is_empty() {
             surface = surface.child(
@@ -2799,7 +2809,10 @@ impl Shell {
                     .child(message),
             );
         }
-        pane.child(surface).into_any_element()
+        pane.child(toolbar)
+            .child(surface)
+            .child(zoom_bar)
+            .into_any_element()
     }
 
     fn zoom_drawing(&mut self, factor: f32, window: &mut Window, cx: &mut Context<Self>) {

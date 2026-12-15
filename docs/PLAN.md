@@ -10,7 +10,9 @@ in the desktop app and in a browser, round-tripping through Nextcloud. Google Dr
 CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (four live steps
 after a vault opens, replayable from Help); its polish pass (M36-002) is done, and M36-003 polished the Garden (free pan,
 fuller wood, a Legend, names under the beds). M35-010 finished the drawing inspector
-redesign, its animated hide/show and the right panel's width motion.
+redesign, its animated hide/show and the right panel's width motion; M35-011 snapped the
+drawing inspector to the middle-left edge and flattened the toolbar and zoom/export bar
+into flush sectioned bars.
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 

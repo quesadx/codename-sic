@@ -476,6 +476,36 @@ fn tool_and_style_buttons_drive_the_editor(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn drawing_chrome_is_snapped_to_the_pane_without_floating_bars(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "snap", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let remaining = window.rem_size();
+        let surface = window.find("drawing-surface").bounds();
+        let toolbar = window.find("drawing-tools").bounds();
+        let zoom = window.find("drawing-zoom").bounds();
+        let bar = px(scale::BAR * f32::from(remaining));
+        assert_eq!(toolbar.left(), surface.left());
+        assert_eq!(toolbar.right(), surface.right());
+        assert_eq!(toolbar.bottom(), surface.top());
+        assert_eq!(toolbar.size.height, bar);
+        assert_eq!(zoom.left(), surface.left());
+        assert_eq!(zoom.right(), surface.right());
+        assert_eq!(zoom.top(), surface.bottom());
+        assert_eq!(zoom.size.height, bar);
+        assert!(window.try_find("zoom-fit").is_some());
+        assert!(window.try_find("drawing-export").is_some());
+    })
+    .expect("snapped chrome");
+}
+
+#[gpui_kit::test]
 fn a_flowchart_keeps_its_labels_and_bound_arrows_in_the_file(cx: &mut TestAppContext) {
     let temp = vault_with_svg();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -1039,8 +1069,13 @@ fn the_inspector_is_content_high_capped_and_scrolls(cx: &mut TestAppContext) {
         let panel = window.find("drawing-props").bounds();
         let rem = f32::from(window.rem_size());
         assert_eq!(panel.size.width, px(scale::DRAWING_PANEL * rem));
-        assert_eq!(panel.left(), surface.left() + px(scale::X2 * rem));
-        assert_eq!(panel.top(), surface.top() + px(scale::X10 * rem));
+        assert_eq!(panel.left(), surface.left());
+        let centre = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
+        assert!(
+            (panel.top() - centre).abs() <= px(1.0),
+            "the panel is vertically centred on the left edge: {panel:?} in {surface:?}"
+        );
         assert!(
             panel.size.height < surface.size.height,
             "the panel is content-height, not full-height: {panel:?} in {surface:?}"
@@ -1051,10 +1086,10 @@ fn the_inspector_is_content_high_capped_and_scrolls(cx: &mut TestAppContext) {
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
         let rem = f32::from(window.rem_size());
-        let cap = surface.size.height - px((scale::X10 + scale::X2) * rem);
+        let cap = surface.size.height - px(2.0 * scale::X2 * rem);
         assert!(
             panel.size.height <= cap + px(0.5),
-            "the panel is capped at the canvas minus toolbar and margins: {panel:?}, cap {cap:?}"
+            "the panel is capped at the canvas minus its margins: {panel:?}, cap {cap:?}"
         );
         assert!(panel.size.height > px(scale::BAR * rem));
 
@@ -1130,12 +1165,11 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).props_motion, None);
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let rem = f32::from(window.rem_size());
-        let anchor = surface.top() + px(scale::X10 * rem);
-        assert_eq!(
-            panel.top(),
-            anchor,
-            "the settled panel sits under the toolbar"
+        let anchor = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
+        assert!(
+            (panel.top() - anchor).abs() <= px(1.0),
+            "the settled panel sits in the middle left of the canvas"
         );
 
         window.click("drawing-props-toggle", cx);
@@ -1151,8 +1185,8 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert!(window.try_find("drawing-props").is_some());
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let rem = f32::from(window.rem_size());
-        let anchor = surface.top() + px(scale::X10 * rem);
+        let anchor = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
         assert!(
             panel.top() < anchor,
             "the closing panel rises as it fades: {} vs {anchor:?}",
@@ -1167,11 +1201,16 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         window.render_frame(cx);
         assert_eq!(shell.read(cx).props_motion, None);
         assert!(window.try_find("drawing-props").is_none());
-        let toggle = window.find("drawing-props-toggle");
+        let toggle = window.find("drawing-props-toggle").bounds();
         let surface = window.find("drawing-surface").bounds();
         let rem = f32::from(window.rem_size());
-        assert_eq!(toggle.bounds().left(), surface.left() + px(scale::X2 * rem));
-        assert_eq!(toggle.bounds().top(), surface.top() + px(scale::X2 * rem));
+        assert_eq!(toggle.left(), surface.left() + px(scale::X1 * rem));
+        let centre = surface.top() + px(f32::from(surface.size.height) / 2.0);
+        let toggle_mid = toggle.top() + px(f32::from(toggle.size.height) / 2.0);
+        assert!(
+            (toggle_mid - centre).abs() <= px(1.0),
+            "the show button is snapped to the middle left: {toggle:?} in {surface:?}"
+        );
 
         window.click("drawing-props-toggle", cx);
         window.render_frame(cx);
@@ -1179,8 +1218,8 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).props_motion, Some(1));
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let rem = f32::from(window.rem_size());
-        let anchor = surface.top() + px(scale::X10 * rem);
+        let anchor = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
         assert!(
             panel.top() < anchor,
             "the opening panel settles down from above: {} vs {anchor:?}",
@@ -1196,11 +1235,11 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).props_motion, None);
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let rem = f32::from(window.rem_size());
-        assert_eq!(
-            panel.top(),
-            surface.top() + px(scale::X10 * rem),
-            "the reveal settles"
+        let anchor = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
+        assert!(
+            (panel.top() - anchor).abs() <= px(1.0),
+            "the reveal settles in the middle left"
         );
     })
     .expect("settled reveal");
@@ -1351,9 +1390,10 @@ fn reduced_motion_settles_the_drawing_inspector(cx: &mut TestAppContext) {
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
         let rem = f32::from(window.rem_size());
-        assert_eq!(
-            panel.top(),
-            surface.top() + px(scale::X10 * rem),
+        let anchor = surface.top()
+            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
+        assert!(
+            (panel.top() - anchor).abs() <= px(1.0),
             "reduced motion paints the settled panel immediately"
         );
         assert_eq!(panel.size.width, px(scale::DRAWING_PANEL * rem));
