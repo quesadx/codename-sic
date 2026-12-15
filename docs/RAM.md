@@ -285,3 +285,16 @@ no longer contains libdav, hyper, opendal or reqwest, and nothing dormant can be
 by accident. The 94 MB idle resident figure was not re-measured for M18 or M22 (no
 display session this run); the binary did not change, so only M18's expanded items can
 move it.
+
+## Drawings (M35-009)
+
+- `huge100k.svg` (100,000 elements) open at fit zoom in the release app under Xephyr:
+  RSS about 536 MB including the scene, index, live text and cached raster tiles (was
+  about 1.3 GB during an early tile experiment that rendered 1032 px tiles; fixed by
+  rendering 516 px tiles at scale 0.5).
+- Tile cache hard budget: 96 tiles and 96 MB (`drawing_tiles.rs` constants). A 516x516
+  BGRA tile (`512 + 2*2` overlap) is 1,065,024 bytes, so the byte cap holds 90 tiles
+  (~95.9 MB); the tile count cap is never the binding one. Unit test
+  `cache_never_exceeds_tile_or_byte_budget` checks both.
+- Below 300 visible elements no tiles are rendered and painting is the old live path;
+  idle RSS with no drawing open is unchanged (drawing state exists only for open tabs).

@@ -53,10 +53,16 @@ fn style_fields_are_written_to_the_svg() {
     assert!(svg.contains("stroke=\"#1971c2\""), "stroke index: {svg}");
     assert!(svg.contains("stroke-dasharray="), "{svg}");
     assert!(svg.contains("<g opacity=\"0.5\">"), "{svg}");
-    assert!(svg.contains("stroke=\"#f08c00\" stroke-width=\"1\""), "hatch bg: {svg}");
+    assert!(
+        svg.contains("stroke=\"#f08c00\" stroke-width=\"1\""),
+        "hatch bg: {svg}"
+    );
     assert!(svg.contains("<polygon"), "triangle head: {svg}");
     assert!(svg.contains("<circle"), "dot head: {svg}");
-    assert!(svg.contains("stroke-linecap=\"round\"/>"), "bar head: {svg}");
+    assert!(
+        svg.contains("stroke-linecap=\"round\"/>"),
+        "bar head: {svg}"
+    );
     assert!(svg.contains("font-family=\"monospace\""), "{svg}");
     assert!(svg.contains("text-anchor=\"middle\""), "{svg}");
     assert!(svg.contains("font-size=\"48\""), "{svg}");

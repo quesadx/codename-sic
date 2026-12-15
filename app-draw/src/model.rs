@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
-use crate::geom::{Pt, Rect, dist_to_polyline, dist_to_segment, round1};
+use crate::geom::{Pt, Rect, dist_to_polyline, dist_to_segment, rotate_point, round1, round2};
 use crate::index::Index;
 
 pub type Id = u32;
@@ -18,9 +18,8 @@ pub type Id = u32;
 /// Colours by index. In the file they are these hex values on a white page; the app
 /// maps index 0 (ink) to the theme foreground so a dark theme stays readable.
 pub const PALETTE: [&str; 14] = [
-    "#1e1e1e", "#e03131", "#f08c00", "#2f9e44", "#1971c2", "#9c36b5",
-    "#f59f00", "#74b816", "#0c8599", "#15aabf", "#d6336c", "#795548",
-    "#868e96", "none",
+    "#1e1e1e", "#e03131", "#f08c00", "#2f9e44", "#1971c2", "#9c36b5", "#f59f00", "#74b816",
+    "#0c8599", "#15aabf", "#d6336c", "#795548", "#868e96", "none",
 ];
 /// Palette index that means no paint (stroke or background).
 pub const TRANSPARENT: u8 = 13;
@@ -68,6 +67,21 @@ impl Dash {
 pub enum FillStyle {
     Hatch,
     CrossHatch,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArrowType {
+    #[default]
+    Straight,
+    Curved,
+    Elbow,
+}
+
+impl ArrowType {
+    pub fn is_straight(&self) -> bool {
+        *self == ArrowType::Straight
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +174,12 @@ pub struct Element {
     pub head_start: Option<ArrowHead>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_end: Option<ArrowHead>,
+    /// Straight, curved or elbow arrow; straight is omitted.
+    #[serde(skip_serializing_if = "ArrowType::is_straight")]
+    pub arrow_type: ArrowType,
+    /// The quadratic control point of a curved arrow, if dragged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bend: Option<Pt>,
     /// Text family; absent is sans (the UI font).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font_family: Option<FontFamily>,
@@ -169,6 +189,9 @@ pub struct Element {
     /// Text size scale S/M/L/XL; absent uses the legacy `size` index.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_size: Option<u8>,
+    /// Rotation in radians (0.01 precision) of boxes and text about their centre.
+    #[serde(skip_serializing_if = "is_zero", serialize_with = "ser_round2")]
+    pub angle: f32,
     /// Fields a newer ksic added; written back untouched.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -186,6 +209,10 @@ fn ser_round<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_f32(round1(*v))
 }
 
+fn ser_round2<S: serde::Serializer>(v: &f32, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_f32(round2(*v))
+}
+
 /// The size of `text` at `font` pixels, estimated: a pure crate has no font metrics.
 /// The painter shapes real text; this only sizes selection boxes and the page.
 pub fn text_size(text: &str, font: f32) -> (f32, f32) {
@@ -193,6 +220,48 @@ pub fn text_size(text: &str, font: f32) -> (f32, f32) {
     let count = lines.clone().count().max(1);
     let widest = lines.map(|l| l.chars().count()).max().unwrap_or(0).max(1);
     (widest as f32 * font * 0.56, count as f32 * font * 1.25)
+}
+
+/// Wrap `text` to `max_width` using the same character estimate as [`text_size`].
+pub fn wrapped_lines(text: &str, font: f32, max_width: f32) -> Vec<String> {
+    let char_w = (font * 0.56).max(1.0);
+    let max_chars = ((max_width / char_w).floor() as usize).max(1);
+    let mut out = Vec::new();
+    for raw in text.split('\n') {
+        if raw.chars().count() <= max_chars {
+            out.push(raw.to_owned());
+            continue;
+        }
+        let mut line = String::new();
+        let mut len = 0usize;
+        for word in raw.split_whitespace() {
+            let word_len = word.chars().count();
+            if len > 0 && len + 1 + word_len > max_chars {
+                out.push(std::mem::take(&mut line));
+                len = 0;
+            }
+            if word_len > max_chars && len == 0 {
+                let mut chunk = String::new();
+                for c in word.chars() {
+                    chunk.push(c);
+                    if chunk.chars().count() >= max_chars {
+                        out.push(std::mem::take(&mut chunk));
+                    }
+                }
+                line = chunk;
+                len = line.chars().count();
+            } else {
+                if len > 0 {
+                    line.push(' ');
+                    len += 1;
+                }
+                line.push_str(word);
+                len += word_len;
+            }
+        }
+        out.push(line);
+    }
+    out
 }
 
 impl Element {
@@ -238,7 +307,11 @@ impl Element {
     }
 
     pub fn is_hatched(&self) -> bool {
-        self.fill && matches!(self.fill_style, Some(FillStyle::Hatch | FillStyle::CrossHatch))
+        self.fill
+            && matches!(
+                self.fill_style,
+                Some(FillStyle::Hatch | FillStyle::CrossHatch)
+            )
     }
 
     pub fn is_boxy(&self) -> bool {
@@ -250,15 +323,37 @@ impl Element {
         matches!(self.kind, Kind::Line | Kind::Arrow | Kind::Path)
     }
 
-    pub fn bounds(&self) -> Rect {
+    pub fn rotates(&self) -> bool {
+        self.angle.abs() > 1e-4 && (self.is_boxy() || self.kind == Kind::Text)
+    }
+
+    /// Bounds before rotation (the local frame for resize and the SVG markup).
+    pub fn local_bounds(&self) -> Rect {
         match self.kind {
             Kind::Rect | Kind::Ellipse | Kind::Diamond => Rect::new(self.x, self.y, self.w, self.h),
             Kind::Text => {
                 let (w, h) = text_size(&self.text, self.font());
                 Rect::new(self.x, self.y, w, h)
             }
-            Kind::Line | Kind::Arrow | Kind::Path => Rect::from_points(&self.pts),
+            Kind::Line | Kind::Arrow | Kind::Path => Rect::from_points(&self.arrow_points()),
         }
+    }
+
+    /// Bounds after rotation: the axis-aligned box around the rotated shape.
+    pub fn bounds(&self) -> Rect {
+        let b = self.local_bounds();
+        if !self.rotates() {
+            return b;
+        }
+        let c = b.center();
+        let corners = [
+            Pt::new(b.x, b.y),
+            Pt::new(b.right(), b.y),
+            Pt::new(b.right(), b.bottom()),
+            Pt::new(b.x, b.bottom()),
+        ]
+        .map(|p| rotate_point(p, c, self.angle));
+        Rect::from_points(&corners)
     }
 
     /// `bounds` grown by half the stroke: what the element actually paints.
@@ -285,11 +380,104 @@ impl Element {
         self.is_boxy() && !self.text.is_empty()
     }
 
+    pub fn has_arrow_label(&self) -> bool {
+        self.kind == Kind::Arrow && !self.text.is_empty()
+    }
+
+    /// The actual path points of an arrow (curved sampled, elbow bends, straight as is).
+    pub fn arrow_points(&self) -> Vec<Pt> {
+        if self.kind != Kind::Arrow || self.arrow_type == ArrowType::Straight || self.pts.len() < 2
+        {
+            return self.pts.clone();
+        }
+        match self.arrow_type {
+            ArrowType::Straight => self.pts.clone(),
+            ArrowType::Curved => {
+                let start = self.pts[0];
+                let end = self.pts[self.pts.len() - 1];
+                let ctrl = self.curved_control().unwrap_or(start);
+                let mut out = Vec::with_capacity(33);
+                for k in 0..=32 {
+                    let t = k as f32 / 32.0;
+                    let u = 1.0 - t;
+                    out.push(Pt::new(
+                        u * u * start.x + 2.0 * u * t * ctrl.x + t * t * end.x,
+                        u * u * start.y + 2.0 * u * t * ctrl.y + t * t * end.y,
+                    ));
+                }
+                out
+            }
+            ArrowType::Elbow => {
+                let start = self.pts[0];
+                let end = self.pts[self.pts.len() - 1];
+                let (dx, dy) = ((end.x - start.x).abs(), (end.y - start.y).abs());
+                if dx >= dy {
+                    let mid = (start.x + end.x) / 2.0;
+                    vec![start, Pt::new(mid, start.y), Pt::new(mid, end.y), end]
+                } else {
+                    let mid = (start.y + end.y) / 2.0;
+                    vec![start, Pt::new(start.x, mid), Pt::new(end.x, mid), end]
+                }
+            }
+        }
+    }
+
+    pub fn curved_control(&self) -> Option<Pt> {
+        if self.kind != Kind::Arrow || self.arrow_type != ArrowType::Curved || self.pts.len() < 2 {
+            return None;
+        }
+        if let Some(bend) = self.bend {
+            return Some(bend);
+        }
+        let start = self.pts[0];
+        let end = self.pts[self.pts.len() - 1];
+        let (dx, dy) = (end.x - start.x, end.y - start.y);
+        let mid = Pt::new((start.x + end.x) / 2.0, (start.y + end.y) / 2.0);
+        let len = dx.hypot(dy);
+        let off = if len > 0.0 { len * 0.18 } else { 0.0 };
+        Some(Pt::new(
+            mid.x - dy / len.max(1e-6) * off,
+            mid.y + dx / len.max(1e-6) * off,
+        ))
+    }
+
+    /// Where an arrow label sits: the midpoint along the polyline.
+    pub fn label_point(&self) -> Pt {
+        if self.kind == Kind::Arrow && self.pts.len() >= 2 {
+            let points = self.arrow_points();
+            let total: f32 = points.windows(2).map(|w| w[0].dist(w[1])).sum();
+            if total > 0.0 {
+                let mut walked = 0.0;
+                for w in points.windows(2) {
+                    let d = w[0].dist(w[1]);
+                    if walked + d >= total / 2.0 {
+                        let t = if d > 0.0 {
+                            (total / 2.0 - walked) / d
+                        } else {
+                            0.0
+                        };
+                        return Pt::new(
+                            w[0].x + (w[1].x - w[0].x) * t,
+                            w[0].y + (w[1].y - w[0].y) * t,
+                        );
+                    }
+                    walked += d;
+                }
+            }
+        }
+        self.bounds().center()
+    }
+
     /// Where a straight line from the centre of this box towards `p` leaves its outline.
     pub fn boundary_toward(&self, p: Pt) -> Pt {
-        let b = self.bounds();
+        let b = self.local_bounds();
         let c = b.center();
-        let (dx, dy) = (p.x - c.x, p.y - c.y);
+        let local_p = if self.rotates() {
+            rotate_point(p, c, -self.angle)
+        } else {
+            p
+        };
+        let (dx, dy) = (local_p.x - c.x, local_p.y - c.y);
         if (dx == 0.0 && dy == 0.0) || b.w <= 0.0 || b.h <= 0.0 {
             return c;
         }
@@ -299,7 +487,12 @@ impl Element {
             Kind::Diamond => 1.0 / (dx.abs() / rx + dy.abs() / ry),
             _ => (rx / dx.abs()).min(ry / dy.abs()),
         };
-        Pt::new(c.x + dx * t, c.y + dy * t)
+        let out = Pt::new(c.x + dx * t, c.y + dy * t);
+        if self.rotates() {
+            rotate_point(out, c, self.angle)
+        } else {
+            out
+        }
     }
 
     pub fn translated(&self, dx: f32, dy: f32) -> Element {
@@ -310,21 +503,33 @@ impl Element {
             p.x += dx;
             p.y += dy;
         }
+        if let Some(bend) = &mut e.bend {
+            bend.x += dx;
+            bend.y += dy;
+        }
         e
     }
 
     /// Does a click at `p` pick this element? `tol` is the slop in scene units.
     pub fn hit(&self, p: Pt, tol: f32) -> bool {
         let slop = tol + self.stroke() / 2.0;
-        let b = self.bounds();
+        let outer = self.bounds();
         // Keeps hit-testing inside the bounds the spatial index knows about (the
         // ellipse distance estimate below is loose for very flat ellipses).
-        if !b.inflate(slop).contains(p) {
+        if !outer.inflate(slop).contains(p) {
             return false;
         }
+        let b = self.local_bounds();
+        let p = if self.rotates() {
+            rotate_point(p, b.center(), -self.angle)
+        } else {
+            p
+        };
         match self.kind {
             Kind::Text => b.inflate(tol).contains(p),
-            Kind::Line | Kind::Arrow | Kind::Path => dist_to_polyline(p, &self.pts) <= slop,
+            Kind::Line | Kind::Arrow | Kind::Path => {
+                dist_to_polyline(p, &self.arrow_points()) <= slop
+            }
             Kind::Rect => {
                 b.inflate(slop).contains(p)
                     && (self.fill || self.has_label() || !b.inflate(-slop).contains(p))
@@ -407,6 +612,19 @@ impl Element {
         }
         if let Some(size) = &mut self.text_size {
             *size = (*size).min(TEXT_SIZES.len() as u8 - 1);
+        }
+        if let Some(bend) = &mut self.bend {
+            clean(&mut bend.x);
+            clean(&mut bend.y);
+        }
+        if self.is_boxy() || self.kind == Kind::Text {
+            self.angle = if self.angle.is_finite() {
+                round2(self.angle).clamp(-100.0, 100.0)
+            } else {
+                0.0
+            };
+        } else {
+            self.angle = 0.0;
         }
         self.size = self.size.min(STROKE.len() as u8 - 1);
         if self.text.chars().count() > MAX_TEXT_CHARS {
@@ -523,7 +741,11 @@ impl Elements {
             guard.index = Some(Index::build(&self.items));
             guard.dirty = false;
         }
-        guard.index.as_ref().map(|idx| idx.query(rect)).unwrap_or_default()
+        guard
+            .index
+            .as_ref()
+            .map(|idx| idx.query(rect))
+            .unwrap_or_default()
     }
 }
 
@@ -537,6 +759,8 @@ pub struct Scene {
     unknown: Vec<Value>,
     /// Top-level fields this build does not know.
     extra: Map<String, Value>,
+    /// Show the dot grid and snap to 20-unit steps; omitted when false.
+    pub grid: bool,
     next: Id,
 }
 
@@ -561,6 +785,8 @@ enum Out<'a> {
 #[derive(Serialize)]
 struct Wire<'a> {
     v: u64,
+    #[serde(skip_serializing_if = "is_false")]
+    grid: bool,
     #[serde(flatten)]
     extra: &'a Map<String, Value>,
     elements: Vec<Out<'a>>,
@@ -638,6 +864,7 @@ impl Scene {
             .collect();
         let wire = Wire {
             v: SCHEMA,
+            grid: self.grid,
             extra: &self.extra,
             elements,
         };
@@ -662,6 +889,10 @@ impl Scene {
         if version > SCHEMA {
             return Err(SceneError::TooNew(version));
         }
+        let grid = match root.remove("grid") {
+            Some(raw) => serde_json::from_str::<bool>(raw.get()).unwrap_or(false),
+            None => false,
+        };
         let raw: Vec<&RawValue> = match root.remove("elements") {
             Some(list) => serde_json::from_str(list.get())
                 .map_err(|_| SceneError::Damaged("elements is not a list".to_owned()))?,
@@ -673,6 +904,7 @@ impl Scene {
         }
         let mut scene = Scene {
             extra,
+            grid,
             ..Scene::default()
         };
         let mut seen = BTreeSet::new();

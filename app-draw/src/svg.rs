@@ -11,13 +11,14 @@
 //! The marker comes first so the vault walk can recognise a drawing from the first
 //! few hundred bytes. The hash lets ksic notice that another tool edited the markup.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::geom::{HeadShape, Pt, Rect, arrow_head, head_shape, round1};
 use crate::hatch::hatch_segments;
 use crate::model::{
-    ArrowHead, Element, FILL_ALPHA, FontFamily, Kind, PALETTE, Scene, SceneError, TRANSPARENT,
-    TextAlign, text_size,
+    ArrowHead, ArrowType, Element, FILL_ALPHA, FontFamily, Id, Kind, PALETTE, Scene, SceneError,
+    TRANSPARENT, TextAlign, text_size, wrapped_lines,
 };
 
 const MARKER: &str = "data-ksic=\"1\"";
@@ -153,9 +154,27 @@ fn font_family_attr(e: &Element) -> &'static str {
 }
 
 fn opacity_group(e: &Element) -> Option<String> {
-    e.opacity
+    let opacity = e
+        .opacity
         .filter(|o| *o < 100)
-        .map(|o| format!("<g opacity=\"{}\">", num(f32::from(o) / 100.0)))
+        .map(|o| format!(" opacity=\"{}\"", num(f32::from(o) / 100.0)));
+    let transform = e.rotates().then(|| {
+        let c = e.local_bounds().center();
+        format!(
+            " transform=\"rotate({} {} {})\"",
+            num(e.angle.to_degrees()),
+            num(c.x),
+            num(c.y)
+        )
+    });
+    if opacity.is_none() && transform.is_none() {
+        return None;
+    }
+    Some(format!(
+        "<g{}{}>",
+        opacity.unwrap_or_default(),
+        transform.unwrap_or_default()
+    ))
 }
 
 /// A closed shape's text, centred in the shape unless aligned otherwise.
@@ -167,9 +186,10 @@ fn write_label(out: &mut String, e: &Element) {
     if let Some(g) = &group {
         let _ = writeln!(out, "{g}");
     }
-    let (font, lines) = (e.font(), e.text.split('\n'));
-    let count = lines.clone().count();
+    let font = e.font();
     let b = e.bounds();
+    let lines = wrapped_lines(&e.text, font, (b.w - 8.0).max(font));
+    let count = lines.len();
     let c = b.center();
     let top = c.y - count as f32 * font * 1.25 / 2.0;
     let (anchor, x) = match e.text_align.unwrap_or(TextAlign::Center) {
@@ -184,7 +204,8 @@ fn write_label(out: &mut String, e: &Element) {
         num(font),
         PALETTE[usize::from(e.stroke_index()).min(PALETTE.len() - 1)]
     );
-    for (i, line) in lines.enumerate() {
+    let _ = count;
+    for (i, line) in lines.iter().enumerate() {
         let y = top + font * 0.95 + i as f32 * font * 1.25;
         let _ = write!(
             out,
@@ -202,7 +223,56 @@ fn write_label(out: &mut String, e: &Element) {
 
 fn write_element(out: &mut String, e: &Element) {
     write_shape(out, e, None);
-    write_label(out, e);
+    if e.has_label() {
+        write_label(out, e);
+    } else if e.has_arrow_label() {
+        write_arrow_label(out, e);
+    }
+}
+
+fn write_arrow_label(out: &mut String, e: &Element) {
+    let group = opacity_group(e);
+    if let Some(g) = &group {
+        let _ = writeln!(out, "{g}");
+    }
+    let font = e.font();
+    let c = e.label_point();
+    let lines: Vec<String> = e.text.split('\n').map(str::to_owned).collect();
+    let count = lines.len();
+    let top = c.y - count as f32 * font * 1.25 / 2.0;
+    let w = lines
+        .iter()
+        .map(|l| text_size(l, font).0)
+        .fold(0.0_f32, f32::max);
+    let _ = writeln!(
+        out,
+        "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#ffffff\" stroke=\"none\"/>",
+        num(c.x - w / 2.0 - 2.0),
+        num(top - 2.0),
+        num(w + 4.0),
+        num(count as f32 * font * 1.25 + 4.0)
+    );
+    let _ = write!(
+        out,
+        "<text xml:space=\"preserve\" text-anchor=\"middle\" font-family=\"{}\" font-size=\"{}\" fill=\"{}\">",
+        font_family_attr(e),
+        num(font),
+        PALETTE[usize::from(e.stroke_index()).min(PALETTE.len() - 1)]
+    );
+    for (i, line) in lines.iter().enumerate() {
+        let y = top + font * 0.95 + i as f32 * font * 1.25;
+        let _ = write!(
+            out,
+            "<tspan x=\"{}\" y=\"{}\">{}</tspan>",
+            num(c.x),
+            num(y),
+            esc(line)
+        );
+    }
+    out.push_str("</text>\n");
+    if group.is_some() {
+        out.push_str("</g>\n");
+    }
 }
 
 fn write_shape(out: &mut String, e: &Element, ink: Option<&str>) {
@@ -275,7 +345,8 @@ fn write_shape_inner(out: &mut String, e: &Element, ink: Option<&str>) {
             );
         }
         Kind::Arrow => {
-            if e.head_start.is_none() && e.head_end.is_none() {
+            if e.head_start.is_none() && e.head_end.is_none() && e.arrow_type == ArrowType::Straight
+            {
                 let mut d = path_data(&e.pts);
                 if let [.., from, tip] = e.pts.as_slice() {
                     let [a, c] = arrow_head(*from, *tip, e.stroke());
@@ -290,18 +361,62 @@ fn write_shape_inner(out: &mut String, e: &Element, ink: Option<&str>) {
                         num(c.y)
                     );
                 }
-                let _ = writeln!(out, "<path d=\"{d}\" fill=\"none\" {}/>", stroke_attrs(e, ink));
-            } else {
                 let _ = writeln!(
                     out,
-                    "<polyline points=\"{}\" fill=\"none\" {}/>",
-                    points(&e.pts),
+                    "<path d=\"{d}\" fill=\"none\" {}/>",
                     stroke_attrs(e, ink)
                 );
+            } else {
+                let arrow_points = e.arrow_points();
+                if e.arrow_type == ArrowType::Curved && arrow_points.len() >= 2 {
+                    let start = e.pts[0];
+                    let end = e.pts[e.pts.len() - 1];
+                    let ctrl = e.curved_control().unwrap_or(start);
+                    let _ = writeln!(
+                        out,
+                        "<path d=\"M{} {} Q{} {} {} {}\" fill=\"none\" {}/>",
+                        num(start.x),
+                        num(start.y),
+                        num(ctrl.x),
+                        num(ctrl.y),
+                        num(end.x),
+                        num(end.y),
+                        stroke_attrs(e, ink)
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "<polyline points=\"{}\" fill=\"none\" {}/>",
+                        points(&arrow_points),
+                        stroke_attrs(e, ink)
+                    );
+                }
                 if e.pts.len() >= 2 {
-                    let n = e.pts.len();
-                    write_head(out, e.pts[n - 2], e.pts[n - 1], e, e.head_end_kind(), ink);
-                    write_head(out, e.pts[1], e.pts[0], e, e.head_start_kind(), ink);
+                    let n = arrow_points.len();
+                    if e.arrow_type == ArrowType::Curved {
+                        let start = arrow_points[0];
+                        let end = arrow_points[n - 1];
+                        let ctrl = e.curved_control().unwrap_or(start);
+                        write_head(out, ctrl, end, e, e.head_end_kind(), ink);
+                        write_head(out, ctrl, start, e, e.head_start_kind(), ink);
+                    } else {
+                        write_head(
+                            out,
+                            arrow_points[n - 2],
+                            arrow_points[n - 1],
+                            e,
+                            e.head_end_kind(),
+                            ink,
+                        );
+                        write_head(
+                            out,
+                            arrow_points[1],
+                            arrow_points[0],
+                            e,
+                            e.head_start_kind(),
+                            ink,
+                        );
+                    }
                 }
             }
         }
@@ -359,14 +474,7 @@ fn write_shape_inner(out: &mut String, e: &Element, ink: Option<&str>) {
                 if i > 0 {
                     d.push(' ');
                 }
-                let _ = write!(
-                    d,
-                    "M{} {} L{} {}",
-                    num(a.x),
-                    num(a.y),
-                    num(b.x),
-                    num(b.y)
-                );
+                let _ = write!(d, "M{} {} L{} {}", num(a.x), num(a.y), num(b.x), num(b.y));
             }
             let _ = writeln!(
                 out,
@@ -490,6 +598,90 @@ pub fn to_svg_region(scene: &Scene, region: Rect, px_per_unit: f32, ink: &str) -
         region.h,
         region.w * px_per_unit,
         region.h * px_per_unit
+    )
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportBackground {
+    White,
+    Transparent,
+    Theme(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportOptions {
+    /// 1x, 2x or 3x for raster export.
+    pub scale: u8,
+    pub background: ExportBackground,
+    /// `Some` exports only these elements.
+    pub selection: Option<BTreeSet<Id>>,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        Self {
+            scale: 2,
+            background: ExportBackground::White,
+            selection: None,
+        }
+    }
+}
+
+/// A clean standalone SVG for sharing: no ksic marker, hash or embedded scene.
+pub fn to_svg_with(scene: &Scene, options: &ExportOptions) -> String {
+    let chosen: Vec<&Element> = scene
+        .elements
+        .iter()
+        .filter(|e| {
+            options
+                .selection
+                .as_ref()
+                .is_none_or(|ids| ids.contains(&e.id))
+        })
+        .map(|e| &**e)
+        .collect();
+    let page = chosen
+        .iter()
+        .map(|e| e.painted_bounds())
+        .reduce(|a, b| a.union(&b))
+        .map(|b| b.inflate(MARGIN))
+        .unwrap_or(EMPTY_PAGE);
+    let mut body = String::new();
+    match &options.background {
+        ExportBackground::White => {
+            let _ = writeln!(
+                body,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#ffffff\"/>",
+                num(page.x),
+                num(page.y),
+                num(page.w),
+                num(page.h)
+            );
+        }
+        ExportBackground::Theme(color) => {
+            let _ = writeln!(
+                body,
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
+                num(page.x),
+                num(page.y),
+                num(page.w),
+                num(page.h),
+                esc(color)
+            );
+        }
+        ExportBackground::Transparent => {}
+    }
+    for e in chosen {
+        write_element(&mut body, e);
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\" width=\"{}\" height=\"{}\">\n{body}</svg>\n",
+        num(page.x),
+        num(page.y),
+        num(page.w),
+        num(page.h),
+        num(page.w),
+        num(page.h)
     )
 }
 

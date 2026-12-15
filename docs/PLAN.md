@@ -14,9 +14,6 @@ after a vault opens, replayable from Help).
 
 ## Next
 
-Finish the drawing module in one session: [M35-009](tasks/M35-009-heavy-drawings-budget.md)
-(heavy-board performance, then Excalidraw-level features). One agent, one branch, no further splits.
-
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
 3. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
@@ -86,7 +83,7 @@ Every phase below is done. The task files are the evidence.
 | M31 | Docs cleanup: one architecture doc, short plan, archive | 2026-12-14 |
 | M32 | Performance run 5 and RAM run 2 (in-use memory -45%); the Garden as a pannable small world | 2026-12-15 |
 | M33 | Math: formulas typeset in Live mode; one form to insert and edit them, as LaTeX or Word-style boxes with a gallery (D-0060) | 2026-12-15 |
-| M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export | 2026-12-15 |
+| M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export; M35-009 heavy-board spatial index/raster tiles and Excalidraw-level features (styles, text, arrow types, rotation, clipboard, export, properties panel) | 2026-12-15 |
 | M36 | First-run welcome guide: notes, capture, calendar and real garden stages, `welcome-seen` marker, Help replay | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

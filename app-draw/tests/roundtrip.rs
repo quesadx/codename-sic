@@ -2,8 +2,8 @@
 //! for the reader to find its own metadata.
 
 use app_draw::{
-    ArrowHead, Dash, Element, FillStyle, FontFamily, Kind, Pt, Scene, TextAlign, from_svg, sniff,
-    to_svg,
+    ArrowHead, ArrowType, Dash, Element, FillStyle, FontFamily, Kind, Pt, Scene, TextAlign,
+    from_svg, sniff, to_svg,
 };
 use proptest::prelude::*;
 
@@ -54,6 +54,11 @@ fn element() -> impl Strategy<Value = Element> {
             0u8..3,
             0u8..3,
             0u8..4,
+            0u8..3,
+            (
+                prop::option::of((coord(), coord())),
+                (-314i32..314).prop_map(|n| n as f32 / 100.0),
+            ),
         ),
     )
         .prop_map(
@@ -63,63 +68,90 @@ fn element() -> impl Strategy<Value = Element> {
                 pts,
                 text,
                 (color, size, fill),
-                (stroke, bg, dash, opacity, fill_style, head_start, head_end, family, align, text_size),
+                (
+                    stroke,
+                    bg,
+                    dash,
+                    opacity,
+                    fill_style,
+                    head_start,
+                    head_end,
+                    family,
+                    align,
+                    text_size,
+                    arrow_type,
+                    (bend, angle),
+                ),
             )| {
-            let mut e = Element {
-                kind,
-                color,
-                size,
-                fill,
-                stroke: (stroke != color).then_some(stroke),
-                bg: (bg != stroke).then_some(bg),
-                dash: match dash {
-                    0 => Dash::Solid,
-                    1 => Dash::Dashed,
-                    _ => Dash::Dotted,
-                },
-                opacity: (opacity > 0).then_some(opacity * 10),
-                fill_style: match fill_style {
-                    0 => None,
-                    1 => Some(FillStyle::Hatch),
-                    _ => Some(FillStyle::CrossHatch),
-                },
-                head_start,
-                head_end,
-                font_family: match family {
-                    0 => None,
-                    1 => Some(FontFamily::Mono),
-                    _ => Some(FontFamily::Serif),
-                },
-                text_align: match align {
-                    0 => None,
-                    1 => Some(TextAlign::Left),
-                    2 => Some(TextAlign::Center),
-                    _ => Some(TextAlign::Right),
-                },
-                text_size: (text_size > 0).then_some(text_size),
-                ..Element::default()
-            };
-            match kind {
-                Kind::Line | Kind::Arrow | Kind::Path => {
-                    e.pts = pts.into_iter().map(|(x, y)| Pt::new(x, y)).collect();
-                }
-                Kind::Text => {
-                    (e.x, e.y) = (x, y);
-                    e.text = text;
-                }
-                _ => {
-                    (e.x, e.y, e.w, e.h) = (x, y, w as f32 / 10.0, h as f32 / 10.0);
-                    e.fill = fill;
-                    // Labels and rounded corners are stored on any box.
-                    e.round = !fill;
-                    e.group = fill.then_some(u32::from(color) + 1);
-                    if w % 2 == 0 {
+                let mut e = Element {
+                    kind,
+                    color,
+                    size,
+                    fill,
+                    stroke: (stroke != color).then_some(stroke),
+                    bg: (bg != stroke).then_some(bg),
+                    dash: match dash {
+                        0 => Dash::Solid,
+                        1 => Dash::Dashed,
+                        _ => Dash::Dotted,
+                    },
+                    opacity: (opacity > 0).then_some(opacity * 10),
+                    fill_style: match fill_style {
+                        0 => None,
+                        1 => Some(FillStyle::Hatch),
+                        _ => Some(FillStyle::CrossHatch),
+                    },
+                    head_start,
+                    head_end,
+                    font_family: match family {
+                        0 => None,
+                        1 => Some(FontFamily::Mono),
+                        _ => Some(FontFamily::Serif),
+                    },
+                    text_align: match align {
+                        0 => None,
+                        1 => Some(TextAlign::Left),
+                        2 => Some(TextAlign::Center),
+                        _ => Some(TextAlign::Right),
+                    },
+                    text_size: (text_size > 0).then_some(text_size),
+                    arrow_type: match arrow_type {
+                        0 => ArrowType::Straight,
+                        1 => ArrowType::Curved,
+                        _ => ArrowType::Elbow,
+                    },
+                    bend: bend.map(|(x, y)| Pt::new(x, y)),
+                    angle: if matches!(
+                        kind,
+                        Kind::Rect | Kind::Ellipse | Kind::Diamond | Kind::Text
+                    ) {
+                        angle
+                    } else {
+                        0.0
+                    },
+                    ..Element::default()
+                };
+                match kind {
+                    Kind::Line | Kind::Arrow | Kind::Path => {
+                        e.pts = pts.into_iter().map(|(x, y)| Pt::new(x, y)).collect();
+                    }
+                    Kind::Text => {
+                        (e.x, e.y) = (x, y);
                         e.text = text;
                     }
+                    _ => {
+                        (e.x, e.y, e.w, e.h) = (x, y, w as f32 / 10.0, h as f32 / 10.0);
+                        e.fill = fill;
+                        // Labels and rounded corners are stored on any box.
+                        e.round = !fill;
+                        e.group = fill.then_some(u32::from(color) + 1);
+                        if w % 2 == 0 {
+                            e.text = text;
+                        }
+                    }
                 }
-            }
-            e
-        },
+                e
+            },
         )
 }
 
@@ -160,5 +192,17 @@ fn legacy_fixture_is_written_byte_identically() {
     let text = include_str!("fixtures/legacy.svg");
     let parsed = from_svg(text).expect("fixture reads");
     assert!(!parsed.modified_elsewhere);
-    assert_eq!(to_svg(&parsed.scene), text, "old files must not change on save");
+    assert_eq!(
+        to_svg(&parsed.scene),
+        text,
+        "old files must not change on save"
+    );
+}
+
+#[test]
+fn showcase_fixture_round_trips_byte_identically() {
+    let text = include_str!("fixtures/showcase.svg");
+    let parsed = from_svg(text).expect("showcase reads");
+    assert!(!parsed.modified_elsewhere);
+    assert_eq!(to_svg(&parsed.scene), text);
 }

@@ -34,9 +34,8 @@ pub fn select_outlined(
         }
     } else if budget > 0 {
         let cut = candidates.len() - budget;
-        candidates.select_nth_unstable_by(cut, |a, b| {
-            a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0))
-        });
+        candidates
+            .select_nth_unstable_by(cut, |a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)));
         for (pos, _) in &candidates[cut..] {
             out[*pos] = true;
         }

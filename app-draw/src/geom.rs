@@ -39,6 +39,22 @@ pub fn round1(v: f32) -> f32 {
     if r == 0.0 { 0.0 } else { r }
 }
 
+/// Round to 0.01 (rotation angles are stored in hundredths of a radian).
+pub fn round2(v: f32) -> f32 {
+    let r = (v * 100.0).round() / 100.0;
+    if r == 0.0 { 0.0 } else { r }
+}
+
+/// Rotate `p` around `centre` by `angle` radians (positive turns clockwise on screen).
+pub fn rotate_point(p: Pt, centre: Pt, angle: f32) -> Pt {
+    if angle == 0.0 {
+        return p;
+    }
+    let (s, c) = angle.sin_cos();
+    let (dx, dy) = (p.x - centre.x, p.y - centre.y);
+    Pt::new(centre.x + dx * c - dy * s, centre.y + dx * s + dy * c)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Rect {
     pub x: f32,

@@ -74,7 +74,11 @@ impl Index {
             for x in x0..=x1 {
                 for y in y0..=y1 {
                     if let Some(list) = self.cells.get(&(x, y)) {
-                        out.extend(list.iter().copied().filter(|&i| self.bounds[i].intersects(rect)));
+                        out.extend(
+                            list.iter()
+                                .copied()
+                                .filter(|&i| self.bounds[i].intersects(rect)),
+                        );
                     }
                 }
             }

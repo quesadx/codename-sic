@@ -5,6 +5,7 @@ use app_draw::{Kind, Mods, Pt, Tool};
 const NONE: Mods = Mods {
     shift: false,
     ctrl: false,
+    alt: false,
 };
 
 fn at(x: f32, y: f32) -> Pt {
@@ -629,7 +630,10 @@ fn c1_hand_eraser_clipboard_zoom_help_and_empty_hint(cx: &mut TestAppContext) {
     };
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(window.try_find("drawing-empty-hint").is_some(), "empty drawing hint");
+        assert!(
+            window.try_find("drawing-empty-hint").is_some(),
+            "empty drawing hint"
+        );
         window.click("tool-hand", cx);
         assert_eq!(
             shell.update(cx, |shell, _| shell.drawing_editor().expect("open").tool),
@@ -666,10 +670,16 @@ fn c1_hand_eraser_clipboard_zoom_help_and_empty_hint(cx: &mut TestAppContext) {
 
         window.press("?", cx);
         window.render_frame(cx);
-        assert!(window.try_find("drawing-help").is_some(), "? opens shortcut help");
+        assert!(
+            window.try_find("drawing-help").is_some(),
+            "? opens shortcut help"
+        );
         window.press("escape", cx);
         window.render_frame(cx);
-        assert!(window.try_find("drawing-help").is_none(), "escape closes shortcut help");
+        assert!(
+            window.try_find("drawing-help").is_none(),
+            "escape closes shortcut help"
+        );
     })
     .expect("c1");
 }
@@ -714,4 +724,97 @@ fn c3_properties_panel_edits_the_selected_shape_style(cx: &mut TestAppContext) {
         });
     })
     .expect("panel");
+}
+
+#[gpui_kit::test]
+fn c7_export_popover_writes_clean_svg_with_options(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "share", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        draw_rect(&shell, cx);
+        window.click("drawing-export", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-export-panel").is_some());
+        window.click("export-svg", cx);
+        window.click("export-bg-transparent", cx);
+        window.click("export-selection", cx);
+        window.click("export-save", cx);
+    })
+    .expect("export");
+    let clean = fs::read_to_string(temp.path().join("share export.svg")).expect("clean svg");
+    assert!(clean.starts_with("<svg xmlns"), "{clean}");
+    assert!(!clean.contains("data-ksic"));
+    assert!(!clean.contains("<metadata"));
+    assert!(!clean.contains("#ffffff"), "transparent background");
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("export-png", cx);
+        window.click("export-scale-1", cx);
+        window.click("export-bg-white", cx);
+        window.click("export-selection", cx);
+        window.click("export-copy", cx);
+    })
+    .expect("copy");
+    let copied = cx.update(|cx| {
+        cx.read_from_clipboard()
+            .and_then(|i| i.entries().to_vec().into_iter().next())
+    });
+    assert!(copied.is_some(), "PNG copied to the clipboard");
+}
+
+#[gpui_kit::test]
+fn c5_c6_keys_and_panel_move_rotate_flip_and_grid(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "geo", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        draw_rect(&shell, cx);
+        window.press("ctrl-a", cx);
+        shell.update(cx, |shell, _| {
+            let ed = shell.drawing_editor().expect("open");
+            let ctrl = Mods {
+                shift: false,
+                ctrl: true,
+                alt: false,
+            };
+            let shift = Mods {
+                shift: true,
+                ctrl: false,
+                alt: false,
+            };
+            ed.key("]", ctrl);
+            ed.key("h", shift);
+            ed.key("'", ctrl);
+            assert!(ed.scene().grid);
+            assert!(!ed.scene().elements.is_empty());
+        });
+        window.click("tool-arrow", cx);
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").select_all();
+        });
+        window.render_frame(cx);
+        window.scroll(
+            "drawing-props",
+            gpui_kit::ScrollDelta::Lines(point(0., -30.)),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("arrow-curved", cx);
+        shell.update(cx, |shell, _| {
+            assert_eq!(
+                shell.drawing_editor().expect("open").style.arrow_type,
+                app_draw::ArrowType::Curved
+            );
+        });
+    })
+    .expect("keys");
 }

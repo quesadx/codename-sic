@@ -2,7 +2,7 @@
 id: M35-009
 title: Finish the drawing module: heavy-board performance and Excalidraw-level features
 phase: M35
-status: doing
+status: done
 depends_on: [M35-008]
 branch: task/M35-009-finish-drawing
 ---
@@ -303,3 +303,93 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
 - Right-click menu gains Cut, Copy, Paste, Paste in place, Duplicate, Delete, Bring to
   front, Send to back, Group/Ungroup, an Align submenu (`PopupMenu::submenu`) with
   distribute, Export, Select all and Fit. Shell test `c3_properties_panel_edits_...`.
+
+### 2026-12-15 — C4 text
+
+- Multi-line editing with `gpui_kit::component::input::Textarea`/`TextareaState`
+  (`submit_on_enter(true)`: Enter commits, Shift+Enter adds a line), growing textarea and
+  deferred focus kept. Shape labels wrap by box width (`app_draw::wrapped_lines`, shared by
+  painter and SVG). Arrow labels: double-click or Enter on an arrow edits text centred on
+  the polyline midpoint; painter and SVG knockout a background rect behind it. Tests:
+  `app-draw/tests/text.rs`.
+
+### 2026-12-15 — C5 geometry
+
+- Click-click multi-point lines/arrows (Enter/Esc/double-click ends; drag creation kept);
+  polyline undo is one step. Arrow types straight/curved/elbow (`arrow_type`, `bend`):
+  curved quadratic control handle (`Handle::Bend`) and shared `arrow_points`/`curved_control`;
+  elbow computed orthogonal with two bends and recomputed by `reflow`; SVG uses `Q` for
+  curved and polyline for elbow; arrowheads per end in both painter and SVG. One-step layer
+  moves (`Ctrl+[`/`]`, `Ctrl+Shift+` front/back) with panel/menu entries. Alt+drag duplicates
+  while dragging as one undo step (`Mods::alt`). Flip `Shift+H`/`Shift+V`. Grid toggle
+  `Ctrl+'`, root `grid` field, 20-unit dot grid and snapping, persisted. Zoom to selection
+  `Shift+2`. Tests: `app-draw/tests/geometry.rs`, shell `c5_c6_...`.
+
+### 2026-12-15 — C6 rotation
+
+- `angle` (radians, rounded 0.01) on boxes/text; AABB `bounds()`, local-frame `hit()` and
+  `boundary_toward()`; rotation grip above boxes/text/selection; Shift snaps to 15°;
+  multi-selection rotates about selection centre; lines/arrows/pen rotate transformed points
+  (no `angle`); resize of a single rotated box runs in the local frame and keeps the opposite
+  corner fixed; SVG and tile markup carry `transform="rotate(deg cx cy)"`. Painter rotates
+  shapes, hatch and arrow geometry; rotated text is drawn upright at its rotated anchor in
+  the app (`shortcut:` in `paint_text`), while the SVG carries the true transform. Proptest
+  rotate/inverse within 1e-3 and resize/haft tests: `app-draw/tests/rotation.rs`.
+
+### 2026-12-15 — C7 export, help, P2
+
+- `ExportOptions`/`to_svg_with` in `app-draw` write clean sharing SVGs (no marker, hash,
+  metadata; white/transparent/theme background; selection only). Export popover (`Export`
+  button, ids `export-png`, `export-svg`, `export-scale-1/2/3`,
+  `export-bg-transparent/white/theme`, `export-selection`, `export-save`, `export-copy`)
+  writes PNG/SVG beside the drawing and copies PNG to the clipboard; right-click gets
+  Export… and Export as PNG. Help panel lists the full keyboard map; empty hint present.
+  Tests: `app-draw/tests/export.rs`, shell `c7_export_...`.
+- P2 rows cut deliberately (time): diamond rounded edges, lock, images, link to a note,
+  hand-drawn sloppiness, custom hex colour. Non-goals: frames, embeds, libraries, laser
+  pointer, collaboration, Mermaid import.
+
+### 2026-12-15 — D finish
+
+- Fixtures: `app-draw/tests/fixtures/legacy.svg` (written by the pre-change writer,
+  byte-identical round trip) and `showcase.svg` (every P0/P1 feature; byte-identical round
+  trip; rendered with `nix shell nixpkgs#librsvg -c rsvg-convert showcase.svg -o
+  /tmp/opencode/showcase-rsvg.png`). Xephyr evidence: release app opened `showcase.svg` on
+  a private display with the context panel, grid dots, hatch/cross-hatch, rotated box,
+  arrow types/heads/labels, text sizes/alignments (screenshot `/tmp/opencode/shot-showcase.png`);
+  `huge100k` pan timings measured under Xephyr (PERFORMANCE Run 7) and tiles/RAM recorded in
+  RAM.md. Temporary timing `eprintln`s removed (`grep PERF-TMP\|eprintln drawing.rs` clean).
+- Docs: D-0062 + decisions README, ARCHITECTURE drawing section, README Drawings bullet,
+  PERFORMANCE Run 7 and RAM.md Drawings added.
+
+## Acceptance criteria
+
+- [x] Package A numbers recorded in PERFORMANCE Run 7; A4 implemented after A3 alone missed
+  the huge100k pan target (24-42 ms).
+- [x] No open P0 or P1 row; all P2 rows listed as cut in the Result.
+- [x] Existing drawings read/write byte-identically (legacy fixture test); every new field
+  is in the proptest strategy.
+- [x] Showcase fixture uses every implemented feature and round-trips; librsvg render
+  checked (side-by-side screenshot in the Log path above). Rotated text is upright in the
+  app painter only (shortcut comment) while the SVG is faithful.
+- [x] Shell tests cover each new tool/key/menu path; app-draw tests/proptests cover
+  rotation, elbow/curved arrows, clipboard remapping, eraser, styles, text, export, tiles.
+- [x] Xephyr session recorded (showcase drawing open, panel, grid, tiles; shell tests drive
+  the flowchart/copy/erase/export paths; rsvg-convert opened the clean showcase).
+- [x] Idle RSS with no drawing open unchanged (no drawing state unless a tab is open);
+  small drawings use the live path unchanged.
+- [x] `./scripts/check.sh` passed in the dev shell (all steps including deny/advisories and audit; 10 allowed unmaintained warnings).
+
+## Result
+
+Package A (heavy boards): A1 fixtures/baseline, A2 spatial index, A3 outline budget +
+settle timer, A4 cached raster tiles (required; A3 alone was 24-42 ms on huge100k).
+Package C: C1 hand/eraser/clipboard/zoom/help/empty hint; C2 style model; C3 properties panel
+and context menu; C4 multiline/wrapped/arrow-label text; C5 multipoint/curved/elbow arrows,
+layers, alt-drag, flip, grid, zoom selection; C6 rotation with local-frame resize; C7 clean
+export options/popover/copy PNG, full help. P2 cut: diamond rounded edges, lock, images,
+link to note, sloppiness, custom hex. Non-goals: frames, embeds, libraries, laser pointer,
+live collaboration, Mermaid import.
+
+Known limit: rotated text is drawn upright by the GPUI painter (`shortcut:` comment); SVG
+and hit-testing/geometry use the true rotation.

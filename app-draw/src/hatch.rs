@@ -27,9 +27,19 @@ pub fn hatch_segments(e: &Element) -> Vec<(Pt, Pt)> {
             c += step;
         }
     };
-    family(Pt::new(1.0, 1.0), b.y - b.right(), b.bottom() - b.x, &mut out);
+    family(
+        Pt::new(1.0, 1.0),
+        b.y - b.right(),
+        b.bottom() - b.x,
+        &mut out,
+    );
     if matches!(e.fill_style, Some(FillStyle::CrossHatch)) {
-        family(Pt::new(1.0, -1.0), b.x + b.y, b.right() + b.bottom(), &mut out);
+        family(
+            Pt::new(1.0, -1.0),
+            b.x + b.y,
+            b.right() + b.bottom(),
+            &mut out,
+        );
     }
     out
 }
@@ -85,9 +95,7 @@ fn clip(e: &Element, b: Rect, p0: Pt, d: Pt) -> Option<(Pt, Pt)> {
                 let a = pts[i];
                 let z = pts[(i + 1) % pts.len()];
                 let edge = Pt::new(z.x - a.x, z.y - a.y);
-                let side = |p: Pt| {
-                    sign * (edge.x * (p.y - a.y) - edge.y * (p.x - a.x))
-                };
+                let side = |p: Pt| sign * (edge.x * (p.y - a.y) - edge.y * (p.x - a.x));
                 let v0 = side(p0);
                 let vd = sign * (edge.x * d.y - edge.y * d.x);
                 if vd == 0.0 {
@@ -133,7 +141,10 @@ mod tests {
         let segs = hatch_segments(&e);
         assert!(!segs.is_empty());
         for (a, b) in &segs {
-            assert!(a.x >= -0.01 && a.x <= 100.01 && a.y >= -0.01 && a.y <= 80.01, "{a:?}");
+            assert!(
+                a.x >= -0.01 && a.x <= 100.01 && a.y >= -0.01 && a.y <= 80.01,
+                "{a:?}"
+            );
             assert!((a.y - a.x) - (b.y - b.x) < 0.01);
         }
         let cross = Element {

@@ -11,12 +11,15 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use app_draw::{
-    Align, ArrowHead, Dash, FillStyle, FontFamily, PALETTE, ParseError, Pt, Rect, Request,
-    Stencil, TextAlign as DrawAlign, Tool, TRANSPARENT, View,
+    Align, ArrowHead, Dash, FillStyle, FontFamily, PALETTE, ParseError, Pt, Rect, Request, Stencil,
+    TRANSPARENT, TextAlign as DrawAlign, Tool, View,
 };
-use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
+use app_draw::{
+    Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods,
+};
 use gpui_kit::ClipboardItem;
 use gpui_kit::base::Disableable as _;
+use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::{
     Bounds, CursorStyle, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, PathBuilder, PathStyle, Point, StrokeOptions, TextAlign, TextRun, canvas, fill,
@@ -68,9 +71,22 @@ enum Conflict {
     Disk,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportFormat {
+    Png,
+    Svg,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExportBg {
+    Transparent,
+    White,
+    Theme,
+}
+
 struct TextEdit {
     id: DrawId,
-    input: Entity<InputState>,
+    input: Entity<TextareaState>,
     _events: Subscription,
 }
 
@@ -108,6 +124,12 @@ struct OpenDrawing {
     tiles: TileCache,
     tile_rev: u64,
     tile_ink: String,
+    // Export popover state.
+    export_open: bool,
+    export_format: ExportFormat,
+    export_scale: u8,
+    export_bg: ExportBg,
+    export_selection: bool,
 }
 
 impl OpenDrawing {
@@ -133,6 +155,11 @@ impl OpenDrawing {
             tiles: TileCache::new(),
             tile_rev: 0,
             tile_ink: String::new(),
+            export_open: false,
+            export_format: ExportFormat::Png,
+            export_scale: 2,
+            export_bg: ExportBg::White,
+            export_selection: false,
         }
     }
 
@@ -195,11 +222,12 @@ impl DrawingTab {
     }
 }
 
-/// The drawing rendered as PNG bytes: the SVG renderer draws it at 2x, so the picture is
-/// twice the drawing's size and sharp on a HiDPI screen.
-fn png_of(renderer: &gpui_kit::SvgRenderer, svg: &str) -> Result<Vec<u8>, String> {
+/// The drawing rendered as PNG bytes: the SVG renderer applies a 2x smoothing factor,
+/// so a scale of 2 passes 1.0 and renders twice the drawing's size.
+fn png_at(renderer: &gpui_kit::SvgRenderer, svg: &str, scale: u8) -> Result<Vec<u8>, String> {
+    let scale = f32::from(scale.clamp(1, 3)) / 2.0;
     let image = renderer
-        .render_single_frame(svg.as_bytes(), 1.0)
+        .render_single_frame(svg.as_bytes(), scale)
         .map_err(|error| error.to_string())?;
     let size = image.size(0);
     let (width, height) = (size.width.0 as u32, size.height.0 as u32);
@@ -269,6 +297,38 @@ fn prop_button(
         .cursor_pointer()
         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
             this.drawing_command(|ed| run(ed), window, cx);
+        }))
+        .child(label)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn export_button(
+    cx: &Context<Shell>,
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    accent: Hsla,
+    border: Hsla,
+    popover: Hsla,
+    hover_bg: Hsla,
+    run: impl Fn(&mut OpenDrawing) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(label)
+        .px_1()
+        .py_0p5()
+        .border_1()
+        .border_color(if selected { accent } else { border })
+        .bg(if selected { hover_bg } else { popover })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+            if let Some(open) = this.selected_open() {
+                run(open);
+            }
+            cx.notify();
         }))
         .child(label)
 }
@@ -517,9 +577,42 @@ impl Shell {
 
     /// Write the open drawing as a PNG next to it, never replacing an earlier export.
     pub(super) fn export_drawing_png(&mut self, cx: &mut Context<Self>) {
+        self.export_drawing_with(cx, ExportFormat::Png, 2, ExportBg::White, false, false);
+    }
+
+    fn export_options_for(
+        open: &OpenDrawing,
+        scale: u8,
+        bg: ExportBg,
+        selection: bool,
+        theme: Hsla,
+    ) -> app_draw::ExportOptions {
+        use app_draw::ExportBackground;
+        let background = match bg {
+            ExportBg::Transparent => ExportBackground::Transparent,
+            ExportBg::White => ExportBackground::White,
+            ExportBg::Theme => ExportBackground::Theme(ink_hex(theme)),
+        };
+        app_draw::ExportOptions {
+            scale,
+            background,
+            selection: selection.then(|| open.editor.selection.clone()),
+        }
+    }
+
+    fn export_drawing_with(
+        &mut self,
+        cx: &mut Context<Self>,
+        format: ExportFormat,
+        scale: u8,
+        bg: ExportBg,
+        selection: bool,
+        copy: bool,
+    ) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
+        let theme_bg = cx.theme().background;
         let renderer = cx.svg_renderer();
         let Some(index) = self.selected else {
             return;
@@ -530,37 +623,83 @@ impl Shell {
         let (path, Some(open)) = (tab.path.clone(), tab.open()) else {
             return;
         };
-        let stem = path.strip_suffix(".svg").unwrap_or(&path).to_owned();
-        let notice = match png_of(&renderer, &app_draw::to_svg(open.editor.scene())) {
-            Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
-            Ok(bytes) => {
-                let mut result = Err("Too many exports with the same name.".to_owned());
-                for attempt in 1..=999 {
-                    let name = if attempt == 1 {
-                        format!("{stem}.png")
-                    } else {
-                        format!("{stem} {attempt}.png")
-                    };
-                    match vault.create_note_bytes(&name, &bytes) {
-                        Ok(_) => {
-                            result = Ok(name);
-                            break;
-                        }
-                        Err(VaultError::AlreadyExists(_)) => continue,
-                        Err(error) => {
-                            result = Err(error.to_string());
-                            break;
-                        }
-                    }
+        let options = Self::export_options_for(open, scale, bg, selection, theme_bg);
+        let svg = app_draw::to_svg_with(open.editor.scene(), &options);
+        if copy {
+            let notice = match png_at(&renderer, &svg, scale) {
+                Err(error) => Notice::danger(format!("Could not copy the drawing: {error}")),
+                Ok(bytes) => {
+                    let image = gpui_kit::Image::from_bytes(gpui_kit::ImageFormat::Png, bytes);
+                    cx.write_to_clipboard(ClipboardItem::new_image(&image));
+                    Notice::info("Copied the drawing as PNG.".to_owned())
                 }
-                match result {
-                    Ok(name) => Notice::info(format!("Exported {name}.")),
-                    Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
+            };
+            self.show_notice(notice, cx);
+            cx.notify();
+            return;
+        }
+        let stem = path.strip_suffix(".svg").unwrap_or(&path).to_owned();
+        let (bytes, ext, svg_export) = match format {
+            ExportFormat::Png => match png_at(&renderer, &svg, scale) {
+                Ok(bytes) => (bytes, "png", false),
+                Err(error) => {
+                    self.show_notice(
+                        Notice::danger(format!("Could not export the drawing: {error}")),
+                        cx,
+                    );
+                    cx.notify();
+                    return;
+                }
+            },
+            ExportFormat::Svg => (svg.into_bytes(), "svg", true),
+        };
+        let mut result = Err("Too many exports with the same name.".to_owned());
+        for attempt in 1..=999 {
+            let name = match (svg_export, attempt) {
+                (true, 1) => format!("{stem} export.svg"),
+                (true, n) => format!("{stem} export {n}.svg"),
+                (false, 1) => format!("{stem}.{ext}"),
+                (false, n) => format!("{stem} {n}.{ext}"),
+            };
+            match vault.create_note_bytes(&name, &bytes) {
+                Ok(_) => {
+                    result = Ok(name);
+                    break;
+                }
+                Err(VaultError::AlreadyExists(_)) => continue,
+                Err(error) => {
+                    result = Err(error.to_string());
+                    break;
                 }
             }
+        }
+        let notice = match result {
+            Ok(name) => Notice::info(format!("Exported {name}.")),
+            Err(error) => Notice::danger(format!("Could not export the drawing: {error}")),
         };
         self.show_notice(notice, cx);
         cx.notify();
+    }
+
+    fn export_drawing_save(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.selected_open() else {
+            return;
+        };
+        let (format, scale, bg, selection) = (
+            open.export_format,
+            open.export_scale,
+            open.export_bg,
+            open.export_selection,
+        );
+        self.export_drawing_with(cx, format, scale, bg, selection, false);
+    }
+
+    fn export_drawing_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.selected_open() else {
+            return;
+        };
+        let (scale, bg, selection) = (open.export_scale, open.export_bg, open.export_selection);
+        self.export_drawing_with(cx, ExportFormat::Png, scale, bg, selection, true);
     }
 
     /// Ctrl-S on a drawing: write at once.
@@ -749,7 +888,12 @@ impl Shell {
             .and_then(DrawingTab::open)
             .and_then(|open| open.editor.text_of(id).map(str::to_owned))
             .unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Text"));
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(1, 6)
+                .placeholder("Text")
+                .submit_on_enter(true)
+        });
         input.update(cx, |state, cx| state.set_value(current, window, cx));
         // The click that opened the box is still being handled, and the shell takes
         // focus at the end of it; focus the input once that is over.
@@ -764,7 +908,8 @@ impl Shell {
             &input,
             window,
             |shell, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. })
+                if let InputEvent::PressEnter { shift, .. } = event
+                    && !shift
                     && let Some(index) = shell.selected
                 {
                     shell.commit_drawing_text(index, cx);
@@ -825,6 +970,16 @@ impl Shell {
                     let factor = 1.0 / open.editor.view.zoom;
                     self.zoom_drawing(factor, window, cx);
                 }
+            }
+            Some(Request::ZoomSelection) => {
+                if let Some(open) = self.selected_open() {
+                    let size = open.canvas.get().map_or(Pt::default(), |b| {
+                        Pt::new(f32::from(b.size.width), f32::from(b.size.height))
+                    });
+                    open.editor.zoom_to_selection(size);
+                }
+                self.drawing_interacted(window, cx);
+                cx.notify();
             }
             None => {}
         }
@@ -891,8 +1046,7 @@ impl Shell {
             let level = drawing_tiles::level_for_zoom(zoom);
             let scale = drawing_tiles::scale_of_level(level);
             let ring = drawing_tiles::tile_world_size(level);
-            let (tx0, tx1, ty0, ty1) =
-                drawing_tiles::tile_range(level, &visible.inflate(ring));
+            let (tx0, tx1, ty0, ty1) = drawing_tiles::tile_range(level, &visible.inflate(ring));
             let generation = open.tiles.generation();
             let center = visible.center();
             let cx_tile = (center.x / ring).floor() as i64;
@@ -939,9 +1093,7 @@ impl Shell {
                     })
                     .await;
                 let _ = this.update_in(cx, |shell, _window, cx| {
-                    if let Some(open) =
-                        shell.drawing_at_mut(index).and_then(DrawingTab::open_mut)
-                    {
+                    if let Some(open) = shell.drawing_at_mut(index).and_then(DrawingTab::open_mut) {
                         open.tiles.complete(key, image);
                         cx.notify();
                     }
@@ -1006,10 +1158,23 @@ impl Shell {
             open.panning = true;
             return;
         }
-        let keyed = open.editor.key(key, Mods { shift, ctrl });
+        let keyed = open.editor.key(
+            key,
+            Mods {
+                shift,
+                ctrl,
+                alt: false,
+            },
+        );
         let view_changed = matches!(
             keyed,
-            Keyed::Request(Request::Fit | Request::ZoomIn | Request::ZoomOut | Request::ZoomReset)
+            Keyed::Request(
+                Request::Fit
+                    | Request::ZoomIn
+                    | Request::ZoomOut
+                    | Request::ZoomReset
+                    | Request::ZoomSelection
+            )
         );
         match keyed {
             Keyed::Ignored => return,
@@ -1045,6 +1210,7 @@ impl Shell {
         self.commit_drawing_text(index, cx);
         let ctrl = event.modifiers.control || event.modifiers.platform;
         let shift = event.modifiers.shift;
+        let alt = event.modifiers.alt;
         let Some(open) = self.selected_open() else {
             return;
         };
@@ -1056,9 +1222,9 @@ impl Shell {
             self.drawing_interacted(window, cx);
             return;
         }
-        let request = open
-            .editor
-            .pointer_down(at, Mods { shift, ctrl }, event.click_count as u32);
+        let request =
+            open.editor
+                .pointer_down(at, Mods { shift, ctrl, alt }, event.click_count as u32);
         if open.editor.dragging() {
             self.drawing_interacted(window, cx);
         }
@@ -1074,6 +1240,7 @@ impl Shell {
     ) {
         let shift = event.modifiers.shift;
         let ctrl = event.modifiers.control || event.modifiers.platform;
+        let alt = event.modifiers.alt;
         let pressed = event.pressed_button.is_some();
         let Some(open) = self.selected_open() else {
             return;
@@ -1088,7 +1255,7 @@ impl Shell {
             open.editor.pointer_up(at, Mods::default());
             changed = true;
         } else if pressed {
-            changed = open.editor.pointer_move(at, Mods { shift, ctrl });
+            changed = open.editor.pointer_move(at, Mods { shift, ctrl, alt });
         }
         // A hover repaints the whole page, so it does so only when the cursor changes.
         let cursor = open.editor.hover(at);
@@ -1108,13 +1275,14 @@ impl Shell {
     ) {
         let shift = event.modifiers.shift;
         let ctrl = event.modifiers.control || event.modifiers.platform;
+        let alt = event.modifiers.alt;
         let Some(open) = self.selected_open() else {
             return;
         };
         let Some(at) = open.local(event.position) else {
             return;
         };
-        let request = open.editor.pointer_up(at, Mods { shift, ctrl });
+        let request = open.editor.pointer_up(at, Mods { shift, ctrl, alt });
         self.handle_request(request, window, cx);
         self.drawing_changed(window, cx);
         self.drawing_interacted(window, cx);
@@ -1200,6 +1368,7 @@ impl Shell {
             erasing: editor.erasing.clone(),
             tiles: open.tiles.snapshot(),
             allow_tiles: !editor.busy(),
+            grid: editor.scene().grid,
             budget: if open.budget_gen == open.settled_gen {
                 OUTLINE_BUDGET
             } else {
@@ -1219,7 +1388,7 @@ impl Shell {
                 Handle::E | Handle::W => CursorStyle::ResizeLeftRight,
                 Handle::NE | Handle::SW => CursorStyle::ResizeUpRightDownLeft,
                 Handle::NW | Handle::SE => CursorStyle::ResizeUpLeftDownRight,
-                Handle::Point(_) => CursorStyle::Crosshair,
+                Handle::Point(_) | Handle::Bend | Handle::Rotate => CursorStyle::Crosshair,
             },
         };
 
@@ -1377,8 +1546,8 @@ impl Shell {
             .collect();
         let any_boxy = matches!(editor.tool, Tool::Rect | Tool::Ellipse | Tool::Diamond)
             || selected.iter().any(|e| e.is_boxy());
-        let any_arrow = editor.tool == Tool::Arrow
-            || selected.iter().any(|e| e.kind == Kind::Arrow);
+        let any_arrow =
+            editor.tool == Tool::Arrow || selected.iter().any(|e| e.kind == Kind::Arrow);
         let any_text = editor.tool == Tool::Text
             || selected
                 .iter()
@@ -1401,7 +1570,12 @@ impl Shell {
                 }))
         };
         let color_swatch = |index: u8| {
-            swatch("color", index, editor.style.color == index, Editor::set_color)
+            swatch(
+                "color",
+                index,
+                editor.style.color == index,
+                Editor::set_color,
+            )
         };
         let bg_swatch = |index: u8| {
             let selected = editor.style.bg == Some(index);
@@ -1433,7 +1607,16 @@ impl Shell {
         };
         macro_rules! prop {
             ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
-                prop_button(cx, $id, $label, $sel, accent, border, popover, hover_bg, $run)
+                prop_button(
+                    cx, $id, $label, $sel, accent, border, popover, hover_bg, $run,
+                )
+            };
+        }
+        macro_rules! exp {
+            ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
+                export_button(
+                    cx, $id, $label, $sel, accent, border, popover, hover_bg, $run,
+                )
             };
         }
         let section = |title: &'static str, body: AnyElement| {
@@ -1491,12 +1674,8 @@ impl Shell {
                 .flex()
                 .flex_wrap()
                 .gap_1()
-                .child(prop!(
-                    "drawing-fill",
-                    "Fill",
-                    editor.style.fill,
-                    |ed| ed.toggle_fill(),
-                ))
+                .child(prop!("drawing-fill", "Fill", editor.style.fill, |ed| ed
+                    .toggle_fill(),))
                 .child(prop!("fill-none", "None", !editor.style.fill, |ed| {
                     ed.set_fill(false)
                 }))
@@ -1611,18 +1790,10 @@ impl Shell {
                 div()
                     .flex()
                     .gap_1()
-                    .child(prop!(
-                        "edges-sharp",
-                        "Sharp",
-                        !editor.style.round,
-                        |ed| ed.set_round(false),
-                    ))
-                    .child(prop!(
-                        "edges-round",
-                        "Round",
-                        editor.style.round,
-                        |ed| ed.set_round(true),
-                    ))
+                    .child(prop!("edges-sharp", "Sharp", !editor.style.round, |ed| ed
+                        .set_round(false),))
+                    .child(prop!("edges-round", "Round", editor.style.round, |ed| ed
+                        .set_round(true),))
                     .into_any_element(),
             ));
         }
@@ -1661,43 +1832,58 @@ impl Shell {
                     editor.style.head_end.unwrap_or(ArrowHead::Arrow)
                 }
             };
-            let mut arrow_box = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(div().text_xs().child("Start"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(head_ids(true).into_iter().map(|(id, head)| {
+            let mut arrow_box =
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_xs().child("Start"))
+                    .child(div().flex().flex_wrap().gap_1().children(
+                        head_ids(true).into_iter().map(|(id, head)| {
                             prop!(id, head_label(head), current(true) == head, move |ed| {
                                 ed.set_head(true, head)
                             })
                             .into_any_element()
-                        })),
-                )
-                .child(div().text_xs().child("End"))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_1()
-                        .children(head_ids(false).into_iter().map(|(id, head)| {
+                        }),
+                    ))
+                    .child(div().text_xs().child("End"))
+                    .child(div().flex().flex_wrap().gap_1().children(
+                        head_ids(false).into_iter().map(|(id, head)| {
                             prop!(id, head_label(head), current(false) == head, move |ed| {
                                 ed.set_head(false, head)
                             })
                             .into_any_element()
-                        })),
-                );
+                        }),
+                    ));
             panel = panel.child(section(
-                "Arrowheads",
-                {
-                    let _ = &mut arrow_box;
-                    arrow_box.into_any_element()
-                },
+                "Arrow type",
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(prop!(
+                        "arrow-straight",
+                        "Straight",
+                        editor.style.arrow_type == app_draw::ArrowType::Straight,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Straight),
+                    ))
+                    .child(prop!(
+                        "arrow-curved",
+                        "Curved",
+                        editor.style.arrow_type == app_draw::ArrowType::Curved,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Curved),
+                    ))
+                    .child(prop!(
+                        "arrow-elbow",
+                        "Elbow",
+                        editor.style.arrow_type == app_draw::ArrowType::Elbow,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Elbow),
+                    ))
+                    .into_any_element(),
             ));
+            panel = panel.child(section("Arrowheads", {
+                let _ = &mut arrow_box;
+                arrow_box.into_any_element()
+            }));
         }
         // Text
         if any_text {
@@ -1791,9 +1977,14 @@ impl Shell {
                 "Layers",
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_1()
                     .child(prop!("layer-front", "Front", false, |ed| ed.restack(true)))
+                    .child(prop!("layer-forward", "Forward", false, |ed| ed
+                        .restack_step(true)))
                     .child(prop!("layer-back", "Back", false, |ed| ed.restack(false)))
+                    .child(prop!("layer-backward", "Backward", false, |ed| ed
+                        .restack_step(false)))
                     .into_any_element(),
             ));
         }
@@ -1826,9 +2017,12 @@ impl Shell {
                         row.child(prop!("distribute-h", "Distribute H", false, |ed| {
                             ed.distribute(true)
                         }))
-                        .child(prop!("distribute-v", "Distribute V", false, |ed| {
-                            ed.distribute(false)
-                        }))
+                        .child(prop!(
+                            "distribute-v",
+                            "Distribute V",
+                            false,
+                            |ed| { ed.distribute(false) }
+                        ))
                     })
                     .into_any_element(),
             ));
@@ -1901,6 +2095,20 @@ impl Shell {
                     .accessibility_label("Zoom in")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.zoom_drawing(1.25, window, cx);
+                    })),
+            )
+            .child(
+                Button::new("drawing-export")
+                    .ghost()
+                    .small()
+                    .label("Export")
+                    .tooltip("Export PNG or SVG")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        if let Some(open) = this.selected_open() {
+                            open.export_open = !open.export_open;
+                        }
+                        window.focus(&this.focus, cx);
+                        cx.notify();
                     })),
             )
             .child(
@@ -1997,19 +2205,133 @@ impl Shell {
                     .child("Pick a tool, or press R"),
             );
         }
+        if open.export_open {
+            let panel = div()
+                .id("drawing-export-panel")
+                .test_support()
+                .absolute()
+                .right(rems(scale::X2))
+                .bottom(rems(scale::X10))
+                .p_2()
+                .bg(popover)
+                .border_1()
+                .border_color(border)
+                .occlude()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().child("Format"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(exp!(
+                            "export-png",
+                            "PNG",
+                            open.export_format == ExportFormat::Png,
+                            |open| open.export_format = ExportFormat::Png,
+                        ))
+                        .child(exp!(
+                            "export-svg",
+                            "SVG",
+                            open.export_format == ExportFormat::Svg,
+                            |open| open.export_format = ExportFormat::Svg,
+                        )),
+                )
+                .child(div().text_xs().child("Scale"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(exp!(
+                            "export-scale-1",
+                            "1x",
+                            open.export_scale == 1,
+                            |open| open.export_scale = 1,
+                        ))
+                        .child(exp!(
+                            "export-scale-2",
+                            "2x",
+                            open.export_scale == 2,
+                            |open| open.export_scale = 2,
+                        ))
+                        .child(exp!(
+                            "export-scale-3",
+                            "3x",
+                            open.export_scale == 3,
+                            |open| open.export_scale = 3,
+                        )),
+                )
+                .child(div().text_xs().child("Background"))
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(exp!(
+                            "export-bg-transparent",
+                            "Transparent",
+                            open.export_bg == ExportBg::Transparent,
+                            |open| open.export_bg = ExportBg::Transparent,
+                        ))
+                        .child(exp!(
+                            "export-bg-white",
+                            "White",
+                            open.export_bg == ExportBg::White,
+                            |open| open.export_bg = ExportBg::White,
+                        ))
+                        .child(exp!(
+                            "export-bg-theme",
+                            "Theme",
+                            open.export_bg == ExportBg::Theme,
+                            |open| open.export_bg = ExportBg::Theme,
+                        )),
+                )
+                .child(exp!(
+                    "export-selection",
+                    "Selection only",
+                    open.export_selection,
+                    |open| open.export_selection = !open.export_selection,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            Button::new("export-save")
+                                .ghost()
+                                .small()
+                                .label("Save")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.export_drawing_save(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("export-copy")
+                                .ghost()
+                                .small()
+                                .label("Copy PNG")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.export_drawing_copy(cx);
+                                })),
+                        ),
+                );
+            surface = surface.child(panel);
+        }
         if open.help {
             let lines = [
-                "V / 1  Select      H  Hand",
+                "V / 1  Select      H  Hand      E / 0  Eraser",
                 "R / 2  Rectangle   D / 3  Diamond",
                 "O / 4  Ellipse     A / 5  Arrow",
                 "L / 6  Line        P / 7  Pen",
-                "T / 8  Text        E / 0  Eraser",
+                "T / 8  Text        9  Image",
                 "Space drag / middle drag: pan",
-                "Ctrl+C / X / V: copy, cut, paste; Shift+V in place",
-                "Ctrl+A, D, Z, Shift+Z, G, Shift+G",
-                "Delete / Backspace: delete; arrows nudge",
-                "Enter: edit label; Esc: cancel",
+                "Ctrl+C / X / V: copy, cut, paste; Ctrl+Shift+V: paste in place",
+                "Ctrl+A, D, Z, Shift+Z, G, Shift+G; Ctrl+[ / ] layers",
+                "Shift+H / Shift+V: flip; Shift+2: zoom to selection",
+                "Ctrl+': grid; Delete/Backspace: delete; arrows nudge",
+                "Enter: edit label; double-click/Ctrl+click: edit; Esc: cancel",
                 "= / -: zoom; Shift+0: 100%; Shift+1: fit",
+                "Arrow click-click: click points, Enter/Esc/double-click ends",
                 "? : close this help",
             ];
             let mut panel = div()
@@ -2036,17 +2358,18 @@ impl Shell {
         if let Some(edit) = &open.text
             && let Some(bounds) = editor.bounds_of(edit.id)
         {
-            // A shape's label is typed at its centre; free text where it will sit.
-            let boxy = editor.scene().get(edit.id).is_some_and(Element::is_boxy);
-            let anchor = if boxy {
-                let c = bounds.center();
-                Pt::new(c.x, c.y)
-            } else {
-                Pt::new(bounds.x, bounds.y)
+            // A shape or arrow label is typed at its anchor; free text where it will sit.
+            let element = editor.scene().get(edit.id);
+            let centred = element.is_some_and(|e| e.is_boxy() || e.kind == Kind::Arrow);
+            let anchor = match element {
+                Some(e) if e.kind == Kind::Arrow => e.label_point(),
+                Some(e) if e.is_boxy() => e.bounds().center(),
+                _ => Pt::new(bounds.x, bounds.y),
             };
             let mut at = editor.view.to_screen(anchor);
-            if boxy {
+            if centred {
                 at.x -= f32::from(rems(scale::X32).to_pixels(window.rem_size())) / 2.0;
+                at.y -= f32::from(rems(scale::X2).to_pixels(window.rem_size()));
             }
             surface = surface.child(
                 div()
@@ -2065,7 +2388,7 @@ impl Shell {
                             this.cancel_drawing_text(window, cx);
                         }
                     }))
-                    .child(Input::new(&edit.input).appearance(false).small()),
+                    .child(Textarea::new(&edit.input).appearance(false).small()),
             );
         }
 
@@ -2231,7 +2554,10 @@ fn drawing_menu(
     let copy_shell = shell.clone();
     menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
         let _ = copy_shell.update(cx, |this, cx| {
-            if let Some(text) = this.selected_open().and_then(|open| open.editor.copy_selection()) {
+            if let Some(text) = this
+                .selected_open()
+                .and_then(|open| open.editor.copy_selection())
+            {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
         });
@@ -2239,7 +2565,10 @@ fn drawing_menu(
     let cut_shell = shell.clone();
     menu = menu.item(PopupMenuItem::new("Cut").on_click(move |_, window, cx| {
         let text = cut_shell
-            .update(cx, |this, _| this.selected_open().and_then(|open| open.editor.cut_selection()))
+            .update(cx, |this, _| {
+                this.selected_open()
+                    .and_then(|open| open.editor.cut_selection())
+            })
             .ok()
             .flatten();
         if let Some(text) = text {
@@ -2265,30 +2594,54 @@ fn drawing_menu(
         }
     }));
     let paste_place_shell = shell.clone();
-    menu = menu.item(PopupMenuItem::new("Paste in place").on_click(move |_, window, cx| {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        if let Some(text) = text {
-            let _ = paste_place_shell.update(cx, |this, cx| {
-                if let Some(open) = this.selected_open()
-                    && open.editor.paste_text(&text, None, true)
-                {
-                    this.drawing_changed(window, cx);
-                    cx.notify();
-                }
-            });
-        }
-    }));
+    menu = menu.item(
+        PopupMenuItem::new("Paste in place").on_click(move |_, window, cx| {
+            let text = cx.read_from_clipboard().and_then(|item| item.text());
+            if let Some(text) = text {
+                let _ = paste_place_shell.update(cx, |this, cx| {
+                    if let Some(open) = this.selected_open()
+                        && open.editor.paste_text(&text, None, true)
+                    {
+                        this.drawing_changed(window, cx);
+                        cx.notify();
+                    }
+                });
+            }
+        }),
+    );
     menu = menu
-        .item(menu_run("Duplicate", &shell, move |ed, _| ed.duplicate_selected()))
-        .item(menu_run("Delete", &shell, move |ed, _| ed.delete_selected()))
+        .item(menu_run("Duplicate", &shell, move |ed, _| {
+            ed.duplicate_selected()
+        }))
+        .item(menu_run("Delete", &shell, move |ed, _| {
+            ed.delete_selected()
+        }))
         .separator()
-        .item(menu_run("Bring to front", &shell, move |ed, _| ed.restack(true)))
-        .item(menu_run("Send to back", &shell, move |ed, _| ed.restack(false)));
+        .item(menu_run("Bring to front", &shell, move |ed, _| {
+            ed.restack(true)
+        }))
+        .item(menu_run("Bring forward", &shell, move |ed, _| {
+            ed.restack_step(true)
+        }))
+        .item(menu_run("Send backward", &shell, move |ed, _| {
+            ed.restack_step(false)
+        }))
+        .item(menu_run("Send to back", &shell, move |ed, _| {
+            ed.restack(false)
+        }))
+        .item(menu_run("Flip horizontal", &shell, move |ed, _| {
+            ed.flip(true)
+        }))
+        .item(menu_run("Flip vertical", &shell, move |ed, _| {
+            ed.flip(false)
+        }));
 
     if state.selected >= 2 {
         menu = menu
             .item(menu_run("Group", &shell, move |ed, _| ed.group_selected()))
-            .item(menu_run("Ungroup", &shell, move |ed, _| ed.ungroup_selected()));
+            .item(menu_run("Ungroup", &shell, move |ed, _| {
+                ed.ungroup_selected()
+            }));
     }
 
     if state.selected >= 2 {
@@ -2317,18 +2670,34 @@ fn drawing_menu(
             if can_distribute {
                 menu = menu
                     .separator()
-                    .item(menu_run("Distribute horizontally", &shell_align, move |ed, _| {
-                        ed.distribute(true)
-                    }))
-                    .item(menu_run("Distribute vertically", &shell_align, move |ed, _| {
-                        ed.distribute(false)
-                    }));
+                    .item(menu_run(
+                        "Distribute horizontally",
+                        &shell_align,
+                        move |ed, _| ed.distribute(true),
+                    ))
+                    .item(menu_run(
+                        "Distribute vertically",
+                        &shell_align,
+                        move |ed, _| ed.distribute(false),
+                    ));
             }
             menu
         });
     }
 
     menu.separator()
+        .item(PopupMenuItem::new("Export…").on_click({
+            let shell = shell.clone();
+            move |_, window, cx| {
+                let _ = shell.update(cx, |this, cx| {
+                    if let Some(open) = this.selected_open() {
+                        open.export_open = true;
+                    }
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                });
+            }
+        }))
         .item(PopupMenuItem::new("Export as PNG").on_click({
             let shell = shell.clone();
             move |_, _, cx| {
@@ -2364,6 +2733,7 @@ struct Snapshot {
     erasing: BTreeSet<DrawId>,
     tiles: Vec<Tile>,
     allow_tiles: bool,
+    grid: bool,
     budget: usize,
 }
 
@@ -2393,6 +2763,31 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
         f32::from(bounds.size.width) / zoom,
         f32::from(bounds.size.height) / zoom,
     );
+    if snap.grid {
+        let spacing = app_draw::GRID * zoom;
+        if spacing >= 3.0 {
+            let x0 = (visible.x / app_draw::GRID).floor() * app_draw::GRID;
+            let y0 = (visible.y / app_draw::GRID).floor() * app_draw::GRID;
+            let dot = px(1.5);
+            let color = snap.foreground.opacity(0.18);
+            let mut count = 0;
+            let mut y = y0;
+            while y <= visible.bottom() && count < 6000 {
+                let mut x = x0;
+                while x <= visible.right() && count < 6000 {
+                    let at = to(Pt::new(x, y));
+                    let quad = Bounds::new(
+                        point(at.x - dot / 2.0, at.y - dot / 2.0),
+                        gpui_kit::size(dot, dot),
+                    );
+                    window.paint_quad(fill(quad, color));
+                    x += app_draw::GRID;
+                    count += 1;
+                }
+                y += app_draw::GRID;
+            }
+        }
+    }
     let indices = snap.elements.query(&visible);
     let tiled = snap.allow_tiles && indices.len() >= drawing_tiles::LIVE_MIN_VISIBLE;
     if tiled {
@@ -2431,7 +2826,10 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
         if !full {
             for ty in ty0..=ty1 {
                 for tx in tx0..=tx1 {
-                    if !target_tiles.iter().any(|t| t.key.tx == tx && t.key.ty == ty) {
+                    if !target_tiles
+                        .iter()
+                        .any(|t| t.key.tx == tx && t.key.ty == ty)
+                    {
                         missing.push(drawing_tiles::tile_rect(level, tx, ty));
                     }
                 }
@@ -2452,10 +2850,8 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
                     paint_text(
                         element, element.x, element.y, false, color, zoom, &to, window, cx,
                     );
-                } else if element.has_label() {
-                    let c = element.bounds().center();
-                    let color = color_of(element.stroke_index(), snap.foreground);
-                    paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+                } else if element.has_label() || element.has_arrow_label() {
+                    paint_label(element, snap, zoom, &to, window, cx);
                 }
             }
         } else {
@@ -2464,50 +2860,34 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
                 .copied()
                 .filter(|&i| {
                     let e = &snap.elements[i];
-                    e.kind == Kind::Text
-                        || snap.selected.contains(&e.id)
-                        || {
-                            let b = e.painted_bounds();
-                            missing.iter().any(|m| b.intersects(m))
-                        }
+                    e.kind == Kind::Text || snap.selected.contains(&e.id) || {
+                        let b = e.painted_bounds();
+                        missing.iter().any(|m| b.intersects(m))
+                    }
                 })
                 .collect();
-            let outlined = app_draw::select_outlined(
-                &snap.elements,
-                &live,
-                zoom,
-                &snap.selected,
-                snap.budget,
-            );
+            let outlined =
+                app_draw::select_outlined(&snap.elements, &live, zoom, &snap.selected, snap.budget);
             for (pos, &i) in live.iter().enumerate() {
                 paint_element(&snap.elements[i], snap, &to, outlined[pos], window, cx);
             }
             // Labels stay live on top of tiles (resvg glyphs differ from GPUI's).
             for &i in &indices {
                 let element = &snap.elements[i];
-                if element.has_label() {
-                    let c = element.bounds().center();
-                    let color = color_of(element.stroke_index(), snap.foreground);
-                    paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+                if element.has_label() || element.has_arrow_label() {
+                    paint_label(element, snap, zoom, &to, window, cx);
                 }
             }
         }
     } else {
-        let outlined = app_draw::select_outlined(
-            &snap.elements,
-            &indices,
-            zoom,
-            &snap.selected,
-            snap.budget,
-        );
+        let outlined =
+            app_draw::select_outlined(&snap.elements, &indices, zoom, &snap.selected, snap.budget);
         for (pos, &i) in indices.iter().enumerate() {
             let element = &snap.elements[i];
             let detailed = outlined[pos];
             paint_element(element, snap, &to, detailed, window, cx);
-            if detailed && element.has_label() {
-                let c = element.bounds().center();
-                let color = color_of(element.stroke_index(), snap.foreground);
-                paint_text(element, c.x, c.y, true, color, zoom, &to, window, cx);
+            if detailed && (element.has_label() || element.has_arrow_label()) {
+                paint_label(element, snap, zoom, &to, window, cx);
             }
         }
     }
@@ -2648,6 +3028,7 @@ fn paint_hatch(
     e: &Element,
     zoom: f32,
     to: &impl Fn(Pt) -> Point<Pixels>,
+    rot: &impl Fn(Pt) -> Pt,
     color: Hsla,
     window: &mut Window,
 ) {
@@ -2657,7 +3038,7 @@ fn paint_hatch(
     }
     let mut path = stroke(zoom.max(1.0));
     for (a, b) in segs {
-        path.add_polygon(&[to(a), to(b)], false);
+        path.add_polygon(&[to(rot(a)), to(rot(b))], false);
     }
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
@@ -2726,10 +3107,20 @@ fn paint_element(
     let bg = color_of(bg_idx, snap.foreground);
     let opacity = e.opacity_alpha();
     let width = (e.stroke() * zoom).max(1.0);
-    let b = e.bounds();
+    let b = e.local_bounds();
+    let aabb = e.bounds();
+    let rotates = e.rotates();
+    let centre = b.center();
+    let rot = |p: Pt| {
+        if rotates {
+            app_draw::rotate_point(p, centre, e.angle)
+        } else {
+            p
+        }
+    };
     // Level of detail: below a pixel there is nothing to see, and tessellating thousands
     // of specks is what makes a fully zoomed-out page slow.
-    let extent = b.w.max(b.h) * zoom;
+    let extent = aabb.w.max(aabb.h) * zoom;
     if e.kind != Kind::Text {
         if extent < MIN_VISIBLE_PX {
             return;
@@ -2738,10 +3129,10 @@ fn paint_element(
         // visible shapes become swatches too. Both cost a quad instead of a tessellated
         // path (whose vertices GPUI keeps for the frame, most of a big page's memory).
         if extent < SWATCH_PX || !detailed {
-            let top_left = to(Pt::new(b.x, b.y));
+            let top_left = to(Pt::new(aabb.x, aabb.y));
             let swatch = Bounds::new(
                 top_left,
-                gpui_kit::size(px((b.w * zoom).max(1.0)), px((b.h * zoom).max(1.0))),
+                gpui_kit::size(px((aabb.w * zoom).max(1.0)), px((aabb.h * zoom).max(1.0))),
             );
             let base = if stroke_idx == TRANSPARENT { bg } else { color };
             let alpha = if e.fill { 0.55 } else { 0.4 } * opacity;
@@ -2769,22 +3160,22 @@ fn paint_element(
                                 (cx + r * a.cos(), cy + r * a.sin())
                             })
                         })
-                        .map(|(x, y)| to(Pt::new(x, y)))
+                        .map(|(x, y)| to(rot(Pt::new(x, y))))
                         .collect()
                 }
                 Kind::Rect => vec![
-                    to(Pt::new(b.x, b.y)),
-                    to(Pt::new(b.right(), b.y)),
-                    to(Pt::new(b.right(), b.bottom())),
-                    to(Pt::new(b.x, b.bottom())),
+                    to(rot(Pt::new(b.x, b.y))),
+                    to(rot(Pt::new(b.right(), b.y))),
+                    to(rot(Pt::new(b.right(), b.bottom()))),
+                    to(rot(Pt::new(b.x, b.bottom()))),
                 ],
                 Kind::Diamond => {
                     let c = b.center();
                     vec![
-                        to(Pt::new(c.x, b.y)),
-                        to(Pt::new(b.right(), c.y)),
-                        to(Pt::new(c.x, b.bottom())),
-                        to(Pt::new(b.x, c.y)),
+                        to(rot(Pt::new(c.x, b.y))),
+                        to(rot(Pt::new(b.right(), c.y))),
+                        to(rot(Pt::new(c.x, b.bottom()))),
+                        to(rot(Pt::new(b.x, c.y))),
                     ]
                 }
                 _ => {
@@ -2794,7 +3185,7 @@ fn paint_element(
                     (0..steps)
                         .map(|k| {
                             let a = k as f32 / steps as f32 * std::f32::consts::TAU;
-                            to(Pt::new(c.x + rx * a.cos(), c.y + ry * a.sin()))
+                            to(rot(Pt::new(c.x + rx * a.cos(), c.y + ry * a.sin())))
                         })
                         .collect()
                 }
@@ -2807,7 +3198,7 @@ fn paint_element(
                 }
             }
             if e.is_hatched() && bg_idx != TRANSPARENT {
-                paint_hatch(e, zoom, to, bg.opacity(opacity), window);
+                paint_hatch(e, zoom, to, &rot, bg.opacity(opacity), window);
             }
             if stroke_idx != TRANSPARENT {
                 let mut outline = stroke_for(e, zoom);
@@ -2821,11 +3212,16 @@ fn paint_element(
             if stroke_idx == TRANSPARENT {
                 return;
             }
+            let path_pts = if e.kind == Kind::Arrow {
+                e.arrow_points()
+            } else {
+                e.pts.clone()
+            };
             // Points closer than a pixel to the last kept one draw the same line.
-            let mut points: Vec<Point<Pixels>> = Vec::with_capacity(e.pts.len().min(64));
-            for (i, p) in e.pts.iter().enumerate() {
+            let mut points: Vec<Point<Pixels>> = Vec::with_capacity(path_pts.len().min(64));
+            for (i, p) in path_pts.iter().enumerate() {
                 let at = to(*p);
-                let last = i + 1 == e.pts.len();
+                let last = i + 1 == path_pts.len();
                 let far = points.last().is_none_or(|prev: &Point<Pixels>| {
                     f32::from((at.x - prev.x).abs() + (at.y - prev.y).abs()) >= MIN_SEGMENT_PX
                 });
@@ -2843,30 +3239,34 @@ fn paint_element(
                 }
                 return;
             }
-            let legacy_heads = e.kind == Kind::Arrow && e.head_start.is_none() && e.head_end.is_none();
+            let legacy_heads = e.kind == Kind::Arrow
+                && e.head_start.is_none()
+                && e.head_end.is_none()
+                && e.arrow_type == app_draw::ArrowType::Straight;
             let mut line = stroke_for(e, zoom);
             line.add_polygon(&points, false);
-            if legacy_heads
-                && let [.., from, tip] = e.pts.as_slice()
-            {
+            if legacy_heads && let [.., from, tip] = e.pts.as_slice() {
                 let [a, c] = app_draw::arrow_head(*from, *tip, e.stroke());
                 line.add_polygon(&[to(a), to(*tip), to(c)], false);
             }
             if let Ok(path) = line.build() {
                 window.paint_path(path, paint);
             }
-            if e.kind == Kind::Arrow && !legacy_heads && e.pts.len() >= 2 {
-                let n = e.pts.len();
-                if let Some(shape) = app_draw::head_shape(
-                    e.pts[n - 2],
-                    e.pts[n - 1],
-                    e.stroke(),
-                    e.head_end_kind(),
-                ) {
+            if e.kind == Kind::Arrow && !legacy_heads && path_pts.len() >= 2 {
+                let n = path_pts.len();
+                let (from_end, start_from) = if e.arrow_type == app_draw::ArrowType::Curved {
+                    let ctrl = e.curved_control().unwrap_or(path_pts[0]);
+                    (ctrl, ctrl)
+                } else {
+                    (path_pts[n - 2], path_pts[1])
+                };
+                if let Some(shape) =
+                    app_draw::head_shape(from_end, path_pts[n - 1], e.stroke(), e.head_end_kind())
+                {
                     paint_head(shape, paint, width, to, window);
                 }
                 if let Some(shape) =
-                    app_draw::head_shape(e.pts[1], e.pts[0], e.stroke(), e.head_start_kind())
+                    app_draw::head_shape(start_from, path_pts[0], e.stroke(), e.head_start_kind())
                 {
                     paint_head(shape, paint, width, to, window);
                 }
@@ -2876,8 +3276,39 @@ fn paint_element(
     }
 }
 
+fn paint_label(
+    element: &Element,
+    snap: &Snapshot,
+    zoom: f32,
+    to: &impl Fn(Pt) -> Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let c = if element.kind == Kind::Arrow {
+        element.label_point()
+    } else {
+        element.bounds().center()
+    };
+    if element.kind == Kind::Arrow {
+        // Knock the line out behind the label.
+        let font = element.font();
+        let (w, h) = app_draw::text_size(&element.text, font);
+        let pad = 4.0;
+        let top_left = to(Pt::new(c.x - w / 2.0 - pad, c.y - h / 2.0 - pad));
+        let quad = Bounds::new(
+            top_left,
+            gpui_kit::size(px((w + 2.0 * pad) * zoom), px((h + 2.0 * pad) * zoom)),
+        );
+        window.paint_quad(fill(quad, snap.background));
+    }
+    let color = color_of(element.stroke_index(), snap.foreground);
+    paint_text(element, c.x, c.y, true, color, zoom, to, window, cx);
+}
+
 /// Draw `e.text` line by line. A free text box starts at (`x`, `y`); a shape's label is
 /// centred on that point.
+// shortcut: rotated text is drawn upright at its rotated anchor in the app, upgrade
+// when GPUI exposes rotated text painting; the SVG carries the true transform.
 #[allow(clippy::too_many_arguments)]
 fn paint_text(
     e: &Element,
@@ -2904,15 +3335,21 @@ fn paint_text(
         FontFamily::Mono => gpui_kit::font(theme.mono_font_family.clone()),
         FontFamily::Serif => gpui_kit::font("serif"),
     };
-    let lines: Vec<&str> = e.text.split('\n').collect();
+    let lines: Vec<String> = if centred && e.is_boxy() {
+        app_draw::wrapped_lines(&e.text, font_px, (e.bounds().w - 8.0).max(font_px))
+    } else {
+        e.text.split('\n').map(str::to_owned).collect()
+    };
     let top = if centred {
         y - lines.len() as f32 * font_px * 1.25 / 2.0
     } else {
         y
     };
-    let align = e
-        .text_align
-        .unwrap_or(if centred { DrawAlign::Center } else { DrawAlign::Left });
+    let align = e.text_align.unwrap_or(if centred {
+        DrawAlign::Center
+    } else {
+        DrawAlign::Left
+    });
     let anchor_x = if centred {
         let b = e.bounds();
         match align {
@@ -2928,7 +3365,7 @@ fn paint_text(
             DrawAlign::Right => x + w,
         }
     };
-    for (i, text) in lines.into_iter().enumerate() {
+    for (i, text) in lines.iter().enumerate() {
         if text.is_empty() {
             continue;
         }
@@ -2941,7 +3378,7 @@ fn paint_text(
             strikethrough: None,
         };
         let line = window.text_system().shape_line(
-            SharedString::from(text.to_owned()),
+            SharedString::from(text.clone()),
             font_size,
             &[run],
             None,

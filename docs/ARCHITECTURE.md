@@ -28,7 +28,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 | `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
 | `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
-| `app-draw` | Drawings: scene model, the SVG file with the scene embedded, hit-testing, the editing state machine and undo (D-0059). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
+| `app-draw` | Drawings: scene model, the SVG file with the scene embedded, spatial index, outline budget, hatch/arrow geometry, clipboard, hit-testing, editing state machine and undo (D-0059, D-0062). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
 | `app-git` | Read-only repository snapshot: branch, upstream, change counts, last commits | `git2` without network features |
 | `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
 | `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
@@ -104,8 +104,9 @@ editors), `palette.rs` and `commands.rs` (palette and actions), one file per vie
 (`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
-`sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave),
-`welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
+`sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave,
+context panel, export popover), `drawing_tiles.rs` (cached 512 px raster tiles for heavy
+boards), `welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
 

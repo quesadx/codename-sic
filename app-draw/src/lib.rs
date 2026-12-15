@@ -16,16 +16,22 @@ mod model;
 mod svg;
 
 pub use budget::select_outlined;
-pub use clipboard::{PREFIX as CLIPBOARD_PREFIX, decode as decode_clipboard, encode as encode_clipboard};
+pub use clipboard::{
+    PREFIX as CLIPBOARD_PREFIX, decode as decode_clipboard, encode as encode_clipboard,
+};
 pub use doc::Doc;
 pub use edit::{
-    Align, Cursor, Editor, Guide, Handle, Keyed, Mods, Request, Stencil, Style, Tool, View,
+    Align, Cursor, Editor, GRID, Guide, Handle, Keyed, Mods, Request, Stencil, Style, Tool, View,
 };
-pub use geom::{HeadShape, Pt, Rect, arrow_head, head_shape, simplify};
+pub use geom::{HeadShape, Pt, Rect, arrow_head, head_shape, rotate_point, simplify};
 pub use hatch::hatch_segments;
 pub use model::SceneError;
 pub use model::{
-    ArrowHead, Dash, Element, Elements, FILL_ALPHA, FONT, FillStyle, FontFamily, HATCH_SPACING, Id,
-    Kind, PALETTE, STROKE, Scene, TEXT_SIZES, TRANSPARENT, TextAlign, text_size,
+    ArrowHead, ArrowType, Dash, Element, Elements, FILL_ALPHA, FONT, FillStyle, FontFamily,
+    HATCH_SPACING, Id, Kind, PALETTE, STROKE, Scene, TEXT_SIZES, TRANSPARENT, TextAlign, text_size,
+    wrapped_lines,
 };
-pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg, to_svg_region};
+pub use svg::{
+    ExportBackground, ExportOptions, ParseError, Parsed, from_svg, sniff, to_svg, to_svg_region,
+    to_svg_with,
+};

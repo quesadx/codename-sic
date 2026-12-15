@@ -24,7 +24,11 @@ pub fn make_scene(n: usize) -> Scene {
         let size = (i % 3) as u8;
         let mut e = match i % 10 {
             0 | 7 | 8 => Element {
-                kind: if i % 10 == 7 { Kind::Diamond } else { Kind::Rect },
+                kind: if i % 10 == 7 {
+                    Kind::Diamond
+                } else {
+                    Kind::Rect
+                },
                 x,
                 y,
                 w: 100.0,
@@ -129,8 +133,16 @@ fn fixture(n: usize, name: &str) -> Scene {
 fn write_fixtures() {
     let a = fixture(20_000, "big20k.svg");
     let b = fixture(100_000, "huge100k.svg");
-    eprintln!("big20k: {} elements, {} bytes", a.elements.len(), to_svg(&a).len());
-    eprintln!("huge100k: {} elements, {} bytes", b.elements.len(), to_svg(&b).len());
+    eprintln!(
+        "big20k: {} elements, {} bytes",
+        a.elements.len(),
+        to_svg(&a).len()
+    );
+    eprintln!(
+        "huge100k: {} elements, {} bytes",
+        b.elements.len(),
+        to_svg(&b).len()
+    );
 }
 
 fn ms(t: Instant) -> f64 {
@@ -154,9 +166,13 @@ fn timing() {
         let mut seed: u64 = 0x9e3779b97f4a7c15;
         let mut pts = Vec::with_capacity(1000);
         for _ in 0..1000 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let x = ((seed >> 33) % 20_000) as f32;
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
             let y = ((seed >> 33) % 20_000) as f32;
             pts.push(Pt::new(x, y));
         }
@@ -178,8 +194,19 @@ fn timing() {
         let snap_ms = ms(t);
 
         // Select-all drag: pointer down inside an element and move it.
-        ed.key("a", Mods { ctrl: true, shift: false });
-        let first = scene.elements.iter().find(|e| e.kind == Kind::Rect).expect("rect");
+        ed.key(
+            "a",
+            Mods {
+                ctrl: true,
+                shift: false,
+                alt: false,
+            },
+        );
+        let first = scene
+            .elements
+            .iter()
+            .find(|e| e.kind == Kind::Rect)
+            .expect("rect");
         let b = first.bounds();
         let c = b.center();
         let screen = ed.view.to_screen(c);
@@ -188,7 +215,10 @@ fn timing() {
         let down_ms = ms(t);
         let t = Instant::now();
         for k in 1..=10 {
-            ed.pointer_move(Pt::new(screen.x + k as f32 * 2.0, screen.y + k as f32), Mods::default());
+            ed.pointer_move(
+                Pt::new(screen.x + k as f32 * 2.0, screen.y + k as f32),
+                Mods::default(),
+            );
         }
         let drag_ms = ms(t) / 10.0;
         let _ = (hits, xs.len(), ys.len());

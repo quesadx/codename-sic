@@ -19,6 +19,7 @@ fn rect(scene: &mut Scene, x: f32, y: f32, w: f32, h: f32) -> u32 {
 const NONE: Mods = Mods {
     shift: false,
     ctrl: false,
+    alt: false,
 };
 
 #[test]
@@ -125,9 +126,18 @@ fn clipboard_round_trips_and_paste_remaps_ids_groups_and_bindings() {
     assert!(other.paste_text(&text, None, true));
     assert_eq!(other.scene().elements.len(), 3);
     assert_eq!(other.scene().elements[0].x, 0.0);
-    assert_eq!(other.scene().elements[0].group, other.scene().elements[1].group);
-    assert_eq!(other.scene().elements[2].from, Some(other.scene().elements[0].id));
-    assert_eq!(other.scene().elements[2].to, Some(other.scene().elements[1].id));
+    assert_eq!(
+        other.scene().elements[0].group,
+        other.scene().elements[1].group
+    );
+    assert_eq!(
+        other.scene().elements[2].from,
+        Some(other.scene().elements[0].id)
+    );
+    assert_eq!(
+        other.scene().elements[2].to,
+        Some(other.scene().elements[1].id)
+    );
 
     // Paste at a pointer: the selection's bounds centre lands on it.
     let mut at = Editor::new(Scene::new());
@@ -158,13 +168,17 @@ fn clipboard_plain_text_cut_and_bad_data() {
 fn zoom_keys_return_requests() {
     let mut ed = Editor::default();
     assert_eq!(ed.key("=", NONE), app_draw::Keyed::Request(Request::ZoomIn));
-    assert_eq!(ed.key("-", NONE), app_draw::Keyed::Request(Request::ZoomOut));
+    assert_eq!(
+        ed.key("-", NONE),
+        app_draw::Keyed::Request(Request::ZoomOut)
+    );
     assert_eq!(
         ed.key(
             "0",
             Mods {
                 shift: true,
-                ctrl: false
+                ctrl: false,
+                alt: false,
             }
         ),
         app_draw::Keyed::Request(Request::ZoomReset)

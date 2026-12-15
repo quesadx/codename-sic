@@ -25,11 +25,16 @@ telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are p
 - **Calendar:** month and week grids with a Day list of events and due tasks; repeat
   and reminder; location and notes; UTC and time-zone events show at your local time;
   ICS import and export.
-- **Drawings:** right-click a folder, *New drawing…*. Rectangles, diamonds, ellipses, arrows
-  that stay attached to their shapes, pen, text and labels; snapping, align, groups and
-  flowchart/UML stencils (right-click the page). A drawing is a plain `.svg` that opens in any
-  browser or editor and that ksic reopens for editing; it saves itself. `![](drawing.svg)`
-  shows it in a note, and *Export as PNG* writes a picture.
+- **Drawings:** right-click a folder, *New drawing…*. Rectangles, diamonds, ellipses,
+  straight/curved/elbow arrows (with per-end heads and labels) that stay attached to their
+  shapes, multi-point lines, pen, text (multi-line, sans/mono/serif, S-XL, alignment) and
+  labels; stroke/background colours, dash styles, opacity, hatch/cross-hatch fills, rotation,
+  flip, snapping/grid, align, groups and flowchart/UML stencils; hand and eraser tools,
+  copy/cut/paste, layers, a context properties panel and shortcut help. A drawing is a plain
+  `.svg` that opens in any browser or editor and that ksic reopens for editing; it saves
+  itself. Boards of 100,000 elements pan on cached raster tiles. `![](drawing.svg)` shows it
+  in a note; the export popover writes PNG (1x/2x/3x, transparent/white/theme, selection
+  only, copy to clipboard) or a clean SVG for sharing.
 - **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
   hub lists its notes, tasks, linked events and read-only git status.
 

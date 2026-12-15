@@ -82,6 +82,11 @@ impl Editor {
         if !on {
             return (dx, dy);
         }
+        if self.doc.scene.grid {
+            let x = ((start_box.x + dx) / GRID).round() * GRID;
+            let y = ((start_box.y + dy) / GRID).round() * GRID;
+            return (x - start_box.x, y - start_box.y);
+        }
         let threshold = SNAP_PX / self.view.zoom;
         let near = Rect::new(start_box.x + dx, start_box.y + dy, start_box.w, start_box.h)
             .inflate(threshold + SNAP_NEAR_PX / self.view.zoom);
@@ -126,6 +131,16 @@ impl Editor {
         self.guides.clear();
         if !on {
             return p;
+        }
+        if self.doc.scene.grid {
+            let mut out = p;
+            if on_x {
+                out.x = (out.x / GRID).round() * GRID;
+            }
+            if on_y {
+                out.y = (out.y / GRID).round() * GRID;
+            }
+            return out;
         }
         let threshold = SNAP_PX / self.view.zoom;
         let near = Rect::new(p.x, p.y, 0.0, 0.0).inflate(threshold + SNAP_NEAR_PX / self.view.zoom);
@@ -384,10 +399,12 @@ mod tests {
     const NONE: Mods = Mods {
         shift: false,
         ctrl: false,
+        alt: false,
     };
     const CTRL: Mods = Mods {
         shift: false,
         ctrl: true,
+        alt: false,
     };
 
     fn at(x: f32, y: f32) -> Pt {
@@ -516,6 +533,7 @@ mod tests {
             Mods {
                 shift: true,
                 ctrl: true,
+                alt: false,
             },
         );
         ed.selection.clear();

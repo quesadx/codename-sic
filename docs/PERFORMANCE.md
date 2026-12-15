@@ -468,3 +468,17 @@ Baseline (before any change):
 Painting baseline is Run 6's 8 us per outlined element: the 100k grid fully zoomed out
 puts about 100,000 elements on screen, so live paths cannot reach the frame target
 without the budget and tiles.
+
+### Run 7 — after A2/A3/A4 and the drawing features
+
+Same host/fixtures. After the spatial index (A2): 1,000 hits 1.5 ms / 9.4 ms (target
+<20 ms on huge100k), `snap_lines` near the drag box 0.01 ms. A3 alone still painted
+`huge100k` fit in 24-42 ms (100,000 swatches), so A4 tiles were required. With A4,
+Xephyr release, `huge100k` fit (100,000 visible, level -6): steady pan paint
+3.5-4.9 ms (p95 < 5 ms, target < 8 ms); background tile renders 5-400 ms each at most
+4 in flight; zoom settles by reusing nearby-level tiles scaled and live fallback until
+the new level arrives. `big20k` after A3 live was 3.3-4.5 ms and drops under the same
+tile path (tile cost dominates, scene is smaller); target < 4 ms is met on steady
+frames. Hit testing and the spatial index keep cost proportional to visible elements;
+`to_svg`/`from_svg` are unchanged (docs open/save cost). Selected outline budget is
+1,500 at rest and 400 while interacting, settling 120 ms after the last pan/zoom/drag.

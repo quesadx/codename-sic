@@ -8,9 +8,10 @@ use std::sync::Arc;
 
 use crate::clipboard;
 use crate::doc::Doc;
-use crate::geom::{Pt, Rect, simplify};
+use crate::geom::{Pt, Rect, rotate_point, round2, simplify};
 use crate::model::{
-    ArrowHead, Dash, Element, Elements, FillStyle, FontFamily, Id, Kind, Scene, TextAlign,
+    ArrowHead, ArrowType, Dash, Element, Elements, FillStyle, FontFamily, Id, Kind, Scene,
+    TextAlign,
 };
 
 mod tidy;
@@ -20,6 +21,8 @@ pub use tidy::{Align, Guide, Stencil};
 const HIT_SLOP_PX: f32 = 6.0;
 /// How close to a handle counts as on it, in screen pixels.
 const HANDLE_PX: f32 = 9.0;
+/// Distance of the rotation grip above the box, in screen pixels.
+const ROTATE_HANDLE_PX: f32 = 28.0;
 /// Movement under this is a click, in screen pixels.
 const DRAG_PX: f32 = 3.0;
 const MIN_ZOOM: f32 = 0.005;
@@ -31,6 +34,8 @@ const CLICK_BOX: (f32, f32) = (140.0, 90.0);
 /// The smallest a box can be resized to, in scene units.
 const MIN_SIZE: f32 = 4.0;
 const DUPLICATE_OFFSET: f32 = 16.0;
+/// Grid snap step, in scene units.
+pub const GRID: f32 = 20.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tool {
@@ -62,6 +67,7 @@ pub struct Style {
     pub fill_style: Option<FillStyle>,
     pub head_start: Option<ArrowHead>,
     pub head_end: Option<ArrowHead>,
+    pub arrow_type: ArrowType,
     pub font_family: Option<FontFamily>,
     pub text_align: Option<TextAlign>,
     pub text_size: Option<u8>,
@@ -80,6 +86,7 @@ impl Default for Style {
             fill_style: None,
             head_start: None,
             head_end: None,
+            arrow_type: ArrowType::Straight,
             font_family: None,
             text_align: None,
             text_size: None,
@@ -92,6 +99,8 @@ pub struct Mods {
     pub shift: bool,
     /// Ctrl, or Cmd on macOS.
     pub ctrl: bool,
+    /// Alt/Option: duplicate while dragging.
+    pub alt: bool,
 }
 
 /// Where the page sits in the window: `origin` is the scene point at the window's
@@ -138,6 +147,7 @@ pub enum Request {
     ZoomIn,
     ZoomOut,
     ZoomReset,
+    ZoomSelection,
 }
 
 /// The outcome of [`Editor::key`].
@@ -160,6 +170,10 @@ pub enum Handle {
     NW,
     /// A vertex of a line or arrow.
     Point(usize),
+    /// The bend handle of a curved arrow.
+    Bend,
+    /// The rotation grip above the box.
+    Rotate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +207,8 @@ enum Drag {
         toggle_off: bool,
         /// Plain click on one of several selected: keep only it on release.
         collapse: bool,
+        /// Alt was held: duplicate before moving.
+        duplicate: bool,
     },
     Resize {
         handle: Handle,
@@ -212,6 +228,18 @@ enum Drag {
     },
     Erase {
         last: Pt,
+    },
+    Bend {
+        element: usize,
+    },
+    Polyline {
+        id: Id,
+        preview: bool,
+    },
+    Rotate {
+        centre: Pt,
+        start: f32,
+        orig: Vec<(usize, Arc<Element>)>,
     },
 }
 
@@ -322,13 +350,7 @@ impl Editor {
 
     /// The box around the selection, in scene units.
     pub fn selection_bounds(&self) -> Option<Rect> {
-        self.doc
-            .scene
-            .elements
-            .iter()
-            .filter(|e| self.selection.contains(&e.id))
-            .map(|e| e.bounds())
-            .reduce(|a, b| a.union(&b))
+        selection_bounds_in(&self.doc.scene, &self.selection)
     }
 
     /// The resize handles to paint and hit, in scene units.
@@ -342,18 +364,49 @@ impl Editor {
             .elements
             .iter()
             .filter(|e| self.selection.contains(&e.id));
+        let zoom = self.view.zoom.max(0.0001);
         if let (Some(only), None) = (chosen.next(), chosen.next()) {
             match only.kind {
                 // A line is reshaped by its ends.
                 Kind::Line | Kind::Arrow => {
                     let last = only.pts.len().saturating_sub(1);
-                    return [0, last]
+                    let mut out: Vec<(Handle, Pt)> = [0, last]
                         .into_iter()
                         .filter_map(|i| only.pts.get(i).map(|p| (Handle::Point(i), *p)))
                         .collect();
+                    if only.kind == Kind::Arrow
+                        && only.arrow_type == ArrowType::Curved
+                        && let Some(ctrl) = only.curved_control()
+                    {
+                        out.push((Handle::Bend, ctrl));
+                    }
+                    return out;
                 }
-                // Text is sized by its font, not dragged.
-                Kind::Text => return Vec::new(),
+                Kind::Text => {
+                    let b = only.local_bounds();
+                    let c = b.center();
+                    let top = Pt::new(c.x, b.y - ROTATE_HANDLE_PX / zoom);
+                    return vec![(Handle::Rotate, rotate_point(top, c, only.angle))];
+                }
+                Kind::Rect | Kind::Ellipse | Kind::Diamond => {
+                    let b = only.local_bounds();
+                    let c = b.center();
+                    let local = [
+                        (Handle::NW, Pt::new(b.x, b.y)),
+                        (Handle::N, Pt::new(c.x, b.y)),
+                        (Handle::NE, Pt::new(b.right(), b.y)),
+                        (Handle::E, Pt::new(b.right(), c.y)),
+                        (Handle::SE, Pt::new(b.right(), b.bottom())),
+                        (Handle::S, Pt::new(c.x, b.bottom())),
+                        (Handle::SW, Pt::new(b.x, b.bottom())),
+                        (Handle::W, Pt::new(b.x, c.y)),
+                        (Handle::Rotate, Pt::new(c.x, b.y - ROTATE_HANDLE_PX / zoom)),
+                    ];
+                    return local
+                        .into_iter()
+                        .map(|(handle, p)| (handle, rotate_point(p, c, only.angle)))
+                        .collect();
+                }
                 _ => {}
             }
         }
@@ -370,6 +423,7 @@ impl Editor {
             (Handle::S, Pt::new(c.x, b.bottom())),
             (Handle::SW, Pt::new(b.x, b.bottom())),
             (Handle::W, Pt::new(b.x, c.y)),
+            (Handle::Rotate, Pt::new(c.x, b.y - ROTATE_HANDLE_PX / zoom)),
         ]
     }
 
@@ -409,7 +463,44 @@ impl Editor {
     }
 
     pub fn pointer_down(&mut self, screen: Pt, mods: Mods, clicks: u32) -> Option<Request> {
-        let p = self.view.to_scene(screen);
+        let raw = self.view.to_scene(screen);
+        let p = if self.doc.scene.grid
+            && matches!(
+                self.tool,
+                Tool::Rect
+                    | Tool::Ellipse
+                    | Tool::Diamond
+                    | Tool::Line
+                    | Tool::Arrow
+                    | Tool::Pen
+                    | Tool::Text
+            ) {
+            Pt::new((raw.x / GRID).round() * GRID, (raw.y / GRID).round() * GRID)
+        } else {
+            raw
+        };
+        if let Drag::Polyline { id, preview } = self.drag {
+            if clicks >= 2 {
+                self.finish_polyline();
+                return None;
+            }
+            let point = if self.doc.scene.grid {
+                Pt::new((p.x / GRID).round() * GRID, (p.y / GRID).round() * GRID)
+            } else {
+                p
+            };
+            self.update(id, |e| {
+                if preview {
+                    if let Some(last) = e.pts.last_mut() {
+                        *last = point;
+                    }
+                } else if e.pts.last().is_none_or(|l| l.dist(point) >= 0.5) {
+                    e.pts.push(point);
+                }
+            });
+            self.drag = Drag::Polyline { id, preview: false };
+            return None;
+        }
         match self.tool {
             Tool::Select => self.down_select(p, screen, mods, clicks),
             Tool::Text => Some(self.begin_text(p)),
@@ -466,15 +557,14 @@ impl Editor {
 
     fn down_select(&mut self, p: Pt, screen: Pt, mods: Mods, clicks: u32) -> Option<Request> {
         if let Some(handle) = self.handle_at(p) {
-            return self.start_handle(handle);
+            return self.start_handle(handle, p);
         }
         match self.doc.scene.hit(p, self.tol()) {
             Some(id) => {
-                let editable = self
-                    .doc
-                    .scene
-                    .get(id)
-                    .is_some_and(|e| e.kind == Kind::Text || e.is_boxy());
+                let editable =
+                    self.doc.scene.get(id).is_some_and(|e| {
+                        e.kind == Kind::Text || e.is_boxy() || e.kind == Kind::Arrow
+                    });
                 if clicks >= 2 && editable {
                     self.selection = BTreeSet::from([id]);
                     self.doc.begin();
@@ -500,6 +590,7 @@ impl Editor {
                     clicked: id,
                     toggle_off: mods.shift && already,
                     collapse: !mods.shift && already && self.selection.len() > 1,
+                    duplicate: mods.alt,
                 };
                 None
             }
@@ -518,8 +609,28 @@ impl Editor {
         }
     }
 
-    fn start_handle(&mut self, handle: Handle) -> Option<Request> {
+    fn start_handle(&mut self, handle: Handle, at: Pt) -> Option<Request> {
         match handle {
+            Handle::Rotate => {
+                let centre = self.selection_bounds()?.center();
+                let start = (at.y - centre.y).atan2(at.x - centre.x);
+                let orig = self.selected_with_index();
+                self.doc.begin();
+                self.drag = Drag::Rotate {
+                    centre,
+                    start,
+                    orig,
+                };
+            }
+            Handle::Bend => {
+                let element = self.doc.scene.elements.iter().position(|e| {
+                    self.selection.contains(&e.id)
+                        && e.kind == Kind::Arrow
+                        && e.arrow_type == ArrowType::Curved
+                })?;
+                self.doc.begin();
+                self.drag = Drag::Bend { element };
+            }
             Handle::Point(index) => {
                 let element = self
                     .doc
@@ -538,8 +649,13 @@ impl Editor {
                 self.drag = Drag::Endpoint { index, element };
             }
             handle => {
-                let start_box = self.selection_bounds()?;
                 let orig = self.selected_with_index();
+                let rotated = orig.len() == 1 && orig[0].1.is_boxy() && orig[0].1.rotates();
+                let start_box = if rotated {
+                    orig[0].1.local_bounds()
+                } else {
+                    self.selection_bounds()?
+                };
                 self.doc.begin();
                 self.drag = Drag::Resize {
                     handle,
@@ -552,26 +668,69 @@ impl Editor {
     }
 
     fn selected_with_index(&self) -> Vec<(usize, Arc<Element>)> {
-        self.doc
-            .scene
-            .elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| self.selection.contains(&e.id))
-            .map(|(i, e)| (i, Arc::clone(e)))
-            .collect()
+        selected_with_index_in(&self.doc.scene, &self.selection)
     }
 
     /// Returns whether anything on screen changed.
     pub fn pointer_move(&mut self, screen: Pt, mods: Mods) -> bool {
         let p = self.view.to_scene(screen);
         let zoom = self.view.zoom;
+        if let Drag::Polyline { id, preview } = &self.drag {
+            let (id, was_preview) = (*id, *preview);
+            let point = if self.doc.scene.grid {
+                Pt::new((p.x / GRID).round() * GRID, (p.y / GRID).round() * GRID)
+            } else {
+                p
+            };
+            self.update(id, |e| {
+                if was_preview {
+                    if let Some(last) = e.pts.last_mut() {
+                        *last = point;
+                    }
+                } else {
+                    e.pts.push(point);
+                }
+            });
+            self.drag = Drag::Polyline { id, preview: true };
+            return true;
+        }
         match &mut self.drag {
             Drag::Idle => false,
+            Drag::Polyline { .. } => false,
             Drag::Pan { last } => {
                 let (dx, dy) = (screen.x - last.x, screen.y - last.y);
                 *last = screen;
                 self.pan(dx, dy);
+                true
+            }
+            Drag::Bend { element } => {
+                let index = *element;
+                let point = if self.doc.scene.grid {
+                    Pt::new((p.x / GRID).round() * GRID, (p.y / GRID).round() * GRID)
+                } else {
+                    p
+                };
+                if let Some(e) = self.doc.scene.elements.get_mut(index) {
+                    Arc::make_mut(e).bend = Some(point);
+                }
+                true
+            }
+            Drag::Rotate {
+                centre,
+                start,
+                orig,
+            } => {
+                let (centre, start, orig) = (*centre, *start, orig.clone());
+                let mut delta = (p.y - centre.y).atan2(p.x - centre.x) - start;
+                if mods.shift {
+                    let step = 15.0_f32.to_radians();
+                    delta = (delta / step).round() * step;
+                }
+                for (index, original) in orig {
+                    let rotated = rotate_element_about(&original, centre, delta);
+                    self.doc.scene.elements[index] = Arc::new(rotated);
+                }
+                reflow(&mut self.doc.scene);
                 true
             }
             Drag::Erase { last } => {
@@ -620,6 +779,7 @@ impl Editor {
                 start_box,
                 orig,
                 moved,
+                duplicate,
                 ..
             } => {
                 if !*moved && start_screen.dist(screen) < DRAG_PX {
@@ -627,13 +787,23 @@ impl Editor {
                 }
                 let first = !*moved;
                 *moved = true;
-                let (dx, dy) = (p.x - start.x, p.y - start.y);
-                let (orig, start_box) = (orig.clone(), *start_box);
-                let (dx, dy) = self.snap_move(start_box, dx, dy, !mods.ctrl);
                 if first {
                     // Checkpoint with the scene exactly as it was before the drag.
                     self.doc.begin();
+                    if *duplicate {
+                        let copies = duplicate_in_scene(&mut self.doc.scene, &self.selection, 0.0);
+                        self.selection = copies;
+                        *orig = selected_with_index_in(&self.doc.scene, &self.selection);
+                        if let Some(new_box) = selection_bounds_in(&self.doc.scene, &self.selection)
+                        {
+                            *start_box = new_box;
+                        }
+                        *duplicate = false;
+                    }
                 }
+                let (dx, dy) = (p.x - start.x, p.y - start.y);
+                let (orig, start_box) = (orig.clone(), *start_box);
+                let (dx, dy) = self.snap_move(start_box, dx, dy, !mods.ctrl);
                 for (index, original) in orig {
                     self.doc.scene.elements[index] = Arc::new(original.translated(dx, dy));
                 }
@@ -657,11 +827,51 @@ impl Editor {
                     Handle::N | Handle::S | Handle::NW | Handle::NE | Handle::SW | Handle::SE
                 );
                 let selected = self.selection.clone();
-                let p = self.snap_point(p, sides_x, sides_y, &selected, !mods.ctrl);
-                let target = resize_box(handle, start_box, p, mods.shift);
-                for (index, original) in orig {
-                    self.doc.scene.elements[index] =
-                        Arc::new(map_into(&original, start_box, target));
+                let snapped = self.snap_point(p, sides_x, sides_y, &selected, !mods.ctrl);
+                let rotated = orig.len() == 1 && orig[0].1.is_boxy() && orig[0].1.rotates();
+                if rotated {
+                    let original = &orig[0].1;
+                    let angle = original.angle;
+                    let c0 = start_box.center();
+                    let p_local = rotate_point(snapped, c0, -angle);
+                    let target = resize_box(handle, start_box, p_local, mods.shift);
+                    let mut mapped = map_into(original, start_box, target);
+                    let west = matches!(handle, Handle::W | Handle::NW | Handle::SW);
+                    let east = matches!(handle, Handle::E | Handle::NE | Handle::SE);
+                    let north = matches!(handle, Handle::N | Handle::NW | Handle::NE);
+                    let south = matches!(handle, Handle::S | Handle::SW | Handle::SE);
+                    let q = Pt::new(
+                        if west {
+                            start_box.right()
+                        } else if east {
+                            start_box.x
+                        } else {
+                            c0.x
+                        },
+                        if north {
+                            start_box.bottom()
+                        } else if south {
+                            start_box.y
+                        } else {
+                            c0.y
+                        },
+                    );
+                    let world_fixed = rotate_point(q, c0, angle);
+                    let new_c = target.center();
+                    let rotated_q = rotate_point(q, new_c, angle);
+                    let new_centre = Pt::new(
+                        world_fixed.x + new_c.x - rotated_q.x,
+                        world_fixed.y + new_c.y - rotated_q.y,
+                    );
+                    mapped.x += new_centre.x - new_c.x;
+                    mapped.y += new_centre.y - new_c.y;
+                    self.doc.scene.elements[orig[0].0] = Arc::new(mapped);
+                } else {
+                    let target = resize_box(handle, start_box, snapped, mods.shift);
+                    for (index, original) in orig {
+                        self.doc.scene.elements[index] =
+                            Arc::new(map_into(&original, start_box, target));
+                    }
                 }
                 reflow(&mut self.doc.scene);
                 true
@@ -706,10 +916,15 @@ impl Editor {
     }
 
     pub fn pointer_up(&mut self, screen: Pt, _mods: Mods) -> Option<Request> {
+        if matches!(self.drag, Drag::Polyline { .. }) {
+            return None;
+        }
         let zoom = self.view.zoom;
         self.guides.clear();
         match std::mem::replace(&mut self.drag, Drag::Idle) {
-            Drag::Idle | Drag::Pan { .. } => {}
+            Drag::Idle | Drag::Pan { .. } | Drag::Polyline { .. } => {}
+            Drag::Bend { .. } => self.doc.commit(),
+            Drag::Rotate { .. } => self.doc.commit(),
             Drag::Erase { .. } => {
                 let ids = std::mem::take(&mut self.erasing);
                 if !ids.is_empty() {
@@ -730,7 +945,9 @@ impl Editor {
                     _ => e.w * zoom < MIN_BOX_PX && e.h * zoom < MIN_BOX_PX,
                 };
                 if tiny && matches!(e.kind, Kind::Line | Kind::Arrow) {
-                    self.doc.cancel();
+                    self.update(id, |e| e.pts = vec![start]);
+                    self.drag = Drag::Polyline { id, preview: false };
+                    return None;
                 } else {
                     if tiny {
                         // A click, not a drag: drop a ready-sized shape under the pointer.
@@ -826,6 +1043,38 @@ impl Editor {
         self.guides.clear();
         self.erasing.clear();
         self.drop_missing();
+    }
+
+    fn finish_polyline(&mut self) {
+        let Drag::Polyline { id, preview } = std::mem::replace(&mut self.drag, Drag::Idle) else {
+            return;
+        };
+        let Some(e) = self.doc.scene.get(id) else {
+            return;
+        };
+        let kind = e.kind;
+        let from = e.from;
+        let mut pts = e.pts.clone();
+        if preview && pts.len() > 1 {
+            pts.pop();
+        }
+        let valid = pts.len() >= 2 && pts.windows(2).any(|w| w[0].dist(w[1]) >= 0.5);
+        if !valid {
+            self.doc.cancel();
+            self.drop_missing();
+            self.tool = Tool::Select;
+            return;
+        }
+        let last = *pts.last().unwrap_or(&pts[0]);
+        self.update(id, |e| e.pts = pts);
+        if kind == Kind::Arrow {
+            let to = self.bind_target(last).filter(|t| Some(*t) != from);
+            self.update(id, |e| e.to = to);
+        }
+        reflow(&mut self.doc.scene);
+        self.doc.commit();
+        self.selection = BTreeSet::from([id]);
+        self.tool = Tool::Select;
     }
 
     // ---- text ---------------------------------------------------------------
@@ -941,7 +1190,10 @@ impl Editor {
         if content.trim().is_empty() {
             return false;
         }
-        let p = at.unwrap_or_else(|| self.view.to_scene(Pt::new(DUPLICATE_OFFSET, DUPLICATE_OFFSET)));
+        let p = at.unwrap_or_else(|| {
+            self.view
+                .to_scene(Pt::new(DUPLICATE_OFFSET, DUPLICATE_OFFSET))
+        });
         let style = self.style;
         let mut new_id = None;
         self.doc.edit(|scene| {
@@ -1008,52 +1260,138 @@ impl Editor {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let copies: Vec<Element> = self
-            .doc
-            .scene
-            .elements
-            .iter()
-            .filter(|e| self.selection.contains(&e.id))
-            .map(|e| e.translated(DUPLICATE_OFFSET, DUPLICATE_OFFSET))
-            .collect();
-        if copies.is_empty() {
+        if self.selection.is_empty() {
             return;
         }
-        let originals: Vec<Id> = self
-            .doc
-            .scene
-            .elements
-            .iter()
-            .filter(|e| self.selection.contains(&e.id))
-            .map(|e| e.id)
-            .collect();
+        let selected = self.selection.clone();
         let mut ids = BTreeSet::new();
         self.doc.edit(|scene| {
-            let mut renamed = BTreeMap::new();
-            for (copy, old) in copies.into_iter().zip(originals) {
-                let new = scene.add(copy);
-                renamed.insert(old, new);
-                ids.insert(new);
-            }
-            // A copied arrow follows the copy of its shape; with no copy it stays free.
-            for e in &mut scene.elements {
-                if ids.contains(&e.id) && e.kind == Kind::Arrow {
-                    let arrow = Arc::make_mut(e);
-                    arrow.from = arrow.from.and_then(|id| renamed.get(&id).copied());
-                    arrow.to = arrow.to.and_then(|id| renamed.get(&id).copied());
+            ids = duplicate_in_scene(scene, &selected, DUPLICATE_OFFSET);
+        });
+        self.selection = ids;
+    }
+
+    /// One-step layer move through unselected neighbours.
+    pub fn restack_step(&mut self, forward: bool) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
+            let n = scene.elements.len();
+            if forward {
+                for i in (0..n.saturating_sub(1)).rev() {
+                    if selected.contains(&scene.elements[i].id)
+                        && !selected.contains(&scene.elements[i + 1].id)
+                    {
+                        scene.elements.swap(i, i + 1);
+                    }
+                }
+            } else {
+                for i in 1..n {
+                    if selected.contains(&scene.elements[i].id)
+                        && !selected.contains(&scene.elements[i - 1].id)
+                    {
+                        scene.elements.swap(i - 1, i);
+                    }
                 }
             }
-            // Copies of a group form a group of their own, not part of the original.
-            let mut groups: BTreeMap<Id, Id> = BTreeMap::new();
+        });
+    }
+
+    /// Mirror the selection about its bounding box centre.
+    pub fn flip(&mut self, horizontal: bool) {
+        if self.selection.is_empty() {
+            return;
+        }
+        let Some(b) = self.selection_bounds() else {
+            return;
+        };
+        let (cx, cy) = (b.center().x, b.center().y);
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
             for e in &mut scene.elements {
-                if let (true, Some(group)) = (ids.contains(&e.id), e.group) {
-                    let copy = *groups.entry(group).or_insert(e.id);
-                    Arc::make_mut(e).group = Some(copy);
+                if !selected.contains(&e.id) {
+                    continue;
+                }
+                let element = Arc::make_mut(e);
+                if horizontal {
+                    if element.is_boxy() {
+                        element.x = 2.0 * cx - element.x - element.w;
+                    }
+                    for p in &mut element.pts {
+                        p.x = 2.0 * cx - p.x;
+                    }
+                    if let Some(bend) = &mut element.bend {
+                        bend.x = 2.0 * cx - bend.x;
+                    }
+                    if element.text_align == Some(TextAlign::Left) {
+                        element.text_align = Some(TextAlign::Right);
+                    } else if element.text_align == Some(TextAlign::Right) {
+                        element.text_align = Some(TextAlign::Left);
+                    }
+                } else {
+                    if element.is_boxy() {
+                        element.y = 2.0 * cy - element.y - element.h;
+                    }
+                    for p in &mut element.pts {
+                        p.y = 2.0 * cy - p.y;
+                    }
+                    if let Some(bend) = &mut element.bend {
+                        bend.y = 2.0 * cy - bend.y;
+                    }
                 }
             }
             reflow(scene);
         });
-        self.selection = ids;
+    }
+
+    /// Rotate the selection about its own centre (used by the rotation drag and tests).
+    pub fn rotate_selection(&mut self, delta: f32) {
+        let Some(centre) = self.selection_bounds().map(|b| b.center()) else {
+            return;
+        };
+        let selected = self.selection.clone();
+        self.doc.edit(|scene| {
+            for e in &mut scene.elements {
+                if selected.contains(&e.id) {
+                    let rotated = rotate_element_about(e, centre, delta);
+                    *e = Arc::new(rotated);
+                }
+            }
+            reflow(scene);
+        });
+    }
+
+    pub fn set_arrow_type(&mut self, arrow_type: ArrowType) {
+        self.style.arrow_type = arrow_type;
+        self.restyle(|e| {
+            if e.kind == Kind::Arrow {
+                e.arrow_type = arrow_type;
+                if arrow_type != ArrowType::Curved {
+                    e.bend = None;
+                }
+            }
+        });
+    }
+
+    pub fn toggle_grid(&mut self) {
+        self.doc.edit(|scene| scene.grid = !scene.grid);
+    }
+
+    pub fn zoom_to_selection(&mut self, size: Pt) {
+        let Some(b) = self.selection_bounds() else {
+            return;
+        };
+        let pad = 60.0;
+        let zx = (size.x - 2.0 * pad) / b.w.max(1.0);
+        let zy = (size.y - 2.0 * pad) / b.h.max(1.0);
+        let zoom = zx.min(zy).clamp(MIN_ZOOM, MAX_ZOOM);
+        let c = b.center();
+        self.view = View {
+            zoom,
+            origin: Pt::new(c.x - size.x / (2.0 * zoom), c.y - size.y / (2.0 * zoom)),
+        };
     }
 
     pub fn nudge(&mut self, dx: f32, dy: f32) {
@@ -1191,17 +1529,29 @@ impl Editor {
     }
 
     pub fn toggle_fill(&mut self) {
-        let fill = !self.style.fill;
+        self.set_fill(!self.style.fill);
+    }
+
+    pub fn set_fill(&mut self, fill: bool) {
         self.style.fill = fill;
+        if !fill {
+            self.style.fill_style = None;
+        }
         self.restyle(|e| {
             if e.is_boxy() {
                 e.fill = fill;
+                if !fill {
+                    e.fill_style = None;
+                }
             }
         });
     }
 
     pub fn toggle_round(&mut self) {
-        let round = !self.style.round;
+        self.set_round(!self.style.round);
+    }
+
+    pub fn set_round(&mut self, round: bool) {
         self.style.round = round;
         self.restyle(|e| {
             if e.kind == Kind::Rect {
@@ -1244,6 +1594,10 @@ impl Editor {
 
     /// A key by name (`"v"`, `"delete"`, `"left"`…), as the window reports it.
     pub fn key(&mut self, key: &str, mods: Mods) -> Keyed {
+        if matches!(self.drag, Drag::Polyline { .. }) && matches!(key, "enter" | "escape") {
+            self.finish_polyline();
+            return Keyed::Handled;
+        }
         if mods.ctrl {
             match key {
                 "a" => self.select_all(),
@@ -1253,8 +1607,11 @@ impl Editor {
                 "y" => self.redo(),
                 "g" if mods.shift => self.group_selected(),
                 "u" if mods.shift => self.ungroup_selected(),
-                "]" => self.restack(true),
-                "[" => self.restack(false),
+                "]" if mods.shift => self.restack(true),
+                "]" => self.restack_step(true),
+                "[" if mods.shift => self.restack(false),
+                "[" => self.restack_step(false),
+                "'" => self.toggle_grid(),
                 _ => return Keyed::Ignored,
             }
             return Keyed::Handled;
@@ -1264,7 +1621,10 @@ impl Editor {
             "0" if mods.shift => return Keyed::Request(Request::ZoomReset),
             "=" | "+" => return Keyed::Request(Request::ZoomIn),
             "-" | "_" => return Keyed::Request(Request::ZoomOut),
-            "h" if !mods.shift => self.set_tool(Tool::Hand),
+            "h" if mods.shift => self.flip(true),
+            "v" if mods.shift => self.flip(false),
+            "2" if mods.shift => return Keyed::Request(Request::ZoomSelection),
+            "h" => self.set_tool(Tool::Hand),
             "e" | "0" if !mods.shift => self.set_tool(Tool::Eraser),
             "v" | "1" if !mods.shift => self.set_tool(Tool::Select),
             "r" | "2" => self.set_tool(Tool::Rect),
@@ -1283,7 +1643,7 @@ impl Editor {
                     .iter()
                     .filter(|e| self.selection.contains(&e.id));
                 if let (Some(only), None) = (chosen.next(), chosen.next())
-                    && (only.is_boxy() || only.kind == Kind::Text)
+                    && (only.is_boxy() || only.kind == Kind::Text || only.kind == Kind::Arrow)
                 {
                     let id = only.id;
                     self.doc.begin();
@@ -1340,6 +1700,11 @@ impl Editor {
             } else {
                 None
             },
+            arrow_type: if kind == Kind::Arrow {
+                self.style.arrow_type
+            } else {
+                ArrowType::Straight
+            },
             font_family: if text_like {
                 self.style.font_family
             } else {
@@ -1381,6 +1746,67 @@ impl Editor {
             change(Arc::make_mut(&mut self.doc.scene.elements[index]));
         }
     }
+}
+
+/// Copy the selected elements into `scene`; returns the new ids. `offset` moves the
+/// copies (0,0 for an Alt-drag).
+fn duplicate_in_scene(scene: &mut Scene, selected: &BTreeSet<Id>, offset: f32) -> BTreeSet<Id> {
+    let copies: Vec<Element> = scene
+        .elements
+        .iter()
+        .filter(|e| selected.contains(&e.id))
+        .map(|e| e.translated(offset, offset))
+        .collect();
+    let originals: Vec<Id> = scene
+        .elements
+        .iter()
+        .filter(|e| selected.contains(&e.id))
+        .map(|e| e.id)
+        .collect();
+    let mut ids = BTreeSet::new();
+    let mut renamed = BTreeMap::new();
+    for (copy, old) in copies.into_iter().zip(originals) {
+        let new = scene.add(copy);
+        renamed.insert(old, new);
+        ids.insert(new);
+    }
+    // A copied arrow follows the copy of its shape; with no copy it stays free.
+    for e in &mut scene.elements {
+        if ids.contains(&e.id) && e.kind == Kind::Arrow {
+            let arrow = Arc::make_mut(e);
+            arrow.from = arrow.from.and_then(|id| renamed.get(&id).copied());
+            arrow.to = arrow.to.and_then(|id| renamed.get(&id).copied());
+        }
+    }
+    // Copies of a group form a group of their own, not part of the original.
+    let mut groups: BTreeMap<Id, Id> = BTreeMap::new();
+    for e in &mut scene.elements {
+        if let (true, Some(group)) = (ids.contains(&e.id), e.group) {
+            let copy = *groups.entry(group).or_insert(e.id);
+            Arc::make_mut(e).group = Some(copy);
+        }
+    }
+    reflow(scene);
+    ids
+}
+
+fn selection_bounds_in(scene: &Scene, selection: &BTreeSet<Id>) -> Option<Rect> {
+    scene
+        .elements
+        .iter()
+        .filter(|e| selection.contains(&e.id))
+        .map(|e| e.bounds())
+        .reduce(|a, b| a.union(&b))
+}
+
+fn selected_with_index_in(scene: &Scene, selection: &BTreeSet<Id>) -> Vec<(usize, Arc<Element>)> {
+    scene
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| selection.contains(&e.id))
+        .map(|(i, e)| (i, Arc::clone(e)))
+        .collect()
 }
 
 /// Remove elements and unbind arrows that pointed at them.
@@ -1443,15 +1869,21 @@ pub(crate) fn reflow(scene: &mut Scene) {
             let lost_from = arrow.from.is_some() && from.is_none();
             let lost_to = arrow.to.is_some() && to.is_none();
             (new_a != a || new_b != b || lost_from || lost_to)
-                .then_some((new_a, new_b, lost_from, lost_to))
+                .then_some((new_a, new_b, a, b, lost_from, lost_to))
         };
-        if let Some((a, b, lost_from, lost_to)) = change {
+        if let Some((a, b, old_a, old_b, lost_from, lost_to)) = change {
             let arrow = Arc::make_mut(&mut scene.elements[i]);
             if lost_from {
                 arrow.from = None;
             }
             if lost_to {
                 arrow.to = None;
+            }
+            if arrow.arrow_type == ArrowType::Curved
+                && let Some(bend) = &mut arrow.bend
+            {
+                bend.x += (a.x + b.x - old_a.x - old_b.x) / 2.0;
+                bend.y += (a.y + b.y - old_a.y - old_b.y) / 2.0;
             }
             if let Some(first) = arrow.pts.first_mut() {
                 *first = a;
@@ -1523,6 +1955,25 @@ fn resize_box(handle: Handle, start: Rect, p: Pt, keep_ratio: bool) -> Rect {
     Rect::new(left, top, right - left, bottom - top)
 }
 
+fn rotate_element_about(e: &Element, centre: Pt, delta: f32) -> Element {
+    let mut out = e.clone();
+    if out.is_boxy() || out.kind == Kind::Text {
+        let c0 = e.local_bounds().center();
+        let c1 = rotate_point(c0, centre, delta);
+        out.x += c1.x - c0.x;
+        out.y += c1.y - c0.y;
+        out.angle = round2(e.angle + delta);
+    } else {
+        for p in &mut out.pts {
+            *p = rotate_point(*p, centre, delta);
+        }
+        if let Some(bend) = &mut out.bend {
+            *bend = rotate_point(*bend, centre, delta);
+        }
+    }
+    out
+}
+
 /// `e` carried from `old` (the selection box) into `new`.
 fn map_into(e: &Element, old: Rect, new: Rect) -> Element {
     let (sx, sy) = (
@@ -1551,14 +2002,17 @@ mod tests {
     const NONE: Mods = Mods {
         shift: false,
         ctrl: false,
+        alt: false,
     };
     const SHIFT: Mods = Mods {
         shift: true,
         ctrl: false,
+        alt: false,
     };
     const CTRL: Mods = Mods {
         shift: false,
         ctrl: true,
+        alt: false,
     };
 
     fn at(x: f32, y: f32) -> Pt {
@@ -1601,11 +2055,13 @@ mod tests {
     }
 
     #[test]
-    fn a_click_with_a_line_tool_makes_nothing() {
+    fn a_click_with_a_line_tool_starts_a_polyline_and_escape_drops_it() {
         let mut ed = Editor::default();
         ed.set_tool(Tool::Arrow);
         ed.pointer_down(at(5.0, 5.0), NONE, 1);
         ed.pointer_up(at(5.0, 5.0), NONE);
+        assert!(ed.busy(), "waiting for the next click");
+        ed.key("escape", NONE);
         assert!(ed.scene().is_empty());
         assert!(!ed.doc.can_undo());
     }

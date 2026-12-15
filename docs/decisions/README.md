@@ -68,3 +68,4 @@ names the newer one.
 | [D-0059](0059-drawing-format.md) | Drawings are SVG files with the scene embedded | accepted |
 | [D-0060](0060-math-rendering.md) | Math typeset with ratex-svg, edited in a pane-scoped form | accepted |
 | [D-0061](0061-png-export-image-dependency.md) | `image` as a direct `app-ui` dependency, for PNG export | accepted |
+| [D-0062](0062-drawing-format-additions.md) | Drawing format additions: styles, arrow types, text and rotation | accepted |

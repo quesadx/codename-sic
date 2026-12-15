@@ -219,7 +219,10 @@ mod tests {
         let rect = tile_rect(level, 2, -3);
         assert_eq!((rect.x, rect.y, rect.w, rect.h), (2.0 * w, -3.0 * w, w, w));
         let region = tile_region(level, 2, -3);
-        assert_eq!(region.w * scale_of_level(level), (TILE_PX + 2 * i64::from(OVERLAP_PX)) as f32);
+        assert_eq!(
+            region.w * scale_of_level(level),
+            (TILE_PX + 2 * i64::from(OVERLAP_PX)) as f32
+        );
         let (x0, x1, y0, y1) = tile_range(level, &Rect::new(0.0, 0.0, w * 1.5, w * 0.5));
         assert_eq!((x0, x1, y0, y1), (0, 1, 0, 0));
     }
