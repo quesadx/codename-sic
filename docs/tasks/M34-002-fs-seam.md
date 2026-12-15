@@ -2,9 +2,9 @@
 id: M34-002
 title: All file access goes through app_core::fs
 phase: M34
-status: todo
+status: doing
 depends_on: [M34-001]
-branch: ""
+branch: "task/M34-002-fs-seam"
 ---
 
 ## Goal
