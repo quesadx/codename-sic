@@ -293,3 +293,13 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
   round-trips byte-identically; proptest strategy covers every new field; `tests/style.rs`
   checks SVG attributes. Palette expanded in the temporary bottom bar capped at six
   swatches until C3 replaces it.
+
+### 2026-12-15 — C3 properties panel and context menu
+
+- Replaced the bottom style bar with a flat left `drawing-props` context panel showing only
+  the sections that apply: Stroke, Background/Fill (boxy), Width, Style, Opacity, Edges,
+  Arrowheads (arrows), Text (font/size/align), Layers, Align/Distribute and Group with a
+  selection. All controls use stable ids; panel scrolls when taller than the window.
+- Right-click menu gains Cut, Copy, Paste, Paste in place, Duplicate, Delete, Bring to
+  front, Send to back, Group/Ungroup, an Align submenu (`PopupMenu::submenu`) with
+  distribute, Export, Select all and Fit. Shell test `c3_properties_panel_edits_...`.

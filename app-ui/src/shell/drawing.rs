@@ -11,7 +11,8 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use app_draw::{
-    Align, FontFamily, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, TRANSPARENT, TextAlign as DrawAlign, View,
+    Align, ArrowHead, Dash, FillStyle, FontFamily, PALETTE, ParseError, Pt, Rect, Request,
+    Stencil, TextAlign as DrawAlign, Tool, TRANSPARENT, View,
 };
 use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
 use gpui_kit::ClipboardItem;
@@ -241,6 +242,35 @@ fn ink_hex(color: Hsla) -> String {
         (rgb.g * 255.0).round() as u8,
         (rgb.b * 255.0).round() as u8
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prop_button(
+    cx: &Context<Shell>,
+    id: &'static str,
+    label: &'static str,
+    selected: bool,
+    accent: Hsla,
+    border: Hsla,
+    popover: Hsla,
+    hover_bg: Hsla,
+    run: impl Fn(&mut Editor) + 'static,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Button)
+        .aria_label(label)
+        .px_1()
+        .py_0p5()
+        .border_1()
+        .border_color(if selected { accent } else { border })
+        .bg(if selected { hover_bg } else { popover })
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.drawing_command(|ed| run(ed), window, cx);
+        }))
+        .child(label)
 }
 
 fn color_of(index: u8, foreground: Hsla) -> Hsla {
@@ -1338,11 +1368,25 @@ impl Shell {
                     )),
             );
 
-        let swatch = |index: u8| {
+        let selected: Vec<&Element> = editor
+            .scene()
+            .elements
+            .iter()
+            .filter(|e| editor.selection.contains(&e.id))
+            .map(|e| &**e)
+            .collect();
+        let any_boxy = matches!(editor.tool, Tool::Rect | Tool::Ellipse | Tool::Diamond)
+            || selected.iter().any(|e| e.is_boxy());
+        let any_arrow = editor.tool == Tool::Arrow
+            || selected.iter().any(|e| e.kind == Kind::Arrow);
+        let any_text = editor.tool == Tool::Text
+            || selected
+                .iter()
+                .any(|e| e.kind == Kind::Text || e.has_label());
+        let swatch = |prefix: &'static str, index: u8, selected: bool, run: fn(&mut Editor, u8)| {
             let color = color_of(index, foreground);
-            let selected = editor.style.color == index;
             div()
-                .id(format!("color-{index}"))
+                .id(format!("{prefix}-{index}"))
                 .test_support()
                 .role(Role::Button)
                 .aria_label(format!("Colour {}", index + 1))
@@ -1353,8 +1397,15 @@ impl Shell {
                 .when(selected, |swatch| swatch.border_2())
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.drawing_command(move |ed| ed.set_color(index), window, cx);
+                    this.drawing_command(move |ed| run(ed, index), window, cx);
                 }))
+        };
+        let color_swatch = |index: u8| {
+            swatch("color", index, editor.style.color == index, Editor::set_color)
+        };
+        let bg_swatch = |index: u8| {
+            let selected = editor.style.bg == Some(index);
+            swatch("bg", index, selected, Editor::set_bg)
         };
         let size_button = |index: u8, label: &'static str| {
             let selected = editor.style.size == index;
@@ -1380,47 +1431,421 @@ impl Shell {
                         .bg(foreground),
                 )
         };
-        let style_bar = div()
-            .id("drawing-style")
+        macro_rules! prop {
+            ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
+                prop_button(cx, $id, $label, $sel, accent, border, popover, hover_bg, $run)
+            };
+        }
+        let section = |title: &'static str, body: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().child(title))
+                .child(body)
+        };
+
+        let mut panel = div()
+            .id("drawing-props")
             .test_support()
             .absolute()
+            .top(rems(scale::X18))
             .left(rems(scale::X2))
+            .w(rems(scale::X32 * 2.0))
             .bottom(rems(scale::X2))
-            .flex()
-            .items_center()
-            .gap_2()
-            .p_1()
+            .overflow_y_scroll()
+            .occlude()
+            .p_2()
             .bg(popover)
             .border_1()
             .border_color(border)
-            .children((0..6u8).map(swatch))
-            .child(divider())
-            .child(size_button(0, "Thin"))
-            .child(size_button(1, "Medium"))
-            .child(size_button(2, "Thick"))
-            .child(divider())
-            .child(
-                Button::new("drawing-round")
-                    .ghost()
-                    .small()
-                    .label("Round")
-                    .tooltip("Round the corners of boxes")
-                    .selected(editor.style.round)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.drawing_command(Editor::toggle_round, window, cx);
-                    })),
-            )
-            .child(
-                Button::new("drawing-fill")
-                    .ghost()
-                    .small()
-                    .label("Fill")
-                    .tooltip("Fill shapes")
-                    .selected(editor.style.fill)
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.drawing_command(Editor::toggle_fill, window, cx);
-                    })),
-            );
+            .flex()
+            .flex_col()
+            .gap_2();
+
+        // Stroke
+        panel = panel.child(section(
+            "Stroke",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children((0..PALETTE.len() as u8).map(color_swatch))
+                .into_any_element(),
+        ));
+        // Background
+        if any_boxy {
+            panel = panel.child(section(
+                "Background",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children((0..PALETTE.len() as u8).map(bg_swatch))
+                    .into_any_element(),
+            ));
+        }
+        panel = panel.child(section(
+            "Fill",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .child(prop!(
+                    "drawing-fill",
+                    "Fill",
+                    editor.style.fill,
+                    |ed| ed.toggle_fill(),
+                ))
+                .child(prop!("fill-none", "None", !editor.style.fill, |ed| {
+                    ed.set_fill(false)
+                }))
+                .child(prop!(
+                    "fill-solid",
+                    "Solid",
+                    editor.style.fill && editor.style.fill_style.is_none(),
+                    |ed| ed.set_fill_style(None),
+                ))
+                .child(prop!(
+                    "fill-hatch",
+                    "Hatch",
+                    editor.style.fill_style == Some(FillStyle::Hatch),
+                    |ed| ed.set_fill_style(Some(FillStyle::Hatch)),
+                ))
+                .child(prop!(
+                    "fill-cross",
+                    "Cross",
+                    editor.style.fill_style == Some(FillStyle::CrossHatch),
+                    |ed| ed.set_fill_style(Some(FillStyle::CrossHatch)),
+                ))
+                .into_any_element(),
+        ));
+        // Width
+        panel = panel.child(section(
+            "Width",
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(size_button(0, "Thin"))
+                .child(size_button(1, "Medium"))
+                .child(size_button(2, "Thick"))
+                .into_any_element(),
+        ));
+        // Stroke style
+        if editor.tool != Tool::Text || selected.iter().any(|e| e.kind != Kind::Text) {
+            panel = panel.child(section(
+                "Style",
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(prop!(
+                        "dash-solid",
+                        "Solid",
+                        editor.style.dash == Dash::Solid,
+                        |ed| ed.set_dash(Dash::Solid),
+                    ))
+                    .child(prop!(
+                        "dash-dashed",
+                        "Dashed",
+                        editor.style.dash == Dash::Dashed,
+                        |ed| ed.set_dash(Dash::Dashed),
+                    ))
+                    .child(prop!(
+                        "dash-dotted",
+                        "Dotted",
+                        editor.style.dash == Dash::Dotted,
+                        |ed| ed.set_dash(Dash::Dotted),
+                    ))
+                    .into_any_element(),
+            ));
+        }
+        // Opacity
+        panel = panel.child(section(
+            "Opacity",
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children((0..=10u8).map(|step| {
+                    let value = step * 10;
+                    let label: &'static str = match value {
+                        0 => "0",
+                        10 => "10",
+                        20 => "20",
+                        30 => "30",
+                        40 => "40",
+                        50 => "50",
+                        60 => "60",
+                        70 => "70",
+                        80 => "80",
+                        90 => "90",
+                        _ => "100",
+                    };
+                    prop!(
+                        match value {
+                            0 => "opacity-0",
+                            10 => "opacity-10",
+                            20 => "opacity-20",
+                            30 => "opacity-30",
+                            40 => "opacity-40",
+                            50 => "opacity-50",
+                            60 => "opacity-60",
+                            70 => "opacity-70",
+                            80 => "opacity-80",
+                            90 => "opacity-90",
+                            _ => "opacity-100",
+                        },
+                        label,
+                        editor.style.opacity == value,
+                        move |ed| ed.set_opacity(value),
+                    )
+                    .into_any_element()
+                }))
+                .into_any_element(),
+        ));
+        // Edges
+        if any_boxy {
+            panel = panel.child(section(
+                "Edges",
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(prop!(
+                        "edges-sharp",
+                        "Sharp",
+                        !editor.style.round,
+                        |ed| ed.set_round(false),
+                    ))
+                    .child(prop!(
+                        "edges-round",
+                        "Round",
+                        editor.style.round,
+                        |ed| ed.set_round(true),
+                    ))
+                    .into_any_element(),
+            ));
+        }
+        // Arrowheads
+        if any_arrow {
+            let head_label = |h: ArrowHead| match h {
+                ArrowHead::None => "None",
+                ArrowHead::Arrow => "Arrow",
+                ArrowHead::Triangle => "Triangle",
+                ArrowHead::Dot => "Dot",
+                ArrowHead::Bar => "Bar",
+            };
+            let head_ids = |start: bool| -> [(&'static str, ArrowHead); 5] {
+                if start {
+                    [
+                        ("head-start-none", ArrowHead::None),
+                        ("head-start-arrow", ArrowHead::Arrow),
+                        ("head-start-triangle", ArrowHead::Triangle),
+                        ("head-start-dot", ArrowHead::Dot),
+                        ("head-start-bar", ArrowHead::Bar),
+                    ]
+                } else {
+                    [
+                        ("head-end-none", ArrowHead::None),
+                        ("head-end-arrow", ArrowHead::Arrow),
+                        ("head-end-triangle", ArrowHead::Triangle),
+                        ("head-end-dot", ArrowHead::Dot),
+                        ("head-end-bar", ArrowHead::Bar),
+                    ]
+                }
+            };
+            let current = |start: bool| {
+                if start {
+                    editor.style.head_start.unwrap_or(ArrowHead::None)
+                } else {
+                    editor.style.head_end.unwrap_or(ArrowHead::Arrow)
+                }
+            };
+            let mut arrow_box = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().child("Start"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(head_ids(true).into_iter().map(|(id, head)| {
+                            prop!(id, head_label(head), current(true) == head, move |ed| {
+                                ed.set_head(true, head)
+                            })
+                            .into_any_element()
+                        })),
+                )
+                .child(div().text_xs().child("End"))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_1()
+                        .children(head_ids(false).into_iter().map(|(id, head)| {
+                            prop!(id, head_label(head), current(false) == head, move |ed| {
+                                ed.set_head(false, head)
+                            })
+                            .into_any_element()
+                        })),
+                );
+            panel = panel.child(section(
+                "Arrowheads",
+                {
+                    let _ = &mut arrow_box;
+                    arrow_box.into_any_element()
+                },
+            ));
+        }
+        // Text
+        if any_text {
+            panel = panel.child(section(
+                "Text",
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(prop!(
+                                "font-sans",
+                                "Sans",
+                                editor.style.font_family.is_none(),
+                                |ed| ed.set_font_family(FontFamily::Sans),
+                            ))
+                            .child(prop!(
+                                "font-mono",
+                                "Mono",
+                                editor.style.font_family == Some(FontFamily::Mono),
+                                |ed| ed.set_font_family(FontFamily::Mono),
+                            ))
+                            .child(prop!(
+                                "font-serif",
+                                "Serif",
+                                editor.style.font_family == Some(FontFamily::Serif),
+                                |ed| ed.set_font_family(FontFamily::Serif),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(prop!(
+                                "text-size-0",
+                                "S",
+                                editor.style.text_size.is_none_or(|s| s == 0),
+                                |ed| ed.set_text_size(0),
+                            ))
+                            .child(prop!(
+                                "text-size-1",
+                                "M",
+                                editor.style.text_size == Some(1),
+                                |ed| ed.set_text_size(1),
+                            ))
+                            .child(prop!(
+                                "text-size-2",
+                                "L",
+                                editor.style.text_size == Some(2),
+                                |ed| ed.set_text_size(2),
+                            ))
+                            .child(prop!(
+                                "text-size-3",
+                                "XL",
+                                editor.style.text_size == Some(3),
+                                |ed| ed.set_text_size(3),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_1()
+                            .child(prop!(
+                                "text-align-left",
+                                "Left",
+                                editor.style.text_align == Some(DrawAlign::Left),
+                                |ed| ed.set_text_align(DrawAlign::Left),
+                            ))
+                            .child(prop!(
+                                "text-align-center",
+                                "Centre",
+                                editor.style.text_align == Some(DrawAlign::Center),
+                                |ed| ed.set_text_align(DrawAlign::Center),
+                            ))
+                            .child(prop!(
+                                "text-align-right",
+                                "Right",
+                                editor.style.text_align == Some(DrawAlign::Right),
+                                |ed| ed.set_text_align(DrawAlign::Right),
+                            )),
+                    )
+                    .into_any_element(),
+            ));
+        }
+        // Layers, align, group: only with a selection.
+        if !selected.is_empty() {
+            panel = panel.child(section(
+                "Layers",
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(prop!("layer-front", "Front", false, |ed| ed.restack(true)))
+                    .child(prop!("layer-back", "Back", false, |ed| ed.restack(false)))
+                    .into_any_element(),
+            ));
+        }
+        if selected.len() >= 2 {
+            panel = panel.child(section(
+                "Align",
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(prop!("align-left", "Left", false, |ed| {
+                        ed.align(Align::Left)
+                    }))
+                    .child(prop!("align-center-x", "Centre", false, |ed| {
+                        ed.align(Align::CenterX)
+                    }))
+                    .child(prop!("align-right-edge", "Right", false, |ed| {
+                        ed.align(Align::Right)
+                    }))
+                    .child(prop!("align-top", "Top", false, |ed| {
+                        ed.align(Align::Top)
+                    }))
+                    .child(prop!("align-middle", "Middle", false, |ed| {
+                        ed.align(Align::CenterY)
+                    }))
+                    .child(prop!("align-bottom", "Bottom", false, |ed| {
+                        ed.align(Align::Bottom)
+                    }))
+                    .when(selected.len() >= 3, |row| {
+                        row.child(prop!("distribute-h", "Distribute H", false, |ed| {
+                            ed.distribute(true)
+                        }))
+                        .child(prop!("distribute-v", "Distribute V", false, |ed| {
+                            ed.distribute(false)
+                        }))
+                    })
+                    .into_any_element(),
+            ));
+            panel = panel.child(section(
+                "Group",
+                div()
+                    .flex()
+                    .gap_1()
+                    .child(prop!("group-selected", "Group", false, |ed| {
+                        ed.group_selected()
+                    }))
+                    .child(prop!("ungroup-selected", "Ungroup", false, |ed| {
+                        ed.ungroup_selected()
+                    }))
+                    .into_any_element(),
+            ));
+        }
 
         let zoom_percent = (editor.view.zoom * 100.0).round() as i32;
         let zoom_bar = div()
@@ -1532,11 +1957,11 @@ impl Shell {
             }))
             .context_menu({
                 let shell = cx.entity().downgrade();
-                move |menu, _, cx| {
+                move |menu, window, cx| {
                     let state = shell
                         .update(cx, |this, _| this.drawing_menu_state())
                         .unwrap_or_default();
-                    drawing_menu(menu, shell.clone(), state)
+                    drawing_menu(menu, window, cx, shell.clone(), state)
                 }
             })
             .child(
@@ -1554,7 +1979,7 @@ impl Shell {
                 .size_full(),
             )
             .child(toolbar)
-            .child(style_bar)
+            .child(panel)
             .child(zoom_bar);
 
         if editor.scene().is_empty() {
@@ -1763,78 +2188,165 @@ impl Shell {
     }
 }
 
-fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, state: MenuState) -> PopupMenu {
-    let run = |label: &'static str, shell: &WeakEntity<Shell>, run: fn(&mut Editor, Pt)| {
-        let shell = shell.clone();
-        PopupMenuItem::new(label).on_click(move |_, window, cx| {
-            let _ = shell.update(cx, |this, cx| {
-                this.drawing_command(|ed| run(ed, state.at), window, cx);
-            });
-        })
-    };
+fn menu_run(
+    label: &'static str,
+    shell: &WeakEntity<Shell>,
+    run: impl Fn(&mut Editor, Pt) + 'static,
+) -> PopupMenuItem {
+    let shell = shell.clone();
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        let _ = shell.update(cx, |this, cx| {
+            this.drawing_command(|ed| run(ed, Pt::default()), window, cx);
+        });
+    })
+}
+
+fn drawing_menu(
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    shell: WeakEntity<Shell>,
+    state: MenuState,
+) -> PopupMenu {
+    let at = state.at;
     let mut menu = menu
-        .item(run("Insert start", &shell, |ed, at| {
-            ed.insert_stencil(Stencil::Start, at);
+        .item(menu_run("Insert start", &shell, move |ed, _| {
+            ed.insert_stencil(Stencil::Start, at)
         }))
-        .item(run("Insert step", &shell, |ed, at| {
-            ed.insert_stencil(Stencil::Step, at);
+        .item(menu_run("Insert step", &shell, move |ed, _| {
+            ed.insert_stencil(Stencil::Step, at)
         }))
-        .item(run("Insert decision", &shell, |ed, at| {
-            ed.insert_stencil(Stencil::Decision, at);
+        .item(menu_run("Insert decision", &shell, move |ed, _| {
+            ed.insert_stencil(Stencil::Decision, at)
         }))
-        .item(run("Insert class box", &shell, |ed, at| {
-            ed.insert_stencil(Stencil::Class, at);
+        .item(menu_run("Insert class box", &shell, move |ed, _| {
+            ed.insert_stencil(Stencil::Class, at)
         }))
-        .item(run("Insert actor", &shell, |ed, at| {
-            ed.insert_stencil(Stencil::Actor, at);
+        .item(menu_run("Insert actor", &shell, move |ed, _| {
+            ed.insert_stencil(Stencil::Actor, at)
         }))
         .separator();
-    if state.selected >= 2 {
-        menu = menu
-            .item(run("Align left", &shell, |ed, _| ed.align(Align::Left)))
-            .item(run("Align centre", &shell, |ed, _| {
-                ed.align(Align::CenterX)
-            }))
-            .item(run("Align right", &shell, |ed, _| ed.align(Align::Right)))
-            .item(run("Align top", &shell, |ed, _| ed.align(Align::Top)))
-            .item(run("Align middle", &shell, |ed, _| {
-                ed.align(Align::CenterY)
-            }))
-            .item(run("Align bottom", &shell, |ed, _| ed.align(Align::Bottom)));
-    }
-    if state.selected >= 3 {
-        menu = menu
-            .item(run("Distribute horizontally", &shell, |ed, _| {
-                ed.distribute(true)
-            }))
-            .item(run("Distribute vertically", &shell, |ed, _| {
-                ed.distribute(false)
-            }));
-    }
-    if state.selected >= 2 {
-        menu = menu
-            .item(run("Group", &shell, |ed, _| ed.group_selected()))
-            .item(run("Ungroup", &shell, |ed, _| ed.ungroup_selected()))
-            .separator();
-    }
-    menu.item(PopupMenuItem::new("Export as PNG").on_click({
-        let shell = shell.clone();
-        move |_, _, cx| {
-            let _ = shell.update(cx, |this, cx| this.export_drawing_png(cx));
-        }
-    }))
-    .separator()
-    .item(run("Select all", &shell, |ed, _| ed.select_all()))
-    .item(PopupMenuItem::new("Fit to window").on_click({
-        let shell = shell.clone();
-        move |_, window, cx| {
-            let _ = shell.update(cx, |this, cx| {
-                this.fit_drawing();
-                window.focus(&this.focus, cx);
+
+    // Clipboard and selection actions.
+    let copy_shell = shell.clone();
+    menu = menu.item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+        let _ = copy_shell.update(cx, |this, cx| {
+            if let Some(text) = this.selected_open().and_then(|open| open.editor.copy_selection()) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        });
+    }));
+    let cut_shell = shell.clone();
+    menu = menu.item(PopupMenuItem::new("Cut").on_click(move |_, window, cx| {
+        let text = cut_shell
+            .update(cx, |this, _| this.selected_open().and_then(|open| open.editor.cut_selection()))
+            .ok()
+            .flatten();
+        if let Some(text) = text {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            let _ = cut_shell.update(cx, |this, cx| {
+                this.drawing_changed(window, cx);
                 cx.notify();
             });
         }
-    }))
+    }));
+    let paste_shell = shell.clone();
+    menu = menu.item(PopupMenuItem::new("Paste").on_click(move |_, window, cx| {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        if let Some(text) = text {
+            let _ = paste_shell.update(cx, |this, cx| {
+                if let Some(open) = this.selected_open()
+                    && open.editor.paste_text(&text, Some(at), false)
+                {
+                    this.drawing_changed(window, cx);
+                    cx.notify();
+                }
+            });
+        }
+    }));
+    let paste_place_shell = shell.clone();
+    menu = menu.item(PopupMenuItem::new("Paste in place").on_click(move |_, window, cx| {
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        if let Some(text) = text {
+            let _ = paste_place_shell.update(cx, |this, cx| {
+                if let Some(open) = this.selected_open()
+                    && open.editor.paste_text(&text, None, true)
+                {
+                    this.drawing_changed(window, cx);
+                    cx.notify();
+                }
+            });
+        }
+    }));
+    menu = menu
+        .item(menu_run("Duplicate", &shell, move |ed, _| ed.duplicate_selected()))
+        .item(menu_run("Delete", &shell, move |ed, _| ed.delete_selected()))
+        .separator()
+        .item(menu_run("Bring to front", &shell, move |ed, _| ed.restack(true)))
+        .item(menu_run("Send to back", &shell, move |ed, _| ed.restack(false)));
+
+    if state.selected >= 2 {
+        menu = menu
+            .item(menu_run("Group", &shell, move |ed, _| ed.group_selected()))
+            .item(menu_run("Ungroup", &shell, move |ed, _| ed.ungroup_selected()));
+    }
+
+    if state.selected >= 2 {
+        let shell_align = shell.clone();
+        let can_distribute = state.selected >= 3;
+        menu = menu.submenu("Align", window, cx, move |menu, _window, _cx| {
+            let mut menu = menu
+                .item(menu_run("Align left", &shell_align, move |ed, _| {
+                    ed.align(Align::Left)
+                }))
+                .item(menu_run("Align centre", &shell_align, move |ed, _| {
+                    ed.align(Align::CenterX)
+                }))
+                .item(menu_run("Align right", &shell_align, move |ed, _| {
+                    ed.align(Align::Right)
+                }))
+                .item(menu_run("Align top", &shell_align, move |ed, _| {
+                    ed.align(Align::Top)
+                }))
+                .item(menu_run("Align middle", &shell_align, move |ed, _| {
+                    ed.align(Align::CenterY)
+                }))
+                .item(menu_run("Align bottom", &shell_align, move |ed, _| {
+                    ed.align(Align::Bottom)
+                }));
+            if can_distribute {
+                menu = menu
+                    .separator()
+                    .item(menu_run("Distribute horizontally", &shell_align, move |ed, _| {
+                        ed.distribute(true)
+                    }))
+                    .item(menu_run("Distribute vertically", &shell_align, move |ed, _| {
+                        ed.distribute(false)
+                    }));
+            }
+            menu
+        });
+    }
+
+    menu.separator()
+        .item(PopupMenuItem::new("Export as PNG").on_click({
+            let shell = shell.clone();
+            move |_, _, cx| {
+                let _ = shell.update(cx, |this, cx| this.export_drawing_png(cx));
+            }
+        }))
+        .separator()
+        .item(menu_run("Select all", &shell, move |ed, _| ed.select_all()))
+        .item(PopupMenuItem::new("Fit to window").on_click({
+            let shell = shell.clone();
+            move |_, window, cx| {
+                let _ = shell.update(cx, |this, cx| {
+                    this.fit_drawing();
+                    window.focus(&this.focus, cx);
+                    cx.notify();
+                });
+            }
+        }))
 }
 
 /// Everything the paint closure needs, copied out of the tab so it owns it.

@@ -673,3 +673,45 @@ fn c1_hand_eraser_clipboard_zoom_help_and_empty_hint(cx: &mut TestAppContext) {
     })
     .expect("c1");
 }
+
+#[gpui_kit::test]
+fn c3_properties_panel_edits_the_selected_shape_style(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "props", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        draw_rect(&shell, cx);
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").select_all();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-props").is_some());
+        window.click("color-4", cx);
+        window.click("bg-2", cx);
+        window.click("fill-hatch", cx);
+        window.click("dash-dashed", cx);
+        window.click("opacity-50", cx);
+        window.scroll(
+            "drawing-props",
+            gpui_kit::ScrollDelta::Lines(point(0., -20.)),
+            cx,
+        );
+        window.render_frame(cx);
+        window.click("edges-round", cx);
+        shell.update(cx, |shell, _| {
+            let e = &shell.drawing_editor().expect("open").scene().elements[0];
+            assert_eq!(e.stroke_index(), 4);
+            assert_eq!(e.bg, Some(2));
+            assert_eq!(e.fill_style, Some(app_draw::FillStyle::Hatch));
+            assert!(e.fill);
+            assert_eq!(e.dash, app_draw::Dash::Dashed);
+            assert_eq!(e.opacity, Some(50));
+            assert!(e.round);
+        });
+    })
+    .expect("panel");
+}
