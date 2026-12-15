@@ -226,8 +226,6 @@ struct Layout {
     labels: Vec<BedLabel>,
     /// The wood between the beds, back to front.
     trees: Vec<Tree>,
-    /// Loose grass on the forest floor.
-    tufts: Vec<(f32, f32)>,
     /// The world's size; the pane pans over it.
     width: f32,
     height: f32,
@@ -316,9 +314,6 @@ impl Plot {
 /// The golden angle in radians: successive spiral probes never line up.
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
-/// The wood's fixed seed, so trees only move when the world's size does.
-const WOOD_SEED: u64 = 0x6A09_E667_F3BC_C908;
-
 impl Layout {
     /// Lay the garden out as a small world: each bed is a squarish iso plot,
     /// placed first-fit on a spiral around the middle with its own gap, so beds
@@ -370,11 +365,12 @@ impl Layout {
                 (cols + rows) as f32 * dy + dy * 0.3 + skirt,
             ];
             let (w, h) = (rel[2] - rel[0], rel[3] - rel[1]);
-            let half_gap = dx * (0.4 + jitter(bed.seed, 20) * 0.5);
+            // Room for the bed's grove, which stands up to 1.8 tiles out.
+            let half_gap = dx * 0.8;
             let turn = jitter(bed.seed, 21) * std::f32::consts::TAU;
             let mut step = 0u32;
             let (top_x, top_y) = loop {
-                let radius = dx * 1.1 * (step as f32).sqrt();
+                let radius = dx * 0.5 * (step as f32).sqrt();
                 let angle = step as f32 * GOLDEN_ANGLE + turn;
                 // Wider than deep, like the pane it is seen through.
                 let (cx, cy) = (radius * angle.cos(), radius * angle.sin() * 0.75);
@@ -475,11 +471,12 @@ impl Layout {
             }
         }
 
-        // The wood fills the world, and thickens with the vault: a new vault has a
-        // sparse grove, a few hundred notes a full wood. Canopies do not touch, so
-        // batched fills never paint a back tree over a front one. Trees are painted
-        // before the beds, so a tree may stand behind a bed (its plants grow over
-        // it) but never on or in front of one, and never on a label.
+        // Trees belong to a bed: one per four notes, scattered round it. A pine is a
+        // folder that rested 30 days (no note in it edited), a round tree one in use.
+        // Trees are painted
+        // before the beds, so a tree may stand behind any bed (its plants grow over
+        // it) but never on or in front of one, never on a label, and canopies do not
+        // touch, so batched fills never paint a back tree over a front one.
         let labels: Vec<Rect> = layout
             .labels
             .iter()
@@ -502,48 +499,57 @@ impl Layout {
                 clear || (behind && !plot.covers(x, y, dx, dy, 0.3))
             })
         };
-        let growth = (0.3 + garden.plants.len() as f32 / 250.).min(1.);
-        let target =
-            ((layout.width * layout.height / (rem * rem * 12.) * growth) as usize).min(1_500);
-        for i in 0..target as u32 * 4 {
-            if layout.trees.len() >= target {
-                break;
-            }
-            let lane = |n: u32| jitter(WOOD_SEED, i * 4 + n);
-            let r = rem * (0.5 + lane(2) * 0.6);
-            let x = r + lane(0) * (layout.width - 2. * r).max(0.);
-            let y = r * 2.9 + lane(1) * (layout.height - r * 3.3).max(0.);
-            let crowded = layout.trees.iter().any(|tree| {
-                let (ex, ey) = (
-                    (tree.x - x) / (tree.r + r),
-                    (tree.y - y) / ((tree.r + r) * 1.4),
-                );
-                ex * ex + ey * ey < 1.
-            });
-            if !crowded && tree_fits(x, y, r) {
-                layout.trees.push(Tree {
-                    x,
-                    y,
-                    r,
-                    pine: lane(3) < 0.4,
-                });
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as i64);
+        let resting = 30 * 86_400 * 1_000_000_000_i64;
+        let r = rem * scale::X4 * 0.9;
+        let mut trees = Vec::new();
+        for (bed, plot) in garden.beds.iter().zip(&layout.plots) {
+            let newest = garden.plants[bed.start..bed.start + bed.len]
+                .iter()
+                .map(|plant| plant.mtime_ns)
+                .max()
+                .unwrap_or(0);
+            let pine = now - newest > resting;
+            // Each tree draws a spot round the bed's rim from the folder's hash: a
+            // place on the perimeter, how far out (0.6 to 1.8 tiles) and a size within
+            // 15%. A spot that would stand on a bed, in front of one, on a label or
+            // under another canopy draws again, so every folder keeps its own grove.
+            let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+            let rim = |along: f32, out: f32| {
+                if along < cols {
+                    (along, -out)
+                } else if along < cols + rows {
+                    (cols + out, along - cols)
+                } else if along < 2. * cols + rows {
+                    (2. * cols + rows - along, rows + out)
+                } else {
+                    (-out, 2. * (cols + rows) - along)
+                }
+            };
+            for tree in 0..(bed.len / 4) as u32 {
+                for draw in 0..12 {
+                    let lane = |n: u32| jitter(bed.seed, 200 + tree * 64 + draw * 4 + n);
+                    let (u, v) = rim(lane(0) * 2. * (cols + rows), 0.6 + lane(1) * 1.2);
+                    let (x, y) = plot.at(u, v, dx, dy);
+                    let r = r * (0.85 + lane(2) * 0.3);
+                    let crowded = trees.iter().any(|other: &Tree| {
+                        let (ex, ey) = (
+                            (other.x - x) / (other.r + r),
+                            (other.y - y) / ((other.r + r) * 1.4),
+                        );
+                        ex * ex + ey * ey < 1.
+                    });
+                    if !crowded && tree_fits(x, y, r) {
+                        trees.push(Tree { x, y, r, pine });
+                        break;
+                    }
+                }
             }
         }
-        layout.trees.sort_by(|a, b| a.y.total_cmp(&b.y));
-        for i in 0..layout.trees.len() as u32 * 2 {
-            let lane = |n: u32| jitter(WOOD_SEED ^ 0xF1E1D, i * 2 + n);
-            let (x, y) = (lane(0) * layout.width, lane(1) * layout.height);
-            let on_bed = layout
-                .plots
-                .iter()
-                .any(|plot| plot.covers(x, y, dx, dy, 0.3));
-            let on_label = labels
-                .iter()
-                .any(|label| overlaps(label, &[x - rem * 0.3, y - rem * 0.5, x + rem * 0.3, y]));
-            if !on_bed && !on_label {
-                layout.tufts.push((x, y));
-            }
-        }
+        trees.sort_by(|a, b| a.y.total_cmp(&b.y));
+        layout.trees = trees;
 
         let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
         // Back to front by where each plant really stands, nudges included. Beds
@@ -1213,12 +1219,17 @@ impl Shell {
             (colors.green, "Plant", "a note, taller when longer"),
             (colors.green, "Leaves", "links in; three bloom"),
             (fade(1., colors, 1.), "Gray", "30 days unedited"),
+            (colors.green.opacity(0.55), "Grass", "one tuft per note"),
             (
-                colors.green.opacity(0.55),
-                "Grass, bushes",
-                "a bed filling in",
+                colors.green.opacity(0.4),
+                "Tree",
+                "one per four notes, round its bed",
             ),
-            (colors.green.opacity(0.4), "Trees", "grow with the vault"),
+            (
+                colors.green.opacity(0.5),
+                "Pine",
+                "a folder resting 30 days",
+            ),
             (colors.accent, "Roots", "links of the pointed plant"),
         ];
         card.flex()
@@ -1333,7 +1344,7 @@ fn paint(
     let dy = rem * scale::ISO_DY;
     let skirt = rem * scale::X2;
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
-    // A slightly lumpy ellipse: canopies and bushes are not compass-drawn.
+    // A slightly lumpy ellipse: a canopy is not compass-drawn.
     let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64| {
         let ring: Vec<_> = (0..10)
             .map(|k| {
@@ -1351,16 +1362,9 @@ fn paint(
     let mut canopies = PathBuilder::fill();
     let mut pines = PathBuilder::fill();
     let mut sunlit = PathBuilder::fill();
-    let mut floor = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-    for &(x, y) in &layout.tufts {
-        for (side, tall) in [(-0.12, 0.6), (0., 1.), (0.12, 0.7)] {
-            floor.move_to(p(x + side * rem, y));
-            floor.line_to(p(x + side * rem * 1.6, y - rem * 0.35 * tall));
-        }
-    }
     for (i, tree) in layout.trees.iter().enumerate() {
         let (x, y, r) = (tree.x, tree.y, tree.r);
-        let seed = WOOD_SEED.wrapping_add(i as u64);
+        let seed = i as u64;
         blob(&mut shadows, x + r * 0.2, y, r * 0.9, r * 0.32, seed);
         let trunk = rem * 0.07;
         trunks.add_polygon(
@@ -1403,7 +1407,6 @@ fn paint(
     }
     for (path, color) in [
         (shadows, colors.border.opacity(0.35)),
-        (floor, colors.green.opacity(0.35)),
         (trunks, colors.border),
         (canopies, colors.green.opacity(0.4)),
         (pines, colors.green.opacity(0.5)),
@@ -1422,9 +1425,6 @@ fn paint(
     let mut outlines = PathBuilder::stroke(px(scale::HAIRLINE_PX));
     // What grows on the soil, batched across every plot: it thickens with the bed.
     let mut tufts = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-    let mut pebbles = PathBuilder::fill();
-    let mut bush_body = PathBuilder::fill();
-    let mut bush_light = PathBuilder::fill();
     for plot in &layout.plots {
         let corners = plot.corners(dx, dy);
         let [top, right, bottom, left] = corners;
@@ -1454,57 +1454,13 @@ fn paint(
 
         let (cols, rows) = (plot.cols as f32, plot.rows as f32);
         let lane = |n: u32| jitter(plot.seed, 100 + n);
-        // Grass: a handful on a lone plant, two tufts per plant on a full bed.
-        for i in 0..(plot.count * 2).max(5) as u32 {
-            let (x, y) = plot.at(lane(i * 4) * cols, lane(i * 4 + 1) * rows, dx, dy);
-            let height = rem * (0.25 + lane(i * 4 + 2) * 0.25);
-            let lean = (lane(i * 4 + 3) - 0.5) * rem * 0.16;
-            for (side, tall) in [(-0.16, 0.6), (-0.05, 1.), (0.06, 0.8), (0.17, 0.55)] {
+        // Grass: one tuft per note, so a bed's turf is as full as the folder.
+        for i in 0..plot.count as u32 {
+            let (x, y) = plot.at(lane(i * 2) * cols, lane(i * 2 + 1) * rows, dx, dy);
+            for (side, tall) in [(-0.12, 0.6), (0., 1.), (0.12, 0.7)] {
                 tufts.move_to(p(x + side * rem, y));
-                tufts.line_to(p(x + side * rem * 1.5 + lean, y - height * tall));
+                tufts.line_to(p(x + side * rem * 1.5, y - rem * 0.35 * tall));
             }
-        }
-        // Pebbles: flat diamonds, one per three plants.
-        for i in 0..(plot.count / 3) as u32 {
-            let (x, y) = plot.at(lane(1000 + i * 3) * cols, lane(1001 + i * 3) * rows, dx, dy);
-            let r = rem * (0.06 + lane(1002 + i * 3) * 0.06);
-            pebbles.add_polygon(
-                &[
-                    p(x, y - r * 0.5),
-                    p(x + r, y),
-                    p(x, y + r * 0.5),
-                    p(x - r, y),
-                ],
-                true,
-            );
-        }
-        // Bushes line the two back edges from three plants: one more per three, up
-        // to eight, so a full bed has a hedge and a new one is bare.
-        for i in 0..(plot.count / 3).min(8) as u32 {
-            let t = 0.1 + 0.8 * lane(2000 + i);
-            let (u, v) = if i % 2 == 0 {
-                (0.2, rows * t)
-            } else {
-                (cols * t, 0.2)
-            };
-            let (x, y) = plot.at(u, v, dx, dy);
-            let rx = rem * (0.4 + lane(3000 + i) * 0.3);
-            blob(
-                &mut bush_body,
-                x,
-                y - rx * 0.3,
-                rx,
-                rx * 0.6,
-                plot.seed ^ u64::from(i),
-            );
-            blob(
-                &mut bush_light,
-                x - rx * 0.2,
-                y - rx * 0.45,
-                rx * 0.55,
-                rx * 0.35,
-                plot.seed ^ u64::from(i),
-            );
         }
     }
     for (path, color) in [
@@ -1519,15 +1475,8 @@ fn paint(
     if let Ok(path) = outlines.build() {
         window.paint_path(path, colors.border);
     }
-    for (path, color) in [
-        (pebbles, colors.border),
-        (tufts, colors.green.opacity(0.55)),
-        (bush_body, colors.green.opacity(0.45)),
-        (bush_light, colors.green.opacity(0.85)),
-    ] {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
+    if let Ok(path) = tufts.build() {
+        window.paint_path(path, colors.green.opacity(0.55));
     }
 
     if let Some(selected) = selected
@@ -1689,10 +1638,11 @@ fn paint(
     }
 }
 
-/// Age quantized to 8 steps between fresh and stale, for paint batching.
+/// Age quantized to 8 steps between fresh (0) and 30 days stale (7), for paint
+/// batching. Older notes stay at 7: they must not wrap round to fresh.
 fn age_bucket(plant: &Plant, now: i64) -> usize {
     let age = (now - plant.mtime_ns).max(0) as f32 / (30. * 86_400. * 1e9);
-    (age.clamp(0., 1.) * 8.) as usize % 8
+    ((age * 7.).round() as usize).min(7)
 }
 
 fn bucket_color(bucket: usize, colors: PlantColors) -> Hsla {
@@ -1866,19 +1816,33 @@ mod tests {
     }
 
     #[test]
-    fn the_wood_thickens_as_the_vault_grows() {
-        let trees = |count: usize| {
-            let garden = Garden::build(
-                (0..count)
-                    .map(|index| note(&format!("f{}/n{index}.md", index % 6)))
-                    .collect(),
-                Vec::new(),
-            );
-            Layout::compute(&garden, 16.).trees.len()
+    fn each_bed_grows_one_tree_per_four_notes_and_pines_mark_rest() {
+        let bed = |folder: &str, count: usize, mtime_ns: i64| {
+            (0..count)
+                .map(|index| NoteSummary {
+                    mtime_ns,
+                    ..note(&format!("{folder}/n{index}.md"))
+                })
+                .collect::<Vec<_>>()
         };
-        let (few, many) = (trees(6), trees(300));
-        assert!(few >= 3, "a new vault has a few trees, not {few}");
-        assert!(many > few * 3, "{few} trees at 6 notes, {many} at 300");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as i64);
+        let notes = [bed("a", 5, 0), bed("b", 12, 0), bed("c", 30, now)].concat();
+        let garden = Garden::build(notes, Vec::new());
+        let layout = Layout::compute(&garden, 16.);
+        // 1 + 3 + 7 trees; the two rested folders grow pines.
+        let pines = layout.trees.iter().filter(|tree| tree.pine).count();
+        assert_eq!((layout.trees.len(), pines), (11, 4));
+        // The grove comes from the folder's hash, so it never shuffles.
+        let again = Layout::compute(&garden, 16.);
+        assert!(
+            layout
+                .trees
+                .iter()
+                .zip(&again.trees)
+                .all(|(a, b)| a.x == b.x && a.y == b.y)
+        );
     }
 
     #[test]
@@ -2012,6 +1976,26 @@ mod tests {
         // A narrow bar keeps room for the facts; a wide one does not cap needlessly.
         assert_eq!(cap_for_bar(640., 16.), 51);
         assert_eq!(cap_for_bar(1200., 16.), 128);
+    }
+
+    #[test]
+    fn a_plant_fades_with_its_last_edit_and_stays_gray_past_30_days() {
+        let day = 86_400 * 1_000_000_000_i64;
+        let now = 400 * day;
+        let aged = |days: i64| {
+            let garden = Garden::build(
+                vec![NoteSummary {
+                    mtime_ns: now - days * day,
+                    ..note("a.md")
+                }],
+                Vec::new(),
+            );
+            age_bucket(&garden.plants[0], now)
+        };
+        assert_eq!(aged(0), 0);
+        assert_eq!(aged(15), 4);
+        assert_eq!(aged(30), 7);
+        assert_eq!(aged(90), 7, "an old note must not wrap round to fresh");
     }
 
     #[test]

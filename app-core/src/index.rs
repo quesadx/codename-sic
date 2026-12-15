@@ -463,10 +463,15 @@ impl Index {
                 continue;
             };
             let hash = content.hash.to_hex().to_string();
-            if existing
-                .as_ref()
-                .is_some_and(|(_, previous, _, _)| previous == &hash)
+            if let Some((id, previous, _, _)) = &existing
+                && previous == &hash
             {
+                // Same text, new stat (a touch, a checkout, a sync): keep the stat
+                // current, or the note's age stays wrong and every rescan rereads it.
+                transaction.execute(
+                    "UPDATE notes SET mtime_ns = ?1, size = ?2 WHERE id = ?3",
+                    params![mtime_ns(&metadata), metadata.len() as i64, id],
+                )?;
                 stats.unchanged += 1;
                 continue;
             }
@@ -1975,6 +1980,29 @@ mod tests {
             .connection
             .query_row("SELECT count(*) FROM notes_fts", [], |row| row.get(0))
             .expect("fts count")
+    }
+
+    #[test]
+    fn a_new_mtime_on_the_same_text_updates_the_row_without_reindexing() {
+        let (directory, vault) = fixture_vault();
+        let (_, mut index) = open_index(&directory);
+        index.rebuild(&vault).expect("rebuild");
+        let id = note_id(&index, "plain.md");
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        fs::File::options()
+            .write(true)
+            .open(vault.root().join("plain.md"))
+            .expect("open note")
+            .set_times(fs::FileTimes::new().set_modified(old))
+            .expect("touch");
+
+        let stats = index
+            .sync_paths(&vault, &["plain.md".to_owned()])
+            .expect("touched sync");
+        assert_eq!(stats.unchanged, 1);
+        assert_eq!(note_id(&index, "plain.md"), id, "same text kept its rows");
+        let record = index.note("plain.md").expect("query").expect("row");
+        assert_eq!(record.mtime_ns, 1_600_000_000 * 1_000_000_000);
     }
 
     #[test]

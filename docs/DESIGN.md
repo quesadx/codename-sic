@@ -167,15 +167,17 @@ so zoom scales the whole app.
   editing mode was active.
 - Garden: a dashboard tab showing a small world you pan over, with one isometric soil
   plot per folder, a muted 12px `folder - count` label above it and a hairline outline
-  around the slab in border steps. Beds are clearings in a wood: each is placed
-  first-fit on a golden-angle spiral around the world's middle, with its own gap (0.4
-  to 0.9 tile each side, by its folder's hash), so they cluster without rows or
-  columns. A slab is never perfect: each corner is pushed out a little by the same
-  hash. Trees (round, with a sunlit patch, or three-tier pines, each on a flat shadow)
-  and loose grass fill the floor; a tree may stand behind a bed, so its plants grow
-  over it, but never on or in front of one or on a label. The wood fills about a third
-  of the floor in a new vault and all of it from about 175 notes, so it grows with the
-  vault. Trees are quieter than plants (40 to 50% success green). One plant per note
+  around the slab in border steps. Every mark stands for a fact; nothing is
+  scenery. Beds are placed first-fit on a golden-angle spiral around the world's
+  middle, 0.8 tile apart each side, so they cluster without rows or columns. A slab is
+  never perfect: each corner is pushed out a little by its folder's hash. Trees belong
+  to a bed: one per four notes, scattered round its rim 0.6 to 1.8 tiles out and
+  within 15% of one size, each spot drawn from the folder's hash (redrawn up to 12
+  times if it would land on a bed, in front of one, on a label or under another
+  canopy), so a busy folder has its own grove that never shuffles and a small one none. A pine (three tiers) is a folder with no note edited in
+  30 days, a round tree (with a sunlit patch) one in use; both stand on a flat shadow
+  and are quieter than plants (40 to 50% success green). A tree never stands on or in
+  front of a bed or on a label, and the floor between beds is empty. One plant per note
   on a 2:1 dimetric grid (96px by 48px tile), drawn in code and nudged up to a quarter
   tile off its cell centre by a hash of its path, so no row is ruled and a note keeps
   its place. Resting plants carry no text, so nothing paints over a plant; the hovered
@@ -184,9 +186,8 @@ so zoom scales the whole app.
   at 3rem), leaves are flat diamonds along the stem and count incoming references (at
   most 12, fewer on short stems), three references open the tip into a four-petal
   bloom, and the colour fades from success green to muted gray over 30 days without an
-  edit, batched into eight age buckets per frame. The ground fills in as a bed fills:
-  grass tufts (two per plant), pebbles (one per three) and back-edge bushes (one per
-  three, up to eight), all placed by the bed's hash so they never shuffle. The garden
+  edit, batched into eight age buckets per frame. A bed carries one grass tuft per note,
+  placed by the bed's hash so it never shuffles. The garden
   opens undimmed; hover, or the first arrow key, draws accent roots along the plot
   axes to every connected plant, outlines the selection's tile with a 1px accent
   diamond and dims the rest. Arrows walk the grid to the nearest plant on screen
@@ -199,7 +200,7 @@ so zoom scales the whole app.
   plant that has left the pointer. The status bar carries the name, reference count
   and last edit, and the empty garden offers New note. A key in the bottom-left corner
   (popover fill, hairline, 12px, one line a mark with a swatch) names bed, plant,
-  leaves, gray, ground, trees and roots and the pan controls; Hide folds it to one Key
+  leaves, gray, grass, tree, pine and roots and the pan controls; Hide folds it to one Key
   button, and presses on it never reach the world. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
