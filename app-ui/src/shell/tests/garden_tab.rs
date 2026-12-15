@@ -123,3 +123,35 @@ fn the_garden_legend_folds_away_and_comes_back(cx: &mut TestAppContext) {
     })
     .expect("garden legend");
 }
+
+#[gpui_kit::test]
+fn plus_minus_and_zero_zoom_the_garden_within_limits(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let zoom = |cx: &gpui_kit::App| shell.read(cx).garden_view().map_or(0., |view| view.zoom);
+        assert_eq!(zoom(cx), 1.);
+        window.press("=", cx);
+        assert!(zoom(cx) > 1., "= zooms in");
+        window.press("-", cx);
+        window.press("-", cx);
+        assert!(zoom(cx) < 1., "- zooms out");
+        for _ in 0..20 {
+            window.press("-", cx);
+        }
+        assert_eq!(zoom(cx), 0.5, "zoom stops at its floor");
+        window.press("0", cx);
+        assert_eq!(zoom(cx), 1., "0 resets");
+        // The window zoom is a different thing and stays put.
+        assert_eq!(shell.read(cx).zoom, 1.);
+    })
+    .expect("garden zoom");
+}

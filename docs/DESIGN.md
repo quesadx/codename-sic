@@ -208,7 +208,9 @@ so zoom scales the whole app.
   axes to every connected plant, outlines the selection's tile with a 1px accent
   diamond and dims the rest. Arrows walk the grid to the nearest plant on screen
   and pan the selection, its tile and its chip into view. Drag, the wheel or touchpad,
-  and Shift+arrows (two tiles a press) pan the world; a world narrower or shorter than
+  and Shift+arrows (two tiles a press) pan the world; a pinch, Ctrl or Cmd with the wheel,
+  and `+`, `-` and `0` zoom it (50% to 250%, 125% a key press, kept under the pointer or
+  at the pane's middle; the garden's own, apart from the window zoom, not saved); a world narrower or shorter than
   the pane stays centred on that axis, and a bigger one can be dragged until its edge
   reaches the pane's middle, so no bed is stuck against the pane edge and none is lost. A
   press that moves under 4px is a click: a click on a plant or its tile, or Enter, opens

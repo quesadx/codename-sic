@@ -32,7 +32,7 @@ use super::*;
 /// Wait after the last change before the drawing is written.
 pub(super) const SAVE_DELAY: Duration = Duration::from_millis(800);
 /// What one wheel notch or pixel of trackpad scroll does to the zoom, per pixel.
-const ZOOM_PER_PIXEL: f32 = 0.0025;
+pub(super) const ZOOM_PER_PIXEL: f32 = 0.0025;
 const HANDLE_SIZE_PX: f32 = 8.0;
 /// Elements smaller than this on screen are not painted.
 const MIN_VISIBLE_PX: f32 = 1.0;

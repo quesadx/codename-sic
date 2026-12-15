@@ -28,9 +28,10 @@ In (`app-ui/src/shell/garden.rs`, welcome stage, `docs/DESIGN.md`):
 - Trees: one per three notes and never none (was one per four, none for a small folder).
 - Legend: top right, renamed from Key, sections Ground / Plants / Moving, aligned rows.
 - Bed labels: name and count centred under the slab's front corner.
+- Zoom: pinch, Ctrl/Cmd+wheel, `+` `-` `0`; 50 to 250%, anchored at the pointer.
 - Welcome garden stage: same label and a top-right Legend chip; stage 14 to 14.5rem.
 
-Out: skewed or drawn lettering (GPUI can only transform SVG, not text), zoom, new marks.
+Out: a saved zoom level, a zoom readout, skewed or drawn lettering (GPUI can only transform SVG, not text), zoom, new marks.
 
 ## Acceptance criteria
 
@@ -54,6 +55,10 @@ nix develop -c ./scripts/check.sh
   Xephyr re-walk: Legend open and folded, far-right drag, welcome garden step.
 - 2026-12-15 agent: the welcome preview grew 6px past its stage (labels moved below), so
   the stage is 14.5rem.
+
+- 2026-12-15 agent: user asked for zoom by gesture and keyboard. `GardenView.zoom` scales the
+  rem the world is laid out and painted at (chrome stays at the window rem); Xephyr: `=`,
+  `-`, `0` and Ctrl+wheel all behave. Pinch is untested (no touchpad on the host).
 
 ## Result
 

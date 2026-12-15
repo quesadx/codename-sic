@@ -9,7 +9,8 @@ use std::time::UNIX_EPOCH;
 
 use super::panes::pane_index;
 use gpui_kit::{
-    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, Point, canvas,
+    Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent,
+    Point, canvas,
 };
 
 /// A loaded garden, ordered bed by bed so a plant index is also its display order.
@@ -69,6 +70,23 @@ pub(super) struct GardenView {
     following: bool,
     drag: Option<Drag>,
     pub legend_hidden: bool,
+    /// How much the world is scaled; the Garden's own, not the window zoom.
+    /// shortcut: not saved between sessions, upgrade if people want it kept.
+    pub zoom: f32,
+}
+
+const ZOOM_MIN: f32 = 0.5;
+const ZOOM_MAX: f32 = 2.5;
+/// One press of `+` or `-`.
+const ZOOM_STEP: f32 = 1.25;
+
+/// The pan that keeps the world point under `anchor` still while the world
+/// scales by `factor`.
+fn zoom_pan(pan: (f32, f32), anchor: (f32, f32), factor: f32) -> (f32, f32) {
+    (
+        anchor.0 - (anchor.0 - pan.0) * factor,
+        anchor.1 - (anchor.1 - pan.1) * factor,
+    )
 }
 
 /// A press on the world: it pans once it moves, and opens a plant if it never does.
@@ -91,6 +109,7 @@ impl Default for GardenView {
             following: false,
             drag: None,
             legend_hidden: false,
+            zoom: 1.,
         }
     }
 }
@@ -783,7 +802,9 @@ impl Shell {
             border: theme.border,
             accent: crate::theme::accent(theme),
         };
-        let rem = f32::from(window.rem_size());
+        // `ui_rem` sizes the chrome; `rem` the world, which the garden's zoom scales.
+        let ui_rem = f32::from(window.rem_size());
+        let rem = ui_rem * view.zoom;
         match &view.state {
             GardenLoad::Loading => {
                 centered_message("garden-loading", "Loading garden…".to_owned(), muted)
@@ -862,7 +883,7 @@ impl Shell {
                                 let delta = event.position - drag.from;
                                 let (x, y) = (f32::from(delta.x), f32::from(delta.y));
                                 // A few pixels of hand shake is still a click.
-                                if !drag.moved && x.hypot(y) > rem * scale::X1 {
+                                if !drag.moved && x.hypot(y) > ui_rem * scale::X1 {
                                     drag.moved = true;
                                 }
                                 if drag.moved {
@@ -884,7 +905,23 @@ impl Shell {
                     // while the world moves, so the hover goes with it.
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                         let delta = event.delta.pixel_delta(window.line_height());
-                        this.garden_pan_by((f32::from(delta.x), f32::from(delta.y)), window, cx);
+                        // Ctrl (or Cmd) and the wheel zoom, as in the drawing tab; a
+                        // touchpad pinch often arrives this way too.
+                        if event.modifiers.control || event.modifiers.platform {
+                            let factor =
+                                (f32::from(delta.y) * super::drawing::ZOOM_PER_PIXEL).exp();
+                            this.garden_zoom(factor, Some(event.position), window, cx);
+                        } else {
+                            this.garden_pan_by(
+                                (f32::from(delta.x), f32::from(delta.y)),
+                                window,
+                                cx,
+                            );
+                        }
+                    }))
+                    .on_pinch(cx.listener(|this, event: &PinchEvent, window, cx| {
+                        let factor = (1. + event.delta).max(0.1);
+                        this.garden_zoom(factor, Some(event.position), window, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -997,20 +1034,20 @@ impl Shell {
                     if let Some(spot) = selected.and_then(|index| layout.spot(index)) {
                         let x = spot.x + pan_x;
                         let pane = view.viewport().map_or(layout.width, |(width, _)| width);
-                        let width =
-                            (2. * x.min(pane - x)).clamp(rem * scale::X8, rem * scale::X32 * 2.5);
+                        let width = (2. * x.min(pane - x))
+                            .clamp(ui_rem * scale::X8, ui_rem * scale::X32 * 2.5);
                         content = content.child(
                             div()
                                 .absolute()
                                 .left(px(x - width / 2.))
-                                .top(px(spot.top + pan_y - rem * (scale::X6 + scale::X3)))
+                                .top(px(spot.top + pan_y - ui_rem * (scale::X6 + scale::X3)))
                                 .w(px(width))
                                 .flex()
                                 .justify_center()
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .h(px(rem * scale::X6))
+                                        .h(px(ui_rem * scale::X6))
                                         .px_2()
                                         .flex()
                                         .items_center()
@@ -1030,7 +1067,7 @@ impl Shell {
                     }
                 }
                 content
-                    .child(self.garden_legend(view.legend_hidden, colors, rem, cx))
+                    .child(self.garden_legend(view.legend_hidden, colors, ui_rem, cx))
                     .into_any_element()
             }
         }
@@ -1067,6 +1104,12 @@ impl Shell {
             return;
         }
         match key {
+            "=" | "+" | "plus" => self.garden_zoom(ZOOM_STEP, None, window, cx),
+            "-" | "minus" => self.garden_zoom(1. / ZOOM_STEP, None, window, cx),
+            "0" => {
+                let zoom = self.garden_view().map_or(1., |view| view.zoom);
+                self.garden_zoom(1. / zoom, None, window, cx);
+            }
             "left" | "right" | "up" | "down" if shift => {
                 let step = f32::from(window.rem_size()) * scale::ISO_DX * 2.;
                 let (x, y) = match key {
@@ -1108,8 +1151,9 @@ impl Shell {
     /// The pan a keyboard-selected plant, its tile and its name chip need to come
     /// into view, measured from where the pan is heading.
     fn reveal_garden_plant(&mut self, index: usize, window: &Window) -> Option<(f32, f32)> {
-        let rem = f32::from(window.rem_size());
+        let ui_rem = f32::from(window.rem_size());
         let view = self.garden_view_mut()?;
+        let rem = ui_rem * view.zoom;
         let (Some((width, height)), Some(spot)) = (view.viewport(), {
             let layout = view.layout.borrow();
             layout.spot(index).map(|spot| (spot.x, spot.top, spot.base))
@@ -1118,7 +1162,7 @@ impl Shell {
         };
         let (x, top, base) = spot;
         let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
-        let margin = rem * scale::X4;
+        let margin = ui_rem * scale::X4;
         let axis = |pan: f32, low: f32, high: f32, view: f32| {
             if low + pan < margin {
                 margin - low
@@ -1129,11 +1173,51 @@ impl Shell {
             }
         };
         let heading = view.heading();
-        let chip = rem * (scale::X6 + scale::X3);
+        let chip = ui_rem * (scale::X6 + scale::X3);
         Some((
             axis(heading.0, x - dx, x + dx, width),
             axis(heading.1, top - chip, base + dy, height),
         ))
+    }
+
+    /// Scale the world by `factor`, keeping the point under `at` (a window
+    /// position; the pane's middle when `None`) where it is. The layout is
+    /// rebuilt here so the pan is clamped against the new size.
+    pub(super) fn garden_zoom(
+        &mut self,
+        factor: f32,
+        at: Option<Point<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ui_rem = f32::from(window.rem_size());
+        let Some(view) = self.garden_view_mut() else {
+            return;
+        };
+        let GardenLoad::Loaded(garden) = &view.state else {
+            return;
+        };
+        let garden = garden.clone();
+        let zoom = (view.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        if (zoom - view.zoom).abs() < 1e-4 {
+            return;
+        }
+        let (Some(bounds), Some((width, height))) = (*view.bounds.borrow(), view.viewport()) else {
+            return;
+        };
+        let anchor = at.map_or((width / 2., height / 2.), |at| {
+            (
+                f32::from(at.x - bounds.origin.x),
+                f32::from(at.y - bounds.origin.y),
+            )
+        });
+        let pan = zoom_pan(view.heading(), anchor, zoom / view.zoom);
+        view.zoom = zoom;
+        view.target = None;
+        view.hover = None;
+        *view.layout.borrow_mut() = Layout::compute(&garden, ui_rem * zoom);
+        view.pan_to(pan);
+        cx.notify();
     }
 
     /// Pan the world by `by` from where it is heading.
@@ -1412,6 +1496,8 @@ impl Shell {
                     ))
                     .child(section("Moving"))
                     .child(row(None, "Drag", "or scroll, to look around"))
+                    .child(row(None, "Pinch", "or Ctrl+scroll, to zoom"))
+                    .child(row(None, "+  -  0", "zoom in, out, reset"))
                     .child(row(None, "Arrows", "walk from plant to plant"))
                     .child(row(None, "Shift+arrows", "look around"))
                     .child(row(None, "Enter", "open the plant's note")),
@@ -1518,7 +1604,10 @@ fn paint(
     view: Rect,
     window: &mut Window,
 ) {
-    let rem = f32::from(window.rem_size());
+    // The rem the layout was made for, so a zoomed world paints at its own scale.
+    let rem = layout
+        .rem
+        .map_or_else(|| f32::from(window.rem_size()), f32::from_bits);
     let ox = f32::from(origin.x);
     let oy = f32::from(origin.y);
     let now = app_core::fs::now()
@@ -2261,6 +2350,17 @@ mod tests {
         // An edge bed can sit well clear of the pane edge: the world's right edge
         // may be dragged all the way in past the pane's right side.
         assert!(clamp_pan(Some((-1500., 0.)), (2000., 1000.), (800., 600.)).0 < -1200.);
+    }
+
+    #[test]
+    fn zooming_keeps_the_point_under_the_pointer_still() {
+        // The world point under the anchor is (anchor - pan) / scale; it must not move.
+        let (pan, anchor) = ((-120., 40.), (300., 200.));
+        let after = zoom_pan(pan, anchor, 1.25);
+        let before = ((anchor.0 - pan.0) / 1., (anchor.1 - pan.1) / 1.);
+        let now = ((anchor.0 - after.0) / 1.25, (anchor.1 - after.1) / 1.25);
+        assert!((before.0 - now.0).abs() < 1e-3 && (before.1 - now.1).abs() < 1e-3);
+        assert_eq!(zoom_pan(pan, anchor, 1.), pan);
     }
 
     #[test]
