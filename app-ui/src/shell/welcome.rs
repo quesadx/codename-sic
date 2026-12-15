@@ -793,17 +793,20 @@ impl WelcomeGuide {
         div()
             .size_full()
             .relative()
-            .child(
-                self.garden
-                    .render(rem, viewport, colors, theme.muted_foreground),
-            )
+            .child(self.garden.render(
+                rem,
+                viewport,
+                colors,
+                theme.foreground,
+                theme.muted_foreground,
+            ))
             .child(
                 div()
-                    .id("welcome-garden-key")
+                    .id("welcome-garden-legend")
                     .test_support()
                     .absolute()
-                    .left(rems(scale::X4))
-                    .bottom(rems(scale::X4))
+                    .right(rems(scale::X4))
+                    .top(rems(scale::X4))
                     .flex()
                     .items_center()
                     .h(rems(scale::X5))
@@ -813,7 +816,7 @@ impl WelcomeGuide {
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.foreground)
-                    .child("Key"),
+                    .child("Legend"),
             )
             .into_any_element()
     }

@@ -86,14 +86,14 @@ so zoom scales the whole app.
   control on the window's midline. The bar's bottom hairline paints over the labels, so
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
-- Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14rem
+- Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14.5rem
   live stage inside a hairline border. Four steps (notes, capture, calendar, garden)
   each draw a miniature from the app's own tokens, icons and controls: notes uses the
   real tab strip and one mode cell that cycles Live/Source/Reading; capture mirrors
   the palette prompt, action row and parse footer with the resulting item row;
   calendar draws the month grid with its day strip of event and task rows; garden
   paints the real isometric beds, plants, labels and trees over a fixed demo vault,
-  with the key folded. Each stage sits above its 12px muted step label (Notes,
+  with the Legend folded at the top right. Each stage sits above its 12px muted step label (Notes,
   Capture, Calendar, Garden) and one concise 14px line that names what the stage
   shows; no shortcut text appears in the guide. Nothing in it writes to the vault.
   The footer carries `Skip` and `Step n of 4` at the leading edge, `Back` and `Next`
@@ -104,8 +104,9 @@ so zoom scales the whole app.
   follows the sidebar when View moves it to the right): six 32px square view cells at
   the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects
   and Garden (which open their tabs), then, pinned to the bottom behind hairlines,
-  Hide/Show sidebar, New note and New folder (D-0049). A view cell is filled while its view is in front and reports
-  a selected state; the bottom three are actions and never do. Every cell has a tooltip
+  Hide/Show sidebar, New note, New folder and New drawing (D-0049). A view cell is
+  filled while its view is in front and reports a selected state; the bottom four are
+  actions and never do. Every cell has a tooltip
   in the form `Name - description`. Garden is also reachable from the palette and Home (M32-005). The rail shares the sidebar fill and is cut from the
   content by a hairline. The sidebar navigates, the main area shows, and everything in
   the main area is a tab (D-0045).
@@ -127,7 +128,7 @@ so zoom scales the whole app.
   so the highlight always names the row the menu acts on. Right-click a note for Open /
   Open in new tab / Rename / Reveal / Move to trash, a folder for Open project (when it
   is one) / New note / New folder / Use folder as project / Rename / Reveal / Move to
-  trash, and the empty list for the two create actions; the File menu repeats them for
+  trash, and the empty list for the three create actions; the File menu repeats them for
   keyboard users. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
@@ -180,8 +181,9 @@ so zoom scales the whole app.
   the same buffer plain; the mode is per tab and the reading view returns to whichever
   editing mode was active.
 - Garden: a dashboard tab showing a small world you pan over, with one isometric soil
-  plot per folder, a muted 12px `folder - count` label above it and a hairline outline
-  around the slab in border steps. Every mark stands for a fact; nothing is
+  plot per folder, its name and note count (12px, name in foreground, count muted)
+  centred under the slab's front corner, and a hairline outline around the slab in
+  border steps. Every mark stands for a fact; nothing is
   scenery. Beds are placed first-fit on a golden-angle spiral around the world's
   middle, 0.8 tile apart each side, so they cluster without rows or columns. A slab is
   never perfect: each corner is pushed out a little by its folder's hash. Trees belong
@@ -207,15 +209,17 @@ so zoom scales the whole app.
   diamond and dims the rest. Arrows walk the grid to the nearest plant on screen
   and pan the selection, its tile and its chip into view. Drag, the wheel or touchpad,
   and Shift+arrows (two tiles a press) pan the world; a world narrower or shorter than
-  the pane stays centred on that axis, and a bigger one never shows past its edge. A
+  the pane stays centred on that axis, and a bigger one can be dragged until its edge
+  reaches the pane's middle, so no bed is stuck against the pane edge and none is lost. A
   press that moves under 4px is a click: a click on a plant or its tile, or Enter, opens
   the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
   on the same note, and a wheel turn drops the hover so the status bar never names a
   plant that has left the pointer. The status bar carries the name, reference count
-  and last edit, and the empty garden offers New note. A key in the bottom-left corner
-  (popover fill, hairline, 12px, one line a mark with a swatch) names bed, plant,
-  leaves, gray, grass, tree, pine and roots and the pan controls; Hide folds it to one Key
-  button, and presses on it never reach the world. The garden uses only theme colours;
+  and last edit, and the empty garden offers New note. A Legend in the top-right corner
+  (popover fill, hairline, 12px, a header with Hide, then Ground, Plants and Moving
+  sections of one 24px row a mark: swatch, name, meaning) names bed, grass, tree, pine,
+  plant, leaf, bloom, gray and roots and the keys that move; Hide folds it to one
+  Legend button, and presses on it never reach the world. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the

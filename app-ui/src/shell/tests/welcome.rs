@@ -168,7 +168,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
                 .is_some_and(|label| label.contains("6 plants")),
             "the garden miniature is painted"
         );
-        assert!(window.try_find("welcome-garden-key").is_some());
+        assert!(window.try_find("welcome-garden-legend").is_some());
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_none());

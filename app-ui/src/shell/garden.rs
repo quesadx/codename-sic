@@ -68,7 +68,7 @@ pub(super) struct GardenView {
     /// Whether a frame loop is already chasing `target`.
     following: bool,
     drag: Option<Drag>,
-    pub key_hidden: bool,
+    pub legend_hidden: bool,
 }
 
 /// A press on the world: it pans once it moves, and opens a plant if it never does.
@@ -90,20 +90,21 @@ impl Default for GardenView {
             target: None,
             following: false,
             drag: None,
-            key_hidden: false,
+            legend_hidden: false,
         }
     }
 }
 
 /// Keep the world on screen: a world narrower than the pane is centred on that
-/// axis, a wider one may not pull an edge inside the pane.
+/// axis. A wider one may be dragged until its edge reaches the pane's middle, so
+/// every bed can be brought clear of the pane edge, but never out of sight.
 fn clamp_pan(pan: Option<(f32, f32)>, world: (f32, f32), view: (f32, f32)) -> (f32, f32) {
     let axis = |pan: Option<f32>, world: f32, view: f32| {
         let centred = (view - world) / 2.;
         if world <= view {
             centred
         } else {
-            pan.unwrap_or(centred).clamp(view - world, 0.)
+            pan.unwrap_or(centred).clamp(view / 2. - world, view / 2.)
         }
     };
     (
@@ -255,8 +256,10 @@ struct Layout {
     rem: Option<u32>,
 }
 
+/// A bed's name and note count, centred under its front corner.
 struct BedLabel {
-    text: String,
+    name: String,
+    count: usize,
     x: f32,
     y: f32,
     width: f32,
@@ -349,6 +352,8 @@ impl Layout {
         let dy = rem * scale::ISO_DY;
         let bed_label = rem * scale::X6;
         let skirt = rem * scale::X2;
+        // Air between the slab's skirt and its name.
+        let gap = rem * scale::X1;
         // A bloom sits above the stem tip, and a nudged plant can stand half a tile back.
         let tip = rem * scale::X5 + dy * 0.5;
         // Room around the outermost beds for the wood.
@@ -357,9 +362,10 @@ impl Layout {
         struct Placed {
             cols: usize,
             rows: usize,
-            headroom: f32,
-            /// Plot, label, headroom and skirt around the top corner.
+            /// Plot, headroom, skirt and label around the top corner.
             rel: Rect,
+            /// The label box, as an x offset from the top corner and a width.
+            label: (f32, f32),
             top_x: f32,
             top_y: f32,
         }
@@ -376,14 +382,21 @@ impl Layout {
                         - (k % cols + k / cols + 1) as f32 * dy
                 })
                 .fold(0., f32::max);
-            let left = -(rows as f32) * dx - dx * 0.15;
-            // A one-plant bed still leaves room for its folder label.
-            let right = (cols as f32 * dx + dx * 0.15).max(left + 3. * dx);
+            // The label hangs under the front corner, as wide as its text (an
+            // estimate, so long names truncate) or the slab's narrower side.
+            let chars = folder_label(&bed.folder).chars().count() + bed.len.to_string().len() + 3;
+            let text_w = (chars as f32 * rem * 0.45).min(rem * scale::X32 * 1.75);
+            let front = (cols as f32 - rows as f32) * dx;
+            let half = ((cols.min(rows) as f32 + 0.15) * dx).max(text_w / 2.);
+            let left = (-(rows as f32) * dx - dx * 0.15).min(front - half);
+            let right = (cols as f32 * dx + dx * 0.15).max(front + half);
+            let slab_bottom = (cols + rows) as f32 * dy + dy * 0.3 + skirt;
+            // The top corner may be pushed up by dy * 0.4.
             let rel = [
                 left,
-                -(headroom + bed_label),
+                -(headroom + dy * 0.4),
                 right,
-                (cols + rows) as f32 * dy + dy * 0.3 + skirt,
+                slab_bottom + gap + bed_label,
             ];
             let (w, h) = (rel[2] - rel[0], rel[3] - rel[1]);
             // Room for the bed's grove, which stands up to 1.8 tiles out.
@@ -411,8 +424,8 @@ impl Layout {
             placed.push(Placed {
                 cols,
                 rows,
-                headroom,
                 rel,
+                label: (front - half, half * 2.),
                 top_x,
                 top_y,
             });
@@ -453,10 +466,11 @@ impl Layout {
             let (cols, rows) = (placed.cols, placed.rows);
             let rel = placed.rel;
             layout.labels.push(BedLabel {
-                text: format!("{} - {}", folder_label(&bed.folder), bed.len),
-                x: top_x + rel[0],
-                y: top_y - placed.headroom - bed_label,
-                width: rel[2] - rel[0],
+                name: folder_label(&bed.folder),
+                count: bed.len,
+                x: top_x + placed.label.0,
+                y: top_y + rel[3] - bed_label,
+                width: placed.label.1,
             });
             let plot = layout.plots.len();
             layout.plots.push(Plot {
@@ -492,10 +506,9 @@ impl Layout {
             }
         }
 
-        // Trees belong to a bed: one per four notes, scattered round it. A pine is a
-        // folder that rested 30 days (no note in it edited), a round tree one in use.
-        // Trees are painted
-        // before the beds, so a tree may stand behind any bed (its plants grow over
+        // Trees belong to a bed: one per three notes and never none, scattered round
+        // it. A pine is a folder that rested 30 days (no note in it edited), a round
+        // tree one in use. Trees are painted before the beds, so a tree may stand behind any bed (its plants grow over
         // it) but never on or in front of one, never on a label, and canopies do not
         // touch, so batched fills never paint a back tree over a front one.
         let labels: Vec<Rect> = layout
@@ -549,7 +562,7 @@ impl Layout {
                     (-out, 2. * (cols + rows) - along)
                 }
             };
-            for tree in 0..(bed.len / 4) as u32 {
+            for tree in 0..bed.len.div_ceil(3) as u32 {
                 for draw in 0..12 {
                     let lane = |n: u32| jitter(bed.seed, 200 + tree * 64 + draw * 4 + n);
                     let (u, v) = rim(lane(0) * 2. * (cols + rows), 0.6 + lane(1) * 1.2);
@@ -969,17 +982,13 @@ impl Shell {
                             &pane,
                         )
                     }) {
-                        content = content.child(
-                            div()
-                                .absolute()
-                                .left(px(label.x + pan_x))
-                                .top(px(label.y + pan_y))
-                                .max_w(px(label.width))
-                                .truncate()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(label.text.clone()),
-                        );
+                        content = content.child(bed_label_element(
+                            label,
+                            (pan_x, pan_y),
+                            rem,
+                            foreground,
+                            muted,
+                        ));
                     }
                     // Only the selection is named, in a chip above its tip, so no
                     // resting text paints over a plant; the status bar says it too.
@@ -1021,7 +1030,7 @@ impl Shell {
                     }
                 }
                 content
-                    .child(self.garden_key_card(view.key_hidden, colors, rem, cx))
+                    .child(self.garden_legend(view.legend_hidden, colors, rem, cx))
                     .into_any_element()
             }
         }
@@ -1285,8 +1294,9 @@ impl GardenView {
 }
 
 impl Shell {
-    /// What the marks mean, in the bottom-left corner; it folds to one button.
-    fn garden_key_card(
+    /// What the marks mean and how to move, in the top-right corner; it folds to
+    /// one button.
+    fn garden_legend(
         &self,
         hidden: bool,
         colors: PlantColors,
@@ -1295,23 +1305,23 @@ impl Shell {
     ) -> AnyElement {
         let theme = cx.theme();
         let toggle = |label: &'static str| {
-            Button::new("garden-key-toggle")
+            Button::new("garden-legend-toggle")
                 .label(label)
                 .xsmall()
                 .ghost()
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     if let Some(view) = this.garden_view_mut() {
-                        view.key_hidden = !view.key_hidden;
+                        view.legend_hidden = !view.legend_hidden;
                     }
                     cx.notify();
                 }))
         };
         let card = div()
-            .id("garden-key")
+            .id("garden-legend")
             .test_support()
             .absolute()
-            .left(px(rem * scale::X4))
-            .bottom(px(rem * scale::X4))
+            .right(px(rem * scale::X4))
+            .top(px(rem * scale::X4))
             .bg(theme.popover)
             .border_1()
             .border_color(theme.border)
@@ -1321,28 +1331,36 @@ impl Shell {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if hidden {
-            return card.child(toggle("Key")).into_any_element();
+            return card.child(toggle("Legend")).into_any_element();
         }
         let swatch = |color: Hsla| div().flex_none().size(px(rem * scale::X2)).bg(color);
-        // One line a mark: the card is a corner note, not a panel.
-        let rows = [
-            (colors.border, "Bed", "a folder"),
-            (colors.green, "Plant", "a note, taller when longer"),
-            (colors.green, "Leaves", "links in; three bloom"),
-            (fade(1., colors, 1.), "Gray", "30 days unedited"),
-            (colors.green.opacity(0.55), "Grass", "one tuft per note"),
-            (
-                colors.green.opacity(0.4),
-                "Tree",
-                "one per four notes, round its bed",
-            ),
-            (
-                colors.green.opacity(0.5),
-                "Pine",
-                "a folder resting 30 days",
-            ),
-            (colors.accent, "Roots", "links of the pointed plant"),
-        ];
+        let blank = || div().flex_none().size(px(rem * scale::X2));
+        // A mark's swatch, its name and what it stands for, on aligned columns.
+        let row = |mark: Option<Hsla>, name: &'static str, meaning: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .h(px(rem * scale::X6))
+                .gap(px(rem * scale::X3))
+                .whitespace_nowrap()
+                .child(mark.map_or_else(blank, swatch))
+                .child(
+                    div()
+                        .w(px(rem * (scale::X18 + scale::X4)))
+                        .flex_none()
+                        .text_color(theme.foreground)
+                        .child(name),
+                )
+                .child(meaning)
+        };
+        let section = |title: &'static str| {
+            div()
+                .pt(px(rem * scale::X3))
+                .pb(px(rem * scale::X1))
+                .text_color(theme.muted_foreground.opacity(0.7))
+                .child(title)
+        };
+        let green = colors.green;
         card.flex()
             .flex_col()
             .child(
@@ -1350,36 +1368,91 @@ impl Shell {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(rem * scale::X4))
-                    .pl(px(rem * scale::X2))
-                    .child(div().text_color(theme.foreground).child("Key"))
+                    .gap(px(rem * scale::X8))
+                    .pl(px(rem * scale::X3))
+                    .pr(px(rem * scale::X1))
+                    .h(px(rem * scale::X8))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(div().text_color(theme.foreground).child("Legend"))
                     .child(toggle("Hide")),
             )
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .px(px(rem * scale::X2))
-                    .pb(px(rem * scale::X2))
-                    .children(rows.into_iter().map(|(color, name, meaning)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(rem * scale::X2))
-                            .whitespace_nowrap()
-                            .child(swatch(color))
-                            .child(div().text_color(theme.foreground).child(name))
-                            .child(meaning)
-                    }))
-                    .child(
-                        div()
-                            .pt(px(rem * scale::X1))
-                            .whitespace_nowrap()
-                            .child("Drag or Shift+arrows to look around"),
-                    ),
+                    .px(px(rem * scale::X3))
+                    .pb(px(rem * scale::X3))
+                    .child(section("Ground"))
+                    .child(row(
+                        Some(colors.border),
+                        "Bed",
+                        "a folder, named underneath",
+                    ))
+                    .child(row(Some(green.opacity(0.55)), "Grass", "one tuft per note"))
+                    .child(row(
+                        Some(green.opacity(0.4)),
+                        "Tree",
+                        "one per three notes, round its bed",
+                    ))
+                    .child(row(
+                        Some(green.opacity(0.5)),
+                        "Pine",
+                        "a folder resting 30 days",
+                    ))
+                    .child(section("Plants"))
+                    .child(row(Some(green), "Plant", "a note, taller when longer"))
+                    .child(row(Some(green), "Leaf", "a link in, up to twelve"))
+                    .child(row(Some(green), "Bloom", "three links in"))
+                    .child(row(Some(fade(1., colors, 1.)), "Gray", "30 days unedited"))
+                    .child(row(
+                        Some(colors.accent),
+                        "Roots",
+                        "links of the pointed plant",
+                    ))
+                    .child(section("Moving"))
+                    .child(row(None, "Drag", "or scroll, to look around"))
+                    .child(row(None, "Arrows", "walk from plant to plant"))
+                    .child(row(None, "Shift+arrows", "look around"))
+                    .child(row(None, "Enter", "open the plant's note")),
             )
             .into_any_element()
     }
+}
+
+/// The bed's name and count, centred in the label's box, offset by the pan.
+fn bed_label_element(
+    label: &BedLabel,
+    pan: (f32, f32),
+    rem: f32,
+    name: Hsla,
+    count: Hsla,
+) -> AnyElement {
+    div()
+        .absolute()
+        .left(px(label.x + pan.0))
+        .top(px(label.y + pan.1))
+        .w(px(label.width))
+        .h(px(rem * scale::X6))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(rem * scale::X2))
+        .text_xs()
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(name.opacity(0.85))
+                .child(label.name.clone()),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(count)
+                .child(label.count.to_string()),
+        )
+        .into_any_element()
 }
 
 fn folder_label(folder: &str) -> String {
@@ -1833,6 +1906,7 @@ impl GardenPreview {
         rem: f32,
         viewport: (f32, f32),
         colors: PlantColors,
+        foreground: Hsla,
         muted: Hsla,
     ) -> AnyElement {
         let layout = Layout::compute(&self.garden, rem);
@@ -1843,17 +1917,10 @@ impl GardenPreview {
             (viewport.0 - width) / 2. - bounds[0],
             (viewport.1 - height) / 2. - bounds[1],
         );
-        let labels: Vec<(String, f32, f32, f32)> = layout
+        let labels: Vec<AnyElement> = layout
             .labels
             .iter()
-            .map(|label| {
-                (
-                    label.text.clone(),
-                    label.x + pan.0,
-                    label.y + pan.1,
-                    label.width,
-                )
-            })
+            .map(|label| bed_label_element(label, pan, rem, foreground, muted))
             .collect();
         let layout = Rc::new(layout);
         let paint_layout = layout.clone();
@@ -1886,17 +1953,7 @@ impl GardenPreview {
                 .absolute()
                 .size_full(),
             )
-            .children(labels.into_iter().map(|(text, x, y, width)| {
-                div()
-                    .absolute()
-                    .left(px(x))
-                    .top(px(y))
-                    .max_w(px(width))
-                    .truncate()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(text)
-            }))
+            .children(labels)
             .into_any_element()
     }
 }
@@ -2055,7 +2112,8 @@ mod tests {
             Vec::new(),
         );
         let layout = Layout::compute(&garden, 16.);
-        assert_eq!(layout.labels[0].text, "Vault root - 5");
+        assert_eq!(layout.labels[0].name, "Vault root");
+        assert_eq!(layout.labels[0].count, 5);
         assert_eq!(layout.plots.len(), 1);
         assert_eq!((layout.plots[0].cols, layout.plots[0].rows), (3, 2));
         // Reading order is row-major in plot coordinates.
@@ -2107,11 +2165,12 @@ mod tests {
                     .zip(&layout.labels)
                     .map(|(plot, label)| {
                         let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+                        // The slab and the name hanging under it.
                         [
-                            plot.top_x - rows * dx,
-                            label.y,
-                            plot.top_x + cols * dx,
-                            plot.top_y + (cols + rows) * rem * scale::ISO_DY,
+                            (plot.top_x - rows * dx).min(label.x),
+                            plot.top_y,
+                            (plot.top_x + cols * dx).max(label.x + label.width),
+                            label.y + rem * scale::X6,
                         ]
                     })
                     .collect();
@@ -2143,7 +2202,7 @@ mod tests {
     }
 
     #[test]
-    fn each_bed_grows_one_tree_per_four_notes_and_pines_mark_rest() {
+    fn each_bed_grows_one_tree_per_three_notes_and_pines_mark_rest() {
         let bed = |folder: &str, count: usize, mtime_ns: i64| {
             (0..count)
                 .map(|index| NoteSummary {
@@ -2155,12 +2214,19 @@ mod tests {
         let now = std::time::SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as i64);
-        let notes = [bed("a", 5, 0), bed("b", 12, 0), bed("c", 30, now)].concat();
+        let notes = [
+            bed("a", 5, 0),
+            bed("b", 12, 0),
+            bed("c", 30, now),
+            bed("d", 1, now),
+        ]
+        .concat();
         let garden = Garden::build(notes, Vec::new());
         let layout = Layout::compute(&garden, 16.);
-        // 1 + 3 + 7 trees; the two rested folders grow pines.
+        // 2 + 4 + 10 + 1 trees (even a lone note's folder has one); the two rested
+        // folders grow pines.
         let pines = layout.trees.iter().filter(|tree| tree.pine).count();
-        assert_eq!((layout.trees.len(), pines), (11, 4));
+        assert_eq!((layout.trees.len(), pines), (17, 6));
         // The grove comes from the folder's hash, so it never shuffles.
         let again = Layout::compute(&garden, 16.);
         assert!(
@@ -2179,19 +2245,22 @@ mod tests {
             clamp_pan(Some((-500., 40.)), (200., 100.), (800., 600.)),
             (300., 250.)
         );
-        // Bigger: centred at first, then clamped so no edge comes inside the pane.
+        // Bigger: centred at first, then free until an edge reaches the pane's middle.
         assert_eq!(
             clamp_pan(None, (2000., 1000.), (800., 600.)),
             (-600., -200.)
         );
         assert_eq!(
-            clamp_pan(Some((50., -900.)), (2000., 1000.), (800., 600.)),
-            (0., -400.)
+            clamp_pan(Some((5000., -900.)), (2000., 1000.), (800., 600.)),
+            (400., -700.)
         );
         assert_eq!(
-            clamp_pan(Some((-5000., -10.)), (2000., 1000.), (800., 600.)),
-            (-1200., -10.)
+            clamp_pan(Some((-5000., 300.)), (2000., 1000.), (800., 600.)),
+            (-1600., 300.)
         );
+        // An edge bed can sit well clear of the pane edge: the world's right edge
+        // may be dragged all the way in past the pane's right side.
+        assert!(clamp_pan(Some((-1500., 0.)), (2000., 1000.), (800., 600.)).0 < -1200.);
     }
 
     #[test]
@@ -2429,12 +2498,12 @@ mod tests {
         let preview = GardenPreview::demo();
         assert_eq!(preview.garden.plants.len(), 6);
         let layout = Layout::compute(&preview.garden, 16.);
-        let labels: Vec<&str> = layout
+        let labels: Vec<(&str, usize)> = layout
             .labels
             .iter()
-            .map(|label| label.text.as_str())
+            .map(|label| (label.name.as_str(), label.count))
             .collect();
-        assert_eq!(labels, ["Reading - 2", "Uni - 4"]);
+        assert_eq!(labels, [("Reading", 2), ("Uni", 4)]);
         assert!(!layout.trees.is_empty());
         let bounds = preview_bounds(&layout, 16.);
         let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
@@ -2451,7 +2520,7 @@ mod tests {
 
     #[test]
     fn no_bed_label_lands_on_a_plant() {
-        // Each label sits above its own plot's tallest stem, whatever its stagger.
+        // Each label hangs under its own slab, clear of every neighbour's stems.
         let notes = (0..30)
             .map(|index| NoteSummary {
                 size: 20_000,

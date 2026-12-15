@@ -72,7 +72,7 @@ pub(crate) const MENU_SETTINGS: f32 = 5.5;
 pub(crate) const MENU_HELP: f32 = 3.5;
 pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS + MENU_HELP;
 /// The welcome guide's live stage height, stable across its four steps.
-pub(crate) const WELCOME_STAGE: f32 = 14.0;
+pub(crate) const WELCOME_STAGE: f32 = 14.5;
 
 // The rem base the theme and zoom start from.
 pub(crate) const BASE_PX: f32 = 16.0;
