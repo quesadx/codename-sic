@@ -93,11 +93,13 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(progress(window), "Step 1 of 4");
-        assert_eq!(window.find("welcome-note-live").selected(), Some(true));
-        window.click("welcome-note-reading", cx);
+        assert_eq!(window.find("welcome-note-mode").label(), Some("Live"));
+        window.click("welcome-note-mode", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("welcome-note-reading").selected(), Some(true));
-        assert_eq!(window.find("welcome-note-live").selected(), Some(false));
+        assert_eq!(window.find("welcome-note-mode").label(), Some("Source"));
+        window.click("welcome-note-mode", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("welcome-note-mode").label(), Some("Reading"));
 
         window.click("welcome-next", cx);
         window.render_frame(cx);
@@ -157,18 +159,12 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
         assert_eq!(progress(window), "Step 4 of 4");
         assert!(
             window
-                .find("welcome-rail-description")
+                .find("welcome-garden")
                 .label()
-                .is_some_and(|label| label.contains("Folder hubs"))
+                .is_some_and(|label| label.contains("6 plants")),
+            "the garden miniature is painted"
         );
-        window.click("welcome-rail-garden", cx);
-        window.render_frame(cx);
-        assert!(
-            window
-                .find("welcome-rail-description")
-                .label()
-                .is_some_and(|label| label.contains("plants"))
-        );
+        assert!(window.try_find("welcome-garden-key").is_some());
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_none());

@@ -87,6 +87,6 @@ Every phase below is done. The task files are the evidence.
 | M32 | Performance run 5 and RAM run 2 (in-use memory -45%); the Garden as a pannable small world | 2026-12-15 |
 | M33 | Math: formulas typeset in Live mode; one form to insert and edit them, as LaTeX or Word-style boxes with a gallery (D-0060) | 2026-12-15 |
 | M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export | 2026-12-15 |
-| M36 | First-run welcome guide: four live demo steps, `welcome-seen` marker, Help replay | 2026-12-15 |
+| M36 | First-run welcome guide: notes, capture, calendar and real garden stages, `welcome-seen` marker, Help replay | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

@@ -659,11 +659,11 @@ fn jitter(seed: u64, lane: u32) -> f32 {
 }
 
 #[derive(Clone, Copy)]
-struct PlantColors {
-    green: Hsla,
-    gray: Hsla,
-    border: Hsla,
-    accent: Hsla,
+pub(super) struct PlantColors {
+    pub(super) green: Hsla,
+    pub(super) gray: Hsla,
+    pub(super) border: Hsla,
+    pub(super) accent: Hsla,
 }
 
 impl Shell {
@@ -1638,6 +1638,186 @@ fn paint(
     }
 }
 
+/// A read-only Garden miniature for the welcome stage: the real model, layout
+/// and painter over a fixed demo vault, with no hover, pan or vault access.
+pub(super) struct GardenPreview {
+    garden: Rc<Garden>,
+}
+
+impl GardenPreview {
+    pub(super) fn demo() -> Self {
+        let now = app_core::fs::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_nanos() as i64);
+        let mut notes = Vec::new();
+        let mut add = |path: &str, size: u64| {
+            let title = path
+                .rsplit_once('/')
+                .map_or(path, |(_, name)| name)
+                .strip_suffix(".md")
+                .unwrap_or(path)
+                .to_owned();
+            notes.push(app_core::index::NoteSummary {
+                path: path.to_owned(),
+                title,
+                size,
+                mtime_ns: now,
+                created: None,
+            });
+        };
+        add("Uni/Week 3.md", 1_800);
+        add("Uni/Reading list.md", 900);
+        add("Uni/Outline the parser.md", 3_600);
+        add("Uni/Lecture 04.md", 520);
+        add("Reading/Notes.md", 1_300);
+        add("Reading/Chapter 4.md", 700);
+        let edge = |source: &str, target: &str| app_core::index::LinkEdge {
+            source: source.to_owned(),
+            target: Some(target.to_owned()),
+        };
+        let edges = vec![
+            edge("Uni/Week 3.md", "Uni/Reading list.md"),
+            edge("Uni/Outline the parser.md", "Uni/Reading list.md"),
+            edge("Uni/Lecture 04.md", "Uni/Reading list.md"),
+            edge("Uni/Reading list.md", "Uni/Week 3.md"),
+        ];
+        Self {
+            garden: Rc::new(Garden::build(notes, edges)),
+        }
+    }
+
+    /// Paint the miniature centred in the stage. Bed labels use the same pan as
+    /// the canvas, so they stay glued to their plots.
+    // shortcut: the seven-note demo layout is rebuilt each frame; upgrade if the
+    // preview ever grows past a fixed miniature.
+    pub(super) fn render(
+        &self,
+        rem: f32,
+        viewport: (f32, f32),
+        colors: PlantColors,
+        muted: Hsla,
+    ) -> AnyElement {
+        let layout = Layout::compute(&self.garden, rem);
+        let bounds = preview_bounds(&layout, rem);
+        let width = (bounds[2] - bounds[0]).max(1.);
+        let height = (bounds[3] - bounds[1]).max(1.);
+        let pan = (
+            (viewport.0 - width) / 2. - bounds[0],
+            (viewport.1 - height) / 2. - bounds[1],
+        );
+        let labels: Vec<(String, f32, f32, f32)> = layout
+            .labels
+            .iter()
+            .map(|label| {
+                (
+                    label.text.clone(),
+                    label.x + pan.0,
+                    label.y + pan.1,
+                    label.width,
+                )
+            })
+            .collect();
+        let layout = Rc::new(layout);
+        let paint_layout = layout.clone();
+        let paint_garden = self.garden.clone();
+        let plants = self.garden.plants.len();
+        div()
+            .id("welcome-garden")
+            .test_support()
+            .aria_label(format!("Garden - {plants} plants"))
+            .relative()
+            .size_full()
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |bounds, _, window, _| {
+                        let origin =
+                            point(bounds.origin.x + px(pan.0), bounds.origin.y + px(pan.1));
+                        paint(&paint_layout, &paint_garden, colors, None, origin, window);
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .children(labels.into_iter().map(|(text, x, y, width)| {
+                div()
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .max_w(px(width))
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(text)
+            }))
+            .into_any_element()
+    }
+}
+
+/// Everything the preview paints, without the world's empty outer padding.
+fn preview_bounds(layout: &Layout, rem: f32) -> Rect {
+    let dx = rem * scale::ISO_DX;
+    let dy = rem * scale::ISO_DY;
+    let skirt = rem * scale::X2;
+    let bed_label = rem * scale::X6;
+    let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    let include = |bounds: &mut Rect, x0: f32, y0: f32, x1: f32, y1: f32| {
+        bounds[0] = bounds[0].min(x0);
+        bounds[1] = bounds[1].min(y0);
+        bounds[2] = bounds[2].max(x1);
+        bounds[3] = bounds[3].max(y1);
+    };
+    for plot in &layout.plots {
+        let corners = plot.corners(dx, dy);
+        let min_x = corners
+            .iter()
+            .map(|corner| corner.0)
+            .fold(f32::MAX, f32::min);
+        let max_x = corners
+            .iter()
+            .map(|corner| corner.0)
+            .fold(f32::MIN, f32::max);
+        let min_y = corners
+            .iter()
+            .map(|corner| corner.1)
+            .fold(f32::MAX, f32::min);
+        let max_y = corners
+            .iter()
+            .map(|corner| corner.1)
+            .fold(f32::MIN, f32::max);
+        include(&mut bounds, min_x, min_y, max_x, max_y + skirt);
+    }
+    for label in &layout.labels {
+        include(
+            &mut bounds,
+            label.x,
+            label.y,
+            label.x + label.width,
+            label.y + bed_label,
+        );
+    }
+    for tree in &layout.trees {
+        include(
+            &mut bounds,
+            tree.x - tree.r,
+            tree.y - tree.r * 2.9,
+            tree.x + tree.r,
+            tree.y + tree.r * 0.4,
+        );
+    }
+    for spot in &layout.spots {
+        let side = rem * scale::X3;
+        include(
+            &mut bounds,
+            spot.x - side,
+            spot.top - side,
+            spot.x + side,
+            spot.base + side,
+        );
+    }
+    bounds
+}
+
 /// Age quantized to 8 steps between fresh (0) and 30 days stale (7), for paint
 /// batching. Older notes stay at 7: they must not wrap round to fresh.
 fn age_bucket(plant: &Plant, now: i64) -> usize {
@@ -2075,6 +2255,31 @@ mod tests {
                 assert!(apart, "labels overlap");
             }
         }
+    }
+
+    #[test]
+    fn the_welcome_garden_preview_fits_its_stage_with_real_beds_and_labels() {
+        let preview = GardenPreview::demo();
+        assert_eq!(preview.garden.plants.len(), 6);
+        let layout = Layout::compute(&preview.garden, 16.);
+        let labels: Vec<&str> = layout
+            .labels
+            .iter()
+            .map(|label| label.text.as_str())
+            .collect();
+        assert_eq!(labels, ["Reading - 2", "Uni - 4"]);
+        assert!(!layout.trees.is_empty());
+        let bounds = preview_bounds(&layout, 16.);
+        let (width, height) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
+        let stage = (
+            16. * scale::DIALOG - 32. - 2.,
+            16. * scale::WELCOME_STAGE - 2.,
+        );
+        assert!(
+            width <= stage.0 && height <= stage.1,
+            "preview {width}x{height} does not fit {:?}",
+            stage
+        );
     }
 
     #[test]

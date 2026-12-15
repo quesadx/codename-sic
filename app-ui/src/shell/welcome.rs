@@ -3,7 +3,9 @@
 // shortcut: the stages mirror the panes with shared tokens and primitives instead
 // of extracting production pane widgets; upgrade if those become shared components.
 
+use super::dialogs::dialog_footer;
 use super::*;
+use garden::{GardenPreview, PlantColors};
 use gpui_kit::{HighlightStyle, StyledText};
 use std::cell::Cell;
 
@@ -18,67 +20,20 @@ enum NoteMode {
     Reading,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RailView {
-    Home,
-    Notes,
-    Tasks,
-    Calendar,
-    Projects,
-    Garden,
-}
-
-impl RailView {
-    const ALL: [Self; 6] = [
-        Self::Home,
-        Self::Notes,
-        Self::Tasks,
-        Self::Calendar,
-        Self::Projects,
-        Self::Garden,
-    ];
-
+impl NoteMode {
     fn label(self) -> &'static str {
         match self {
-            Self::Home => "Home",
-            Self::Notes => "Notes",
-            Self::Tasks => "Tasks",
-            Self::Calendar => "Calendar",
-            Self::Projects => "Projects",
-            Self::Garden => "Garden",
+            Self::Live => LIVE_MODE,
+            Self::Source => SOURCE_MODE,
+            Self::Reading => PREVIEW_MODE,
         }
     }
 
-    fn icon(self) -> &'static str {
+    fn next(self) -> Self {
         match self {
-            Self::Home => "icons/house.svg",
-            Self::Notes => "icons/file-text.svg",
-            Self::Tasks => "icons/circle-check.svg",
-            Self::Calendar => "icons/calendar.svg",
-            Self::Projects => "icons/folder.svg",
-            Self::Garden => "icons/sprout.svg",
-        }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::Home => "Today's tasks and events, the inbox, and recent work.",
-            Self::Notes => "The vault tree: folders and Markdown notes.",
-            Self::Tasks => "Every task in the vault, filtered by due date.",
-            Self::Calendar => "Events and due tasks by day, month or week.",
-            Self::Projects => "Folder hubs with notes, events and repo status.",
-            Self::Garden => "Notes as plants, with links and activity.",
-        }
-    }
-
-    fn preview(self) -> [(&'static str, &'static str); 2] {
-        match self {
-            Self::Home => [("10:00", "Exam"), ("[ ]", "Call mom")],
-            Self::Notes => [("note", "Week 3"), ("note", "Reading list")],
-            Self::Tasks => [("[ ]", "Call mom"), ("[x]", "Read chapter 4")],
-            Self::Calendar => [("14:00", "Exam"), ("[ ]", "Call mom")],
-            Self::Projects => [("repo", "Compilers"), ("folder", "Algorithms")],
-            Self::Garden => [("plant", "Week 3"), ("link", "Reading list")],
+            Self::Live => Self::Source,
+            Self::Source => Self::Reading,
+            Self::Reading => Self::Live,
         }
     }
 }
@@ -91,7 +46,7 @@ struct WelcomeGuide {
     capture: Entity<InputState>,
     capture_done: bool,
     calendar_day: jiff::civil::Date,
-    rail_view: RailView,
+    garden: GardenPreview,
     _events: Vec<Subscription>,
 }
 
@@ -99,7 +54,7 @@ impl WelcomeGuide {
     fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let capture = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Task or event")
+                .placeholder("Task or event - added to Week 3")
                 .default_value(WELCOME_TASK)
         });
         let events =
@@ -119,7 +74,7 @@ impl WelcomeGuide {
             capture,
             capture_done: false,
             calendar_day: jiff::ZonedDateTime::now().date(),
-            rail_view: RailView::Projects,
+            garden: GardenPreview::demo(),
             _events: events,
         }
     }
@@ -190,7 +145,7 @@ impl WelcomeGuide {
                 "Events are local .ics files in calendar/, with due tasks beside them by day. Month and week views, repeats and reminders are built in."
             }
             _ => {
-                "Project folders become hubs for their notes, events and read-only repository status; Garden maps notes, links and activity. ctrl-p goes to a note, ctrl-shift-p opens the command palette and F10 opens the menus."
+                "Garden maps every note to a plant, links to leaves and edits to colour; project folders become hubs for their notes, events and read-only repository status. ctrl-p goes to a note, ctrl-shift-p opens the command palette and F10 opens the menus."
             }
         }
     }
@@ -198,51 +153,45 @@ impl WelcomeGuide {
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let progress = format!("Step {} of {}", self.step + 1, STEP_COUNT);
-        let mut footer = div()
-            .id("welcome-footer")
-            .test_support()
-            .flex()
-            .items_center()
-            .gap_2()
-            .w_full();
+        let mut leading = div().flex().items_center().gap_2();
         if !self.last() {
-            footer = footer.child(
+            leading = leading.child(
                 Button::new("welcome-skip")
                     .label("Skip")
                     .ghost()
                     .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx))),
             );
         }
-        footer = footer
-            .child(
-                div()
-                    .id("welcome-progress")
-                    .test_support()
-                    .aria_label(progress.clone())
-                    .text_xs()
-                    .text_color(muted)
-                    .child(progress),
-            )
-            .child(div().flex_1());
-        if self.step > 0 {
-            footer = footer.child(
-                Button::new("welcome-back")
-                    .label("Back")
-                    .ghost()
-                    .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
-            );
-        }
-        footer
-            .child(
-                Button::new("welcome-next")
-                    .label(if self.last() { "Done" } else { "Next" })
-                    .primary()
-                    .on_click(cx.listener(|this, _, window, cx| this.next(window, cx))),
-            )
-            .into_any_element()
+        leading = leading.child(
+            div()
+                .id("welcome-progress")
+                .test_support()
+                .aria_label(progress.clone())
+                .text_xs()
+                .text_color(muted)
+                .child(progress),
+        );
+        let back: AnyElement = if self.step > 0 {
+            Button::new("welcome-back")
+                .label("Back")
+                .ghost()
+                .on_click(cx.listener(|this, _, _, cx| this.back(cx)))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
+        dialog_footer(
+            Some(leading.into_any_element()),
+            back,
+            Button::new("welcome-next")
+                .label(if self.last() { "Done" } else { "Next" })
+                .primary()
+                .on_click(cx.listener(|this, _, window, cx| this.next(window, cx))),
+        )
+        .into_any_element()
     }
 
-    fn stage_frame(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn stage_frame(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let border = cx.theme().border;
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
@@ -250,11 +199,12 @@ impl WelcomeGuide {
             0 => self.notes_stage(cx),
             1 => self.capture_stage(cx),
             2 => self.calendar_stage(cx),
-            _ => self.rail_stage(cx),
+            _ => self.garden_stage(window, cx),
         };
         div()
             .id(format!("welcome-stage-{}", self.step))
             .test_support()
+            .relative()
             .w_full()
             .h(rems(scale::WELCOME_STAGE))
             .flex_shrink_0()
@@ -274,39 +224,29 @@ impl WelcomeGuide {
         let foreground = theme.foreground;
         let accent = crate::theme::accent(theme);
         let hover = theme.list_hover;
-        let active = theme.list_active;
 
-        let mode_button = |mode: NoteMode, label: &'static str, cx: &mut Context<Self>| {
-            let id = match mode {
-                NoteMode::Live => "welcome-note-live",
-                NoteMode::Source => "welcome-note-source",
-                NoteMode::Reading => "welcome-note-reading",
-            };
-            div()
-                .id(id)
-                .role(Role::Button)
-                .test_support()
-                .aria_label(label)
-                .aria_selected(self.note_mode == mode)
-                .flex()
-                .items_center()
-                .h_full()
-                .px_2()
-                .cursor_pointer()
-                .text_sm()
-                .when(self.note_mode == mode, move |cell| {
-                    cell.bg(active).text_color(foreground)
-                })
-                .when(self.note_mode != mode, move |cell| {
-                    cell.text_color(muted).hover(move |cell| cell.bg(hover))
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.note_mode = mode;
-                    cx.notify();
-                }))
-                .child(label)
-                .into_any_element()
-        };
+        let mode_label = self.note_mode.label();
+        let mode_cell = div()
+            .id("welcome-note-mode")
+            .role(Role::Button)
+            .test_support()
+            .aria_label(mode_label)
+            .flex()
+            .items_center()
+            .h_full()
+            .px_3()
+            .border_l_1()
+            .border_b_1()
+            .border_color(border)
+            .text_sm()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |cell| cell.bg(hover).text_color(foreground))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.note_mode = this.note_mode.next();
+                cx.notify();
+            }))
+            .child(mode_label);
 
         let tab_strip = div()
             .id("welcome-note-tabs")
@@ -315,65 +255,84 @@ impl WelcomeGuide {
             .items_center()
             .h(rems(scale::BAR))
             .bg(theme.sidebar)
-            .border_b_1()
-            .border_color(border)
             .child(
                 div()
-                    .h_full()
                     .flex()
+                    .h_full()
                     .items_center()
                     .px_3()
-                    .bg(foreground.opacity(0.06))
+                    .bg(theme.tokens.tab_active)
                     .border_r_1()
                     .border_color(border)
                     .text_sm()
-                    .child("Week 3.md"),
+                    .child("Week 3"),
             )
-            .child(div().flex_1())
-            .child(mode_button(NoteMode::Live, "Live", cx))
-            .child(mode_button(NoteMode::Source, "Source", cx))
-            .child(mode_button(NoteMode::Reading, "Reading", cx));
+            .child(div().flex_1().h_full().border_b_1().border_color(border))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .h_full()
+                    .px_2()
+                    .border_b_1()
+                    .border_color(border)
+                    .text_color(muted)
+                    .child(Icon::new(IconName::ChevronDown).size(rems(scale::ICON))),
+            )
+            .child(mode_cell);
+
+        let link = theme.colors.link;
+        let heading_size = rems(scale::NOTE_TEXT * 1.8);
+        let paragraph = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child("Read")
+            .child(div().text_color(link).child("Reading list"))
+            .child("before Friday.");
+        let checkbox = div()
+            .flex_none()
+            .size(rems(scale::ICON_SM))
+            .border_1()
+            .border_color(muted);
+        let task = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(checkbox)
+            .child("Outline the parser");
 
         let body = match self.note_mode {
             NoteMode::Live => div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .text_sm()
+                .gap_3()
+                .px(rems(scale::NOTE_PAD))
+                .py_3()
+                .text_size(rems(scale::NOTE_TEXT))
+                .line_height(relative(1.45))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child("Week 3")
-                        .child(div().w(px(2.)).h(rems(1.)).bg(accent)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child("Read")
-                        .child(div().text_color(accent).child("Reading list"))
-                        .child("before Friday."),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(muted)
-                        .child("[ ]")
                         .child(
                             div()
-                                .text_sm()
-                                .text_color(foreground)
-                                .child("Outline the parser"),
-                        ),
+                                .text_size(heading_size)
+                                .font_weight(gpui_kit::FontWeight::BOLD)
+                                .line_height(relative(1.15))
+                                .child(StyledText::new("# Week 3").with_highlights(vec![(
+                                    0..2,
+                                    HighlightStyle {
+                                        color: Some(muted),
+                                        ..Default::default()
+                                    },
+                                )])),
+                        )
+                        .child(div().w(px(2.)).h(rems(scale::X5)).bg(accent)),
                 )
+                .child(paragraph)
+                .child(task)
                 .into_any_element(),
             NoteMode::Source => {
                 let markers = HighlightStyle {
@@ -384,13 +343,14 @@ impl WelcomeGuide {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .px_3()
-                    .py_2()
-                    .text_sm()
-                    .child(StyledText::new("# Week 3").with_highlights(vec![(0..1, markers)]))
+                    .px(rems(scale::NOTE_PAD))
+                    .py_3()
+                    .text_size(rems(scale::NOTE_TEXT))
+                    .line_height(relative(1.45))
+                    .child(StyledText::new("# Week 3").with_highlights(vec![(0..2, markers)]))
                     .child(
                         StyledText::new("Read [[Reading list]] before Friday.")
-                            .with_highlights(vec![(5..9, markers), (21..23, markers)]),
+                            .with_highlights(vec![(5..7, markers), (19..21, markers)]),
                     )
                     .child(
                         StyledText::new("- [ ] Outline the parser")
@@ -401,22 +361,20 @@ impl WelcomeGuide {
             NoteMode::Reading => div()
                 .flex()
                 .flex_col()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .line_height(relative(1.6))
-                .text_sm()
-                .child("Week 3")
+                .gap_3()
+                .px(rems(scale::NOTE_PAD))
+                .py_3()
+                .text_size(rems(scale::NOTE_TEXT))
+                .line_height(relative(scale::READING_LEADING))
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child("Read")
-                        .child(div().text_color(accent).child("Reading list"))
-                        .child("before Friday."),
+                        .text_size(heading_size)
+                        .font_weight(gpui_kit::FontWeight::BOLD)
+                        .line_height(relative(1.15))
+                        .child("Week 3"),
                 )
-                .child(div().text_color(muted).child("Outline the parser"))
+                .child(paragraph)
+                .child(task)
                 .into_any_element(),
         };
 
@@ -433,7 +391,8 @@ impl WelcomeGuide {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let border = theme.border;
-        let hover = theme.list_hover;
+        let active = theme.accent;
+        let active_foreground = theme.accent_foreground;
         let today = jiff::ZonedDateTime::now().date();
         let text = self.capture.read(cx).value().to_string();
         let preview = super::tasks::capture_preview(&text, today)
@@ -441,108 +400,169 @@ impl WelcomeGuide {
         let capture = app_core::capture::parse(&text, today);
         let empty = capture.title.trim().is_empty();
         let is_event = capture.time.is_some();
+        let action = if is_event {
+            "Add event".to_owned()
+        } else {
+            "Add to Week 3".to_owned()
+        };
 
         let example_button = |id: &'static str, label: &'static str, text: &'static str| {
             Button::new(id)
                 .label(label)
-                .outline()
+                .ghost()
                 .small()
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.set_capture(text, window, cx);
                 }))
         };
 
-        let mut row = div()
-            .id("welcome-capture-row")
-            .test_support()
-            .flex()
-            .items_center()
-            .gap_2()
-            .h(rems(scale::ROW))
+        let prompt = div()
+            .flex_none()
             .px_3()
-            .child(if is_event {
-                let time = capture
-                    .time
-                    .as_ref()
-                    .map(|time| time.start.strftime("%H:%M").to_string())
-                    .unwrap_or_default();
-                div()
-                    .text_xs()
-                    .text_color(muted)
-                    .child(time)
-                    .into_any_element()
-            } else {
-                Button::new("welcome-capture-toggle")
-                    .label(if self.capture_done { "[x]" } else { "[ ]" })
-                    .ghost()
-                    .small()
-                    .accessibility_label(if self.capture_done {
-                        "Mark demo task open"
-                    } else {
-                        "Mark demo task done"
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.capture_done = !this.capture_done;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            });
-        if !empty {
-            row = row.child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .truncate()
+            .border_b_1()
+            .border_color(border)
+            .child(
+                Input::new(&self.capture)
+                    .id("welcome-capture-input")
+                    .aria_label("Capture task or event")
+                    .appearance(false)
+                    .p_0()
                     .text_sm()
-                    .when(self.capture_done && !is_event, move |title| {
-                        title.text_color(muted)
-                    })
-                    .child(capture.title.clone()),
+                    .prefix(Icon::new(IconName::Search).text_color(muted)),
             );
-        }
-        let row = if empty {
-            row.child(
-                div()
-                    .flex_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Your captured item appears here"),
+
+        let panel = div()
+            .w_full()
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .border_1()
+            .border_color(border)
+            .child(prompt)
+            .child(
+                div().p_1().child(
+                    div()
+                        .id("welcome-capture-action")
+                        .test_support()
+                        .aria_label(action.clone())
+                        .flex()
+                        .items_center()
+                        .w_full()
+                        .min_h(rems(scale::BAR))
+                        .px_2()
+                        .py_1()
+                        .bg(active)
+                        .text_color(active_foreground)
+                        .text_sm()
+                        .child(action),
+                ),
             )
+            .child(
+                div().border_t_1().border_color(border).px_3().py_2().child(
+                    div()
+                        .id("welcome-capture-preview")
+                        .test_support()
+                        .aria_label(preview.clone())
+                        .text_xs()
+                        .text_color(muted)
+                        .child(preview),
+                ),
+            );
+
+        let marker: AnyElement = if is_event {
+            let time = capture
+                .time
+                .as_ref()
+                .map(|time| time.start.strftime("%H:%M").to_string())
+                .unwrap_or_default();
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(muted)
+                .child(time)
+                .into_any_element()
         } else {
-            row
+            div()
+                .id("welcome-capture-toggle")
+                .role(Role::Button)
+                .test_support()
+                .aria_label(if self.capture_done {
+                    "Mark demo task open"
+                } else {
+                    "Mark demo task done"
+                })
+                .flex_none()
+                .text_xs()
+                .text_color(muted)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.capture_done = !this.capture_done;
+                    cx.notify();
+                }))
+                .child(if self.capture_done { "[x]" } else { "[ ]" })
+                .into_any_element()
+        };
+        let due = capture
+            .due
+            .map(|due| date_picker::picker_date(due, today))
+            .unwrap_or_default();
+        let meta = [
+            Some(due).filter(|due| !due.is_empty()),
+            capture
+                .priority
+                .filter(|_| !is_event)
+                .map(|priority| priority.as_str().to_owned()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" - ");
+
+        let result = if empty {
+            div()
+                .px_3()
+                .py_2()
+                .text_xs()
+                .text_color(muted)
+                .child("Your captured item appears here")
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .h(rems(scale::ROW))
+                .px_3()
+                .text_sm()
+                .child(marker)
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .when(self.capture_done && !is_event, move |title| {
+                            title.text_color(muted)
+                        })
+                        .child(capture.title.clone()),
+                )
+                .when(!meta.is_empty(), |row| {
+                    row.child(div().flex_none().text_xs().text_color(muted).child(meta))
+                })
+                .into_any_element()
         };
 
         div()
             .flex()
             .flex_col()
+            .size_full()
             .gap_2()
             .p_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Icon::new(IconName::Plus)
-                            .size(rems(scale::ICON))
-                            .text_color(muted),
-                    )
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.capture)
-                                .id("welcome-capture-input")
-                                .aria_label("Capture task or event")
-                                .text_sm(),
-                        ),
-                    ),
-            )
+            .child(panel)
             .child(
                 div()
                     .id("welcome-capture-examples")
                     .test_support()
                     .flex()
                     .items_center()
-                    .flex_wrap()
                     .gap_1()
                     .child(example_button(
                         "welcome-example-task",
@@ -555,22 +575,7 @@ impl WelcomeGuide {
                         WELCOME_EVENT,
                     )),
             )
-            .child(
-                div()
-                    .id("welcome-capture-preview")
-                    .test_support()
-                    .aria_label(preview.clone())
-                    .text_xs()
-                    .text_color(muted)
-                    .child(preview),
-            )
-            .child(
-                div()
-                    .border_1()
-                    .border_color(border)
-                    .when(!empty, move |row| row.hover(move |row| row.bg(hover)))
-                    .child(row),
-            )
+            .child(result)
             .into_any_element()
     }
 
@@ -586,17 +591,110 @@ impl WelcomeGuide {
         let anchor = today;
         let selected = self.calendar_day;
 
-        let mut weekdays = Vec::with_capacity(7);
-        for label in calendar_view::WEEKDAYS {
-            weekdays.push(
+        let view_tab = |id: &'static str, label: &'static str, selected: bool| {
+            div()
+                .id(id)
+                .test_support()
+                .aria_label(label)
+                .aria_selected(selected)
+                .flex()
+                .items_center()
+                .h(rems(scale::ROW))
+                .px_2()
+                .text_sm()
+                .when(selected, move |tab| tab.bg(active).text_color(foreground))
+                .child(label)
+        };
+
+        let header = div()
+            .id("welcome-calendar-header")
+            .test_support()
+            .flex()
+            .flex_none()
+            .items_center()
+            .flex_wrap()
+            .gap_2()
+            .min_h(rems(scale::BAR))
+            .py_1()
+            .px_3()
+            .bg(theme.background)
+            .border_b_1()
+            .border_color(border)
+            .child(
                 div()
-                    .flex_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .text_center()
-                    .child(label),
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .child(
+                        Button::new("welcome-calendar-prev")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::ChevronLeft))
+                            .accessibility_label("Previous"),
+                    )
+                    .child(
+                        div()
+                            .id("welcome-calendar-title")
+                            .test_support()
+                            .aria_label(calendar_view::month_label(anchor))
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(foreground)
+                            .child(calendar_view::month_label(anchor)),
+                    )
+                    .child(
+                        Button::new("welcome-calendar-next")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::ChevronRight))
+                            .accessibility_label("Next"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(rems(scale::ROW))
+                            .px_2()
+                            .text_sm()
+                            .child("Today"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .flex_wrap()
+                    .gap_1()
+                    .ml_auto()
+                    .min_w_0()
+                    .child(
+                        Button::new("welcome-calendar-new")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("New event")
+                            .accessibility_label("New event"),
+                    )
+                    .child(view_tab("welcome-calendar-month", "Month", true))
+                    .child(view_tab("welcome-calendar-week", "Week", false)),
             );
-        }
+
+        let weekdays =
+            div()
+                .flex()
+                .flex_none()
+                .py_1()
+                .children(calendar_view::WEEKDAYS.into_iter().map(|label| {
+                    div()
+                        .flex_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .text_center()
+                        .child(label)
+                }));
         let days = calendar_view::month_days(anchor);
         let mut weeks = Vec::with_capacity(6);
         for week in days.chunks(7) {
@@ -606,6 +704,7 @@ impl WelcomeGuide {
                 let in_month = date.month() == anchor.month() && date.year() == anchor.year();
                 let is_today = date == today;
                 let is_selected = date == selected;
+                let left_border = date.weekday().to_monday_zero_offset() != 0;
                 let color = if is_today {
                     accent
                 } else if in_month {
@@ -613,200 +712,158 @@ impl WelcomeGuide {
                 } else {
                     muted
                 };
-                cells.push(
-                    div()
-                        .id(format!("welcome-calendar-day-{date}"))
-                        .role(Role::Button)
-                        .test_support()
-                        .aria_label(date.to_string())
-                        .aria_selected(is_selected)
-                        .flex_1()
-                        .h(rems(scale::X5))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(color)
-                        .when(is_selected, move |cell| cell.bg(active))
-                        .when(!is_selected, move |cell| {
-                            cell.hover(move |cell| cell.bg(hover))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.calendar_day = date;
-                            cx.notify();
-                        }))
-                        .child(date.day().to_string()),
-                );
+                let number = if is_today {
+                    accent
+                } else if in_month {
+                    foreground
+                } else {
+                    muted
+                };
+                let mut cell = div()
+                    .id(format!("welcome-calendar-day-{date}"))
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label(date.to_string())
+                    .aria_selected(is_selected)
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .border_t_1()
+                    .when(left_border, |day| day.border_l_1())
+                    .border_color(border)
+                    .px_1()
+                    .py(px(scale::HAIRLINE_PX))
+                    .line_height(relative(1.0))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .text_color(color)
+                    .when(is_selected, move |day| day.bg(active))
+                    .when(!is_selected, move |day| day.hover(move |day| day.bg(hover)))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.calendar_day = date;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .justify_end()
+                            .text_xs()
+                            .text_color(number)
+                            .child(date.day().to_string()),
+                    );
+                if is_today {
+                    cell = cell.child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .w_full()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_xs()
+                            .child(div().min_w_0().truncate().child("Exam")),
+                    );
+                }
+                cells.push(cell);
             }
-            weeks.push(div().flex().children(cells));
+            weeks.push(div().flex().flex_1().min_h_0().children(cells));
         }
 
         let day_label = calendar_view::day_label(selected, today);
-        let detail = if selected == today {
-            format!("{day_label} - Exam 14:00 - Call mom")
+        let day_items = if selected == today {
+            "14:00 Exam - [ ] Call mom"
         } else {
-            format!("{day_label} - Nothing on this day")
+            "Nothing on this day"
         };
+        let detail = format!("{day_label} - {day_items}");
 
         div()
             .flex()
             .flex_col()
             .size_full()
+            .child(header)
+            .child(weekdays)
             .child(
                 div()
+                    .id("welcome-calendar-grid")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
                     .flex()
-                    .items_center()
-                    .h(rems(scale::ROW))
-                    .px_3()
-                    .border_b_1()
-                    .border_color(border)
-                    .text_sm()
-                    .child(calendar_view::month_label(anchor))
-                    .child(div().flex_1())
-                    .child(div().text_xs().text_color(muted).child("Month")),
+                    .flex_col()
+                    .children(weeks),
             )
-            .child(div().flex().items_center().py_1().px_3().children(weekdays))
-            .child(div().flex().flex_col().px_3().children(weeks))
             .child(
                 div()
                     .id("welcome-calendar-detail")
                     .test_support()
-                    .aria_label(detail.clone())
+                    .aria_label(detail)
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .h(rems(scale::ROW))
-                    .mt_auto()
+                    .justify_between()
+                    .gap_2()
                     .px_3()
+                    .py_1()
                     .border_t_1()
                     .border_color(border)
                     .text_xs()
-                    .text_color(if selected == today { foreground } else { muted })
-                    .child(detail),
+                    .text_color(muted)
+                    .child(div().truncate().child(day_label))
+                    .child(div().flex_none().child(day_items)),
             )
             .into_any_element()
     }
 
-    fn rail_stage(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn garden_stage(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let foreground = theme.foreground;
-        let border = theme.border;
-        let sidebar = theme.sidebar;
-
-        let mut cells = Vec::with_capacity(RailView::ALL.len());
-        for view in RailView::ALL {
-            let selected = self.rail_view == view;
-            let color = if selected { foreground } else { muted };
-            let id = format!("welcome-rail-{}", view.label().to_lowercase());
-            cells.push(
-                div().w_full().h(rems(scale::BAR)).child(
-                    Button::new(id)
-                        .ghost()
-                        .selected(selected)
-                        .accessibility_label(view.label())
-                        .w_full()
-                        .h(rems(scale::BAR))
-                        .px_0()
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.rail_view = view;
-                            cx.notify();
-                        }))
-                        .child(
-                            Icon::default()
-                                .path(view.icon())
-                                .size(rems(scale::ICON))
-                                .text_color(color),
-                        ),
-                ),
-            );
-        }
-
-        let current = self.rail_view;
-        let rows = current.preview().map(|(marker, title)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(rems(scale::ROW))
-                .px_3()
-                .text_sm()
-                .child(
-                    div()
-                        .w(rems(scale::X8))
-                        .flex_none()
-                        .truncate()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(marker),
-                )
-                .child(div().min_w_0().truncate().child(title))
-                .into_any_element()
-        });
-
+        let rem = f32::from(window.rem_size());
+        // The dialog body pads 16px on each side and the stage owns a 1px border.
+        let viewport = (
+            (rem * scale::DIALOG - 32.0 - 2.0).max(1.0),
+            (rem * scale::WELCOME_STAGE - 2.0).max(1.0),
+        );
+        let colors = PlantColors {
+            green: theme.colors.success,
+            gray: theme.muted_foreground,
+            border: theme.border,
+            accent: crate::theme::accent(theme),
+        };
         div()
-            .flex()
             .size_full()
+            .relative()
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w(rems(scale::BAR))
-                    .flex_shrink_0()
-                    .bg(sidebar)
-                    .border_r_1()
-                    .border_color(border)
-                    .children(cells),
+                self.garden
+                    .render(rem, viewport, colors, theme.muted_foreground),
             )
             .child(
                 div()
+                    .id("welcome-garden-key")
+                    .test_support()
+                    .absolute()
+                    .left(rems(scale::X4))
+                    .bottom(rems(scale::X4))
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .h(rems(scale::BAR))
-                            .px_3()
-                            .border_b_1()
-                            .border_color(border)
-                            .child(
-                                Icon::default()
-                                    .path(current.icon())
-                                    .size(rems(scale::ICON))
-                                    .text_color(muted),
-                            )
-                            .child(div().text_sm().child(current.label())),
-                    )
-                    .child(
-                        div()
-                            .id("welcome-rail-description")
-                            .test_support()
-                            .aria_label(current.description())
-                            .px_3()
-                            .py_2()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(current.description()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .border_t_1()
-                            .border_color(border)
-                            .children(rows),
-                    ),
+                    .items_center()
+                    .h(rems(scale::ROW))
+                    .px(rems(scale::X2))
+                    .bg(theme.popover)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_xs()
+                    .text_color(theme.foreground)
+                    .child("Key"),
             )
             .into_any_element()
     }
 }
 
 impl Render for WelcomeGuide {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let foreground = cx.theme().foreground;
         let copy = self.copy();
         div()
@@ -819,7 +876,7 @@ impl Render for WelcomeGuide {
             .w_full()
             .text_sm()
             .text_color(foreground)
-            .child(self.stage_frame(cx))
+            .child(self.stage_frame(window, cx))
             .child(
                 div()
                     .id("welcome-copy")

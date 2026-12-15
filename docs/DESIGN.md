@@ -87,13 +87,17 @@ so zoom scales the whole app.
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14rem
-  live stage inside a hairline border. Four steps (notes, capture, calendar,
-  projects/garden/keyboard) each draw a clickable miniature from the app's own tokens,
-  icons and controls; nothing in it writes to the vault. The footer carries `Skip` and
-  `Step n of 4` at the leading edge, `Back` and `Next` (or `Done`) at the trailing
-  edge; Enter advances, Escape or the backdrop dismisses, and every dismissal records
-  the state marker so Help > Show welcome guide is how it returns. The demo input is
-  the one focusable field and is never focused on open.
+  live stage inside a hairline border. Four steps (notes, capture, calendar, garden)
+  each draw a miniature from the app's own tokens, icons and controls: notes uses the
+  real tab strip and one mode cell that cycles Live/Source/Reading; capture mirrors
+  the palette prompt, action row and parse footer with the resulting item row;
+  calendar draws the month grid with its day strip; garden paints the real isometric
+  beds, plants, labels and trees over a fixed demo vault, with the key folded.
+  Nothing in it writes to the vault. The footer carries `Skip` and `Step n of 4` at
+  the leading edge, `Back` and `Next` (or `Done`) at the trailing edge; Enter
+  advances, Escape or the backdrop dismisses, and every dismissal records the state
+  marker so Help > Show welcome guide is how it returns. The demo input is the one
+  focusable field and is never focused on open.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): six 32px square view cells at
   the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects
