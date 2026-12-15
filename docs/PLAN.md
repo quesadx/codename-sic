@@ -19,6 +19,10 @@ fuller wood, a Legend, names under the beds).
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
 3. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
 
+4. [M35-010](tasks/M35-010-drawing-properties-redesign.md) — drawing properties panel
+   redesign, animated hide/show, and the right panel on the same motion (independent of
+   the M34 track).
+
 Then the release track:
 
 1. [M30-005](tasks/M30-005-public-release.md) — tag and publish the preview (user go-ahead).
