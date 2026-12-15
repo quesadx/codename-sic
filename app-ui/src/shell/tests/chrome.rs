@@ -143,8 +143,14 @@ fn the_top_menu_cells_snap_to_the_bar(cx: &mut TestAppContext) {
         let file = window.find("menu-file").bounds();
         let view = window.find("menu-view").bounds();
         let settings = window.find("menu-settings").bounds();
+        let help = window.find("menu-help").bounds();
 
-        for (name, cell) in [("File", file), ("View", view), ("Settings", settings)] {
+        for (name, cell) in [
+            ("File", file),
+            ("View", view),
+            ("Settings", settings),
+            ("Help", help),
+        ] {
             assert_eq!(cell.top(), bar.top(), "{name} starts at the bar's top edge");
             assert_eq!(
                 cell.size.height,
@@ -160,6 +166,7 @@ fn the_top_menu_cells_snap_to_the_bar(cx: &mut TestAppContext) {
         assert_eq!(file.left(), trigger.right(), "File follows the trigger");
         assert_eq!(file.right(), view.left(), "File and View abut");
         assert_eq!(view.right(), settings.left(), "View and Settings abut");
+        assert_eq!(settings.right(), help.left(), "Settings and Help abut");
 
         window.click("menu-view", cx);
         window.render_frame(cx);

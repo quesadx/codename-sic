@@ -270,6 +270,7 @@ fn open_workspace(
                     zoom: zoom_path,
                     sidebar_width: sidebar_width_path,
                     app: Some(paths),
+                    welcome: true,
                 },
                 window,
                 cx,

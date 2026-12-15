@@ -57,7 +57,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 $XDG_CONFIG_HOME/ksic/   settings.json and keymap.json fallback; `vault` lives here
                          ($KSIC_CONFIG_DIR overrides)
 $XDG_DATA_HOME/ksic/     index-<vault hash>.sqlite3 — delete it any time
-$XDG_STATE_HOME/ksic/    logs/, zoom, sidebar width, window size and place
+$XDG_STATE_HOME/ksic/    logs/, zoom, sidebar width, window size and place, welcome-seen
 ```
 
 The note walk skips dot-directories and the root `calendar/`, so plumbing never shows
@@ -105,7 +105,7 @@ editors), `palette.rs` and `commands.rs` (palette and actions), one file per vie
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
 `sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave),
-`dialogs.rs` (every dialog). `src/theme.rs` holds the design
+`welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
 

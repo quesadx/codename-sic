@@ -756,3 +756,4 @@ mod projects_tab;
 mod tab_model;
 mod tasks_view;
 mod vault_tree;
+mod welcome;

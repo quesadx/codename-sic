@@ -73,19 +73,27 @@ so zoom scales the whole app.
 
 - Top bar 32px across the whole window: a 32px trigger carries the three-line
   Lucide `Menu` icon flush at the left, centred on the rail's icon column. Opening it
-  slides File, View and Settings out from behind the trigger as one quiet row: no
+  slides File, View, Settings and Help out from behind the trigger as one quiet row: no
   dividers, the same 12px leading inset and an even gap between labels, each the full
   bar height. The trigger turns into an X while the strip is out, and the open menu
   takes the active fill. The strip is transient: running a row, or a click anywhere
   outside the top bar, folds it back behind the trigger. File carries the create
   actions (note, folder, project, from template, daily note, capture), the note
   actions, then Go to note, Search notes, Find in note and Command palette, so every
-  keyboard entry point also has a pointer path. The strip is an overlay, so the vault name at the right (12px
+  keyboard entry point also has a pointer path. Help carries Show welcome guide. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
   the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
+- Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14rem
+  live stage inside a hairline border. Four steps (notes, capture, calendar,
+  projects/garden/keyboard) each draw a clickable miniature from the app's own tokens,
+  icons and controls; nothing in it writes to the vault. The footer carries `Skip` and
+  `Step n of 4` at the leading edge, `Back` and `Next` (or `Done`) at the trailing
+  edge; Enter advances, Escape or the backdrop dismisses, and every dismissal records
+  the state marker so Help > Show welcome guide is how it returns. The demo input is
+  the one focusable field and is never focused on open.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
   follows the sidebar when View moves it to the right): six 32px square view cells at
   the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects

@@ -696,6 +696,10 @@ pub struct ShellPaths {
     pub sidebar_width: Option<PathBuf>,
     /// Config and data directories; without them the shell cannot switch vaults.
     pub app: Option<AppPaths>,
+    /// Enable the first-run welcome guide; it opens when a vault is present and
+    /// its app-state marker is missing. Tests default off so only guide tests
+    /// opt in.
+    pub welcome: bool,
 }
 
 /// The Repos palette's last row: not a path, the native folder picker.
@@ -801,6 +805,7 @@ enum TopMenu {
     File,
     View,
     Settings,
+    Help,
 }
 
 /// What the right panel shows for the active note.
@@ -1262,6 +1267,7 @@ impl Shell {
             zoom: zoom_path,
             sidebar_width: sidebar_width_path,
             app,
+            welcome,
         } = paths;
         let zoom = zoom_path.as_deref().map_or(1.0, load_zoom);
         let sidebar_width = sidebar_width_path
@@ -1441,6 +1447,19 @@ impl Shell {
         // A restored view tab loads its data like any other entry into it.
         shell.enter_selected_view(window, cx);
         shell.start_watch(window, cx);
+        if welcome {
+            // The dialog layer is owned by the window root, which exists only
+            // after the builder returns this shell.
+            let weak = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                let _ = weak.update(cx, |shell, cx| {
+                    let seen = shell.app_paths.as_ref().is_some_and(AppPaths::welcome_seen);
+                    if !seen && shell.vault.is_some() {
+                        shell.open_welcome(window, cx);
+                    }
+                });
+            });
+        }
         // The strip reveals the selected tab on a click; a resize is not a click, so
         // a narrower window would hide the tab you are in.
         let window_path = shell
@@ -1825,6 +1844,7 @@ mod tests;
 mod top_bar;
 mod tree;
 mod vault;
+mod welcome;
 
 use date_picker::{DatePicker, DateTarget};
 use dialogs::UnsavedPrompt;

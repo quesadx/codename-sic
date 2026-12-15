@@ -85,6 +85,19 @@ impl AppPaths {
         self.data.join(format!("index-{key}.sqlite3"))
     }
 
+    /// Whether the first-run welcome guide has been dismissed in this app state.
+    /// A missing marker reads as not seen.
+    pub fn welcome_seen(&self) -> bool {
+        app_core::fs::read(self.state.join("welcome-seen")).is_ok()
+    }
+
+    /// Record that the welcome guide was dismissed, creating the state directory
+    /// if needed. The marker is app state, never vault content.
+    pub fn mark_welcome_seen(&self) -> std::io::Result<()> {
+        app_core::fs::create_dir_all(&self.state)?;
+        crate::config::write_atomic(&self.state.join("welcome-seen"), b"seen\n")
+    }
+
     pub fn ensure_dirs(&self) -> Result<(), RuntimeError> {
         for (kind, dir) in [
             ("config", &self.config),
@@ -135,6 +148,23 @@ mod tests {
         assert_eq!(paths.data_dir(), Path::new("/d"));
         assert_eq!(paths.state_dir(), Path::new("/s"));
         assert_eq!(paths.log_dir(), Path::new("/s/logs"));
+    }
+
+    #[test]
+    fn welcome_marker_round_trips_and_creates_the_state_directory() {
+        let temp = tempfile::tempdir().expect("temp dir");
+        let paths = AppPaths::from_dirs(
+            temp.path().join("config"),
+            temp.path().join("data"),
+            temp.path().join("state"),
+        );
+        assert!(!paths.welcome_seen());
+        paths.mark_welcome_seen().expect("mark seen");
+        assert!(paths.welcome_seen());
+        assert_eq!(
+            fs::read_to_string(paths.state_dir().join("welcome-seen")).expect("marker file"),
+            "seen\n"
+        );
     }
 
     #[test]

@@ -13,6 +13,7 @@ const MENU_TRIGGER_REMS: f32 = scale::BAR;
 const MENU_FILE_REMS: f32 = scale::MENU_FILE;
 const MENU_VIEW_REMS: f32 = scale::MENU_VIEW;
 const MENU_SETTINGS_REMS: f32 = scale::MENU_SETTINGS;
+const MENU_HELP_REMS: f32 = scale::MENU_HELP;
 pub(super) const MENU_STRIP_REMS: f32 = scale::MENU_STRIP;
 
 impl Shell {
@@ -89,6 +90,14 @@ impl Shell {
                                             cx,
                                             |this, _, cx| this.toggle_menu(TopMenu::Settings, cx),
                                         ))
+                                        .child(top_menu_button(
+                                            "menu-help",
+                                            "Help",
+                                            MENU_HELP_REMS,
+                                            self.open_menu == Some(TopMenu::Help),
+                                            cx,
+                                            |this, _, cx| this.toggle_menu(TopMenu::Help, cx),
+                                        ))
                                         .with_animation(
                                             "menu-bar-enter",
                                             enter(),
@@ -153,7 +162,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Reveal or hide the File / View / Settings strip. Collapsing it also
+    /// Reveal or hide the File / View / Settings / Help strip. Collapsing it also
     /// dismisses any menu it held open.
     pub(super) fn toggle_menu_bar(&mut self, cx: &mut Context<Self>) {
         self.menu_bar_open = !self.menu_bar_open;
@@ -174,6 +183,7 @@ impl Shell {
             TopMenu::File => self.file_menu(cx),
             TopMenu::View => self.view_menu(cx),
             TopMenu::Settings => self.settings_menu(cx),
+            TopMenu::Help => self.help_menu(cx),
         };
 
         let left = MENU_TRIGGER_REMS
@@ -181,6 +191,7 @@ impl Shell {
                 TopMenu::File => 0.,
                 TopMenu::View => MENU_FILE_REMS,
                 TopMenu::Settings => MENU_FILE_REMS + MENU_VIEW_REMS,
+                TopMenu::Help => MENU_FILE_REMS + MENU_VIEW_REMS + MENU_SETTINGS_REMS,
             };
         overlay_enter(
             div()
@@ -623,6 +634,17 @@ impl Shell {
         rows
     }
 
+    fn help_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        vec![self.menu_item(
+            "menu-help-welcome",
+            "Show welcome guide",
+            true,
+            false,
+            cx,
+            |this, window, cx| this.open_welcome(window, cx),
+        )]
+    }
+
     /// Open a settings file in the user's editor, writing a commented starter first when
     /// the file does not exist yet.
     pub(super) fn open_config_file(&mut self, name: &str, starter: &str, cx: &mut Context<Self>) {
@@ -825,7 +847,12 @@ impl Shell {
                 self.menu_cursor = Some(cursor.map_or(rows - 1, |c| (c + rows - 1) % rows));
             }
             "left" | "right" => {
-                let order = [TopMenu::File, TopMenu::View, TopMenu::Settings];
+                let order = [
+                    TopMenu::File,
+                    TopMenu::View,
+                    TopMenu::Settings,
+                    TopMenu::Help,
+                ];
                 let at = order.iter().position(|m| *m == menu).unwrap_or(0);
                 let next = if key == "right" {
                     at + 1
