@@ -2,11 +2,13 @@
 
 use super::motion::{SETTLE_REMS, enter, width_enter};
 use super::*;
+use gpui_kit::KeyUpEvent;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_word_counts(cx);
         self.reveal_caret(window, cx);
+        self.settle_drawing();
         // Today, Upcoming and Overdue follow the clock: the first frame after midnight
         // lists the new day, while Home's own lists already recompute per render.
         let title = self.title_text();
@@ -69,6 +71,17 @@ impl Render for Shell {
                 if this.home_selected() {
                     return;
                 }
+                if this.drawing_selected() {
+                    let modifiers = event.keystroke.modifiers;
+                    this.drawing_key(
+                        &event.keystroke.key,
+                        modifiers.shift,
+                        modifiers.control || modifiers.platform,
+                        window,
+                        cx,
+                    );
+                    return;
+                }
                 if this.garden_selected() {
                     this.garden_key(
                         &event.keystroke.key,
@@ -127,6 +140,9 @@ impl Render for Shell {
                     return;
                 }
                 this.move_selection(&event.keystroke.key, cx);
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, _| {
+                this.drawing_key_up(&event.keystroke.key);
             }))
             .on_action(cx.listener(|this, _: &OpenNotes, window, cx| {
                 this.open_palette(PaletteMode::Notes, window, cx)

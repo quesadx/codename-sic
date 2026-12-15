@@ -13,6 +13,7 @@ fn strip(shell: &Shell) -> Vec<String> {
             Tab::Home => "home".to_owned(),
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
+            Tab::Drawing(drawing) => format!("drawing:{}", drawing.path),
             Tab::Tasks(_) => "tasks".to_owned(),
             Tab::Projects => "projects".to_owned(),
             Tab::Project(page) => format!("project:{}", page.folder),

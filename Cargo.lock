@@ -397,6 +397,7 @@ dependencies = [
 name = "app-core"
 version = "0.1.0-preview"
 dependencies = [
+ "app-draw",
  "blake3",
  "ignore",
  "jiff 1.0.3",
@@ -498,6 +499,7 @@ version = "0.1.0-preview"
 dependencies = [
  "app-calendar",
  "app-core",
+ "app-draw",
  "app-git",
  "app-projects",
  "app-runtime",

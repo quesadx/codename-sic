@@ -554,3 +554,35 @@ fn a_read_only_note_is_never_replaced() {
         .collect();
     assert!(leftovers.is_empty());
 }
+
+#[test]
+fn lists_only_the_svg_files_ksic_wrote_as_drawings() {
+    let (_temp, vault) = fixture();
+    let root = vault.root().to_path_buf();
+    let ours = app_draw::to_svg(&app_draw::Scene::new());
+    write_file(&root.join("sketch.svg"), &ours);
+    write_file(&root.join("folder/flow.svg"), &ours);
+    write_file(
+        &root.join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
+    );
+    write_file(&root.join(".hidden/secret.svg"), &ours);
+
+    let entries = vault.list_entries().unwrap();
+    assert_eq!(entries.drawings, ["folder/flow.svg", "sketch.svg"]);
+    assert_eq!(entries.notes, EXPECTED, "drawings are not notes");
+}
+
+#[test]
+fn a_drawing_is_created_renamed_and_trashed_like_a_note() {
+    let (_temp, vault) = fixture();
+    let svg = app_draw::to_svg(&app_draw::Scene::new());
+    vault.create_note("a.svg", &svg).unwrap();
+    assert_eq!(vault.list_entries().unwrap().drawings, ["a.svg"]);
+    vault.rename("a.svg", "folder/b.svg").unwrap();
+    assert_eq!(vault.list_entries().unwrap().drawings, ["folder/b.svg"]);
+    let read = vault.read_note("folder/b.svg").unwrap();
+    assert!(app_draw::from_svg(&read.text).is_ok());
+    vault.trash("folder/b.svg").unwrap();
+    assert!(vault.list_entries().unwrap().drawings.is_empty());
+}

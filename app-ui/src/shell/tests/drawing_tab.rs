@@ -1,0 +1,392 @@
+use super::drawing::SAVE_DELAY;
+use super::*;
+use app_draw::{Kind, Mods, Pt, Tool};
+
+const NONE: Mods = Mods {
+    shift: false,
+    ctrl: false,
+};
+
+fn at(x: f32, y: f32) -> Pt {
+    Pt::new(x, y)
+}
+
+/// A vault with one note and one plain SVG that is not ours.
+fn vault_with_svg() -> TempDir {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# note\n");
+    write(
+        &temp.path().join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"3\"/></svg>",
+    );
+    temp
+}
+
+fn create(shell: &Entity<Shell>, name: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+    shell.update(cx, |shell, cx| shell.create_drawing(name, None, window, cx));
+}
+
+fn draw_rect(shell: &Entity<Shell>, cx: &mut gpui_kit::App) {
+    shell.update(cx, |shell, _| {
+        let editor = shell.drawing_editor().expect("a drawing is open");
+        editor.set_tool(Tool::Rect);
+        editor.pointer_down(at(10.0, 10.0), NONE, 1);
+        editor.pointer_move(at(110.0, 70.0), NONE);
+        editor.pointer_up(at(110.0, 70.0), NONE);
+    });
+}
+
+fn read_scene(root: &Path, name: &str) -> app_draw::Parsed {
+    let text = fs::read_to_string(root.join(name)).expect("drawing file");
+    app_draw::from_svg(&text).expect("a ksic drawing")
+}
+
+#[gpui_kit::test]
+fn new_drawing_creates_a_marked_svg_lists_it_and_opens_a_tab(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        assert!(
+            shell
+                .read(cx)
+                .vault
+                .as_ref()
+                .expect("vault")
+                .drawings
+                .is_empty(),
+            "a plain SVG is not a drawing"
+        );
+        create(&shell, "sketch", window, cx);
+    })
+    .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let shell = shell.read(cx);
+        assert_eq!(
+            shell.vault.as_ref().expect("vault").drawings,
+            ["sketch.svg"]
+        );
+        assert_eq!(shell.drawing_paths(), ["sketch.svg"]);
+        assert!(shell.drawing_selected());
+        assert!(shell.view_active());
+    })
+    .expect("opened");
+    let svg = fs::read_to_string(temp.path().join("sketch.svg")).expect("file");
+    assert!(app_draw::sniff(svg.as_bytes()));
+    assert!(
+        fs::read_to_string(temp.path().join("logo.svg"))
+            .expect("plain svg")
+            .starts_with("<svg xmlns"),
+        "the foreign SVG is untouched"
+    );
+}
+
+#[gpui_kit::test]
+fn a_bad_name_is_refused_and_an_existing_drawing_is_opened_not_replaced(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, ".hidden", window, cx);
+        assert!(shell.read(cx).drawing_paths().is_empty());
+        create(&shell, "sketch", window, cx);
+    })
+    .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        draw_rect(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            let index = shell.selected.expect("selected");
+            assert!(shell.flush_drawing(index, cx));
+            shell.close_tab(index, window, cx);
+        });
+        assert!(shell.read(cx).drawing_paths().is_empty());
+        create(&shell, "sketch", window, cx);
+    })
+    .expect("reopen by creating again");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, _, cx| {
+        let scene = read_scene(temp.path(), "sketch.svg").scene;
+        assert_eq!(
+            scene.elements.len(),
+            1,
+            "the saved drawing was not replaced"
+        );
+        assert_eq!(shell.read(cx).drawing_paths(), ["sketch.svg"]);
+    })
+    .expect("kept");
+}
+
+#[gpui_kit::test]
+fn closing_a_drawing_saves_it_and_it_reopens_with_its_shapes(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, "flow", window, cx);
+    })
+    .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        draw_rect(&shell, cx);
+        assert!(shell.read(cx).drawing_dirty());
+        // No explicit save: closing the tab writes it.
+        shell.update(cx, |shell, cx| {
+            let index = shell.selected.expect("selected");
+            shell.close_tab(index, window, cx);
+        });
+        assert!(shell.read(cx).drawing_paths().is_empty());
+    })
+    .expect("close");
+    let parsed = read_scene(temp.path(), "flow.svg");
+    assert!(!parsed.modified_elsewhere);
+    assert_eq!(parsed.scene.elements.len(), 1);
+    assert_eq!(parsed.scene.elements[0].kind, Kind::Rect);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(shell.open_drawing("flow.svg", window, cx));
+        });
+    })
+    .expect("reopen");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("loaded");
+            assert_eq!(editor.scene().elements.len(), 1);
+            assert!(
+                !editor.doc.can_undo(),
+                "a fresh open starts with no history"
+            );
+        });
+    })
+    .expect("edit later");
+}
+
+#[gpui_kit::test]
+fn a_change_is_saved_after_a_pause_not_on_every_move(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "auto", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        draw_rect(&shell, cx);
+        shell.update(cx, |shell, cx| shell.drawing_changed(window, cx));
+    })
+    .expect("draw");
+    cx.run_until_parked();
+    assert_eq!(
+        read_scene(temp.path(), "auto.svg").scene.elements.len(),
+        0,
+        "nothing is written before the pause"
+    );
+    cx.executor()
+        .advance_clock(SAVE_DELAY + Duration::from_millis(50));
+    cx.run_until_parked();
+    assert_eq!(read_scene(temp.path(), "auto.svg").scene.elements.len(), 1);
+    cx.update_window(handle, |_, _, cx| assert!(!shell.read(cx).drawing_dirty()))
+        .expect("clean");
+}
+
+#[gpui_kit::test]
+fn a_file_edited_by_another_tool_is_never_overwritten_silently(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "shared", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    // Another program adds a shape to the markup while the drawing is open and edited.
+    cx.update_window(handle, |_, _, cx| draw_rect(&shell, cx))
+        .expect("draw");
+    let path = temp.path().join("shared.svg");
+    let edited = fs::read_to_string(&path)
+        .expect("file")
+        .replace("</svg>", "<circle r=\"9\"/></svg>");
+    fs::write(&path, &edited).expect("outside edit");
+
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_open_drawings(cx);
+            assert_eq!(shell.drawing_conflict(), Some("disk"));
+            let index = shell.selected.expect("selected");
+            assert!(!shell.flush_drawing(index, cx), "the save refuses");
+        });
+    })
+    .expect("conflict");
+    assert_eq!(
+        fs::read_to_string(&path).expect("file"),
+        edited,
+        "disk is untouched"
+    );
+
+    // Overwrite is the explicit way out.
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, _| {
+            let index = shell.selected.expect("selected");
+            shell.save_drawing(index, true).expect("forced");
+            assert_eq!(shell.drawing_conflict(), None);
+            assert!(!shell.drawing_dirty());
+        });
+    })
+    .expect("overwrite");
+    assert_eq!(
+        read_scene(temp.path(), "shared.svg").scene.elements.len(),
+        1
+    );
+}
+
+#[gpui_kit::test]
+fn a_drawing_edited_elsewhere_before_opening_raises_the_banner(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let svg =
+        app_draw::to_svg(&app_draw::Scene::new()).replace("</svg>", "<circle r=\"9\"/></svg>");
+    write(&temp.path().join("theirs.svg"), &svg);
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(shell.open_drawing("theirs.svg", window, cx))
+        });
+    })
+    .expect("open");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).drawing_conflict(), Some("outside"));
+        assert!(window.try_find("drawing-conflict").is_some());
+        draw_rect(&shell, cx);
+        shell.update(cx, |shell, cx| {
+            let index = shell.selected.expect("selected");
+            assert!(!shell.flush_drawing(index, cx));
+        });
+    })
+    .expect("banner");
+    assert_eq!(
+        fs::read_to_string(temp.path().join("theirs.svg")).expect("file"),
+        svg
+    );
+}
+
+#[gpui_kit::test]
+fn a_clean_drawing_follows_the_disk(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "live", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    let mut scene = app_draw::Scene::new();
+    scene.add(app_draw::Element {
+        kind: Kind::Ellipse,
+        w: 40.0,
+        h: 30.0,
+        ..app_draw::Element::default()
+    });
+    write(&temp.path().join("live.svg"), &app_draw::to_svg(&scene));
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.refresh_open_drawings(cx);
+            assert_eq!(
+                shell.drawing_editor().expect("open").scene().elements.len(),
+                1
+            );
+            assert_eq!(shell.drawing_conflict(), None);
+        });
+    })
+    .expect("followed");
+}
+
+#[gpui_kit::test]
+fn workspace_restores_drawing_tabs_and_skips_vanished_ones(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, "keep", window, cx);
+        create(&shell, "gone", window, cx);
+        shell.update(cx, |shell, _| shell.save_workspace());
+    })
+    .expect("create");
+    cx.run_until_parked();
+    fs::remove_file(temp.path().join("gone.svg")).expect("remove");
+
+    let (_, again) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    assert_eq!(
+        again.read_with(cx, |shell, _| shell.drawing_paths()),
+        ["keep.svg"]
+    );
+}
+
+#[gpui_kit::test]
+fn rename_keeps_the_svg_suffix_and_trash_closes_the_tab(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "before", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.rename_entry("before.svg", "after", window, cx)
+        });
+    })
+    .expect("rename");
+    cx.run_until_parked();
+    assert!(temp.path().join("after.svg").is_file());
+    assert!(!temp.path().join("before.svg").exists());
+    cx.update_window(handle, |_, window, cx| {
+        assert_eq!(
+            shell.read(cx).drawing_paths(),
+            ["after.svg"],
+            "the tab followed the rename"
+        );
+        shell.update(cx, |shell, cx| shell.trash_entry("after.svg", window, cx));
+    })
+    .expect("trash");
+    cx.run_until_parked();
+    assert!(shell.read_with(cx, |shell, _| shell.drawing_paths().is_empty()));
+    assert!(!temp.path().join("after.svg").exists());
+    // The closed tab must not write the file back.
+    cx.executor().advance_clock(SAVE_DELAY * 2);
+    cx.run_until_parked();
+    assert!(!temp.path().join("after.svg").exists());
+}
+
+#[gpui_kit::test]
+fn keys_pick_tools_and_ctrl_s_saves_now(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "keys", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("r", cx);
+        assert_eq!(
+            shell.update(cx, |shell, _| shell.drawing_editor().expect("open").tool),
+            Tool::Rect
+        );
+        draw_rect(&shell, cx);
+        window.press("ctrl-s", cx);
+        assert!(!shell.read(cx).drawing_dirty(), "ctrl-s writes at once");
+    })
+    .expect("keys");
+    assert_eq!(read_scene(temp.path(), "keys.svg").scene.elements.len(), 1);
+}

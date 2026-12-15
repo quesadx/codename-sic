@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 app-calendar = { version = "=0.1.0-preview", path = "../app-calendar" }
 app-core = { version = "=0.1.0-preview", path = "../app-core" }
+app-draw = { version = "=0.1.0-preview", path = "../app-draw" }
 app-git = { version = "=0.1.0-preview", path = "../app-git" }
 app-projects = { version = "=0.1.0-preview", path = "../app-projects" }
 app-runtime = { version = "=0.1.0-preview", path = "../app-runtime" }

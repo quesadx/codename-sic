@@ -65,6 +65,9 @@ impl Shell {
             cx.notify();
             return false;
         }
+        if !self.flush_all_drawings(window, cx) {
+            return false;
+        }
         if self.notes().any(|tab| tab.is_dirty(cx)) {
             self.open_quit_prompt(window, cx);
             return false;
@@ -331,6 +334,10 @@ impl Shell {
         if self.palette.is_some() || self.calendar_editor.is_some() {
             return;
         }
+        if self.drawing_selected() {
+            self.save_selected_drawing(cx);
+            return;
+        }
         if self.active.is_none() {
             return;
         }
@@ -557,11 +564,15 @@ impl Shell {
         // A clean buffer follows the disk; a dirty one keeps its text and meets the
         // conflict banner on save.
         self.refresh_open_notes(window, cx);
+        self.refresh_open_drawings(cx);
         let Some(view) = &self.vault else {
             return;
         };
-        let moved = open_vault(view.vault.root())
-            .is_ok_and(|opened| opened.notes != view.notes || opened.folders != view.folders);
+        let moved = open_vault(view.vault.root()).is_ok_and(|opened| {
+            opened.notes != view.notes
+                || opened.drawings != view.drawings
+                || opened.folders != view.folders
+        });
         if moved {
             self.reload_view(window, cx);
         } else {
@@ -606,6 +617,7 @@ impl Shell {
                     vault: opened.vault,
                     name: opened.name,
                     notes: opened.notes,
+                    drawings: opened.drawings,
                     folders: opened.folders,
                     repos: opened.repos,
                     selected: None,

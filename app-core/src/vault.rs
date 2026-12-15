@@ -23,6 +23,8 @@ pub struct NoteContent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VaultEntries {
     pub notes: Vec<String>,
+    /// `.svg` files ksic wrote (D-0059), sorted. Any other `.svg` is a plain image.
+    pub drawings: Vec<String>,
     pub folders: Vec<String>,
     /// Folders that hold a `.git`, sorted. The vault root is never listed, and the
     /// walk still descends into them: a repository's notes belong to the vault.
@@ -106,10 +108,12 @@ impl Vault {
         let mut entries = VaultEntries::default();
         self.walk(&self.root, "", &[], &mut entries)?;
         entries.notes.sort();
+        entries.drawings.sort();
         entries.folders.sort();
         entries.repos.sort();
         // The lists live as long as the vault is open; drop the growth slack.
         entries.notes.shrink_to_fit();
+        entries.drawings.shrink_to_fit();
         entries.folders.shrink_to_fit();
         entries.repos.shrink_to_fit();
         Ok(entries)
@@ -191,8 +195,12 @@ impl Vault {
                 }
                 out.folders.push(child.clone());
                 self.walk(&path, &child, &rules, out)?;
-            } else if kind.is_file() && path.extension() == Some(OsStr::new("md")) {
-                out.notes.push(child);
+            } else if kind.is_file() {
+                match path.extension().and_then(OsStr::to_str) {
+                    Some("md") => out.notes.push(child),
+                    Some("svg") if is_drawing(&path) => out.drawings.push(child),
+                    _ => {}
+                }
             }
         }
         Ok(())
@@ -438,6 +446,16 @@ impl Vault {
             Err(VaultError::OutsideVault(relative.to_owned()))
         }
     }
+}
+
+/// Is this `.svg` one ksic wrote? Only its first bytes are read.
+// shortcut: one small read per .svg on every walk, upgrade to an mtime-keyed cache if a
+// vault holds thousands of SVGs.
+fn is_drawing(path: &Path) -> bool {
+    let mut head = Vec::with_capacity(512);
+    File::open(path)
+        .and_then(|file| file.take(512).read_to_end(&mut head))
+        .is_ok_and(|_| app_draw::sniff(&head))
 }
 
 /// The first free name in `dir` for `name`, then `name 2`, `name 3`, …

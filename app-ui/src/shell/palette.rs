@@ -18,6 +18,7 @@ impl Shell {
         match mode {
             PaletteMode::Capture => self.capture_message = None,
             PaletteMode::NewNote
+            | PaletteMode::NewDrawing
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
             | PaletteMode::UseFolder
@@ -369,6 +370,7 @@ impl Shell {
                         self.open_search(&OpenSearch, window, cx);
                     }
                     CommandId::NewNote => self.open_palette(PaletteMode::NewNote, window, cx),
+                    CommandId::NewDrawing => self.open_palette(PaletteMode::NewDrawing, window, cx),
                     CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
                     CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
                     CommandId::UseFolder => self.open_palette(PaletteMode::UseFolder, window, cx),
@@ -590,6 +592,10 @@ impl Shell {
                 let title = state.read(cx).query(cx).to_string();
                 self.create_note(&title, target.as_deref(), template.as_deref(), window, cx);
             }
+            PaletteMode::NewDrawing => {
+                let title = state.read(cx).query(cx).to_string();
+                self.create_drawing(&title, target.as_deref(), window, cx);
+            }
             PaletteMode::NewFolder => {
                 let name = state.read(cx).query(cx).to_string();
                 self.create_folder(&name, target.as_deref(), window, cx);
@@ -793,6 +799,13 @@ impl Shell {
                 };
                 prompt_command(&palette.state, placeholder, "Create note")
             }
+            PaletteMode::NewDrawing => {
+                let placeholder = match &palette.target {
+                    Some(folder) => format!("Drawing name - in {folder}"),
+                    None => "Drawing name - at the vault root".to_owned(),
+                };
+                prompt_command(&palette.state, placeholder, "Create drawing")
+            }
             PaletteMode::NewFolder => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("Folder name - in {folder}"),
@@ -872,6 +885,7 @@ impl Shell {
             });
         let footer = match palette.mode {
             PaletteMode::NewNote
+            | PaletteMode::NewDrawing
             | PaletteMode::NewFolder
             | PaletteMode::NewProject
             | PaletteMode::UseFolder

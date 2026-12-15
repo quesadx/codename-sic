@@ -232,6 +232,16 @@ impl Shell {
             |this, window, cx| this.new_note_prompt(&NewNote, window, cx),
         )];
         rows.push(self.menu_item(
+            "menu-file-new-drawing",
+            "New drawing…",
+            has_vault,
+            false,
+            cx,
+            |this, window, cx| {
+                this.open_entry_prompt(PaletteMode::NewDrawing, None, None, window, cx);
+            },
+        ));
+        rows.push(self.menu_item(
             "menu-file-new-folder",
             "New folder…",
             has_vault,

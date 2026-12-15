@@ -744,6 +744,7 @@ fn open_shell_with_app_paths(
 mod calendar_tab;
 mod capture;
 mod chrome;
+mod drawing_tab;
 mod garden_tab;
 mod home;
 mod links;

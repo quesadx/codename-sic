@@ -12,7 +12,7 @@ mod model;
 mod svg;
 
 pub use doc::Doc;
-pub use edit::{Cursor, Editor, Handle, Mods, Request, Style, Tool, View};
+pub use edit::{Cursor, Editor, Handle, Keyed, Mods, Request, Style, Tool, View};
 pub use geom::{Pt, Rect, arrow_head, simplify};
 pub use model::SceneError;
 pub use model::{Element, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};

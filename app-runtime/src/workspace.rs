@@ -69,6 +69,10 @@ pub enum ViewEntry {
     Project {
         folder: String,
     },
+    /// A drawing, by its vault-relative path.
+    Drawing {
+        path: String,
+    },
     #[serde(other)]
     Unknown,
 }

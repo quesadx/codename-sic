@@ -12,6 +12,9 @@ impl Tab {
             Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
             Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
             Self::Tasks(_) => TabEntry::View(ViewEntry::Tasks),
+            Self::Drawing(drawing) => TabEntry::View(ViewEntry::Drawing {
+                path: drawing.path.clone(),
+            }),
             Self::Projects => TabEntry::View(ViewEntry::Projects),
             Self::Project(page) => TabEntry::View(ViewEntry::Project {
                 folder: page.folder.clone(),
@@ -473,6 +476,7 @@ impl Shell {
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
             Some(Tab::Tasks(_)) => self.show_tasks(window, cx),
+            Some(Tab::Drawing(_)) => self.show_drawing(index, window, cx),
             Some(Tab::Projects) => self.show_projects(window, cx),
             Some(Tab::Project(page)) => {
                 let folder = page.folder.clone();
@@ -660,6 +664,10 @@ impl Shell {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
+        if matches!(tab, Tab::Drawing(_)) {
+            self.close_drawing(index, window, cx);
+            return;
+        }
         let Tab::Note(tab) = tab else {
             self.close_view_tab(index, window, cx);
             return;
@@ -898,6 +906,10 @@ impl Shell {
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
             Tab::Tasks(_) => Some(("Tasks".to_owned(), "view:tasks".to_owned())),
             Tab::Projects => Some(("Projects".to_owned(), "view:projects".to_owned())),
+            Tab::Drawing(drawing) => Some((
+                display_name(drawing.path.rsplit('/').next().unwrap_or(&drawing.path)).to_owned(),
+                format!("drawing:{}", drawing.path),
+            )),
             Tab::Project(page) => Some((
                 self.project_title(&page.folder),
                 format!("view:project:{}", page.folder),

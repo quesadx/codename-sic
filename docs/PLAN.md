@@ -17,8 +17,8 @@ browser and in Inkscape.
 
 ## Next
 
-The drawing track, independent of M34: [M35-001](tasks/M35-001-app-draw.md) → 002 → 003 → 004 → 005,
-then 006 → 007 (diagrams) and 008 (notes, PNG).
+The drawing track, independent of M34 (001–003 done): [M35-004](tasks/M35-004-drawing-editing.md) →
+005, then 006 → 007 (diagrams) and 008 (notes, PNG).
 
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.

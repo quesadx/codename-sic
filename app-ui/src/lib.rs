@@ -67,6 +67,71 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/house.svg"
             ))));
         }
+        if path == "icons/square.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/square.svg"
+            ))));
+        }
+        if path == "icons/circle.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/circle.svg"
+            ))));
+        }
+        if path == "icons/diamond.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/diamond.svg"
+            ))));
+        }
+        if path == "icons/minus.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/minus.svg"
+            ))));
+        }
+        if path == "icons/move-up-right.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/move-up-right.svg"
+            ))));
+        }
+        if path == "icons/pencil.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/pencil.svg"
+            ))));
+        }
+        if path == "icons/type.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/type.svg"
+            ))));
+        }
+        if path == "icons/undo-2.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/undo-2.svg"
+            ))));
+        }
+        if path == "icons/redo-2.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/redo-2.svg"
+            ))));
+        }
+        if path == "icons/copy.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/copy.svg"
+            ))));
+        }
+        if path == "icons/mouse-pointer-2.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/mouse-pointer-2.svg"
+            ))));
+        }
+        if path == "icons/pen-line.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/pen-line.svg"
+            ))));
+        }
+        if path == "icons/trash.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/trash.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.

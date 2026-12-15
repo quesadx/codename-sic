@@ -262,14 +262,14 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "Go to home",
                 "Search notes",
                 "New note",
+                "New drawing",
                 "New folder",
                 "New project",
                 "Use folder as project",
                 "Capture task or event",
                 "Open inbox",
-                "New calendar event",
-                // The palette shows the rows that fit; grouping commands follow.
-                "Go to calendar"
+                // The palette shows the rows that fit; later commands follow.
+                "New calendar event"
             ]
         );
         shell.update(cx, |shell, cx| {

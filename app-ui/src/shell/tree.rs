@@ -89,6 +89,12 @@ pub(super) enum TreeRow {
         index: usize,
         depth: usize,
     },
+    /// A drawing; it sits after the notes of its folder.
+    Drawing {
+        path: SharedString,
+        name: SharedString,
+        depth: usize,
+    },
 }
 
 #[derive(Default)]
@@ -96,6 +102,7 @@ struct Branch<'a> {
     folders: BTreeMap<&'a str, Branch<'a>>,
     /// Note path and vault index, in list order.
     notes: Vec<(&'a str, usize)>,
+    drawings: Vec<&'a str>,
 }
 
 /// One note whose text must change after a rename or move.
@@ -234,7 +241,13 @@ impl TreeRows {
         row_height: Pixels,
     ) -> Self {
         let marks = project_marks(&view.vault, &view.repos);
-        let rows = tree_rows(&view.folders, &view.notes, collapsed, &marks);
+        let rows = tree_rows(
+            &view.folders,
+            &view.notes,
+            &view.drawings,
+            collapsed,
+            &marks,
+        );
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
     }
@@ -243,7 +256,7 @@ impl TreeRows {
     pub(super) fn visible_notes(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().filter_map(|row| match row {
             TreeRow::Note { index, .. } => Some(*index),
-            TreeRow::Folder { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
         })
     }
 }
@@ -263,6 +276,7 @@ pub(super) fn tree_row_height(zoom: f32) -> Pixels {
 pub(super) fn tree_rows(
     folders: &[String],
     notes: &[String],
+    drawings: &[String],
     collapsed: &BTreeSet<String>,
     marks: &BTreeMap<String, ProjectMark>,
 ) -> Vec<TreeRow> {
@@ -288,7 +302,18 @@ pub(super) fn tree_rows(
         }
         branch.notes.push((path, index));
     }
-    let mut rows = Vec::with_capacity(folders.len() + notes.len());
+    for path in drawings {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let mut branch = &mut root;
+        for (end, _) in parent.match_indices('/') {
+            branch = branch.folders.entry(&parent[..end]).or_default();
+        }
+        if !parent.is_empty() {
+            branch = branch.folders.entry(parent).or_default();
+        }
+        branch.drawings.push(path);
+    }
+    let mut rows = Vec::with_capacity(folders.len() + notes.len() + drawings.len());
     push_rows(&root, 0, collapsed, marks, &mut rows);
     rows
 }
@@ -347,6 +372,14 @@ fn push_rows(
             depth,
         });
     }
+    for path in &branch.drawings {
+        let path = SharedString::from(*path);
+        rows.push(TreeRow::Drawing {
+            name: row_name(&path),
+            path,
+            depth,
+        });
+    }
 }
 
 /// The label a row shows: the path's last segment without its Markdown suffix.
@@ -357,7 +390,9 @@ fn row_name(path: &str) -> SharedString {
 
 /// The note name as the tree shows it: without the Markdown suffix.
 pub(super) fn display_name(name: &str) -> &str {
-    name.strip_suffix(".md").unwrap_or(name)
+    name.strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".svg"))
+        .unwrap_or(name)
 }
 
 impl Shell {
@@ -371,7 +406,7 @@ impl Shell {
 
         let body = div().id("notes-body").flex_1().min_h_0().flex().flex_col();
 
-        if vault.notes.is_empty() && vault.folders.is_empty() {
+        if vault.notes.is_empty() && vault.drawings.is_empty() && vault.folders.is_empty() {
             return body.child(Self::notes_empty_state(cx)).into_any_element();
         }
 
@@ -408,7 +443,8 @@ impl Shell {
                                     let settling = reveal.and_then(|(folder, seq)| {
                                         let path = match row {
                                             TreeRow::Folder { path, .. }
-                                            | TreeRow::Note { path, .. } => path,
+                                            | TreeRow::Note { path, .. }
+                                            | TreeRow::Drawing { path, .. } => path,
                                         };
                                         (path.as_ref() != folder && in_entry(path, folder))
                                             .then_some(*seq)
@@ -492,7 +528,9 @@ impl Shell {
         let active_background = theme.list_active;
         let hover_background = theme.list_hover;
         let row_path = match row {
-            TreeRow::Folder { path, .. } | TreeRow::Note { path, .. } => path.clone(),
+            TreeRow::Folder { path, .. }
+            | TreeRow::Note { path, .. }
+            | TreeRow::Drawing { path, .. } => path.clone(),
         };
 
         let row = match row {
@@ -665,6 +703,44 @@ impl Shell {
                     .child(content)
                     .into_any_element()
             }
+            TreeRow::Drawing { path, name, depth } => {
+                let depth = *depth;
+                let target = path.clone();
+                let menu_target = path.clone();
+                div()
+                    .id(format!("drawing-{path}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{name}, drawing"))
+                    .test_support()
+                    .flex_shrink_0()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(rems(scale::ROW))
+                    .pl(rems(scale::X6 + depth as f32 * scale::TREE_INDENT))
+                    .pr_3()
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .text_sm()
+                    .text_color(foreground)
+                    .hover(move |row| row.bg(hover_background))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_drawing(&target, window, cx);
+                    }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| drawing_menu(menu, shell.clone(), menu_target.clone())
+                    })
+                    .child(
+                        Icon::default()
+                            .path("icons/pen-line.svg")
+                            .size(rems(scale::ICON_SM))
+                            .text_color(muted),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .into_any_element()
+            }
         };
 
         // A folder's rows drop in together over the one entrance figure; the
@@ -750,6 +826,54 @@ fn note_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> P
     )
 }
 
+/// Commands on a drawing row.
+fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
+    let open = shell.clone();
+    let rename = shell.clone();
+    let move_to = shell.clone();
+    let reveal = shell.clone();
+    let trash = shell.clone();
+    let open_path = path.clone();
+    let rename_path = path.clone();
+    let move_path = path.clone();
+    let reveal_path = path.clone();
+    let trash_path = path.clone();
+    menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+        let _ = open.update(cx, |this, cx| this.open_drawing(&open_path, window, cx));
+    }))
+    .separator()
+    .item(
+        PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
+            let _ = rename.update(cx, |this, cx| this.rename_prompt(&rename_path, window, cx));
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Move to folder…").on_click(move |_, window, cx| {
+            let path = move_path.clone();
+            let _ = move_to.update(cx, |this, cx| {
+                this.open_entry_prompt(
+                    PaletteMode::MoveEntry,
+                    Some(path.to_string()),
+                    None,
+                    window,
+                    cx,
+                );
+            });
+        }),
+    )
+    .item(
+        PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
+            let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Move to trash").on_click(move |_, window, cx| {
+            let _ = trash.update(cx, |this, cx| this.trash_entry(&trash_path, window, cx));
+        }),
+    )
+}
+
 /// Commands on a folder row: create inside it, use it as a project, rename, move,
 /// remove or reveal it.
 fn folder_menu(
@@ -760,6 +884,7 @@ fn folder_menu(
     is_project: bool,
 ) -> PopupMenu {
     let new_note = shell.clone();
+    let new_drawing = shell.clone();
     let new_folder = shell.clone();
     let open_project = shell.clone();
     let mark = shell.clone();
@@ -774,6 +899,7 @@ fn folder_menu(
     let trash_path = path.clone();
     let reveal_path = path.clone();
     let note_folder = path.clone();
+    let drawing_folder = path.clone();
     let folder_parent = path.clone();
     let mut menu = menu
         .item(
@@ -782,6 +908,20 @@ fn folder_menu(
                 let _ = new_note.update(cx, |this, cx| {
                     this.open_entry_prompt(
                         PaletteMode::NewNote,
+                        Some(folder.to_string()),
+                        None,
+                        window,
+                        cx,
+                    );
+                });
+            }),
+        )
+        .item(
+            PopupMenuItem::new("New drawing…").on_click(move |_, window, cx| {
+                let folder = drawing_folder.clone();
+                let _ = new_drawing.update(cx, |this, cx| {
+                    this.open_entry_prompt(
+                        PaletteMode::NewDrawing,
                         Some(folder.to_string()),
                         None,
                         window,
@@ -859,13 +999,23 @@ fn folder_menu(
 /// The empty area of the tree: create at the vault root.
 fn new_entry_menu(menu: PopupMenu, shell: WeakEntity<Shell>, folder: Option<String>) -> PopupMenu {
     let note = shell.clone();
+    let new_drawing = shell.clone();
     let new_folder = shell.clone();
     let note_folder = folder.clone();
+    let drawing_folder = folder.clone();
     menu.item(
         PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
             let folder = note_folder.clone();
             let _ = note.update(cx, |this, cx| {
                 this.open_entry_prompt(PaletteMode::NewNote, folder, None, window, cx);
+            });
+        }),
+    )
+    .item(
+        PopupMenuItem::new("New drawing…").on_click(move |_, window, cx| {
+            let folder = drawing_folder.clone();
+            let _ = new_drawing.update(cx, |this, cx| {
+                this.open_entry_prompt(PaletteMode::NewDrawing, folder, None, window, cx);
             });
         }),
     )
@@ -980,6 +1130,7 @@ impl Shell {
             .selected
             .and_then(|index| view.notes.get(index).cloned());
         view.notes = entries.notes;
+        view.drawings = entries.drawings;
         view.folders = entries.folders;
         view.repos = entries.repos;
         view.selected = selected.and_then(|path| {
@@ -1086,6 +1237,64 @@ impl Shell {
                 // tree does not show; unfold its ancestors first.
                 self.expand_to(&relative);
                 self.open_note(relative, OpenMode::NewTab, window, cx);
+                cx.notify();
+            }
+            Err(message) => {
+                self.entry_message = Some(message);
+                cx.notify();
+            }
+        }
+    }
+
+    /// Create an empty drawing at the prompt's folder and open it in a new tab.
+    pub(super) fn create_drawing(
+        &mut self,
+        title: &str,
+        folder: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = title.trim();
+        if !valid_entry_name(title) {
+            self.entry_message = Some(
+                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
+            );
+            cx.notify();
+            return;
+        }
+        if let Some(issue) = self.prompt_guard() {
+            self.entry_message = Some(issue);
+            cx.notify();
+            return;
+        }
+        let relative = join_path(folder, &svg_file_name(title));
+        let Some(view) = self.vault.as_mut() else {
+            self.close_palette(window, cx);
+            return;
+        };
+        let result = match view
+            .vault
+            .create_note(&relative, &app_draw::to_svg(&app_draw::Scene::new()))
+        {
+            Ok(_) => Ok(false),
+            // An existing drawing is opened, never overwritten; any other file is not ours.
+            Err(VaultError::AlreadyExists(_)) if view.drawings.contains(&relative) => Ok(true),
+            Err(VaultError::AlreadyExists(_)) => Err(format!("{relative} already exists.")),
+            Err(error) => Err(error.to_string()),
+        };
+        match result {
+            Ok(existed) => {
+                self.entry_message = None;
+                self.close_palette(window, cx);
+                if existed {
+                    self.show_notice(
+                        Notice::info(format!("{relative} already exists, so it was opened.")),
+                        cx,
+                    );
+                }
+                self.reload_tree();
+                self.expand_to(&relative);
+                self.open_drawing(&relative, window, cx);
                 cx.notify();
             }
             Err(message) => {
@@ -1224,6 +1433,12 @@ impl Shell {
         let is_folder = view.folders.iter().any(|folder| folder == from);
         let name = if is_folder {
             title.to_owned()
+        } else if view
+            .drawings
+            .binary_search_by(|d| d.as_str().cmp(from))
+            .is_ok()
+        {
+            svg_file_name(title)
         } else {
             markdown_file_name(title)
         };
@@ -1443,6 +1658,7 @@ impl Shell {
         for tab in &mut self.tabs {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
+                Tab::Drawing(drawing) => &mut drawing.path,
                 Tab::Project(page) => &mut page.folder,
                 Tab::Tasks(view) => match &mut view.project {
                     Some(marker) => marker,
@@ -1492,6 +1708,18 @@ impl Shell {
                     .collect();
                 for index in victims {
                     self.close_tab(index, window, cx);
+                }
+                // The file is gone: its drawing tabs close without saving it back.
+                let drawings: Vec<usize> = self
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, tab)| matches!(tab, Tab::Drawing(d) if in_entry(&d.path, path)))
+                    .map(|(index, _)| index)
+                    .rev()
+                    .collect();
+                for index in drawings {
+                    self.close_view_tab(index, window, cx);
                 }
                 // A registered project whose folder was trashed stays listed as missing
                 // until the user removes it; a detected repository just disappears and

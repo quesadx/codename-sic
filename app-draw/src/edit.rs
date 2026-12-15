@@ -216,6 +216,11 @@ impl Editor {
         self.doc.is_open() || !matches!(self.drag, Drag::Idle)
     }
 
+    /// A pointer drag is under way: the window should deliver the release.
+    pub fn dragging(&self) -> bool {
+        !matches!(self.drag, Drag::Idle)
+    }
+
     fn tol(&self) -> f32 {
         HIT_SLOP_PX / self.view.zoom
     }

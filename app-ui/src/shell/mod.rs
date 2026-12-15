@@ -114,11 +114,12 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 38] = [
+const COMMANDS: [(&str, CommandId); 39] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
+    ("New drawing", CommandId::NewDrawing),
     ("New folder", CommandId::NewFolder),
     ("New project", CommandId::NewProject),
     ("Use folder as project", CommandId::UseFolder),
@@ -192,6 +193,7 @@ enum CommandId {
     Garden,
     SearchNotes,
     NewNote,
+    NewDrawing,
     NewFolder,
     NewProject,
     UseFolder,
@@ -845,6 +847,8 @@ struct VaultView {
     vault: Vault,
     name: String,
     notes: Vec<String>,
+    /// Drawings (`.svg` files ksic wrote), sorted. They are not notes: no index, no links.
+    drawings: Vec<String>,
     /// Folders listed even while empty, so a new one shows before its first note.
     folders: Vec<String>,
     /// Folders holding a `.git`: the part of project discovery the walk provides.
@@ -945,6 +949,8 @@ enum Tab {
     Projects,
     Garden(GardenView),
     Tasks(TasksView),
+    /// A drawing, one tab per file.
+    Drawing(DrawingTab),
 }
 
 /// The Tasks tab's own state. The filter and the grouping are saved with the
@@ -1197,6 +1203,7 @@ enum PaletteMode {
     Commands,
     Search,
     NewNote,
+    NewDrawing,
     NewFolder,
     NewProject,
     UseFolder,
@@ -1268,6 +1275,7 @@ impl Shell {
                         vault: opened.vault,
                         name: opened.name,
                         notes: opened.notes,
+                        drawings: opened.drawings,
                         folders: opened.folders,
                         repos: opened.repos,
                         selected: None,
@@ -1633,6 +1641,7 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         vault,
         name,
         notes: entries.notes,
+        drawings: entries.drawings,
         folders: entries.folders,
         repos: entries.repos,
     })
@@ -1660,6 +1669,9 @@ fn restore_tabs(
         let keep = match entry {
             TabEntry::Note(path) => view.notes.binary_search(path).is_ok(),
             TabEntry::View(ViewEntry::Unknown) => false,
+            TabEntry::View(ViewEntry::Drawing { path }) => {
+                view.drawings.binary_search(path).is_ok()
+            }
             TabEntry::View(_) => true,
         };
         if keep && !entries.contains(&entry) {
@@ -1692,6 +1704,9 @@ fn restore_tabs(
             TabEntry::View(ViewEntry::Project { folder }) => Some(Tab::Project(ProjectTab {
                 folder: folder.clone(),
             })),
+            TabEntry::View(ViewEntry::Drawing { path }) => {
+                Some(Tab::Drawing(DrawingTab::read(path.clone(), &view.vault)))
+            }
             // Filtered above; kept total so a new kind cannot panic here.
             TabEntry::View(ViewEntry::Unknown) => None,
         })
@@ -1759,6 +1774,7 @@ pub(super) struct OpenedVault {
     vault: Vault,
     name: String,
     notes: Vec<String>,
+    drawings: Vec<String>,
     folders: Vec<String>,
     repos: Vec<String>,
 }
@@ -1769,6 +1785,7 @@ mod commands;
 mod content;
 mod date_picker;
 mod dialogs;
+pub(super) mod drawing;
 mod editor;
 mod find;
 pub(crate) mod format;
@@ -1801,6 +1818,7 @@ mod vault;
 
 use date_picker::{DatePicker, DateTarget};
 use dialogs::UnsavedPrompt;
+use drawing::DrawingTab;
 use format::*;
 use garden::GardenView;
 use item_row::*;

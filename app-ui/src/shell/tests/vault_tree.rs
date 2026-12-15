@@ -11,11 +11,13 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     ];
     let mut collapsed = BTreeSet::new();
 
-    let rows = tree_rows(&folders, &notes, &collapsed, &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &collapsed, &BTreeMap::new());
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
-            TreeRow::Folder { path, depth, .. } | TreeRow::Note { path, depth, .. } => {
+            TreeRow::Folder { path, depth, .. }
+            | TreeRow::Note { path, depth, .. }
+            | TreeRow::Drawing { path, depth, .. } => {
                 format!("{}{path}", "  ".repeat(*depth))
             }
         })
@@ -34,12 +36,12 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     );
 
     collapsed.insert("a".to_owned());
-    let rows = tree_rows(&folders, &notes, &collapsed, &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &collapsed, &BTreeMap::new());
     let visible: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
             TreeRow::Note { index, .. } => Some(*index),
-            TreeRow::Folder { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
         })
         .collect();
     // Folders first at the root, so `z/three.md` comes before `root.md`.
@@ -51,12 +53,12 @@ fn tree_rows_list_a_marker_named_note_like_any_other() {
     let folders = vec!["p".to_owned()];
     let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
 
-    let rows = tree_rows(&folders, &notes, &BTreeSet::new(), &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &BTreeSet::new(), &BTreeMap::new());
     let paths: Vec<&str> = rows
         .iter()
         .filter_map(|row| match row {
             TreeRow::Note { path, .. } => Some(path.as_ref()),
-            TreeRow::Folder { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
         })
         .collect();
     assert_eq!(paths, ["p/_project.md", "p/note.md"]);
@@ -642,6 +644,7 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
             menu_rows(window),
             [
                 "New note…",
+                "New drawing…",
                 "New folder…",
                 "New project…",
                 "New note from template…",

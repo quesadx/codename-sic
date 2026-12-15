@@ -99,7 +99,8 @@ as notes.
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
 (`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `math.rs`,
 `math_form.rs` and `math_palette.rs` (typeset formulas and the math form), `tree.rs` and
-`sidebar.rs` (notes tree), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
+`sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave),
+`dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
 

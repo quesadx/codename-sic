@@ -25,6 +25,8 @@ impl Shell {
             self.tasks_content(window, cx)
         } else if self.garden_selected() {
             self.garden_content(window, cx)
+        } else if self.drawing_selected() {
+            self.drawing_content(window, cx)
         } else if self.projects_selected() {
             self.projects_content(cx)
         } else if self.selected_project().is_some() {

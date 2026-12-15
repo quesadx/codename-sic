@@ -73,6 +73,7 @@ impl Shell {
             vault: opened.vault,
             name: name.clone(),
             notes: opened.notes,
+            drawings: opened.drawings,
             folders: opened.folders,
             repos: opened.repos,
             selected: None,

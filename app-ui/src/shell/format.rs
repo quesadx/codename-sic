@@ -77,6 +77,14 @@ pub(super) fn markdown_file_name(name: &str) -> String {
     format!("{stem}.md")
 }
 
+/// `name` as a drawing file name: `.svg` is added unless it is already there.
+pub(super) fn svg_file_name(name: &str) -> String {
+    match name.len().checked_sub(4).and_then(|at| name.get(at..)) {
+        Some(ext) if ext.eq_ignore_ascii_case(".svg") => name[..name.len() - 4].to_owned() + ".svg",
+        _ => format!("{name}.svg"),
+    }
+}
+
 /// The last directory and name, used when two tabs share a file name.
 pub(super) fn tab_label(path: &str) -> String {
     let Some((parent, name)) = path.rsplit_once('/') else {
