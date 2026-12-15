@@ -11,7 +11,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use app_draw::{Align, PALETTE, ParseError, Pt, Rect, Request, Stencil, Tool, View};
-use app_draw::{Cursor as DrawCursor, Editor, Element, Handle, Id as DrawId, Keyed, Kind, Mods};
+use app_draw::{Cursor as DrawCursor, Editor, Element, Elements, Handle, Id as DrawId, Keyed, Kind, Mods};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::{
     Bounds, CursorStyle, LineCap, LineJoin, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -1523,7 +1523,7 @@ fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, state: MenuState) -> 
 
 /// Everything the paint closure needs, copied out of the tab so it owns it.
 struct Snapshot {
-    elements: Vec<Arc<Element>>,
+    elements: Elements,
     view: View,
     marquee: Option<Rect>,
     guides: Vec<app_draw::Guide>,
@@ -1560,10 +1560,8 @@ fn paint_drawing(snap: &Snapshot, bounds: Bounds<Pixels>, window: &mut Window, c
         f32::from(bounds.size.width) / zoom,
         f32::from(bounds.size.height) / zoom,
     );
-    for element in &snap.elements {
-        if !visible.intersects(&element.painted_bounds()) {
-            continue;
-        }
+    for i in snap.elements.query(&visible) {
+        let element = &snap.elements[i];
         paint_element(element, snap, &to, window, cx);
         if element.has_label() {
             let c = element.bounds().center();

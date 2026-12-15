@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::doc::Doc;
 use crate::geom::{Pt, Rect, simplify};
-use crate::model::{Element, Id, Kind, Scene};
+use crate::model::{Element, Elements, Id, Kind, Scene};
 
 mod tidy;
 pub use tidy::{Align, Guide, Stencil};
@@ -628,11 +628,12 @@ impl Editor {
             Drag::Marquee { start, base } => {
                 let rect = Rect::from_corners(*start, p);
                 let mut chosen = base.clone();
+                let scene = &self.doc.scene;
                 chosen.extend(
-                    self.doc
-                        .scene
-                        .elements
-                        .iter()
+                    scene
+                        .query(&rect)
+                        .into_iter()
+                        .map(|i| &scene.elements[i])
                         .filter(|e| rect.contains_rect(&e.bounds()))
                         .map(|e| e.id),
                 );
@@ -892,13 +893,13 @@ impl Editor {
             let (mut chosen, mut rest): (Vec<_>, Vec<_>) = std::mem::take(&mut scene.elements)
                 .into_iter()
                 .partition(|e| selected.contains(&e.id));
-            scene.elements = if front {
+            scene.elements = Elements::from(if front {
                 rest.append(&mut chosen);
                 rest
             } else {
                 chosen.append(&mut rest);
                 chosen
-            };
+            });
         });
     }
 

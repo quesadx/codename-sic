@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
-use app_draw::{Editor, Element, Kind, Mods, Pt, Scene, from_svg, to_svg};
+use app_draw::{Editor, Element, Kind, Mods, Pt, Rect, Scene, from_svg, to_svg};
 
 /// Deterministic grid of every element kind; fit-to-window shows all of it.
 pub fn make_scene(n: usize) -> Scene {
@@ -171,7 +171,8 @@ fn timing() {
         let mut ed = Editor::new(scene.clone());
         let exclude: BTreeSet<u32> = BTreeSet::from([1, 2]);
         let t = Instant::now();
-        let (xs, ys) = ed.snap_lines(&exclude);
+        let near = Rect::new(0.0, 0.0, 1024.0, 1024.0);
+        let (xs, ys) = ed.snap_lines(&exclude, near);
         let snap_ms = ms(t);
 
         // Select-all drag: pointer down inside an element and move it.

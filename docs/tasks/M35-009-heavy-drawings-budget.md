@@ -243,3 +243,17 @@ Measuring and UI evidence (what worked in M35-005..008, and what bit):
 ## Log
 
 ## Result
+
+### 2026-12-15 — A1/A2
+
+- A1: `app-draw/tests/bench.rs` builds `big20k.svg`/`huge100k.svg` and times `to_svg`,
+  `from_svg`, 1,000 hits, `snap_lines`, select-all down/move. Baseline in PERFORMANCE Run 7:
+  1,000 hits 752 ms / 4,111 ms; select-all move 2.3 / 25.4 ms.
+- A2: `Elements` gains a copy-on-write shared spatial index (`app-draw/src/index.rs`,
+  uniform grid + overflow list), lazily rebuilt; any mutable access marks it stale.
+  `Scene::query`/`visible`/`hit`, snap lines (near the dragged box), marquee and paint
+  culling use it. `Scene::hit` now rejects clicks outside the painted bounds first.
+  `Elements` clones share the index (paint snapshot no longer rebuilds it). Proptest
+  `app-draw/tests/spatial.rs` checks query/visible/hit against linear scans through
+  add/remove/move/reverse/undo/redo/reload. After A2: 1,000 hits 1.5 ms / 9.4 ms;
+  `snap_lines` near the box 0.01 ms.

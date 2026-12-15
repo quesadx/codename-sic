@@ -2,13 +2,16 @@
 //! this one does not understand, kept so saving never loses it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::fmt;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::geom::{Pt, Rect, dist_to_polyline, dist_to_segment, round1};
+use crate::index::Index;
 
 pub type Id = u32;
 
@@ -192,6 +195,11 @@ impl Element {
     pub fn hit(&self, p: Pt, tol: f32) -> bool {
         let slop = tol + self.stroke() / 2.0;
         let b = self.bounds();
+        // Keeps hit-testing inside the bounds the spatial index knows about (the
+        // ellipse distance estimate below is loose for very flat ellipses).
+        if !b.inflate(slop).contains(p) {
+            return false;
+        }
         match self.kind {
             Kind::Text => b.inflate(tol).contains(p),
             Kind::Line | Kind::Arrow | Kind::Path => dist_to_polyline(p, &self.pts) <= slop,
@@ -278,10 +286,116 @@ impl Element {
     }
 }
 
+/// The scene's elements in z-order, back to front. Cloning is O(1) and shares the
+/// spatial index; any mutable access takes a fresh copy for this value and marks the
+/// index stale, leaving earlier clones (paint snapshots, undo history) valid.
+pub struct Elements {
+    items: Arc<Vec<Arc<Element>>>,
+    cache: Arc<Mutex<IndexState>>,
+}
+
+#[derive(Debug, Default)]
+struct IndexState {
+    dirty: bool,
+    index: Option<Index>,
+}
+
+impl Default for Elements {
+    fn default() -> Self {
+        Self::from(Vec::new())
+    }
+}
+
+impl Clone for Elements {
+    fn clone(&self) -> Self {
+        Self {
+            items: Arc::clone(&self.items),
+            cache: Arc::clone(&self.cache),
+        }
+    }
+}
+
+impl fmt::Debug for Elements {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.items.iter()).finish()
+    }
+}
+
+impl From<Vec<Arc<Element>>> for Elements {
+    fn from(items: Vec<Arc<Element>>) -> Self {
+        Self {
+            items: Arc::new(items),
+            cache: Arc::new(Mutex::new(IndexState {
+                dirty: true,
+                index: None,
+            })),
+        }
+    }
+}
+
+impl Deref for Elements {
+    type Target = Vec<Arc<Element>>;
+    fn deref(&self) -> &Self::Target {
+        &self.items
+    }
+}
+
+impl DerefMut for Elements {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.cache = Arc::new(Mutex::new(IndexState {
+            dirty: true,
+            index: None,
+        }));
+        Arc::make_mut(&mut self.items)
+    }
+}
+
+impl<'a> IntoIterator for &'a Elements {
+    type Item = &'a Arc<Element>;
+    type IntoIter = std::slice::Iter<'a, Arc<Element>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Elements {
+    type Item = &'a mut Arc<Element>;
+    type IntoIter = std::slice::IterMut<'a, Arc<Element>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.deref_mut().iter_mut()
+    }
+}
+
+impl IntoIterator for Elements {
+    type Item = Arc<Element>;
+    type IntoIter = std::vec::IntoIter<Arc<Element>>;
+    fn into_iter(self) -> Self::IntoIter {
+        match Arc::try_unwrap(self.items) {
+            Ok(items) => items.into_iter(),
+            Err(items) => (*items).clone().into_iter(),
+        }
+    }
+}
+
+impl Elements {
+    /// Indices of elements whose painted bounds intersect `rect`, in z-order.
+    pub fn query(&self, rect: &Rect) -> Vec<usize> {
+        let mut guard = match self.cache.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.dirty || guard.index.is_none() {
+            guard.index = Some(Index::build(&self.items));
+            guard.dirty = false;
+        }
+        guard.index.as_ref().map(|idx| idx.query(rect)).unwrap_or_default()
+    }
+}
+
 /// The page. `elements` is z-order, back to front.
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
-    pub elements: Vec<Arc<Element>>,
+    pub elements: Elements,
     /// Elements of kinds this build does not know, written back after the known ones.
     // shortcut: they lose their z-position relative to known elements, upgrade when a
     // second schema version exists.
@@ -348,13 +462,25 @@ impl Scene {
         self.elements.retain(|e| !ids.contains(&e.id));
     }
 
+    /// Indices of elements whose painted bounds intersect `rect`, in z-order.
+    pub fn query(&self, rect: &Rect) -> Vec<usize> {
+        self.elements.query(rect)
+    }
+
+    /// Visible candidates for painting or selection inside `rect`, in z-order.
+    pub fn visible(&self, rect: &Rect) -> Vec<usize> {
+        self.elements.query(rect)
+    }
+
     /// The topmost element under `p`.
     pub fn hit(&self, p: Pt, tol: f32) -> Option<Id> {
+        let near = Rect::new(p.x - tol, p.y - tol, 2.0 * tol, 2.0 * tol);
         self.elements
-            .iter()
+            .query(&near)
+            .into_iter()
             .rev()
-            .find(|e| e.hit(p, tol))
-            .map(|e| e.id)
+            .find(|&i| self.elements[i].hit(p, tol))
+            .map(|i| self.elements[i].id)
     }
 
     /// What the page holds, strokes included; `None` when empty.

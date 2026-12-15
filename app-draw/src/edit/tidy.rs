@@ -6,6 +6,8 @@ use super::*;
 
 /// How close, in screen pixels, an edge must come to another's before it snaps.
 const SNAP_PX: f32 = 6.0;
+/// Only elements this many screen pixels around the dragged box suggest snap lines.
+const SNAP_NEAR_PX: f32 = 512.0;
 
 /// An alignment line shown while a drag is snapped, in scene units.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -43,10 +45,12 @@ pub enum Stencil {
 impl Editor {
     /// The x and y lines (left, centre, right; top, middle, bottom) of every element
     /// that is not in `exclude`. Arrows are left out: they follow their shapes.
-    pub fn snap_lines(&self, exclude: &BTreeSet<Id>) -> (Vec<f32>, Vec<f32>) {
+    pub fn snap_lines(&self, exclude: &BTreeSet<Id>, near: Rect) -> (Vec<f32>, Vec<f32>) {
         let mut xs = Vec::new();
         let mut ys = Vec::new();
-        for e in &self.doc.scene.elements {
+        let scene = &self.doc.scene;
+        for i in scene.query(&near) {
+            let e = &scene.elements[i];
             if exclude.contains(&e.id) || e.kind == Kind::Arrow {
                 continue;
             }
@@ -79,7 +83,9 @@ impl Editor {
             return (dx, dy);
         }
         let threshold = SNAP_PX / self.view.zoom;
-        let (xs, ys) = self.snap_lines(&self.selection);
+        let near = Rect::new(start_box.x + dx, start_box.y + dy, start_box.w, start_box.h)
+            .inflate(threshold + SNAP_NEAR_PX / self.view.zoom);
+        let (xs, ys) = self.snap_lines(&self.selection, near);
         let b = start_box;
         let (mut dx, mut dy) = (dx, dy);
         if let Some((d, line)) = Self::nearest(
@@ -122,7 +128,8 @@ impl Editor {
             return p;
         }
         let threshold = SNAP_PX / self.view.zoom;
-        let (xs, ys) = self.snap_lines(exclude);
+        let near = Rect::new(p.x, p.y, 0.0, 0.0).inflate(threshold + SNAP_NEAR_PX / self.view.zoom);
+        let (xs, ys) = self.snap_lines(exclude, near);
         let mut out = p;
         if on_x && let Some((d, line)) = Self::nearest([p.x; 3], &xs, threshold) {
             out.x += d;

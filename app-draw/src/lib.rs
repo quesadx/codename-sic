@@ -8,6 +8,7 @@
 mod doc;
 mod edit;
 mod geom;
+mod index;
 mod model;
 mod svg;
 
@@ -17,5 +18,5 @@ pub use edit::{
 };
 pub use geom::{Pt, Rect, arrow_head, simplify};
 pub use model::SceneError;
-pub use model::{Element, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};
+pub use model::{Element, Elements, FILL_ALPHA, FONT, Id, Kind, PALETTE, STROKE, Scene, text_size};
 pub use svg::{ParseError, Parsed, from_svg, sniff, to_svg};

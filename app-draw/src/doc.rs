@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use crate::model::{Element, Scene};
+use crate::model::{Element, Elements, Scene};
 
 /// How many steps undo remembers.
 const UNDO_LIMIT: usize = 100;
@@ -39,7 +39,7 @@ impl Doc {
     /// Start a gesture. Calling it again before `commit` keeps the first checkpoint.
     pub fn begin(&mut self) {
         if self.pending.is_none() {
-            self.pending = Some(self.scene.elements.clone());
+            self.pending = Some(self.scene.elements.to_vec());
         }
     }
 
@@ -66,7 +66,7 @@ impl Doc {
     /// Abandon a gesture and put the scene back as it was.
     pub fn cancel(&mut self) {
         if let Some(before) = self.pending.take() {
-            self.scene.elements = before;
+            self.scene.elements = Elements::from(before);
         }
     }
 
@@ -90,7 +90,7 @@ impl Doc {
         let Some(previous) = self.undo.pop() else {
             return false;
         };
-        let now = std::mem::replace(&mut self.scene.elements, previous);
+        let now = std::mem::replace(&mut self.scene.elements, Elements::from(previous)).to_vec();
         self.redo.push(now);
         self.rev += 1;
         true
@@ -101,7 +101,7 @@ impl Doc {
         let Some(next) = self.redo.pop() else {
             return false;
         };
-        let now = std::mem::replace(&mut self.scene.elements, next);
+        let now = std::mem::replace(&mut self.scene.elements, Elements::from(next)).to_vec();
         self.undo.push(now);
         self.rev += 1;
         true
