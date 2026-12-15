@@ -222,6 +222,7 @@ impl Shell {
             // The panel hangs from the top bar's bottom edge.
             rems(TOP_BAR_REMS),
             rems(SETTLE_REMS),
+            false,
         )
         .into_any_element()
     }

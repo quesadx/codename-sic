@@ -1397,11 +1397,13 @@ impl Shell {
                             "calendar-editor-panel",
                             rems(0.),
                             rems(SETTLE_REMS),
+                            false,
                         )),
                 ),
             "calendar-editor-backdrop",
             rems(0.),
             rems(0.),
+            false,
         )
         .into_any_element()
     }
@@ -1453,7 +1455,6 @@ impl Shell {
                     .flex_wrap()
                     .gap_2()
                     .min_h(rems(scale::BAR))
-                    .py_1()
                     .px_3()
                     .child(
                         div()
@@ -1461,6 +1462,7 @@ impl Shell {
                             .items_center()
                             .gap_1()
                             .min_w_0()
+                            .h(rems(scale::BAR))
                             .child(
                                 Button::new("calendar-prev")
                                     .ghost()
@@ -1493,7 +1495,15 @@ impl Shell {
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                         this.step_calendar(true, cx);
                                     })),
-                            )
+                            ),
+                    )
+                    .child(divider(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .h(rems(scale::BAR))
+                            .flex_shrink_0()
                             .child(text_button(
                                 "calendar-today",
                                 "Today",
@@ -1517,32 +1527,55 @@ impl Shell {
                                     view.category.clone(),
                                     cx,
                                 ))
+                                .child(divider(cx))
                             })
                             .child(
-                                Button::new("calendar-new")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::new(IconName::Plus))
-                                    .label("New event")
-                                    .accessibility_label("New event")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.new_calendar_event(window, cx);
-                                    })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .h(rems(scale::BAR))
+                                    .flex_shrink_0()
+                                    .child(
+                                        Button::new("calendar-new")
+                                            .ghost()
+                                            .small()
+                                            .icon(Icon::new(IconName::Plus))
+                                            .label("New event")
+                                            .accessibility_label("New event")
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, window, cx| {
+                                                    this.new_calendar_event(window, cx);
+                                                },
+                                            )),
+                                    ),
                             )
-                            .child(text_button(
-                                "calendar-month",
-                                "Month",
-                                view.span == CalendarSpan::Month,
-                                cx,
-                                |this, _, cx| this.set_calendar_span(CalendarSpan::Month, cx),
-                            ))
-                            .child(text_button(
-                                "calendar-week",
-                                "Week",
-                                view.span == CalendarSpan::Week,
-                                cx,
-                                |this, _, cx| this.set_calendar_span(CalendarSpan::Week, cx),
-                            )),
+                            .child(divider(cx))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .h(rems(scale::BAR))
+                                    .flex_shrink_0()
+                                    .child(text_button(
+                                        "calendar-month",
+                                        "Month",
+                                        view.span == CalendarSpan::Month,
+                                        cx,
+                                        |this, _, cx| {
+                                            this.set_calendar_span(CalendarSpan::Month, cx)
+                                        },
+                                    ))
+                                    .child(text_button(
+                                        "calendar-week",
+                                        "Week",
+                                        view.span == CalendarSpan::Week,
+                                        cx,
+                                        |this, _, cx| {
+                                            this.set_calendar_span(CalendarSpan::Week, cx)
+                                        },
+                                    )),
+                            ),
                     ),
             )
             .when_some(warning, |header, warning| {

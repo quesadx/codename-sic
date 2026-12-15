@@ -134,6 +134,8 @@ pub(super) struct Layout {
     pub(super) readable_width: bool,
     /// The right panel (Backlinks and Outline) is open; it still hides on a view tab.
     pub(super) right_panel: bool,
+    /// The drawing tab's properties inspector is shown.
+    pub(super) props_open: bool,
     /// Mouse-wheel steps glide instead of jumping.
     pub(super) smooth_scroll: bool,
 }
@@ -146,6 +148,7 @@ impl Default for Layout {
             status_bar: true,
             readable_width: true,
             right_panel: false,
+            props_open: true,
             smooth_scroll: true,
         }
     }
@@ -170,6 +173,7 @@ impl Layout {
                 ("status_bar", value) => layout.status_bar = value != "0",
                 ("readable_width", value) => layout.readable_width = value != "0",
                 ("right_panel", value) => layout.right_panel = value == "1",
+                ("props_open", value) => layout.props_open = value != "0",
                 ("smooth_scroll", value) => layout.smooth_scroll = value != "0",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
@@ -185,11 +189,12 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nsmooth_scroll={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nprops_open={}\nsmooth_scroll={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
             u8::from(self.readable_width),
             u8::from(self.right_panel),
+            u8::from(self.props_open),
             u8::from(self.smooth_scroll),
         )
     }
@@ -255,11 +260,50 @@ impl Shell {
             );
             return;
         }
+        let fits = self.panel_fits(window);
+        let was_visible = self.panel_visible() && fits;
         self.layout.right_panel = !self.layout.right_panel;
         self.layout.save(self.layout_path.as_deref());
+        let now_visible = self.panel_visible() && fits;
+        if was_visible || now_visible {
+            let seq = self.right_panel_motion.unwrap_or(0).wrapping_add(1);
+            self.right_panel_motion = Some(seq);
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(ENTER).await;
+                this.update(cx, |this, cx| {
+                    if this.right_panel_motion == Some(seq) {
+                        this.right_panel_motion = None;
+                        cx.notify();
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
         if self.panel == PanelTab::Backlinks {
             self.load_panel_backlinks(window, cx);
         }
+        cx.notify();
+    }
+
+    /// Show or hide the drawing properties inspector from its header button or
+    /// the palette. The choice persists for every drawing.
+    pub(super) fn toggle_drawing_props(&mut self, cx: &mut Context<Self>) {
+        self.layout.props_open = !self.layout.props_open;
+        let seq = self.props_motion.unwrap_or(0).wrapping_add(1);
+        self.props_motion = Some(seq);
+        self.layout.save(self.layout_path.as_deref());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(ENTER).await;
+            this.update(cx, |this, cx| {
+                if this.props_motion == Some(seq) {
+                    this.props_motion = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
         cx.notify();
     }
 
@@ -296,6 +340,7 @@ mod tests {
             status_bar: false,
             readable_width: false,
             right_panel: true,
+            props_open: false,
             smooth_scroll: false,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
@@ -305,6 +350,9 @@ mod tests {
         assert!(!Layout::parse("readable_width=0\n").readable_width);
         // The panel is opt-in: a file from before it keeps it closed.
         assert!(!Layout::parse("sidebar=1\n").right_panel);
+        // The drawing inspector is opt-out: an older file keeps it shown.
+        assert!(Layout::parse("sidebar=1\n").props_open);
+        assert!(!Layout::parse("props_open=0\n").props_open);
         // Smooth scrolling is opt-out: an older file keeps it on.
         assert!(Layout::parse("sidebar=1\n").smooth_scroll);
     }

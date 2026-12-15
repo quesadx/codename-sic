@@ -408,12 +408,45 @@ pub(super) fn view_error(
         .into_any_element()
 }
 
+/// The app's vertical hairline between full-height control sections: one pixel
+/// wide in the border colour, stretching to the full height of its flex row.
+/// Never give it a fixed short height: partial dividers are banned across the app.
+pub(super) fn divider(cx: &App) -> impl IntoElement {
+    div()
+        .flex_none()
+        .self_stretch()
+        .w(px(scale::HAIRLINE_PX))
+        .bg(cx.theme().border)
+}
+
 pub(super) fn text_button(
     id: &'static str,
     label: &'static str,
     active: bool,
     cx: &mut Context<Shell>,
     on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    text_button_sized(id, label, active, cx, on_click, false)
+}
+
+/// A text button for narrow headers such as the right panel's tabs.
+pub(super) fn compact_text_button(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+) -> AnyElement {
+    text_button_sized(id, label, active, cx, on_click, true)
+}
+
+fn text_button_sized(
+    id: &'static str,
+    label: &'static str,
+    active: bool,
+    cx: &mut Context<Shell>,
+    on_click: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
+    compact: bool,
 ) -> AnyElement {
     let theme = cx.theme();
     let active_background = theme.list_active;
@@ -428,7 +461,8 @@ pub(super) fn text_button(
         .flex()
         .items_center()
         .h(rems(scale::ROW))
-        .px_2()
+        .when(compact, |button| button.px_1())
+        .when(!compact, |button| button.px_2())
         .cursor_pointer()
         .text_sm()
         .when(active, move |button| {

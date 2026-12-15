@@ -27,6 +27,7 @@ use gpui_kit::{
 use image::ImageEncoder as _;
 
 use super::drawing_tiles::{self, Tile, TileCache, TileKey};
+use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 
 /// Wait after the last change before the drawing is written.
@@ -272,33 +273,183 @@ fn ink_hex(color: Hsla) -> String {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn prop_button(
-    cx: &Context<Shell>,
-    id: &'static str,
-    label: &'static str,
+/// One cell of a `segment` control: an icon or short label, a matching
+/// tooltip and accessibility label, and the editor change it commits.
+struct SegmentItem {
+    id: String,
+    label: String,
     selected: bool,
-    accent: Hsla,
-    border: Hsla,
-    popover: Hsla,
-    hover_bg: Hsla,
-    run: impl Fn(&mut Editor) + 'static,
-) -> impl IntoElement {
+    content: AnyElement,
+    run: Box<dyn Fn(&mut Editor)>,
+}
+
+impl SegmentItem {
+    fn icon(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        icon: Icon,
+        selected: bool,
+        run: impl Fn(&mut Editor) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            content: icon.size(rems(scale::ICON)).into_any_element(),
+            run: Box::new(run),
+        }
+    }
+
+    fn text(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        text: &'static str,
+        selected: bool,
+        run: impl Fn(&mut Editor) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            content: div().whitespace_nowrap().child(text).into_any_element(),
+            run: Box::new(run),
+        }
+    }
+
+    fn custom(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        content: AnyElement,
+        selected: bool,
+        run: impl Fn(&mut Editor) + 'static,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            selected,
+            content,
+            run: Box::new(run),
+        }
+    }
+}
+
+/// A row of equal cells sharing one outer hairline and no inner borders.
+fn segment(cx: &Context<Shell>, id: &'static str, items: Vec<SegmentItem>) -> impl IntoElement {
+    let border = cx.theme().border;
     div()
         .id(id)
         .test_support()
-        .role(Role::Button)
-        .aria_label(label)
-        .px_1()
-        .py_0p5()
+        .flex()
+        .w_full()
         .border_1()
-        .border_color(if selected { accent } else { border })
-        .bg(if selected { hover_bg } else { popover })
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-            this.drawing_command(|ed| run(ed), window, cx);
+        .border_color(border)
+        .children(items.into_iter().map(move |item| {
+            let SegmentItem {
+                id,
+                label,
+                selected,
+                content,
+                run,
+            } = item;
+            let aria = label.clone();
+            Button::new(id)
+                .ghost()
+                .small()
+                .selected(selected)
+                .tooltip(label)
+                .accessibility_label(aria)
+                .flex_1()
+                .px_0()
+                .justify_center()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.drawing_command(|ed| run(ed), window, cx);
+                }))
+                .child(content)
+                .into_any_element()
         }))
-        .child(label)
+}
+
+fn width_icon(index: u8, color: Hsla) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .w(rems(scale::X4))
+                .h(px(1.0 + f32::from(index) * 1.5))
+                .bg(color),
+        )
+        .into_any_element()
+}
+
+fn dash_icon(dash: Dash, color: Hsla) -> AnyElement {
+    let row = div().flex().items_center().justify_center();
+    match dash {
+        Dash::Solid => row
+            .child(div().w(rems(scale::X4)).h(px(1.5)).bg(color))
+            .into_any_element(),
+        Dash::Dashed => row
+            .gap(px(2.))
+            .children((0..3).map(|_| div().w(px(4.)).h(px(1.5)).bg(color)))
+            .into_any_element(),
+        Dash::Dotted => row
+            .gap(px(2.))
+            .children((0..3).map(|_| div().size(px(2.)).bg(color)))
+            .into_any_element(),
+    }
+}
+
+fn props_toggle_button(cx: &Context<Shell>, open: bool) -> Button {
+    Button::new("drawing-props-toggle")
+        .ghost()
+        .small()
+        .icon(Icon::new(if open {
+            IconName::PanelLeftClose
+        } else {
+            IconName::PanelLeftOpen
+        }))
+        .tooltip(if open {
+            "Hide properties"
+        } else {
+            "Show properties"
+        })
+        .accessibility_label(if open {
+            "Hide drawing properties"
+        } else {
+            "Show drawing properties"
+        })
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.toggle_drawing_props(cx);
+            window.focus(&this.focus, cx);
+        }))
+}
+
+fn tool_name(tool: Tool) -> &'static str {
+    match tool {
+        Tool::Select => "Select",
+        Tool::Hand => "Hand",
+        Tool::Eraser => "Eraser",
+        Tool::Rect => "Rectangle",
+        Tool::Diamond => "Diamond",
+        Tool::Ellipse => "Ellipse",
+        Tool::Line => "Line",
+        Tool::Arrow => "Arrow",
+        Tool::Pen => "Pen",
+        Tool::Text => "Text",
+    }
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Rect => "Rectangle",
+        Kind::Ellipse => "Ellipse",
+        Kind::Diamond => "Diamond",
+        Kind::Line => "Line",
+        Kind::Arrow => "Arrow",
+        Kind::Path => "Pen",
+        Kind::Text => "Text",
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -419,11 +570,16 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.select_tab(index);
+        // Opening a drawing settles its inspector in the remembered state; only
+        // the button or palette toggle animates it.
+        self.props_motion = None;
         if self
             .drawing_at(index)
             .is_some_and(|tab| matches!(tab.body, DrawingBody::Loading))
         {
             self.start_drawing_load(index, window, cx);
+        } else {
+            self.sync_drawing_slider(window, cx);
         }
         window.focus(&self.focus, cx);
         cx.notify();
@@ -447,7 +603,7 @@ impl Shell {
             cx,
             move || vault.read_note(&read_path),
             |_| true,
-            move |shell, result, _, cx| {
+            move |shell, result, window, cx| {
                 let Some(at) = shell.drawing_index(&path) else {
                     return;
                 };
@@ -455,6 +611,9 @@ impl Shell {
                     && tab.load_id == load_id
                 {
                     tab.set_loaded(result);
+                }
+                if shell.selected == Some(at) {
+                    shell.sync_drawing_slider(window, cx);
                 }
                 cx.notify();
             },
@@ -803,7 +962,7 @@ impl Shell {
     // ---- outside changes ----------------------------------------------------
 
     /// The watcher saw files change: follow the disk for clean drawings, flag the rest.
-    pub(super) fn refresh_open_drawings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_open_drawings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
@@ -830,16 +989,22 @@ impl Shell {
                 tab.set_loaded(Ok(disk));
             }
         }
+        if self.drawing_selected() {
+            self.sync_drawing_slider(window, cx);
+        }
         cx.notify();
     }
 
-    fn reload_drawing(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn reload_drawing(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
         if let Some(tab) = self.drawing_at_mut(index) {
             let result = vault.read_note(&tab.path);
             tab.set_loaded(result);
+        }
+        if self.selected == Some(index) {
+            self.sync_drawing_slider(window, cx);
         }
         cx.notify();
     }
@@ -1321,9 +1486,70 @@ impl Shell {
         cx.notify();
     }
 
+    /// The one opacity slider shared by open drawings, kept in step with the
+    /// active drawing's style by the properties panel.
+    pub(super) fn drawing_opacity_slider(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<SliderState>, Subscription) {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(10.)
+                .default_value(100.)
+        });
+        let events = cx.subscribe_in(
+            &slider,
+            window,
+            |shell, _, event: &SliderEvent, window, cx| {
+                let SliderEvent::Change(SliderValue::Single(value)) = event else {
+                    return;
+                };
+                let opacity = ((*value).round().clamp(0., 100.) as u8) / 10 * 10;
+                let changed = if let Some(open) = shell.selected_open() {
+                    if open.editor.style.opacity == opacity {
+                        false
+                    } else {
+                        open.editor.set_opacity(opacity);
+                        true
+                    }
+                } else {
+                    false
+                };
+                if changed {
+                    shell.drawing_changed(window, cx);
+                    cx.notify();
+                }
+            },
+        );
+        (slider, events)
+    }
+
+    /// Keep the shared opacity slider on the active drawing's style value.
+    pub(super) fn sync_drawing_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let opacity = self
+            .selected
+            .and_then(|index| self.drawing_at(index))
+            .and_then(DrawingTab::open)
+            .map(|open| f32::from(open.editor.style.opacity));
+        let Some(opacity) = opacity else {
+            return;
+        };
+        if (self.opacity_slider.read(cx).value().end() - opacity).abs() > 0.01 {
+            self.opacity_slider.update(cx, |state, cx| {
+                state.set_value(opacity, window, cx);
+            });
+        }
+    }
+
     // ---- view ---------------------------------------------------------------
 
-    pub(super) fn drawing_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn drawing_content(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let Some(tab) = self.selected.and_then(|index| self.drawing_at(index)) else {
@@ -1343,7 +1569,6 @@ impl Shell {
             }
             DrawingBody::Open(open) => open,
         };
-        let _ = window;
         let editor = &open.editor;
         let foreground = theme.foreground;
         let background = theme.background;
@@ -1421,13 +1646,6 @@ impl Shell {
                     this.drawing_command(run, window, cx);
                 }))
         };
-        let divider = || {
-            div()
-                .w(px(scale::HAIRLINE_PX))
-                .h(rems(scale::X4))
-                .bg(border)
-        };
-
         let toolbar = div()
             .id("drawing-tools")
             .test_support()
@@ -1440,101 +1658,112 @@ impl Shell {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .p_1()
                     .bg(popover)
                     .border_1()
                     .border_color(border)
-                    .child(tool_button(
-                        "tool-select",
-                        "icons/mouse-pointer-2.svg",
-                        "Select (V)",
-                        Tool::Select,
-                    ))
-                    .child(tool_button(
-                        "tool-hand",
-                        "icons/hand.svg",
-                        "Hand (H)",
-                        Tool::Hand,
-                    ))
-                    .child(tool_button(
-                        "tool-eraser",
-                        "icons/eraser.svg",
-                        "Eraser (E)",
-                        Tool::Eraser,
-                    ))
-                    .child(tool_button(
-                        "tool-rect",
-                        "icons/square.svg",
-                        "Rectangle (R)",
-                        Tool::Rect,
-                    ))
-                    .child(tool_button(
-                        "tool-diamond",
-                        "icons/diamond.svg",
-                        "Diamond (D)",
-                        Tool::Diamond,
-                    ))
-                    .child(tool_button(
-                        "tool-ellipse",
-                        "icons/circle.svg",
-                        "Ellipse (O)",
-                        Tool::Ellipse,
-                    ))
-                    .child(tool_button(
-                        "tool-arrow",
-                        "icons/move-up-right.svg",
-                        "Arrow (A)",
-                        Tool::Arrow,
-                    ))
-                    .child(tool_button(
-                        "tool-line",
-                        "icons/minus.svg",
-                        "Line (L)",
-                        Tool::Line,
-                    ))
-                    .child(tool_button(
-                        "tool-pen",
-                        "icons/pencil.svg",
-                        "Pen (P)",
-                        Tool::Pen,
-                    ))
-                    .child(tool_button(
-                        "tool-text",
-                        "icons/type.svg",
-                        "Text (T)",
-                        Tool::Text,
-                    ))
-                    .child(divider())
-                    .child(action_button(
-                        "drawing-undo",
-                        "icons/undo-2.svg",
-                        "Undo (Ctrl+Z)",
-                        editor.doc.can_undo(),
-                        Editor::undo,
-                    ))
-                    .child(action_button(
-                        "drawing-redo",
-                        "icons/redo-2.svg",
-                        "Redo (Ctrl+Shift+Z)",
-                        editor.doc.can_redo(),
-                        Editor::redo,
-                    ))
-                    .child(action_button(
-                        "drawing-duplicate",
-                        "icons/copy.svg",
-                        "Duplicate (Ctrl+D)",
-                        !editor.selection.is_empty(),
-                        Editor::duplicate_selected,
-                    ))
-                    .child(action_button(
-                        "drawing-delete",
-                        "icons/trash.svg",
-                        "Delete (Delete)",
-                        !editor.selection.is_empty(),
-                        Editor::delete_selected,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .child(tool_button(
+                                "tool-select",
+                                "icons/mouse-pointer-2.svg",
+                                "Select (V)",
+                                Tool::Select,
+                            ))
+                            .child(tool_button(
+                                "tool-hand",
+                                "icons/hand.svg",
+                                "Hand (H)",
+                                Tool::Hand,
+                            ))
+                            .child(tool_button(
+                                "tool-eraser",
+                                "icons/eraser.svg",
+                                "Eraser (E)",
+                                Tool::Eraser,
+                            ))
+                            .child(tool_button(
+                                "tool-rect",
+                                "icons/square.svg",
+                                "Rectangle (R)",
+                                Tool::Rect,
+                            ))
+                            .child(tool_button(
+                                "tool-diamond",
+                                "icons/diamond.svg",
+                                "Diamond (D)",
+                                Tool::Diamond,
+                            ))
+                            .child(tool_button(
+                                "tool-ellipse",
+                                "icons/circle.svg",
+                                "Ellipse (O)",
+                                Tool::Ellipse,
+                            ))
+                            .child(tool_button(
+                                "tool-arrow",
+                                "icons/move-up-right.svg",
+                                "Arrow (A)",
+                                Tool::Arrow,
+                            ))
+                            .child(tool_button(
+                                "tool-line",
+                                "icons/minus.svg",
+                                "Line (L)",
+                                Tool::Line,
+                            ))
+                            .child(tool_button(
+                                "tool-pen",
+                                "icons/pencil.svg",
+                                "Pen (P)",
+                                Tool::Pen,
+                            ))
+                            .child(tool_button(
+                                "tool-text",
+                                "icons/type.svg",
+                                "Text (T)",
+                                Tool::Text,
+                            )),
+                    )
+                    .child(divider(cx))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .p_1()
+                            .child(action_button(
+                                "drawing-undo",
+                                "icons/undo-2.svg",
+                                "Undo (Ctrl+Z)",
+                                editor.doc.can_undo(),
+                                Editor::undo,
+                            ))
+                            .child(action_button(
+                                "drawing-redo",
+                                "icons/redo-2.svg",
+                                "Redo (Ctrl+Shift+Z)",
+                                editor.doc.can_redo(),
+                                Editor::redo,
+                            ))
+                            .child(action_button(
+                                "drawing-duplicate",
+                                "icons/copy.svg",
+                                "Duplicate (Ctrl+D)",
+                                !editor.selection.is_empty(),
+                                Editor::duplicate_selected,
+                            ))
+                            .child(action_button(
+                                "drawing-delete",
+                                "icons/trash.svg",
+                                "Delete (Delete)",
+                                !editor.selection.is_empty(),
+                                Editor::delete_selected,
+                            )),
+                    ),
             );
 
         let selected: Vec<&Element> = editor
@@ -1552,66 +1781,6 @@ impl Shell {
             || selected
                 .iter()
                 .any(|e| e.kind == Kind::Text || e.has_label());
-        let swatch = |prefix: &'static str, index: u8, selected: bool, run: fn(&mut Editor, u8)| {
-            let color = color_of(index, foreground);
-            div()
-                .id(format!("{prefix}-{index}"))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(format!("Colour {}", index + 1))
-                .size(rems(scale::X4))
-                .bg(color)
-                .border_1()
-                .border_color(if selected { accent } else { border })
-                .when(selected, |swatch| swatch.border_2())
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.drawing_command(move |ed| run(ed, index), window, cx);
-                }))
-        };
-        let color_swatch = |index: u8| {
-            swatch(
-                "color",
-                index,
-                editor.style.color == index,
-                Editor::set_color,
-            )
-        };
-        let bg_swatch = |index: u8| {
-            let selected = editor.style.bg == Some(index);
-            swatch("bg", index, selected, Editor::set_bg)
-        };
-        let size_button = |index: u8, label: &'static str| {
-            let selected = editor.style.size == index;
-            div()
-                .id(format!("size-{index}"))
-                .test_support()
-                .role(Role::Button)
-                .aria_label(label)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(rems(scale::X6))
-                .cursor_pointer()
-                .when(selected, |button| button.bg(hover_bg))
-                .hover(move |button| button.bg(hover_bg))
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.drawing_command(move |ed| ed.set_size(index), window, cx);
-                }))
-                .child(
-                    div()
-                        .w(rems(scale::X4))
-                        .h(px(1.0 + f32::from(index) * 1.5))
-                        .bg(foreground),
-                )
-        };
-        macro_rules! prop {
-            ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
-                prop_button(
-                    cx, $id, $label, $sel, accent, border, popover, hover_bg, $run,
-                )
-            };
-        }
         macro_rules! exp {
             ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
                 export_button(
@@ -1619,428 +1788,573 @@ impl Shell {
                 )
             };
         }
-        let section = |title: &'static str, body: AnyElement| {
+
+        let swatch = |prefix: &'static str,
+                      index: u8,
+                      label: &'static str,
+                      selected: bool,
+                      run: fn(&mut Editor, u8)| {
+            let color = color_of(index, foreground);
+            let name = if index == TRANSPARENT {
+                format!("{label}, transparent")
+            } else {
+                format!("{label} {}", index + 1)
+            };
+            Button::new(format!("{prefix}-{index}"))
+                .ghost()
+                .small()
+                .selected(selected)
+                .tooltip(name.clone())
+                .accessibility_label(name)
+                .p_0()
+                .size(rems(scale::X6))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.drawing_command(move |ed| run(ed, index), window, cx);
+                }))
+                .child(
+                    div()
+                        .size(rems(scale::X4))
+                        .bg(color)
+                        .border_1()
+                        .border_color(border),
+                )
+                .into_any_element()
+        };
+        let color_rows = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children((0..2).map(|row| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children((0..7).map(|col| {
+                        let index = (row * 7 + col) as u8;
+                        swatch(
+                            "color",
+                            index,
+                            "Stroke colour",
+                            editor.style.color == index,
+                            Editor::set_color,
+                        )
+                    }))
+                    .into_any_element()
+            }))
+            .into_any_element();
+        let bg_rows = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .children((0..2).map(|row| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .children((0..7).map(|col| {
+                        let index = (row * 7 + col) as u8;
+                        swatch(
+                            "bg",
+                            index,
+                            "Fill colour",
+                            editor.style.bg == Some(index),
+                            Editor::set_bg,
+                        )
+                    }))
+                    .into_any_element()
+            }))
+            .into_any_element();
+
+        let props_open = self.layout.props_open;
+        let props_motion = self.props_motion;
+        let panel_closing = !props_open && props_motion.is_some();
+        let show_panel = props_open || props_motion.is_some();
+        let title = match selected.len() {
+            0 if editor.tool == Tool::Select => "Nothing selected".to_owned(),
+            0 => tool_name(editor.tool).to_owned(),
+            1 => kind_name(selected[0].kind).to_owned(),
+            count => format!("{count} selected"),
+        };
+        let has_target = !selected.is_empty()
+            || !matches!(editor.tool, Tool::Select | Tool::Hand | Tool::Eraser);
+        let section = |children: Vec<AnyElement>| -> AnyElement {
             div()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(div().text_xs().child(title))
-                .child(body)
-        };
-
-        let mut panel = div()
-            .id("drawing-props")
-            .test_support()
-            .absolute()
-            .top(rems(scale::X18))
-            .left(rems(scale::X2))
-            .w(rems(scale::X32 * 2.0))
-            .bottom(rems(scale::X2))
-            .overflow_y_scroll()
-            .occlude()
-            .p_2()
-            .bg(popover)
-            .border_1()
-            .border_color(border)
-            .flex()
-            .flex_col()
-            .gap_2();
-
-        // Stroke
-        panel = panel.child(section(
-            "Stroke",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .children((0..PALETTE.len() as u8).map(color_swatch))
-                .into_any_element(),
-        ));
-        // Background
-        if any_boxy {
-            panel = panel.child(section(
-                "Background",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .children((0..PALETTE.len() as u8).map(bg_swatch))
-                    .into_any_element(),
-            ));
-        }
-        panel = panel.child(section(
-            "Fill",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .child(prop!("drawing-fill", "Fill", editor.style.fill, |ed| ed
-                    .toggle_fill(),))
-                .child(prop!("fill-none", "None", !editor.style.fill, |ed| {
-                    ed.set_fill(false)
-                }))
-                .child(prop!(
-                    "fill-solid",
-                    "Solid",
-                    editor.style.fill && editor.style.fill_style.is_none(),
-                    |ed| ed.set_fill_style(None),
-                ))
-                .child(prop!(
-                    "fill-hatch",
-                    "Hatch",
-                    editor.style.fill_style == Some(FillStyle::Hatch),
-                    |ed| ed.set_fill_style(Some(FillStyle::Hatch)),
-                ))
-                .child(prop!(
-                    "fill-cross",
-                    "Cross",
-                    editor.style.fill_style == Some(FillStyle::CrossHatch),
-                    |ed| ed.set_fill_style(Some(FillStyle::CrossHatch)),
-                ))
-                .into_any_element(),
-        ));
-        // Width
-        panel = panel.child(section(
-            "Width",
-            div()
-                .flex()
-                .items_center()
                 .gap_2()
-                .child(size_button(0, "Thin"))
-                .child(size_button(1, "Medium"))
-                .child(size_button(2, "Thick"))
-                .into_any_element(),
-        ));
-        // Stroke style
-        if editor.tool != Tool::Text || selected.iter().any(|e| e.kind != Kind::Text) {
-            panel = panel.child(section(
-                "Style",
+                .px_3()
+                .py_2()
+                .children(children)
+                .into_any_element()
+        };
+        let mut sections: Vec<AnyElement> = Vec::new();
+
+        if has_target {
+            let width_segment = segment(
+                cx,
+                "width-segment",
+                (0..3u8)
+                    .map(|index| {
+                        let label = match index {
+                            0 => "Thin",
+                            1 => "Medium",
+                            _ => "Thick",
+                        };
+                        SegmentItem::custom(
+                            format!("size-{index}"),
+                            label,
+                            width_icon(index, foreground),
+                            editor.style.size == index,
+                            move |ed| ed.set_size(index),
+                        )
+                    })
+                    .collect(),
+            );
+            let dash_segment = segment(
+                cx,
+                "dash-segment",
+                [Dash::Solid, Dash::Dashed, Dash::Dotted]
+                    .into_iter()
+                    .map(|dash| {
+                        let (id, label) = match dash {
+                            Dash::Solid => ("dash-solid", "Solid"),
+                            Dash::Dashed => ("dash-dashed", "Dashed"),
+                            Dash::Dotted => ("dash-dotted", "Dotted"),
+                        };
+                        SegmentItem::custom(
+                            id,
+                            label,
+                            dash_icon(dash, foreground),
+                            editor.style.dash == dash,
+                            move |ed| ed.set_dash(dash),
+                        )
+                    })
+                    .collect(),
+            );
+            sections.push(section(vec![
+                color_rows,
                 div()
                     .flex()
-                    .gap_1()
-                    .child(prop!(
-                        "dash-solid",
-                        "Solid",
-                        editor.style.dash == Dash::Solid,
-                        |ed| ed.set_dash(Dash::Solid),
-                    ))
-                    .child(prop!(
-                        "dash-dashed",
-                        "Dashed",
-                        editor.style.dash == Dash::Dashed,
-                        |ed| ed.set_dash(Dash::Dashed),
-                    ))
-                    .child(prop!(
-                        "dash-dotted",
-                        "Dotted",
-                        editor.style.dash == Dash::Dotted,
-                        |ed| ed.set_dash(Dash::Dotted),
-                    ))
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().child(width_segment))
+                    .child(div().flex_1().child(dash_segment))
                     .into_any_element(),
-            ));
+            ]));
         }
-        // Opacity
-        panel = panel.child(section(
-            "Opacity",
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_1()
-                .children((0..=10u8).map(|step| {
-                    let value = step * 10;
-                    let label: &'static str = match value {
-                        0 => "0",
-                        10 => "10",
-                        20 => "20",
-                        30 => "30",
-                        40 => "40",
-                        50 => "50",
-                        60 => "60",
-                        70 => "70",
-                        80 => "80",
-                        90 => "90",
-                        _ => "100",
-                    };
-                    prop!(
-                        match value {
-                            0 => "opacity-0",
-                            10 => "opacity-10",
-                            20 => "opacity-20",
-                            30 => "opacity-30",
-                            40 => "opacity-40",
-                            50 => "opacity-50",
-                            60 => "opacity-60",
-                            70 => "opacity-70",
-                            80 => "opacity-80",
-                            90 => "opacity-90",
-                            _ => "opacity-100",
-                        },
-                        label,
-                        editor.style.opacity == value,
-                        move |ed| ed.set_opacity(value),
-                    )
-                    .into_any_element()
-                }))
-                .into_any_element(),
-        ));
-        // Edges
+
         if any_boxy {
-            panel = panel.child(section(
-                "Edges",
+            let fill_segment = segment(
+                cx,
+                "fill-segment",
+                vec![
+                    SegmentItem::icon(
+                        "fill-none",
+                        "None",
+                        Icon::default().path("icons/square-slash.svg"),
+                        !editor.style.fill && editor.style.fill_style.is_none(),
+                        |ed| ed.set_fill(false),
+                    ),
+                    SegmentItem::icon(
+                        "fill-solid",
+                        "Solid",
+                        Icon::default().path("icons/square.svg"),
+                        editor.style.fill && editor.style.fill_style.is_none(),
+                        |ed| {
+                            ed.set_fill(true);
+                            ed.set_fill_style(None);
+                        },
+                    ),
+                    SegmentItem::icon(
+                        "fill-hatch",
+                        "Hatch",
+                        Icon::default().path("icons/slash.svg"),
+                        editor.style.fill && editor.style.fill_style == Some(FillStyle::Hatch),
+                        |ed| {
+                            ed.set_fill(true);
+                            ed.set_fill_style(Some(FillStyle::Hatch));
+                        },
+                    ),
+                    SegmentItem::icon(
+                        "fill-cross",
+                        "Cross",
+                        Icon::default().path("icons/grid-2x2.svg"),
+                        editor.style.fill && editor.style.fill_style == Some(FillStyle::CrossHatch),
+                        |ed| {
+                            ed.set_fill(true);
+                            ed.set_fill_style(Some(FillStyle::CrossHatch));
+                        },
+                    ),
+                ],
+            );
+            sections.push(section(vec![
+                bg_rows,
                 div()
                     .flex()
-                    .gap_1()
-                    .child(prop!("edges-sharp", "Sharp", !editor.style.round, |ed| ed
-                        .set_round(false),))
-                    .child(prop!("edges-round", "Round", editor.style.round, |ed| ed
-                        .set_round(true),))
+                    .flex_col()
+                    .child(fill_segment)
                     .into_any_element(),
-            ));
+            ]));
         }
-        // Arrowheads
+
+        if any_boxy {
+            let shape_segment = segment(
+                cx,
+                "shape-segment",
+                vec![
+                    SegmentItem::icon(
+                        "edges-sharp",
+                        "Sharp",
+                        Icon::default().path("icons/square.svg"),
+                        !editor.style.round,
+                        |ed| ed.set_round(false),
+                    ),
+                    SegmentItem::icon(
+                        "edges-round",
+                        "Round",
+                        Icon::default().path("icons/square-round-corner.svg"),
+                        editor.style.round,
+                        |ed| ed.set_round(true),
+                    ),
+                ],
+            );
+            sections.push(section(vec![shape_segment.into_any_element()]));
+        }
+
         if any_arrow {
-            let head_label = |h: ArrowHead| match h {
+            let type_segment = segment(
+                cx,
+                "arrow-segment",
+                vec![
+                    SegmentItem::icon(
+                        "arrow-straight",
+                        "Straight",
+                        Icon::default().path("icons/move-up-right.svg"),
+                        editor.style.arrow_type == app_draw::ArrowType::Straight,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Straight),
+                    ),
+                    SegmentItem::icon(
+                        "arrow-curved",
+                        "Curved",
+                        Icon::default().path("icons/spline.svg"),
+                        editor.style.arrow_type == app_draw::ArrowType::Curved,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Curved),
+                    ),
+                    SegmentItem::icon(
+                        "arrow-elbow",
+                        "Elbow",
+                        Icon::default().path("icons/corner-down-right.svg"),
+                        editor.style.arrow_type == app_draw::ArrowType::Elbow,
+                        |ed| ed.set_arrow_type(app_draw::ArrowType::Elbow),
+                    ),
+                ],
+            );
+            let head_label = |head: ArrowHead| match head {
                 ArrowHead::None => "None",
                 ArrowHead::Arrow => "Arrow",
                 ArrowHead::Triangle => "Triangle",
                 ArrowHead::Dot => "Dot",
                 ArrowHead::Bar => "Bar",
             };
-            let head_ids = |start: bool| -> [(&'static str, ArrowHead); 5] {
-                if start {
-                    [
-                        ("head-start-none", ArrowHead::None),
-                        ("head-start-arrow", ArrowHead::Arrow),
-                        ("head-start-triangle", ArrowHead::Triangle),
-                        ("head-start-dot", ArrowHead::Dot),
-                        ("head-start-bar", ArrowHead::Bar),
-                    ]
-                } else {
-                    [
-                        ("head-end-none", ArrowHead::None),
-                        ("head-end-arrow", ArrowHead::Arrow),
-                        ("head-end-triangle", ArrowHead::Triangle),
-                        ("head-end-dot", ArrowHead::Dot),
-                        ("head-end-bar", ArrowHead::Bar),
-                    ]
-                }
+            let head_key = |head: ArrowHead| match head {
+                ArrowHead::None => "none",
+                ArrowHead::Arrow => "arrow",
+                ArrowHead::Triangle => "triangle",
+                ArrowHead::Dot => "dot",
+                ArrowHead::Bar => "bar",
             };
-            let current = |start: bool| {
-                if start {
-                    editor.style.head_start.unwrap_or(ArrowHead::None)
-                } else {
-                    editor.style.head_end.unwrap_or(ArrowHead::Arrow)
-                }
+            let head_icon = |head: ArrowHead| match head {
+                ArrowHead::None => Icon::new(IconName::Ban),
+                ArrowHead::Arrow => Icon::new(IconName::ChevronRight),
+                ArrowHead::Triangle => Icon::default().path("icons/triangle-right.svg"),
+                ArrowHead::Dot => Icon::default().path("icons/circle-small.svg"),
+                ArrowHead::Bar => Icon::new(IconName::Minus)
+                    .rotate(gpui_kit::radians(std::f32::consts::FRAC_PI_2)),
             };
-            let mut arrow_box =
+            let head_row = |label: &'static str, id: &'static str, start: bool| -> AnyElement {
+                let items = [
+                    ArrowHead::None,
+                    ArrowHead::Arrow,
+                    ArrowHead::Triangle,
+                    ArrowHead::Dot,
+                    ArrowHead::Bar,
+                ]
+                .into_iter()
+                .map(|head| {
+                    let current = if start {
+                        editor.style.head_start.unwrap_or(ArrowHead::None)
+                    } else {
+                        editor.style.head_end.unwrap_or(ArrowHead::Arrow)
+                    };
+                    SegmentItem::icon(
+                        format!(
+                            "head-{}-{}",
+                            if start { "start" } else { "end" },
+                            head_key(head)
+                        ),
+                        format!("{label} head: {}", head_label(head)),
+                        head_icon(head),
+                        current == head,
+                        move |ed| ed.set_head(start, head),
+                    )
+                })
+                .collect();
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(div().text_xs().child("Start"))
-                    .child(div().flex().flex_wrap().gap_1().children(
-                        head_ids(true).into_iter().map(|(id, head)| {
-                            prop!(id, head_label(head), current(true) == head, move |ed| {
-                                ed.set_head(true, head)
-                            })
-                            .into_any_element()
-                        }),
-                    ))
-                    .child(div().text_xs().child("End"))
-                    .child(div().flex().flex_wrap().gap_1().children(
-                        head_ids(false).into_iter().map(|(id, head)| {
-                            prop!(id, head_label(head), current(false) == head, move |ed| {
-                                ed.set_head(false, head)
-                            })
-                            .into_any_element()
-                        }),
-                    ));
-            panel = panel.child(section(
-                "Arrow type",
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(prop!(
-                        "arrow-straight",
-                        "Straight",
-                        editor.style.arrow_type == app_draw::ArrowType::Straight,
-                        |ed| ed.set_arrow_type(app_draw::ArrowType::Straight),
-                    ))
-                    .child(prop!(
-                        "arrow-curved",
-                        "Curved",
-                        editor.style.arrow_type == app_draw::ArrowType::Curved,
-                        |ed| ed.set_arrow_type(app_draw::ArrowType::Curved),
-                    ))
-                    .child(prop!(
-                        "arrow-elbow",
-                        "Elbow",
-                        editor.style.arrow_type == app_draw::ArrowType::Elbow,
-                        |ed| ed.set_arrow_type(app_draw::ArrowType::Elbow),
-                    ))
-                    .into_any_element(),
-            ));
-            panel = panel.child(section("Arrowheads", {
-                let _ = &mut arrow_box;
-                arrow_box.into_any_element()
-            }));
-        }
-        // Text
-        if any_text {
-            panel = panel.child(section(
-                "Text",
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
+                    .items_center()
+                    .gap_2()
                     .child(
                         div()
-                            .flex()
-                            .gap_1()
-                            .child(prop!(
-                                "font-sans",
-                                "Sans",
-                                editor.style.font_family.is_none(),
-                                |ed| ed.set_font_family(FontFamily::Sans),
-                            ))
-                            .child(prop!(
-                                "font-mono",
-                                "Mono",
-                                editor.style.font_family == Some(FontFamily::Mono),
-                                |ed| ed.set_font_family(FontFamily::Mono),
-                            ))
-                            .child(prop!(
-                                "font-serif",
-                                "Serif",
-                                editor.style.font_family == Some(FontFamily::Serif),
-                                |ed| ed.set_font_family(FontFamily::Serif),
-                            )),
+                            .w(rems(scale::X8))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(label),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(prop!(
-                                "text-size-0",
-                                "S",
-                                editor.style.text_size.is_none_or(|s| s == 0),
-                                |ed| ed.set_text_size(0),
-                            ))
-                            .child(prop!(
-                                "text-size-1",
-                                "M",
-                                editor.style.text_size == Some(1),
-                                |ed| ed.set_text_size(1),
-                            ))
-                            .child(prop!(
-                                "text-size-2",
-                                "L",
-                                editor.style.text_size == Some(2),
-                                |ed| ed.set_text_size(2),
-                            ))
-                            .child(prop!(
-                                "text-size-3",
-                                "XL",
-                                editor.style.text_size == Some(3),
-                                |ed| ed.set_text_size(3),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap_1()
-                            .child(prop!(
-                                "text-align-left",
-                                "Left",
-                                editor.style.text_align == Some(DrawAlign::Left),
-                                |ed| ed.set_text_align(DrawAlign::Left),
-                            ))
-                            .child(prop!(
-                                "text-align-center",
-                                "Centre",
-                                editor.style.text_align == Some(DrawAlign::Center),
-                                |ed| ed.set_text_align(DrawAlign::Center),
-                            ))
-                            .child(prop!(
-                                "text-align-right",
-                                "Right",
-                                editor.style.text_align == Some(DrawAlign::Right),
-                                |ed| ed.set_text_align(DrawAlign::Right),
-                            )),
-                    )
-                    .into_any_element(),
-            ));
-        }
-        // Layers, align, group: only with a selection.
-        if !selected.is_empty() {
-            panel = panel.child(section(
-                "Layers",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(prop!("layer-front", "Front", false, |ed| ed.restack(true)))
-                    .child(prop!("layer-forward", "Forward", false, |ed| ed
-                        .restack_step(true)))
-                    .child(prop!("layer-back", "Back", false, |ed| ed.restack(false)))
-                    .child(prop!("layer-backward", "Backward", false, |ed| ed
-                        .restack_step(false)))
-                    .into_any_element(),
-            ));
-        }
-        if selected.len() >= 2 {
-            panel = panel.child(section(
-                "Align",
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_1()
-                    .child(prop!("align-left", "Left", false, |ed| {
-                        ed.align(Align::Left)
-                    }))
-                    .child(prop!("align-center-x", "Centre", false, |ed| {
-                        ed.align(Align::CenterX)
-                    }))
-                    .child(prop!("align-right-edge", "Right", false, |ed| {
-                        ed.align(Align::Right)
-                    }))
-                    .child(prop!("align-top", "Top", false, |ed| {
-                        ed.align(Align::Top)
-                    }))
-                    .child(prop!("align-middle", "Middle", false, |ed| {
-                        ed.align(Align::CenterY)
-                    }))
-                    .child(prop!("align-bottom", "Bottom", false, |ed| {
-                        ed.align(Align::Bottom)
-                    }))
-                    .when(selected.len() >= 3, |row| {
-                        row.child(prop!("distribute-h", "Distribute H", false, |ed| {
-                            ed.distribute(true)
-                        }))
-                        .child(prop!(
-                            "distribute-v",
-                            "Distribute V",
-                            false,
-                            |ed| { ed.distribute(false) }
-                        ))
-                    })
-                    .into_any_element(),
-            ));
-            panel = panel.child(section(
-                "Group",
-                div()
-                    .flex()
-                    .gap_1()
-                    .child(prop!("group-selected", "Group", false, |ed| {
-                        ed.group_selected()
-                    }))
-                    .child(prop!("ungroup-selected", "Ungroup", false, |ed| {
-                        ed.ungroup_selected()
-                    }))
-                    .into_any_element(),
-            ));
+                    .child(div().flex_1().child(segment(cx, id, items)))
+                    .into_any_element()
+            };
+            sections.push(section(vec![
+                type_segment.into_any_element(),
+                head_row("Start", "head-start-segment", true),
+                head_row("End", "head-end-segment", false),
+            ]));
         }
 
+        if any_text {
+            let font_segment = segment(
+                cx,
+                "font-segment",
+                vec![
+                    SegmentItem::text(
+                        "font-sans",
+                        "Sans",
+                        "Sans",
+                        editor.style.font_family.is_none(),
+                        |ed| ed.set_font_family(FontFamily::Sans),
+                    ),
+                    SegmentItem::text(
+                        "font-mono",
+                        "Mono",
+                        "Mono",
+                        editor.style.font_family == Some(FontFamily::Mono),
+                        |ed| ed.set_font_family(FontFamily::Mono),
+                    ),
+                    SegmentItem::text(
+                        "font-serif",
+                        "Serif",
+                        "Serif",
+                        editor.style.font_family == Some(FontFamily::Serif),
+                        |ed| ed.set_font_family(FontFamily::Serif),
+                    ),
+                ],
+            );
+            let size_segment = segment(
+                cx,
+                "text-size-segment",
+                vec![
+                    SegmentItem::text(
+                        "text-size-0",
+                        "Small",
+                        "S",
+                        editor.style.text_size.is_none_or(|size| size == 0),
+                        |ed| ed.set_text_size(0),
+                    ),
+                    SegmentItem::text(
+                        "text-size-1",
+                        "Medium",
+                        "M",
+                        editor.style.text_size == Some(1),
+                        |ed| ed.set_text_size(1),
+                    ),
+                    SegmentItem::text(
+                        "text-size-2",
+                        "Large",
+                        "L",
+                        editor.style.text_size == Some(2),
+                        |ed| ed.set_text_size(2),
+                    ),
+                    SegmentItem::text(
+                        "text-size-3",
+                        "Extra large",
+                        "XL",
+                        editor.style.text_size == Some(3),
+                        |ed| ed.set_text_size(3),
+                    ),
+                ],
+            );
+            let align_segment = segment(
+                cx,
+                "text-align-segment",
+                vec![
+                    SegmentItem::icon(
+                        "text-align-left",
+                        "Left",
+                        Icon::default().path("icons/text-align-start.svg"),
+                        editor.style.text_align == Some(DrawAlign::Left),
+                        |ed| ed.set_text_align(DrawAlign::Left),
+                    ),
+                    SegmentItem::icon(
+                        "text-align-center",
+                        "Centre",
+                        Icon::default().path("icons/text-align-center.svg"),
+                        editor.style.text_align == Some(DrawAlign::Center),
+                        |ed| ed.set_text_align(DrawAlign::Center),
+                    ),
+                    SegmentItem::icon(
+                        "text-align-right",
+                        "Right",
+                        Icon::default().path("icons/text-align-end.svg"),
+                        editor.style.text_align == Some(DrawAlign::Right),
+                        |ed| ed.set_text_align(DrawAlign::Right),
+                    ),
+                ],
+            );
+            sections.push(section(vec![
+                font_segment.into_any_element(),
+                size_segment.into_any_element(),
+                align_segment.into_any_element(),
+            ]));
+        }
+
+        if has_target {
+            let slider = Slider::new(&self.opacity_slider)
+                .w_full()
+                .bg(muted)
+                .text_color(foreground)
+                .accessibility_label("Opacity");
+            sections.push(section(vec![
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().text_xs().text_color(muted).child("Opacity"))
+                    .child(
+                        div()
+                            .id("opacity-slider")
+                            .test_support()
+                            .flex_1()
+                            .child(slider),
+                    )
+                    .into_any_element(),
+            ]));
+        }
+
+        if !selected.is_empty() {
+            let arrange_segment = segment(
+                cx,
+                "arrange-segment",
+                vec![
+                    SegmentItem::icon(
+                        "layer-front",
+                        "Bring to front",
+                        Icon::default().path("icons/bring-to-front.svg"),
+                        false,
+                        |ed| ed.restack(true),
+                    ),
+                    SegmentItem::icon(
+                        "layer-forward",
+                        "Bring forward",
+                        Icon::new(IconName::ChevronUp),
+                        false,
+                        |ed| ed.restack_step(true),
+                    ),
+                    SegmentItem::icon(
+                        "layer-backward",
+                        "Send backward",
+                        Icon::new(IconName::ChevronDown),
+                        false,
+                        |ed| ed.restack_step(false),
+                    ),
+                    SegmentItem::icon(
+                        "layer-back",
+                        "Send to back",
+                        Icon::default().path("icons/send-to-back.svg"),
+                        false,
+                        |ed| ed.restack(false),
+                    ),
+                ],
+            );
+            sections.push(section(vec![arrange_segment.into_any_element()]));
+        }
+
+        let props_panel = if show_panel {
+            let header = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .h(rems(scale::BAR))
+                .flex_shrink_0()
+                .px_3()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .id("drawing-props-title")
+                        .test_support()
+                        .min_w_0()
+                        .truncate()
+                        .text_sm()
+                        .text_color(foreground)
+                        .aria_label(title.clone())
+                        .child(title),
+                )
+                .child(props_toggle_button(cx, true));
+            let body = div()
+                .flex()
+                .flex_col()
+                .children(sections.into_iter().enumerate().map(|(index, section)| {
+                    div()
+                        .when(index > 0, |row| row.border_t_1().border_color(border))
+                        .child(section)
+                        .into_any_element()
+                }));
+            let panel = div()
+                .id("drawing-props")
+                .test_support()
+                .relative()
+                .w(rems(scale::DRAWING_PANEL))
+                .max_h(relative(1.0))
+                .overflow_y_scroll()
+                .occlude()
+                .bg(popover)
+                .border_1()
+                .border_color(border)
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(body);
+            let panel = match props_motion {
+                Some(seq) => overlay_enter(
+                    panel,
+                    ("drawing-props-enter", seq),
+                    rems(0.),
+                    rems(SETTLE_REMS),
+                    panel_closing,
+                )
+                .into_any_element(),
+                None => panel.into_any_element(),
+            };
+            div()
+                .absolute()
+                .top(rems(scale::X10))
+                .bottom(rems(scale::X2))
+                .left(rems(scale::X2))
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(panel)
+                .into_any_element()
+        } else {
+            div()
+                .absolute()
+                .top(rems(scale::X2))
+                .left(rems(scale::X2))
+                .occlude()
+                .child(props_toggle_button(cx, false))
+                .into_any_element()
+        };
         let zoom_percent = (editor.view.zoom * 100.0).round() as i32;
         let zoom_bar = div()
             .id("drawing-zoom")
@@ -2049,79 +2363,90 @@ impl Shell {
             .right(rems(scale::X2))
             .bottom(rems(scale::X2))
             .flex()
-            .items_center()
-            .p_1()
             .bg(popover)
             .border_1()
             .border_color(border)
             .child(
-                Button::new("zoom-out")
-                    .ghost()
-                    .small()
-                    .icon(Icon::default().path("icons/minus.svg"))
-                    .tooltip("Zoom out (Ctrl+-)")
-                    .accessibility_label("Zoom out")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.zoom_drawing(0.8, window, cx);
-                    })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .p_1()
+                    .child(
+                        Button::new("zoom-out")
+                            .ghost()
+                            .small()
+                            .icon(Icon::default().path("icons/minus.svg"))
+                            .tooltip("Zoom out (Ctrl+-)")
+                            .accessibility_label("Zoom out")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.zoom_drawing(0.8, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("zoom-reset")
+                            .ghost()
+                            .small()
+                            .label(format!("{zoom_percent}%"))
+                            .tooltip("Back to 100%")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                if let Some(open) = this.selected_open() {
+                                    let factor = 1.0 / open.editor.view.zoom;
+                                    let centre = open.canvas.get().map_or(Pt::default(), |b| {
+                                        Pt::new(
+                                            f32::from(b.size.width) / 2.0,
+                                            f32::from(b.size.height) / 2.0,
+                                        )
+                                    });
+                                    open.editor.zoom_at(centre, factor);
+                                }
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("zoom-in")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Plus))
+                            .tooltip("Zoom in (Ctrl+=)")
+                            .accessibility_label("Zoom in")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.zoom_drawing(1.25, window, cx);
+                            })),
+                    ),
             )
+            .child(divider(cx))
             .child(
-                Button::new("zoom-reset")
-                    .ghost()
-                    .small()
-                    .label(format!("{zoom_percent}%"))
-                    .tooltip("Back to 100%")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        if let Some(open) = this.selected_open() {
-                            let factor = 1.0 / open.editor.view.zoom;
-                            let centre = open.canvas.get().map_or(Pt::default(), |b| {
-                                Pt::new(
-                                    f32::from(b.size.width) / 2.0,
-                                    f32::from(b.size.height) / 2.0,
-                                )
-                            });
-                            open.editor.zoom_at(centre, factor);
-                        }
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
+                div().flex().items_center().p_1().child(
+                    Button::new("zoom-fit")
+                        .ghost()
+                        .small()
+                        .label("Fit")
+                        .tooltip("Fit the drawing (Shift+1)")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.fit_drawing();
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        })),
+                ),
             )
+            .child(divider(cx))
             .child(
-                Button::new("zoom-in")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .tooltip("Zoom in (Ctrl+=)")
-                    .accessibility_label("Zoom in")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.zoom_drawing(1.25, window, cx);
-                    })),
-            )
-            .child(
-                Button::new("drawing-export")
-                    .ghost()
-                    .small()
-                    .label("Export")
-                    .tooltip("Export PNG or SVG")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        if let Some(open) = this.selected_open() {
-                            open.export_open = !open.export_open;
-                        }
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
-            )
-            .child(
-                Button::new("zoom-fit")
-                    .ghost()
-                    .small()
-                    .label("Fit")
-                    .tooltip("Fit the drawing (Shift+1)")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.fit_drawing();
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    })),
+                div().flex().items_center().p_1().child(
+                    Button::new("drawing-export")
+                        .ghost()
+                        .small()
+                        .label("Export")
+                        .tooltip("Export PNG or SVG")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            if let Some(open) = this.selected_open() {
+                                open.export_open = !open.export_open;
+                            }
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        })),
+                ),
             );
 
         let mut surface = div()
@@ -2187,7 +2512,7 @@ impl Shell {
                 .size_full(),
             )
             .child(toolbar)
-            .child(panel)
+            .child(props_panel)
             .child(zoom_bar);
 
         if editor.scene().is_empty() {
@@ -2432,9 +2757,9 @@ impl Shell {
                         .child(text)
                         .when(conflict == Conflict::Disk, |row| {
                             row.child(banner_button("drawing-reload", "Reload").on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                cx.listener(|this, _: &ClickEvent, window, cx| {
                                     if let Some(index) = this.selected {
-                                        this.reload_drawing(index, cx);
+                                        this.reload_drawing(index, window, cx);
                                     }
                                 }),
                             ))

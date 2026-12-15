@@ -284,12 +284,20 @@ fn the_right_panel_hides_on_a_view_tab_and_returns_with_its_state(cx: &mut TestA
         window.click(0usize, cx);
         window.render_frame(cx);
         assert!(window.try_find("right-panel").is_some());
-        // Closing it is the one way to lose it.
+        // Closing it is the one way to lose it; it stays mounted while the
+        // width collapses, then unmounts when the motion figure finishes.
         shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("right-panel").is_some());
+    })
+    .expect("hide and return");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("right-panel").is_none());
     })
-    .expect("hide and return");
+    .expect("right panel gone");
 }
 
 #[gpui_kit::test]
@@ -374,4 +382,230 @@ fn the_events_tab_lists_events_linked_to_the_note_or_its_folder_once_each(cx: &m
         assert!(window.try_find("panel-event-2").is_none());
     })
     .expect("one row per event, soonest first");
+}
+
+#[gpui_kit::test]
+fn the_right_panel_moves_its_width_on_the_one_figure(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let full = px(scale::SIDEBAR * 16.);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.read(cx).right_panel_motion.is_none());
+        assert!(window.try_find("right-panel").is_none());
+        shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.right_panel);
+        assert_eq!(shell.read(cx).right_panel_motion, Some(1));
+        assert!(window.try_find("right-panel").is_some());
+    })
+    .expect("open the panel");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let width = window.find("right-panel").bounds().size.width;
+        assert!(
+            width > px(0.) && width < full,
+            "the panel gives its width over time: {width:?} of {full:?}"
+        );
+    })
+    .expect("mid-open");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert_eq!(window.find("right-panel").bounds().size.width, full);
+
+        window.click("panel-close", cx);
+        assert!(!shell.read(cx).layout.right_panel);
+        assert_eq!(shell.read(cx).right_panel_motion, Some(1));
+        assert!(window.try_find("right-panel").is_some());
+    })
+    .expect("close from the panel");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let width = window.find("right-panel").bounds().size.width;
+        assert!(
+            width > px(0.) && width < full,
+            "the panel gives its width back as it closes: {width:?}"
+        );
+    })
+    .expect("mid-close");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert!(window.try_find("right-panel").is_none());
+
+        // A second toggle during the close bumps the sequence and wins.
+        shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, Some(1));
+        assert!(shell.read(cx).layout.right_panel);
+        shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+        assert_eq!(shell.read(cx).right_panel_motion, Some(2));
+        window.render_frame(cx);
+    })
+    .expect("start a close");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("right-panel").is_some());
+        shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
+        assert_eq!(shell.read(cx).right_panel_motion, Some(3));
+        assert!(shell.read(cx).layout.right_panel);
+        window.render_frame(cx);
+    })
+    .expect("re-open during close");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).right_panel_motion,
+            Some(3),
+            "the old close timer must not clear the new toggle"
+        );
+        assert!(window.try_find("right-panel").is_some());
+    })
+    .expect("old timer ignored");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert_eq!(window.find("right-panel").bounds().size.width, full);
+    })
+    .expect("settled open");
+}
+
+#[gpui_kit::test]
+fn the_right_panel_toggles_from_the_view_menu_and_the_palette(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    reveal_menu_bar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        window.click("menu-view-right-panel", cx);
+        assert!(shell.read(cx).layout.right_panel);
+        assert_eq!(shell.read(cx).right_panel_motion, Some(1));
+    })
+    .expect("view menu opens the panel");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("right-panel").bounds().size.width, px(248.));
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette.state.update(cx, |state, cx| {
+                    state.set_query("Toggle backlinks, outline and events", window, cx)
+                });
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("palette command");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.right_panel);
+        assert_eq!(shell.read(cx).right_panel_motion, Some(1));
+        assert!(shell.read(cx).palette.is_none());
+    })
+    .expect("palette closes the panel");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert!(window.try_find("right-panel").is_none());
+    })
+    .expect("panel gone");
+}
+
+#[gpui_kit::test]
+fn the_right_panel_yields_to_narrow_windows_and_view_tabs_without_motion(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_right_panel(handle, &shell, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("right-panel").is_some());
+        window.resize(size(px(640.), px(520.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.right_panel);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert!(
+            window.try_find("right-panel").is_none(),
+            "the panel yields instantly when the window is too narrow"
+        );
+        window.resize(size(px(900.), px(620.)));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert_eq!(
+            window.find("right-panel").bounds().size.width,
+            px(scale::SIDEBAR * 16.),
+            "it returns settled, without animating"
+        );
+
+        window.click("tab-tasks", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("right-panel").is_none());
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+    })
+    .expect("narrow window and view tab");
+}
+
+#[gpui_kit::test]
+fn a_restored_right_panel_paints_settled_on_the_first_frame(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let state = tempfile::tempdir().expect("state dir");
+    write(
+        &state.path().join("layout"),
+        "sidebar=1\nstatus_bar=1\nreadable_width=1\nright_panel=1\nprops_open=1\nsmooth_scroll=1\nsidebar_side=left\n",
+    );
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).right_panel_motion, None);
+        assert_eq!(
+            window.find("right-panel").bounds().size.width,
+            px(scale::SIDEBAR * 16.)
+        );
+    })
+    .expect("restored panel");
 }

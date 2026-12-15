@@ -142,6 +142,71 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/eraser.svg"
             ))));
         }
+        if path == "icons/square-round-corner.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/square-round-corner.svg"
+            ))));
+        }
+        if path == "icons/spline.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/spline.svg"
+            ))));
+        }
+        if path == "icons/corner-down-right.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/corner-down-right.svg"
+            ))));
+        }
+        if path == "icons/triangle-right.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/triangle-right.svg"
+            ))));
+        }
+        if path == "icons/circle-small.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/circle-small.svg"
+            ))));
+        }
+        if path == "icons/text-align-start.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/text-align-start.svg"
+            ))));
+        }
+        if path == "icons/text-align-center.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/text-align-center.svg"
+            ))));
+        }
+        if path == "icons/text-align-end.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/text-align-end.svg"
+            ))));
+        }
+        if path == "icons/square-slash.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/square-slash.svg"
+            ))));
+        }
+        if path == "icons/slash.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/slash.svg"
+            ))));
+        }
+        if path == "icons/grid-2x2.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/grid-2x2.svg"
+            ))));
+        }
+        if path == "icons/bring-to-front.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/bring-to-front.svg"
+            ))));
+        }
+        if path == "icons/send-to-back.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/send-to-back.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.

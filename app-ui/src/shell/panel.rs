@@ -215,7 +215,13 @@ impl Shell {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.panel_visible() || !self.panel_fits(window) {
+        let fits = self.panel_fits(window);
+        let note_surface =
+            self.vault.is_some() && !self.view_selected() && self.active_tab().is_some();
+        let showing = self.panel_visible() && fits;
+        let closing =
+            self.right_panel_motion.is_some() && !self.layout.right_panel && note_surface && fits;
+        if !showing && !closing {
             return None;
         }
         let theme = cx.theme();
@@ -306,55 +312,76 @@ impl Shell {
             .test_support()
             .flex()
             .items_center()
-            .gap_1()
             .px_1()
             .h(rems(scale::BAR))
             .flex_shrink_0()
             .border_b_1()
             .border_color(border)
-            .child(text_button(
-                "panel-tab-backlinks",
-                "Backlinks",
-                self.panel == PanelTab::Backlinks,
-                cx,
-                |this, window, cx| this.set_panel_tab(PanelTab::Backlinks, window, cx),
-            ))
-            .child(text_button(
-                "panel-tab-outline",
-                "Outline",
-                self.panel == PanelTab::Outline,
-                cx,
-                |this, window, cx| this.set_panel_tab(PanelTab::Outline, window, cx),
-            ))
-            .child(text_button(
-                "panel-tab-events",
-                "Events",
-                self.panel == PanelTab::Events,
-                cx,
-                |this, window, cx| this.set_panel_tab(PanelTab::Events, window, cx),
-            ));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(compact_text_button(
+                        "panel-tab-backlinks",
+                        "Backlinks",
+                        self.panel == PanelTab::Backlinks,
+                        cx,
+                        |this, window, cx| this.set_panel_tab(PanelTab::Backlinks, window, cx),
+                    ))
+                    .child(compact_text_button(
+                        "panel-tab-outline",
+                        "Outline",
+                        self.panel == PanelTab::Outline,
+                        cx,
+                        |this, window, cx| this.set_panel_tab(PanelTab::Outline, window, cx),
+                    ))
+                    .child(compact_text_button(
+                        "panel-tab-events",
+                        "Events",
+                        self.panel == PanelTab::Events,
+                        cx,
+                        |this, window, cx| this.set_panel_tab(PanelTab::Events, window, cx),
+                    )),
+            )
+            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .self_stretch()
+                    .child(divider(cx))
+                    .child(
+                        Button::new("panel-close")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Close))
+                            .tooltip("Close panel")
+                            .accessibility_label("Close panel")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.toggle_right_panel(window, cx);
+                            })),
+                    ),
+            );
 
-        Some(
-            div()
-                .id("right-panel")
-                .test_support()
-                .w(rems(scale::SIDEBAR))
-                .flex_shrink_0()
-                .flex()
-                .flex_col()
-                .bg(background)
-                // The panel sits opposite the sidebar, so its seam faces the content.
-                .when(self.layout.sidebar_side == SidebarSide::Left, |panel| {
-                    panel.border_l_1()
-                })
-                .when(self.layout.sidebar_side == SidebarSide::Right, |panel| {
-                    panel.border_r_1()
-                })
-                .border_color(border)
-                .child(tab_bar)
-                .child(div().flex_1().min_h_0().flex().flex_col().child(body))
-                .into_any_element(),
-        )
+        let content = div()
+            .w(rems(scale::SIDEBAR))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .bg(background)
+            .child(tab_bar)
+            .child(div().flex_1().min_h_0().flex().flex_col().child(body));
+        Some(self.panel_surface(
+            "right-panel",
+            content,
+            rems(scale::SIDEBAR),
+            true,
+            true,
+            self.right_panel_motion,
+            closing,
+            cx,
+        ))
     }
 }
 

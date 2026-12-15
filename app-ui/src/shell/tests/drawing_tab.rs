@@ -216,9 +216,9 @@ fn a_file_edited_by_another_tool_is_never_overwritten_silently(cx: &mut TestAppC
         .replace("</svg>", "<circle r=\"9\"/></svg>");
     fs::write(&path, &edited).expect("outside edit");
 
-    cx.update_window(handle, |_, _, cx| {
+    cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.refresh_open_drawings(cx);
+            shell.refresh_open_drawings(window, cx);
             assert_eq!(shell.drawing_conflict(), Some("disk"));
             let index = shell.selected.expect("selected");
             assert!(!shell.flush_drawing(index, cx), "the save refuses");
@@ -297,9 +297,9 @@ fn a_clean_drawing_follows_the_disk(cx: &mut TestAppContext) {
         ..app_draw::Element::default()
     });
     write(&temp.path().join("live.svg"), &app_draw::to_svg(&scene));
-    cx.update_window(handle, |_, _, cx| {
+    cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.refresh_open_drawings(cx);
+            shell.refresh_open_drawings(window, cx);
             assert_eq!(
                 shell.drawing_editor().expect("open").scene().elements.len(),
                 1
@@ -463,7 +463,8 @@ fn tool_and_style_buttons_drive_the_editor(cx: &mut TestAppContext) {
         });
         window.click("color-4", cx);
         window.click("size-2", cx);
-        window.click("drawing-fill", cx);
+        window.click("tool-rect", cx);
+        window.click("fill-solid", cx);
         shell.update(cx, |shell, _| {
             let style = shell.drawing_editor().expect("open").style;
             assert_eq!((style.color, style.size, style.fill), (4, 2, true));
@@ -704,14 +705,14 @@ fn c3_properties_panel_edits_the_selected_shape_style(cx: &mut TestAppContext) {
         window.click("bg-2", cx);
         window.click("fill-hatch", cx);
         window.click("dash-dashed", cx);
-        window.click("opacity-50", cx);
-        window.scroll(
-            "drawing-props",
-            gpui_kit::ScrollDelta::Lines(point(0., -20.)),
-            cx,
-        );
+        window.click("opacity-slider", cx);
         window.render_frame(cx);
         window.click("edges-round", cx);
+    })
+    .expect("panel");
+    // Slider changes travel through the shared state's change event.
+    cx.run_until_parked();
+    cx.update_window(handle, |_, _, cx| {
         shell.update(cx, |shell, _| {
             let e = &shell.drawing_editor().expect("open").scene().elements[0];
             assert_eq!(e.stroke_index(), 4);
@@ -723,7 +724,7 @@ fn c3_properties_panel_edits_the_selected_shape_style(cx: &mut TestAppContext) {
             assert!(e.round);
         });
     })
-    .expect("panel");
+    .expect("style");
 }
 
 #[gpui_kit::test]
@@ -817,4 +818,545 @@ fn c5_c6_keys_and_panel_move_rotate_flip_and_grid(cx: &mut TestAppContext) {
         });
     })
     .expect("keys");
+}
+
+#[gpui_kit::test]
+fn the_inspector_names_its_target_and_shows_only_its_sections(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, "inspector", window, cx)
+    })
+    .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("drawing-props-title").label(),
+            Some("Nothing selected")
+        );
+        assert!(window.try_find("color-0").is_none());
+        assert!(window.try_find("opacity-slider").is_none());
+
+        window.click("tool-pen", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("drawing-props-title").label(), Some("Pen"));
+        assert!(window.try_find("color-0").is_some());
+        assert!(window.try_find("size-0").is_some());
+        assert!(window.try_find("dash-solid").is_some());
+        assert!(window.try_find("opacity-slider").is_some());
+        assert!(window.try_find("fill-none").is_none());
+        assert!(window.try_find("edges-sharp").is_none());
+        assert!(window.try_find("arrow-straight").is_none());
+        assert!(window.try_find("font-sans").is_none());
+
+        window.click("tool-rect", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("drawing-props-title").label(),
+            Some("Rectangle")
+        );
+        assert!(window.try_find("fill-none").is_some());
+        assert!(window.try_find("fill-solid").is_some());
+        assert!(window.try_find("edges-sharp").is_some());
+        assert!(window.try_find("edges-round").is_some());
+        assert!(window.try_find("arrow-straight").is_none());
+        assert!(window.try_find("font-sans").is_none());
+
+        let rect = shell.update(cx, |shell, _| {
+            shell
+                .drawing_editor()
+                .expect("open")
+                .doc
+                .scene
+                .add(app_draw::Element {
+                    kind: Kind::Rect,
+                    w: 80.0,
+                    h: 50.0,
+                    ..Default::default()
+                })
+        });
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").selection = [rect].into();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("drawing-props-title").label(),
+            Some("Rectangle")
+        );
+        assert!(window.try_find("layer-front").is_some());
+        assert!(window.try_find("align-left").is_none());
+        assert!(window.try_find("distribute-h").is_none());
+        assert!(window.try_find("group-selected").is_none());
+        assert!(window.try_find("arrow-straight").is_none());
+        assert!(window.try_find("font-sans").is_none());
+
+        let second = shell.update(cx, |shell, _| {
+            shell
+                .drawing_editor()
+                .expect("open")
+                .doc
+                .scene
+                .add(app_draw::Element {
+                    kind: Kind::Diamond,
+                    w: 60.0,
+                    h: 60.0,
+                    ..Default::default()
+                })
+        });
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").selection = [rect, second].into();
+        });
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("drawing-props-title").label(),
+            Some("2 selected")
+        );
+
+        let arrow = shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            editor.set_tool(Tool::Select);
+            editor.doc.scene.add(app_draw::Element {
+                kind: Kind::Arrow,
+                pts: vec![at(0.0, 0.0), at(100.0, 0.0)],
+                ..Default::default()
+            })
+        });
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").selection = [arrow].into();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("drawing-props-title").label(), Some("Arrow"));
+        assert!(window.try_find("arrow-straight").is_some());
+        assert!(window.try_find("arrow-curved").is_some());
+        assert!(window.try_find("arrow-elbow").is_some());
+        assert!(window.try_find("head-start-none").is_some());
+        assert!(window.try_find("head-end-arrow").is_some());
+        assert_eq!(window.find("arrow-curved").label(), Some("Curved"));
+        assert_eq!(
+            window.find("head-end-arrow").label(),
+            Some("End head: Arrow")
+        );
+        assert!(window.try_find("fill-none").is_none());
+        assert!(window.try_find("font-sans").is_none());
+
+        let text = shell.update(cx, |shell, _| {
+            shell
+                .drawing_editor()
+                .expect("open")
+                .doc
+                .scene
+                .add(app_draw::Element {
+                    kind: Kind::Text,
+                    text: "Hello".into(),
+                    ..Default::default()
+                })
+        });
+        shell.update(cx, |shell, _| {
+            shell.drawing_editor().expect("open").selection = [text].into();
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("drawing-props-title").label(), Some("Text"));
+        assert!(window.try_find("font-sans").is_some());
+        assert!(window.try_find("text-size-0").is_some());
+        assert!(window.try_find("text-align-left").is_some());
+        assert!(window.try_find("fill-none").is_none());
+        assert!(window.try_find("arrow-straight").is_none());
+    })
+    .expect("inspector sections");
+}
+
+#[gpui_kit::test]
+fn inspector_clicks_do_not_reach_the_canvas_behind_them(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "behind", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            editor.set_tool(Tool::Rect);
+            editor.pointer_down(at(500.0, 500.0), NONE, 1);
+            editor.pointer_move(at(700.0, 700.0), NONE);
+            editor.pointer_up(at(700.0, 700.0), NONE);
+            editor.set_tool(Tool::Select);
+            editor.select_all();
+            assert_eq!(editor.selection.len(), 1);
+        });
+        window.render_frame(cx);
+        let panel = window.find("drawing-props");
+        assert!(panel.bounds().size.width > px(0.));
+        window.click("color-4", cx);
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            assert_eq!(
+                editor.selection.len(),
+                1,
+                "clicking a panel swatch must not clear the selection through the canvas behind it"
+            );
+            assert_eq!(editor.style.color, 4);
+        });
+    })
+    .expect("panel click");
+}
+
+#[gpui_kit::test]
+fn the_inspector_is_content_high_capped_and_scrolls(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "sized", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            let rect = editor.doc.scene.add(app_draw::Element {
+                kind: Kind::Rect,
+                w: 80.0,
+                h: 50.0,
+                ..Default::default()
+            });
+            let arrow = editor.doc.scene.add(app_draw::Element {
+                kind: Kind::Arrow,
+                pts: vec![at(0.0, 0.0), at(100.0, 0.0)],
+                ..Default::default()
+            });
+            let text = editor.doc.scene.add(app_draw::Element {
+                kind: Kind::Text,
+                text: "Hello".into(),
+                ..Default::default()
+            });
+            editor.selection = [rect, arrow, text].into();
+        });
+        window.render_frame(cx);
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        assert_eq!(panel.size.width, px(scale::DRAWING_PANEL * rem));
+        assert_eq!(panel.left(), surface.left() + px(scale::X2 * rem));
+        assert_eq!(panel.top(), surface.top() + px(scale::X10 * rem));
+        assert!(
+            panel.size.height < surface.size.height,
+            "the panel is content-height, not full-height: {panel:?} in {surface:?}"
+        );
+
+        shell.update(cx, |shell, cx| shell.set_zoom(1.5, window, cx));
+        window.render_frame(cx);
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        let cap = surface.size.height - px((scale::X10 + scale::X2) * rem);
+        assert!(
+            panel.size.height <= cap + px(0.5),
+            "the panel is capped at the canvas minus toolbar and margins: {panel:?}, cap {cap:?}"
+        );
+        assert!(panel.size.height > px(scale::BAR * rem));
+
+        let before = window.find("layer-front").bounds();
+        window.scroll(
+            "drawing-props",
+            gpui_kit::ScrollDelta::Lines(point(0., -10.)),
+            cx,
+        );
+        window.render_frame(cx);
+        let after = window.find("layer-front").bounds();
+        assert!(
+            after.top() < before.top(),
+            "the capped panel scrolls: {} then {}",
+            before.top(),
+            after.top()
+        );
+    })
+    .expect("panel size");
+}
+
+#[gpui_kit::test]
+fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "motion", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).props_motion, None);
+        window.click("drawing-props-toggle", cx);
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, Some(1));
+        assert!(
+            window.try_find("drawing-props").is_some(),
+            "the panel stays mounted during the hide"
+        );
+    })
+    .expect("start hiding");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-props").is_some());
+        window.click("drawing-props-toggle", cx);
+        assert!(shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, Some(2));
+    })
+    .expect("re-show during hide");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            shell.read(cx).props_motion,
+            Some(2),
+            "the old hide timer does not clear the new toggle"
+        );
+        assert!(window.try_find("drawing-props").is_some());
+    })
+    .expect("old timer ignored");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).props_motion, None);
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        let anchor = surface.top() + px(scale::X10 * rem);
+        assert_eq!(
+            panel.top(),
+            anchor,
+            "the settled panel sits under the toolbar"
+        );
+
+        window.click("drawing-props-toggle", cx);
+        assert!(!shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, Some(1));
+    })
+    .expect("hide again");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-props").is_some());
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        let anchor = surface.top() + px(scale::X10 * rem);
+        assert!(
+            panel.top() < anchor,
+            "the closing panel rises as it fades: {} vs {anchor:?}",
+            panel.top()
+        );
+    })
+    .expect("mid hide");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).props_motion, None);
+        assert!(window.try_find("drawing-props").is_none());
+        let toggle = window.find("drawing-props-toggle");
+        let surface = window.find("drawing-surface").bounds();
+        let rem = f32::from(window.rem_size());
+        assert_eq!(toggle.bounds().left(), surface.left() + px(scale::X2 * rem));
+        assert_eq!(toggle.bounds().top(), surface.top() + px(scale::X2 * rem));
+
+        window.click("drawing-props-toggle", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, Some(1));
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        let anchor = surface.top() + px(scale::X10 * rem);
+        assert!(
+            panel.top() < anchor,
+            "the opening panel settles down from above: {} vs {anchor:?}",
+            panel.top()
+        );
+    })
+    .expect("settled hide and opening");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).props_motion, None);
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        assert_eq!(
+            panel.top(),
+            surface.top() + px(scale::X10 * rem),
+            "the reveal settles"
+        );
+    })
+    .expect("settled reveal");
+}
+
+#[gpui_kit::test]
+fn drawing_props_state_is_remembered_and_on_the_palette(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "one", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, None);
+        assert!(window.try_find("drawing-props").is_some());
+
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette.state.update(cx, |state, cx| {
+                    state.set_query("Toggle drawing properties", window, cx)
+                });
+            }
+        });
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("palette command");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(!shell.read(cx).layout.props_open);
+        assert_eq!(shell.read(cx).props_motion, Some(1));
+        assert!(shell.read(cx).palette.is_none());
+    })
+    .expect("palette toggles the inspector");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(shell.read(cx).props_motion, None);
+        assert!(window.try_find("drawing-props").is_none());
+        assert!(window.try_find("drawing-props-toggle").is_some());
+
+        create(&shell, "two", window, cx);
+    })
+    .expect("create a second drawing");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(
+            !shell.read(cx).layout.props_open,
+            "a new drawing keeps the remembered choice"
+        );
+        assert_eq!(
+            shell.read(cx).props_motion,
+            None,
+            "opening a drawing does not animate"
+        );
+        assert!(window.try_find("drawing-props").is_none());
+        assert!(window.try_find("drawing-props-toggle").is_some());
+    })
+    .expect("second drawing settled");
+    let saved = fs::read_to_string(&layout_path).expect("layout file");
+    assert!(saved.contains("props_open=0"), "{saved}");
+}
+
+#[gpui_kit::test]
+fn the_opacity_slider_steps_by_ten_from_the_keyboard(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        create(&shell, "opacity", window, cx)
+    })
+    .expect("create");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, _| {
+            let editor = shell.drawing_editor().expect("open");
+            let rect = editor.doc.scene.add(app_draw::Element {
+                kind: Kind::Rect,
+                w: 80.0,
+                h: 50.0,
+                ..Default::default()
+            });
+            editor.selection = [rect].into();
+        });
+        window.render_frame(cx);
+        window.click("opacity-slider", cx);
+    })
+    .expect("click the middle of the slider");
+    cx.run_until_parked();
+    let opacity = |shell: &Entity<Shell>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            shell.update(cx, |shell, _| {
+                shell.drawing_editor().expect("open").style.opacity
+            })
+        })
+    };
+    assert_eq!(opacity(&shell, cx), 50);
+
+    for (key, expected) in [("left", 40), ("right", 50), ("home", 0), ("end", 100)] {
+        cx.update_window(handle, |_, window, cx| window.press(key, cx))
+            .expect("step the slider");
+        cx.run_until_parked();
+        assert_eq!(opacity(&shell, cx), expected, "{key} moves to {expected}");
+    }
+}
+
+#[gpui_kit::test]
+fn reduced_motion_settles_the_drawing_inspector(cx: &mut TestAppContext) {
+    let temp = vault_with_svg();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| create(&shell, "reduce", window, cx))
+        .expect("create");
+    cx.run_until_parked();
+    cx.update(|cx| cx.set_reduce_motion(true));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("drawing-props-toggle", cx);
+    })
+    .expect("hide");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-props").is_none());
+        window.click("drawing-props-toggle", cx);
+        window.render_frame(cx);
+        let surface = window.find("drawing-surface").bounds();
+        let panel = window.find("drawing-props").bounds();
+        let rem = f32::from(window.rem_size());
+        assert_eq!(
+            panel.top(),
+            surface.top() + px(scale::X10 * rem),
+            "reduced motion paints the settled panel immediately"
+        );
+        assert_eq!(panel.size.width, px(scale::DRAWING_PANEL * rem));
+    })
+    .expect("settled reveal");
 }

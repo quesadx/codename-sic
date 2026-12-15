@@ -330,7 +330,7 @@ impl Shell {
             .find(|link| link.range.start <= caret && caret <= link.range.end)
     }
 
-    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let background = theme.sidebar;
         let muted = theme.muted_foreground;

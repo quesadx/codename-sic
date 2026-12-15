@@ -34,6 +34,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::{SearchableGroup, SearchableVec};
 use gpui_kit::component::select::{Select, SelectState};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::tab::{Tab as TabItem, TabBar};
 use gpui_kit::component::text::{TextView, TextViewState, TextViewStyle};
 use gpui_kit::component::{
@@ -181,6 +182,7 @@ enum CommandId {
     Notes,
     Home,
     ToggleRightPanel,
+    ToggleDrawingProps,
     Tasks,
     TaskToday,
     TaskUpcoming,
@@ -638,6 +640,13 @@ pub struct Shell {
     layout_path: Option<PathBuf>,
     /// Sequence of the sidebar's current reveal or collapse; None paints it settled.
     sidebar_motion: Option<u64>,
+    /// Sequence of the right panel's current open or close; None paints it settled.
+    right_panel_motion: Option<u64>,
+    /// Sequence of the drawing inspector's current show or hide; None paints it settled.
+    props_motion: Option<u64>,
+    /// The drawing inspector's opacity slider; one state shared by open drawings.
+    opacity_slider: Entity<SliderState>,
+    _opacity_events: Subscription,
     /// The folder whose rows are settling in, with the arm of its timer; None
     /// paints the tree settled.
     tree_reveal: Option<(String, u64)>,
@@ -1341,6 +1350,7 @@ impl Shell {
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         let config = vault_config(app.as_ref(), vault.as_ref().map(|view| view.vault.root()));
         let config_notice = config_notice(&config.warnings);
+        let (opacity_slider, opacity_events) = Self::drawing_opacity_slider(window, cx);
         let mut shell = Self {
             focus,
             vault,
@@ -1403,6 +1413,10 @@ impl Shell {
             layout,
             layout_path,
             sidebar_motion: None,
+            right_panel_motion: None,
+            props_motion: None,
+            opacity_slider,
+            _opacity_events: opacity_events,
             tree_reveal: None,
             collapsed,
             tree,

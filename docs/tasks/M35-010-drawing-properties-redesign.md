@@ -2,7 +2,7 @@
 id: M35-010
 title: Drawing properties panel redesign, with hide/show and right-panel motion
 phase: M35
-status: doing
+status: done
 depends_on: [M35-009]
 branch: task/M35-010-drawing-properties-redesign
 ---
@@ -154,24 +154,24 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The panel shows only the sections that apply to the current tool or selection, under
+- [x] The panel shows only the sections that apply to the current tool or selection, under
       a header that names it, at content height, with hairline-separated rows.
-- [ ] Dash, edges, arrow type and heads, text align and layer order are icon controls with
+- [x] Dash, edges, arrow type and heads, text align and layer order are icon controls with
       tooltips and accessibility labels; no control wraps its text at 100% or 150% zoom.
-- [ ] Align, Distribute and Group no longer duplicate the context menu.
-- [ ] Control clusters (zoom bar, status bar's right side, panel headers) are split into
+- [x] Align, Distribute and Group no longer duplicate the context menu.
+- [x] Control clusters (zoom bar, status bar's right side, panel headers) are split into
       groups by the app's vertical hairline, through one shared `divider()` helper.
-- [ ] Hiding and showing the panel runs the 150 ms ease-out (fade plus 0.5 rem settle),
+- [x] Hiding and showing the panel runs the 150 ms ease-out (fade plus 0.5 rem settle),
       including the hide, and never leaves a dead gap or an unmounted panel mid-animation.
-- [ ] The hide/show choice is one setting, saved in the layout file, with a palette
+- [x] The hide/show choice is one setting, saved in the layout file, with a palette
       command; a drawing opens in the saved state without animating.
-- [ ] The right panel opens and closes by width on the same curve, from the View menu,
+- [x] The right panel opens and closes by width on the same curve, from the View menu,
       the close button and the palette; narrow-window yielding stays instant.
-- [ ] Reduced motion shows the settled frame; no new animation duration, curve or loop.
-- [ ] DESIGN.md Motion is updated; existing drawing and panel tests pass; new tests cover
+- [x] Reduced motion shows the settled frame; no new animation duration, curve or loop.
+- [x] DESIGN.md Motion is updated; existing drawing and panel tests pass; new tests cover
       the motion sequence state (set on toggle, cleared after `ENTER`, a second toggle
       wins) for both panels, mirroring the existing sidebar tests.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -194,7 +194,12 @@ Run `/graphify . --update` before the Result, since DESIGN.md and PLAN change.
 
 - 2026-12-15 planned; not started.
 - 2026-12-15 started on `task/M35-010-drawing-properties-redesign`; continuing partial working-tree edits that touched the panel, close button and dividers.
+- 2026-12-15 user correction: no partial/short centred vertical dividers anywhere. The shared `divider()` now stretches to the full height of its flex row and every control group is a full-height section (as the status bar cells and tab strip's mode button are), applied to the drawing toolbar, zoom bar, calendar and tasks headers and right-panel header. Recorded in `AGENTS.md` UI conventions and `docs/DESIGN.md` Rules for future agents. Also placed the hidden show-property button at the canvas top-left (`X2`/`X2`) and named the empty Select inspector `Nothing selected` instead of `Select`.
+- 2026-12-15 agent: implemented the sectioned inspector (`drawing-props`, 14 rem wide, content height capped to the canvas with scrolling, hairline-separated conditional sections), icon segmented controls from Lucide assets with tooltips and accessibility labels, kit opacity slider (0-100, step 10), and Arrange-only layer icons (Align/Distribute/Group rely on the context menu). Replaced the old prop macro with the shared `segment` helper; kept the test-facing element ids. Moved `props_open` to `Layout` (`layout` file, default on, saved next to `right_panel`), added the keyless `Toggle drawing properties` palette command and `props_motion` with `overlay_enter(..., closing)` fade/rise on hide and show; opening a drawing never animates. Added `right_panel_motion` + shared `panel_surface` for the sidebar/right panel with the same 150 ms width curve, close button and seam side; narrow-window yield, view-tab hide and first frame stay instant.
+- 2026-12-15 tests: added motion-sequence, persistence, palette, slider (click/Home/End/steps), inspector layout/cap/scroll at 150%, click-through occlusion and right-panel width/close/View-menu/narrow/first-frame tests in `shell/tests/drawing_tab.rs` and `shell/tests/home.rs`. `cargo test -p app-ui --lib` passes (522 passed, 1 ignored).
+- 2026-12-15 UI evidence (Xephyr :117, 1440x900, showcase drawing with rectangle/arrow/text): captured nothing selected ("Nothing selected"), Rectangle, Arrow, Text, "3 selected" and hidden states at 100% and 150% UI zoom; verified full-height dividers in the drawing toolbar and zoom bar, no wrapped/overflowing controls at 150%, content-height panel and scroll cap, the hidden show button at the canvas top-left, and the right panel open and closed on a note (compact Backlinks/Outline/Events header with hairline dividers and close button). Screenshots are `/tmp/opencode/m35-*.png`. Toggled the drawing panel live several times: it fades and settles 0.5 rem in 150 ms with no canvas jump, matching the sidebar; exact frame timing is covered by the sequence tests because still captures cannot catch a mid-frame reliably. (Pre-existing dirty `tabs.rs`/`note_tabs.rs` and untracked `examples/vault/*` were left untouched.)
+- 2026-12-15 `nix develop -c ./scripts/check.sh` green (fmt, clippy, workspace tests, dependency policy, file seam). `/graphify . --update` could not run doc semantic extraction without an LLM key; `graphify update .` refreshed the code graph (graphify-out/ is untracked).
 
 ## Result
 
-Filled when done.
+The drawing inspector is a compact, sectioned, selection-aware floating panel with icon controls, a shared full-height hairline divider everywhere, and animated hide/show remembered in the layout file with a palette command. The right panel now shares the sidebar's width motion and panel mount helper. Align/Distribute/Group remain only in the context menu; no `app-draw` or dependency changes. All checks pass.

@@ -64,6 +64,8 @@ pub(crate) const NOTE_TEXT: f32 = 0.875;
 /// scanned line by line instead of typed with a caret.
 pub(crate) const READING_LEADING: f32 = 1.6;
 pub(crate) const PANEL_TOP: f32 = X18;
+/// The drawing properties inspector's floating width.
+pub(crate) const DRAWING_PANEL: f32 = 14.0;
 pub(crate) const LOGO: f32 = 8.0;
 pub(crate) const TREE_INDENT: f32 = X3;
 pub(crate) const MENU_FILE: f32 = 3.0;
@@ -142,6 +144,7 @@ mod tests {
             NOTE_MEASURE,
             NOTE_PAD,
             PANEL_TOP,
+            DRAWING_PANEL,
             TREE_INDENT,
             MENU_FILE,
             MENU_VIEW,

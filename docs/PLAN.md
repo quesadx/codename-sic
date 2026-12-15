@@ -9,7 +9,8 @@ Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vaul
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
 CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (four live steps
 after a vault opens, replayable from Help); its polish pass (M36-002) is done, and M36-003 polished the Garden (free pan,
-fuller wood, a Legend, names under the beds).
+fuller wood, a Legend, names under the beds). M35-010 finished the drawing inspector
+redesign, its animated hide/show and the right panel's width motion.
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
@@ -18,10 +19,6 @@ fuller wood, a Legend, names under the beds).
 1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
 2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
 3. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 002–006).
-
-4. [M35-010](tasks/M35-010-drawing-properties-redesign.md) — drawing properties panel
-   redesign, animated hide/show, and the right panel on the same motion (independent of
-   the M34 track).
 
 Then the release track:
 

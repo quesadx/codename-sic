@@ -164,6 +164,10 @@ Visual tokens, type and the flat, square, one-accent world live in
 - **Pane-scoped forms** (the calendar event form) follow the same width, title style,
   footer order and button variants, but keep their pane backdrop and do not dismiss on
   backdrop click, because that would drop a draft.
+- **Control-group dividers.** Never use partial vertical dividers (short centred
+  stubs). Separate groups into full-height sections cut by the app's full-height 1px
+  hairline (the status-bar cells, the tab strip's mode button, the drawing toolbar and
+  zoom bar); use the shared `divider()` helper, which stretches to its flex row.
 - **Native dialogs** (the vault folder picker) are platform-owned; never restyle them.
 
 ## Definition of done

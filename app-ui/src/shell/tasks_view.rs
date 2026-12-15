@@ -120,24 +120,14 @@ impl Shell {
         let background = theme.background;
         let by_project = self.task_grouping == TaskGrouping::Project;
 
-        let mut header = div()
-            .id("task-toolbar")
-            .test_support()
+        let mut filters = div()
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_1()
-            // The same 32px header every view carries, on the content fill that joins
-            // the active tab.
-            .min_h(rems(scale::BAR))
-            .px_3()
-            .py_1()
-            .flex_shrink_0()
-            .bg(background)
-            .border_b_1()
-            .border_color(border);
+            .h(rems(scale::BAR))
+            .flex_shrink_0();
         for (filter, id, label) in FILTERS {
-            header = header.child(text_button(
+            filters = filters.child(text_button(
                 id,
                 label,
                 self.task_filter == filter,
@@ -145,7 +135,12 @@ impl Shell {
                 move |this, _, cx| this.set_task_filter(filter, cx),
             ));
         }
-        header = header
+        let options = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems(scale::BAR))
+            .flex_shrink_0()
             .child(self.project_chip(cx))
             .child(text_button(
                 "task-group-project",
@@ -160,20 +155,43 @@ impl Shell {
                     };
                     this.set_task_grouping(next, cx);
                 },
-            ))
+            ));
+        let header = div()
+            .id("task-toolbar")
+            .test_support()
+            .flex()
+            .flex_wrap()
+            // The same 32px header every view carries, on the content fill that joins
+            // the active tab.
+            .min_h(rems(scale::BAR))
+            .px_3()
+            .flex_shrink_0()
+            .bg(background)
+            .border_b_1()
+            .border_color(border)
+            .child(filters)
+            .child(divider(cx))
+            .child(options)
             // The create action sits at the trailing edge, as New event and New
             // project do in their headers.
             .child(div().flex_1())
             .child(
-                // One prompt takes tasks and events, so the label names neither.
-                Button::new("task-capture")
-                    .ghost()
-                    .small()
-                    .icon(Icon::new(IconName::Plus))
-                    .label("Capture")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.quick_capture(&QuickCapture, window, cx);
-                    })),
+                div()
+                    .flex()
+                    .items_center()
+                    .h(rems(scale::BAR))
+                    .flex_shrink_0()
+                    .child(
+                        // One prompt takes tasks and events, so the label names neither.
+                        Button::new("task-capture")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(IconName::Plus))
+                            .label("Capture")
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.quick_capture(&QuickCapture, window, cx);
+                            })),
+                    ),
             );
 
         let body = match &self.tasks {

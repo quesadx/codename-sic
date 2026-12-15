@@ -392,6 +392,7 @@ impl Shell {
             "date-picker-panel-enter",
             rems(0.),
             rems(SETTLE_REMS),
+            false,
         );
         Some(
             div()

@@ -316,17 +316,20 @@ writes no marker or metadata inside a project folder, and never creates a file i
 
 One figure, 150 ms on the kit dropdown's ease-out curve. The top bar's menu strip
 slides out from behind its trigger and the trigger's icon fades into a close mark;
-floating surfaces (top-bar menus, the command palette, the event form) fade in while
-settling 0.5 rem from above, and a backdrop fades with its panel. Opening a folder in
+floating surfaces (top-bar menus, the command palette, the event form, the drawing
+properties inspector) fade in while settling 0.5 rem from above, run the same curve
+backwards when hidden, and a backdrop fades with its panel. Opening a folder in
 the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
 settles 0.5 rem down into the bottom corner; its time bar drains linearly over the four
-seconds it is readable. The sidebar is the one panel that resizes: it gives its
-width to the content and takes it back on the same curve, with the rail staying put.
-Everything else is instant: panes, tabs, dialogs and every other dismissal never
-animate, because the editor must answer the next keystroke, not the last click. The
-figure lives in `app-ui/src/shell/motion.rs` and every transition calls it; there are
-no loops and no hover motion, and GPUI renders the settled frame when the platform
-asks for reduced motion.
+seconds it is readable. The sidebar and the right panel are the two panes that resize:
+they give their width to the content and take it back on the same curve, with the rail
+staying put and the right panel keeping its seam against the content. Only a user
+toggle animates a pane or the inspector; yielding to a narrow window, hiding on a view
+tab and the first frame of a vault are instant. Everything else is instant: panes,
+tabs, dialogs and every other dismissal never animate, because the editor must answer
+the next keystroke, not the last click. The figure lives in `app-ui/src/shell/motion.rs`
+and every transition calls it; there are no loops and no hover motion, and GPUI renders
+the settled frame when the platform asks for reduced motion.
 
 Mouse-wheel line steps glide on the same figure: GPUI's step is taken back and replayed
 over 150 ms, and steps add up. Touchpad pixel scrolling is already smooth and passes
@@ -339,7 +342,11 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
 - One accent. Never tint a whole panel or a row with it; use it on the caret, focus,
   today, unsaved and links.
 - A seam between two components is a 1px hairline that snaps to the shared edge and
-  runs its full height. Inline prose and list metadata use ` - `; never a `|` glyph.
+  runs its full height. Control groups are separated the same way: a full-height
+  divider spans the whole bar or section (the status bar cells, the tab strip's mode
+  button, the drawing toolbar and zoom bar). Never draw a short, centred partial stub;
+  the shared `divider()` helper stretches to its flex row and never sits at an outer
+  edge. Inline prose and list metadata use ` - `; never a `|` glyph.
 - Selection is a solid neutral fill, not a blue block and never a side stripe.
 - Action results use one notice: muted for a confirmation or status, danger for a
   refusal or failure; a success never reads as an error. Notes-pane results are a square

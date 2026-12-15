@@ -564,7 +564,7 @@ impl Shell {
         // A clean buffer follows the disk; a dirty one keeps its text and meets the
         // conflict banner on save.
         self.refresh_open_notes(window, cx);
-        self.refresh_open_drawings(cx);
+        self.refresh_open_drawings(window, cx);
         let Some(view) = &self.vault else {
             return;
         };

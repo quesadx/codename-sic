@@ -2,7 +2,7 @@
 
 use super::motion::{SETTLE_REMS, enter, width_enter};
 use super::*;
-use gpui_kit::KeyUpEvent;
+use gpui_kit::{KeyUpEvent, Rems};
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -219,31 +219,61 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// One pane that takes or gives its width on the app's one motion figure.
+    /// `pinned_end` keeps the inner content on its right edge while the outer
+    /// width moves; `seam` draws the border keeping the content out of the pane.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn panel_surface<E: IntoElement + 'static>(
+        &self,
+        id: &'static str,
+        content: E,
+        width: Rems,
+        pinned_end: bool,
+        seam: bool,
+        motion: Option<u64>,
+        closing: bool,
+        cx: &App,
+    ) -> AnyElement {
+        let border = cx.theme().border;
+        let panel = div()
+            .id(id)
+            .test_support()
+            .flex()
+            .flex_shrink_0()
+            .overflow_hidden()
+            .when(pinned_end, |panel| panel.justify_end())
+            .when(
+                seam && self.layout.sidebar_side == SidebarSide::Left,
+                |panel| panel.border_l_1().border_color(border),
+            )
+            .when(
+                seam && self.layout.sidebar_side == SidebarSide::Right,
+                |panel| panel.border_r_1().border_color(border),
+            )
+            .child(content);
+        match motion {
+            Some(seq) => width_enter(panel, (id, seq), width, closing).into_any_element(),
+            None => panel.w(width).into_any_element(),
+        }
+    }
+
     /// The sidebar panel, animating its width while it enters or leaves.
     fn sidebar_panel(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.layout.sidebar && self.sidebar_motion.is_none() {
             return None;
         }
         let closing = !self.layout.sidebar;
-        let width = rems(self.sidebar_width);
-        let panel = div()
-            .id("sidebar-panel")
-            .test_support()
-            .flex()
-            .flex_shrink_0()
-            .overflow_hidden()
-            // A right sidebar keeps its rail-side edge pinned; its inner edge
-            // is the one that moves.
-            .when(self.layout.sidebar_side == SidebarSide::Right, |panel| {
-                panel.justify_end()
-            })
-            .child(self.sidebar(cx));
-        Some(match self.sidebar_motion {
-            Some(seq) => {
-                width_enter(panel, ("sidebar-panel-enter", seq), width, closing).into_any_element()
-            }
-            None => panel.w(width).into_any_element(),
-        })
+        let content = self.sidebar(cx);
+        Some(self.panel_surface(
+            "sidebar-panel",
+            content,
+            rems(self.sidebar_width),
+            self.layout.sidebar_side == SidebarSide::Right,
+            false,
+            self.sidebar_motion,
+            closing,
+            cx,
+        ))
     }
 
     /// The Notes pane's action result as a bottom-right toast. It sits above

@@ -4,10 +4,10 @@
 //! dropdown's 150 ms ease-out: floating surfaces fade in while they settle
 //! 0.5 rem from above, the top bar's menu strip slides out from behind its
 //! trigger, a notice settles into the bottom corner, a folder's rows drop in,
-//! and the sidebar gives its width to the content. Transitions are one-shot.
-//! Panes, tabs and dialogs stay instant: the next keystroke matters more than
-//! the last click. GPUI renders the settled frame when the platform asks for
-//! reduced motion.
+//! and the sidebar and right panel give and take their width from the content.
+//! Transitions are one-shot. Tabs, dialogs and other panes stay instant: the
+//! next keystroke matters more than the last click. GPUI renders the settled
+//! frame when the platform asks for reduced motion.
 
 use std::rc::Rc;
 use std::time::Duration;
@@ -53,17 +53,20 @@ pub(super) fn width_enter<E: Styled + IntoElement + 'static>(
 ///
 /// `rest` is the top inset the surface lays out at: the absolute offset of a
 /// top-bar menu, or zero for a `relative()` panel. Pass zero for both on a
-/// backdrop layer, which then only fades with its panel.
+/// backdrop layer, which then only fades with its panel. `closing` runs the
+/// same curve backwards, rising back out as it fades.
 pub(super) fn overlay_enter<E: Styled + IntoElement + 'static>(
     element: E,
     id: impl Into<ElementId>,
     rest: Rems,
     travel: Rems,
+    closing: bool,
 ) -> impl IntoElement {
     element.with_animation(id, enter(), move |element, delta| {
+        let open = if closing { 1.0 - delta } else { delta };
         element
-            .opacity(delta)
-            .top(rems(rest.0 - travel.0 * (1.0 - delta)))
+            .opacity(open)
+            .top(rems(rest.0 - travel.0 * (1.0 - open)))
     })
 }
 

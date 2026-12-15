@@ -353,6 +353,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_right_panel(window, cx);
                     }
+                    CommandId::ToggleDrawingProps => {
+                        self.close_palette(window, cx);
+                        self.toggle_drawing_props(cx);
+                    }
                     CommandId::Calendar => {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);
@@ -947,6 +951,7 @@ impl Shell {
             "palette-panel",
             rems(0.),
             rems(SETTLE_REMS),
+            false,
         );
         overlay_enter(
             div()
@@ -965,6 +970,7 @@ impl Shell {
             "palette-backdrop",
             rems(0.),
             rems(0.),
+            false,
         )
         .into_any_element()
     }

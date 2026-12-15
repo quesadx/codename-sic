@@ -3,7 +3,7 @@
 use super::*;
 
 impl Shell {
-    pub(super) fn content(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let has_vault = self.vault.is_some();
         let tabs = if has_vault {
             Some(self.tab_strip(window, cx))

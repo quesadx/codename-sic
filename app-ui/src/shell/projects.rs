@@ -581,6 +581,7 @@ impl Shell {
             }
         }
         if self.drawing_selected() {
+            commands.push(("Toggle drawing properties", CommandId::ToggleDrawingProps));
             commands.push(("Export drawing as PNG", CommandId::ExportDrawingPng));
         }
         let Some(project) = self.open_project_ref() else {

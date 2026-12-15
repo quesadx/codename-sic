@@ -164,6 +164,7 @@ fn open_right_panel(handle: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut Tes
         shell.update(cx, |shell, cx| shell.toggle_right_panel(window, cx));
     })
     .expect("open the right panel");
+    cx.executor().advance_clock(motion::ENTER);
     cx.run_until_parked();
 }
 

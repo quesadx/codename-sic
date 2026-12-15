@@ -953,11 +953,13 @@ impl Shell {
                             "math-form-panel",
                             rems(0.),
                             rems(SETTLE_REMS),
+                            false,
                         )),
                 ),
             "math-form-backdrop",
             rems(0.),
             rems(0.),
+            false,
         )
         .into_any_element()
     }
