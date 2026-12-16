@@ -5,7 +5,7 @@
 <h1 align="center">ksic</h1>
 
 <p align="center">
-  A local-first, keyboard-driven desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
+  A local-first, performance-focused desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
   Native Rust on <a href="https://www.gpui.rs">GPUI</a>. No web view, no account, no telemetry.
 </p>
 
@@ -108,8 +108,8 @@ macOS and Windows are untested. The vault argument is optional; without it ksic 
   ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
 - **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
   goal is to type them super quickly, with no LaTeX to memorise (coming soon).
-- **Keyboard-driven.** `ctrl-p` jumps to a note, `ctrl-shift-c` opens the calendar,
-  `ctrl-shift-p` opens every command.
+- **Focused on performance.** The first frame lands in 65 ms and idle memory is 13 MB,
+  and every change is measured against that before it ships. Shortcuts are in [Keys](#keys).
 
 ## Keys
 
