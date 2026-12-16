@@ -1223,13 +1223,16 @@ impl Shell {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_calendar_editor(window, cx);
                 })),
-            Button::new("calendar-editor-save")
-                .label("Save")
-                .primary()
-                .disabled(editor.title.read(cx).value().trim().is_empty())
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.save_calendar_event(window, cx);
-                })),
+            Some(
+                Button::new("calendar-editor-save")
+                    .label("Save")
+                    .primary()
+                    .disabled(editor.title.read(cx).value().trim().is_empty())
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.save_calendar_event(window, cx);
+                    }))
+                    .into_any_element(),
+            ),
         );
 
         overlay_enter(
@@ -1673,6 +1676,7 @@ impl Shell {
                 header.child(
                     div()
                         .id("calendar-warning")
+                        .role(Role::Alert)
                         .test_support()
                         .aria_label(warning.clone())
                         .text_xs()
@@ -1683,9 +1687,11 @@ impl Shell {
                 )
             })
             .when_some(view.message.clone(), |header, message| {
+                let message = sentence(&message);
                 header.child(
                     div()
                         .id("calendar-message")
+                        .role(Role::Alert)
                         .test_support()
                         .aria_label(message.clone())
                         .text_xs()
@@ -1696,9 +1702,11 @@ impl Shell {
                 )
             })
             .when_some(view.notice.clone(), |header, notice| {
+                let notice = sentence(&notice);
                 header.child(
                     div()
                         .id("calendar-notice")
+                        .role(Role::Status)
                         .test_support()
                         .aria_label(notice.clone())
                         .text_xs()
@@ -1779,6 +1787,7 @@ impl Shell {
     fn calendar_day_panel(&self, width: f32, beside: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
         let border = theme.border;
         let background = theme.background;
         let Some(view) = self.calendar_view() else {
@@ -1794,7 +1803,10 @@ impl Shell {
         let mut event_count = 0;
         match &self.calendar_data {
             CalendarLoad::Loading => {
-                body.push(empty_state("Loading calendar…", muted).into_any_element());
+                body.push(
+                    empty_state("calendar-day-loading", "Loading calendar…", muted)
+                        .into_any_element(),
+                );
             }
             CalendarLoad::Error(error) => {
                 body.push(sidebar_error(
@@ -1817,7 +1829,7 @@ impl Shell {
                             .aria_label("Nothing on this day")
                             .p_3()
                             .text_sm()
-                            .text_color(muted)
+                            .text_color(foreground)
                             .child("Nothing on this day")
                             .into_any_element(),
                     );

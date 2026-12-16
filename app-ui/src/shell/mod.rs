@@ -1028,7 +1028,7 @@ struct Palette {
     /// Full-text hits for `Search`, in the order the component shows them.
     hits: Vec<SearchHit>,
     /// Search hit count, indexing notice, or a search error.
-    status: Option<String>,
+    status: Option<Notice>,
     /// Give focus back to the editor when this palette closes; the shell when false.
     return_to_editor: bool,
     /// Folder a new entry goes in, or the note a rename starts from.

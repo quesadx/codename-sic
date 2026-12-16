@@ -130,7 +130,7 @@ impl Shell {
             .and_then(|view| Some((view.vault.clone(), self.index_path.clone()?)))
         else {
             if let Some(palette) = &mut self.palette {
-                palette.status = Some("Search is unavailable: no index path.".to_owned());
+                palette.status = Some(Notice::danger("Search is unavailable: no index path."));
             }
             cx.notify();
             return;
@@ -189,14 +189,14 @@ impl Shell {
         }
         // Rows from the previous query must not be confirmable under this one.
         palette.hits.clear();
-        palette.status = Some("Searching…".to_owned());
+        palette.status = Some(Notice::info("Searching…"));
         let Some(index_path) = self.index_path.clone() else {
-            palette.status = Some("Search is unavailable: no index path.".to_owned());
+            palette.status = Some(Notice::danger("Search is unavailable: no index path."));
             cx.notify();
             return;
         };
         if !self.index_ready {
-            palette.status = Some("Indexing…".to_owned());
+            palette.status = Some(Notice::info("Indexing…"));
             cx.notify();
             return;
         }
@@ -253,12 +253,13 @@ impl Shell {
                 }
                 // The empty state already says "No results found."; the count is
                 // only worth a line when there are rows to count.
-                palette.status = (!hits.is_empty()).then(|| count_label(hits.len(), "match"));
+                palette.status =
+                    (!hits.is_empty()).then(|| Notice::info(count_label(hits.len(), "match")));
                 palette.hits = hits;
             }
             Err(error) => {
                 palette.hits.clear();
-                palette.status = Some(error);
+                palette.status = Some(Notice::danger(error));
             }
         }
         cx.notify();
@@ -669,22 +670,35 @@ impl Shell {
                     let _ = on_query.update(cx, |shell, cx| shell.run_search(&query, window, cx));
                 })
                 .empty(move |state, _, cx| {
-                    let message = if let Some(status) = &empty_status {
-                        status.clone()
+                    let (message, color, role) = if let Some(status) = &empty_status {
+                        let (color, role) = match status.tone {
+                            NoticeTone::Info => (cx.theme().muted_foreground, Role::Status),
+                            NoticeTone::Danger => (cx.theme().danger_foreground, Role::Alert),
+                        };
+                        (status.message.clone(), color, role)
                     } else if state.query(cx).is_empty() {
-                        "Type to search notes".to_owned()
+                        (
+                            "Type to search notes".to_owned(),
+                            cx.theme().muted_foreground,
+                            Role::Status,
+                        )
                     } else {
-                        "No results found.".to_owned()
+                        (
+                            "No results found.".to_owned(),
+                            cx.theme().muted_foreground,
+                            Role::Status,
+                        )
                     };
                     div()
                         .id("search-empty")
+                        .role(role)
                         .test_support()
                         .aria_label(message.clone())
                         .py_6()
                         .w_full()
                         .text_center()
                         .text_sm()
-                        .text_color(cx.theme().muted_foreground)
+                        .text_color(color)
                         .child(message)
                 }),
             PaletteMode::Commands => Command::new(&palette.state)
@@ -805,19 +819,18 @@ impl Shell {
             | PaletteMode::RenameNote => self
                 .entry_message
                 .clone()
-                .map(|message| ("new-note-message", sentence(&message), NoticeTone::Danger)),
+                .map(|message| ("new-note-message", Notice::danger(message))),
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
-                .map(|message| ("ics-message", sentence(&message), NoticeTone::Danger)),
+                .map(|message| ("ics-message", Notice::danger(message))),
             PaletteMode::Search if !palette.hits.is_empty() => palette
                 .status
                 .clone()
-                .map(|status| ("search-status", status, NoticeTone::Info)),
+                .map(|status| ("search-status", status)),
             _ => None,
         };
-        let command = if let Some((id, message, tone)) = footer {
-            let notice = Notice { message, tone };
+        let command = if let Some((id, notice)) = footer {
             command.footer(move |_, _, cx| {
                 div()
                     .border_t_1()

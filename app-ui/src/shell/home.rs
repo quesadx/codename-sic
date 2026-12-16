@@ -231,6 +231,7 @@ impl Shell {
     pub(super) fn home_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
         let hover = theme.list_hover;
         let today_date = jiff::ZonedDateTime::now().date();
         let width = self.main_measure(window).min(scale::NOTE_MEASURE);
@@ -287,19 +288,19 @@ impl Shell {
                 |this, window, cx| this.load_calendar(window, cx),
             ));
         } else if rows.is_empty() {
-            let label = match &self.calendar_data {
-                CalendarLoad::Loading => "Loading calendar…".to_owned(),
-                _ => "Nothing today".to_owned(),
+            let (label, color) = match &self.calendar_data {
+                CalendarLoad::Loading => ("Loading calendar…", muted),
+                _ => ("Nothing today", foreground),
             };
             rows.push(
                 div()
                     .id("home-today-empty")
                     .test_support()
-                    .aria_label(label.clone())
+                    .aria_label(label)
                     .px_3()
                     .py_1()
                     .text_sm()
-                    .text_color(muted)
+                    .text_color(color)
                     .child(label)
                     .into_any_element(),
             );

@@ -692,7 +692,7 @@ impl Shell {
     pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
         self.show_notice(
             Notice::info(format!(
-                "ksic {} - local-first notes, tasks and calendar.",
+                "ksic {} - local-first notes, calendar and Garden.",
                 app_core::VERSION
             )),
             cx,

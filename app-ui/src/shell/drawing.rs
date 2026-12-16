@@ -2879,6 +2879,7 @@ impl Shell {
                 pane.child(
                     div()
                         .id("drawing-conflict")
+                        .role(Role::Alert)
                         .test_support()
                         .aria_label(text)
                         .flex()
@@ -2920,6 +2921,7 @@ impl Shell {
                 );
         }
         if let Some(message) = open.message.clone() {
+            let message = sentence(&message);
             pane = pane.child(
                 div()
                     .id("drawing-message")

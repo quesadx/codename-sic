@@ -37,17 +37,21 @@ impl UnsavedPrompt {
 }
 
 /// One footer for every app dialog: the destructive result alone at the leading
-/// edge, `Cancel` and the primary result together at the trailing edge.
+/// edge, `Cancel` and an optional primary result together at the trailing edge.
 pub(super) fn dialog_footer(
     destructive: Option<AnyElement>,
     cancel: impl IntoElement,
-    primary: impl IntoElement,
+    primary: Option<AnyElement>,
 ) -> DialogFooter {
     let mut footer = DialogFooter::new();
     if let Some(destructive) = destructive {
         footer = footer.child(destructive);
     }
-    footer.child(div().flex_1()).child(cancel).child(primary)
+    footer = footer.child(div().flex_1()).child(cancel);
+    if let Some(primary) = primary {
+        footer = footer.child(primary);
+    }
+    footer
 }
 
 impl Shell {
@@ -130,15 +134,18 @@ impl Shell {
                                 shell.resolve_unsaved(prompt, UnsavedChoice::Cancel, window, cx);
                             });
                         }),
-                    Button::new(format!("{prefix}-save"))
-                        .label("Save")
-                        .primary()
-                        .on_click(move |_, window, cx| {
-                            window.close_dialog(cx);
-                            let _ = save.update(cx, |shell, cx| {
-                                shell.resolve_unsaved(prompt, UnsavedChoice::Save, window, cx);
-                            });
-                        }),
+                    Some(
+                        Button::new(format!("{prefix}-save"))
+                            .label("Save")
+                            .primary()
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ = save.update(cx, |shell, cx| {
+                                    shell.resolve_unsaved(prompt, UnsavedChoice::Save, window, cx);
+                                });
+                            })
+                            .into_any_element(),
+                    ),
                 ))
                 .on_close(move |_, window, cx| {
                     // Escape and the backdrop cancel. A Save/Discard button takes the
@@ -258,7 +265,7 @@ impl Shell {
                         .label("Cancel")
                         .ghost()
                         .on_click(|_, window, cx| window.close_dialog(cx)),
-                    div(),
+                    None,
                 ))
         });
         cx.notify();

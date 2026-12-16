@@ -129,8 +129,7 @@ impl Shell {
             .unwrap_or_default();
         let data = match &self.calendar_data {
             CalendarLoad::Loading => {
-                return centered_message("panel-loading", "Loading events…".to_owned(), muted)
-                    .into_any_element();
+                return empty_state("panel-loading", "Loading events…", muted).into_any_element();
             }
             CalendarLoad::Error(error) => {
                 return sidebar_error("panel-error", error.clone(), cx, |this, window, cx| {
@@ -236,8 +235,7 @@ impl Shell {
         let body = match self.panel {
             PanelTab::Backlinks => match &self.backlinks {
                 BacklinkLoad::Loading => {
-                    centered_message("panel-loading", "Loading backlinks…".to_owned(), muted)
-                        .into_any_element()
+                    empty_state("panel-loading", "Loading backlinks…", muted).into_any_element()
                 }
                 BacklinkLoad::Error(error) => {
                     sidebar_error("panel-error", error.clone(), cx, |this, window, cx| {

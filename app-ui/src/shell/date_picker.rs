@@ -391,22 +391,28 @@ impl Shell {
             false,
         );
         Some(
-            div()
-                .id("date-picker")
-                .test_support()
-                .absolute()
-                .inset_0()
-                .occlude()
-                .flex()
-                .justify_center()
-                .items_start()
-                .pt(rems(scale::PANEL_TOP))
-                .bg(overlay)
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.close_date_picker(window, cx);
-                }))
-                .child(panel)
-                .into_any_element(),
+            overlay_enter(
+                div()
+                    .id("date-picker")
+                    .test_support()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(rems(scale::PANEL_TOP))
+                    .bg(overlay)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_date_picker(window, cx);
+                    }))
+                    .child(panel),
+                "date-picker-backdrop",
+                rems(0.),
+                rems(0.),
+                false,
+            )
+            .into_any_element(),
         )
     }
 

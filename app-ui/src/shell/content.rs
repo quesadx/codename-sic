@@ -178,6 +178,7 @@ impl Shell {
                         pane = pane.children(self.find_bar(editor, cx));
                     }
                     if let Some(message) = message {
+                        let message = sentence(&message);
                         pane = pane.child(
                             div()
                                 .id("note-message")
@@ -197,6 +198,7 @@ impl Shell {
                         pane = pane.child(
                             div()
                                 .id("note-conflict")
+                                .role(Role::Alert)
                                 .test_support()
                                 .aria_label("File changed on disk")
                                 .flex()

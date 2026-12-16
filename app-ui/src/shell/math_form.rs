@@ -849,14 +849,17 @@ impl Shell {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_math_form(window, cx);
                 })),
-            Button::new("math-form-save")
-                .label(if editing { "Save" } else { "Insert" })
-                .primary()
-                .disabled(empty)
-                .tooltip(commit_key)
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.commit_math_form(window, cx);
-                })),
+            Some(
+                Button::new("math-form-save")
+                    .label(if editing { "Save" } else { "Insert" })
+                    .primary()
+                    .disabled(empty)
+                    .tooltip(commit_key)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.commit_math_form(window, cx);
+                    }))
+                    .into_any_element(),
+            ),
         );
 
         overlay_enter(

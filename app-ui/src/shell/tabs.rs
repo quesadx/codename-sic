@@ -164,7 +164,14 @@ impl Shell {
     /// Find or open the Calendar tab and select it, loading its data on first open.
     pub(super) fn open_calendar_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = match self.calendar_index() {
-            Some(index) => index,
+            Some(index) => {
+                // A restored tab behind another one never read its events; read them
+                // now, but only then, so switching back to a loaded Calendar stays free.
+                if matches!(self.calendar_data, CalendarLoad::Loading) {
+                    self.load_calendar(window, cx);
+                }
+                index
+            }
             None => {
                 self.tabs.push(Tab::Calendar(CalendarView::new(
                     jiff::ZonedDateTime::now().date(),

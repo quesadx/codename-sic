@@ -722,9 +722,10 @@ fn missing_vault_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
         window.render_frame(cx);
 
         let error = window.find("sidebar-error");
+        assert_eq!(error.role(), Some(Role::Alert));
         let error = error.label().expect("error label");
         assert!(
-            error.contains("vault does not exist"),
+            error.contains("Vault does not exist"),
             "error was {error:?}"
         );
         assert_eq!(window.find("status-vault").label(), Some("No vault open"));

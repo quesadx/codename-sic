@@ -217,8 +217,9 @@ impl Notice {
     }
 
     pub(super) fn danger(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
-            message: message.into(),
+            message: sentence(&message),
             tone: NoticeTone::Danger,
         }
     }
@@ -321,9 +322,9 @@ pub(super) fn centered_hint_message(
         })
 }
 
-pub(super) fn empty_state(label: &'static str, color: Hsla) -> impl IntoElement {
+pub(super) fn empty_state(id: &'static str, label: &'static str, color: Hsla) -> impl IntoElement {
     div()
-        .id("sidebar-empty")
+        .id(id)
         .aria_label(label)
         .test_support()
         .flex()
@@ -367,8 +368,10 @@ pub(super) fn sidebar_error(
     retry: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> AnyElement {
     let danger = cx.theme().danger_foreground;
+    let message = sentence(&message);
     div()
         .id(id)
+        .role(Role::Alert)
         .test_support()
         .aria_label(message.clone())
         .flex()
@@ -399,8 +402,10 @@ pub(super) fn view_error(
     retry: impl Fn(&mut Shell, &mut Window, &mut Context<Shell>) + 'static,
 ) -> AnyElement {
     let danger = cx.theme().danger_foreground;
+    let message = sentence(&message);
     div()
         .id(id)
+        .role(Role::Alert)
         .test_support()
         .aria_label(message.clone())
         .flex_1()
@@ -498,7 +503,7 @@ fn text_button_sized(
 
 #[cfg(test)]
 mod tests {
-    use super::sentence;
+    use super::{Notice, NoticeTone, sentence};
 
     #[test]
     fn sentence_copy_capitalises_and_terminates() {
@@ -513,5 +518,15 @@ mod tests {
             "Cannot write /tmp/file: denied."
         );
         assert_eq!(sentence("   "), "");
+    }
+
+    #[test]
+    fn danger_notices_are_sentences_while_info_stays_a_status() {
+        let danger = Notice::danger("could not save");
+        assert_eq!(danger.message, "Could not save.");
+        assert_eq!(danger.tone, NoticeTone::Danger);
+        let info = Notice::info("1 match");
+        assert_eq!(info.message, "1 match");
+        assert_eq!(info.tone, NoticeTone::Info);
     }
 }

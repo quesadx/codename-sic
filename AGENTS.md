@@ -139,18 +139,43 @@ Never run two agents in the same working tree.
 - Comment the why, not the what. Mark deliberate limits with
   `shortcut: <limit>, upgrade when <condition>`.
 
-## UI conventions
+## UI design system
 
-Visual tokens, type and the flat, square, one-accent world live in
-[docs/DESIGN.md](docs/DESIGN.md). These behavior rules are binding for `app-ui` dialogs:
+Visual tokens, type, layout, motion and surface rules live in
+[docs/DESIGN.md](docs/DESIGN.md); the implementation lives in `app-ui/src`. These
+rules are binding for every `app-ui` module, component and surface:
 
+- **Tokens and sizes.** Colours come only from `theme.rs` roles (`cx.theme()`,
+  `theme::accent(theme)`); dimensions only from `scale.rs` or the kit's 4px helpers.
+  Never add literal colours, off-rhythm sizes, radii, shadows, gradients or blur.
+  Controls and panels are square; only state dots are circles. Recurring measures go
+  in `scale.rs`, not in a widget.
+- **Reuse the shared kit.** Use `format::{divider, sentence, inline_notice,
+  centered_message, centered_hint_message, empty_state, empty_state_hint, sidebar_error,
+  view_error, text_button}`, `item_row`, `rows`, `dialogs::dialog_footer`, `motion::*`
+  and `Shell::panel_surface` instead of redrawing them. Copy a neighbouring surface's
+  anatomy before inventing one: 32px bars (top bar, tab strip, view headers, toolbars),
+  24px rows/menus/status bar, 12px metadata and section labels, 14px labels/body, 1px
+  hairlines, kit `Button` variants (`.small().ghost()` in bars, `.primary()` for the
+  one result, `.danger()` for destructive actions).
+- **Snapped, flat surfaces.** Panels and docked popovers stay flush to their pane edge
+  with hairlines only on open sides (no floating cards, no gaps). Overlays are square
+  popover fill with a 1px border; only dialogs, the command palette, the date picker
+  and the pane-scoped event/math forms sit on a dimmed backdrop — top-bar menus and
+  `[[` completion are unscrimmed popover panels.
+- **States.** Every data surface has loading, empty and error states per DESIGN's state
+  table: `Loading <noun>…`; empty state label in the primary colour + muted hint + one
+  next action; error message danger + `Retry`, centred in a view tab and top-left in
+  the sidebar and side panel. Info and confirmations are muted with `Role::Status`.
 - **Dialogs.** Window-scoped decisions use `gpui-kit`'s `Dialog` through
   `app-ui/src/shell/dialogs.rs`: 32 rem wide, 4.5 rem from the window top, popover
   fill, square, `DialogEntrance::None`. One title names the object and decision; the
   body adds only the consequence. The footer puts the destructive result (danger) alone
   at the leading edge, then `Cancel` (ghost) and the primary result (primary) at the
-  trailing edge. Enter commits the primary; Escape and the backdrop cancel; focus
-  returns where it came from.
+  trailing edge; `dialog_footer` owns that order and omits an absent primary. Enter
+  commits the primary; Escape and the backdrop cancel; focus returns where it came
+  from. Keep the kit's `DialogTitle` (16px semibold); overriding it drops the
+  accessible name.
 - **Unsaved changes.** Close, quit and dirty replace share the one Save / Discard /
   Cancel dialog; a flow owns a state flag and never stacks a second dialog.
 - **Copy.** Sentence case. Name the result on buttons (`Save`, `Discard`, `Delete`),
@@ -162,11 +187,12 @@ Visual tokens, type and the flat, square, one-accent world live in
 - **Disabled primaries.** `Save`, `Create` and `Insert` buttons and one-line prompt
   rows stay disabled until their required values are filled; typing updates them at
   once, and a disabled primary never commits (`Move` allows an empty folder path for
-  the vault root). Enter on an empty form keeps it open with the validation error.
+  the vault root). Enter on an empty dialog form keeps it open with the validation
+  error; an empty one-line prompt row simply stays disabled.
 - **Errors.** One sentence, sentence case ending in a period, in the danger colour with
-  `Role::Alert`. In a scrolling form the error is a fixed line above the footer, never
-  inside the scrolled fields, so zoom cannot hide it. Pass raw domain/I/O errors through
-  `format::sentence`.
+  `Role::Alert` on every error surface (form line, banner, view state, toast). In a
+  scrolling form the error is a fixed line above the footer, never inside the scrolled
+  fields, so zoom cannot hide it. Pass raw domain/I/O errors through `format::sentence`.
 - **One-line entry stays in the palette** (new note/folder, rename, ICS path):
   top-aligned command surface, Enter commits, Escape cancels, errors in its footer. Do
   not turn these into dialogs.
@@ -177,7 +203,18 @@ Visual tokens, type and the flat, square, one-accent world live in
   stubs). Separate groups into full-height sections cut by the app's full-height 1px
   hairline (the status-bar cells, the tab strip's mode button, the drawing toolbar and
   zoom bar); use the shared `divider()` helper, which stretches to its flex row.
+- **Motion.** One figure lives in `app-ui/src/shell/motion.rs`: 150 ms ease-out,
+  entrances settling 0.5 rem. Use `motion::{enter, overlay_enter, width_enter,
+  edge_enter, row_enter, smooth_wheel}`; never add ad-hoc durations, curves,
+  `with_animation` calls, loops or hover transitions. Entrances and the notice animate;
+  only a user toggle reverses the sidebar, right panel and drawing inspector. Tabs,
+  dialogs, dismissals, anchored `[[` completion, the find bar, docked export/help
+  popovers and hover feedback are instant. Reduced motion settles immediately. A new
+  animated surface updates DESIGN's Motion section.
 - **Native dialogs** (the vault folder picker) are platform-owned; never restyle them.
+- **Before a new UI module ships:** it reuses the helpers above, has loading/empty/error
+  states with roles and labels, uses only theme/scale tokens, animates only through
+  `motion.rs`, and `docs/DESIGN.md` describes any new surface anatomy.
 
 ## Definition of done
 

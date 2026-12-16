@@ -390,9 +390,9 @@ impl Shell {
     /// The Notes pane: its create controls, then every visible row.
     pub(super) fn notes_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let Some(vault) = &self.vault else {
-            return empty_state("No vault open", muted).into_any_element();
+            return empty_state("sidebar-empty", "No vault open", theme.foreground)
+                .into_any_element();
         };
 
         let body = div().id("notes-body").flex_1().min_h_0().flex().flex_col();

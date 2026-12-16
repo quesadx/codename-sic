@@ -70,9 +70,10 @@ fn a_calendar_load_error_on_home_offers_retry(cx: &mut TestAppContext) {
             shell.calendar_data = CalendarLoad::Error("index unavailable".to_owned());
         });
         window.render_frame(cx);
+        assert_eq!(window.find("home-today-error").role(), Some(Role::Alert));
         assert_eq!(
             window.find("home-today-error").label(),
-            Some("index unavailable")
+            Some("Index unavailable.")
         );
         window.click("home-today-error-retry", cx);
     })

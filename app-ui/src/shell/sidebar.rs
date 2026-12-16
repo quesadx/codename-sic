@@ -311,10 +311,11 @@ impl Shell {
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let background = theme.sidebar;
-        let muted = theme.muted_foreground;
+        let foreground = theme.foreground;
         let danger = theme.danger_foreground;
 
         let body = if let Some(error) = &self.error {
+            let error = sentence(error);
             div()
                 .flex()
                 .flex_col()
@@ -323,17 +324,18 @@ impl Shell {
                 .child(
                     div()
                         .id("sidebar-error")
+                        .role(Role::Alert)
                         .aria_label(error.clone())
                         .test_support()
                         .text_sm()
                         .text_color(danger)
-                        .child(error.clone()),
+                        .child(error),
                 )
                 .into_any_element()
         } else if self.vault.is_some() {
             self.notes_body(cx)
         } else {
-            empty_state("No vault open", muted).into_any_element()
+            empty_state("sidebar-empty", "No vault open", foreground).into_any_element()
         };
 
         div()

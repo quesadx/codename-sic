@@ -220,6 +220,36 @@ fn a_restored_calendar_reads_its_events(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_restored_calendar_behind_a_note_reads_its_events_when_opened(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    write(
+        &temp.path().join(".ksic/workspace.json"),
+        r#"{"tabs":["alpha.md",{"view":"calendar"}],"active":"alpha.md"}"#,
+    );
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update(|cx| {
+        assert!(
+            matches!(shell.read(cx).calendar_data, CalendarLoad::Loading),
+            "nothing has read the calendar yet"
+        );
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.activate_tab(1, window, cx));
+    })
+    .expect("open the restored calendar tab");
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        assert!(
+            matches!(shell.read(cx).calendar_data, CalendarLoad::Loaded(_)),
+            "opening the tab loads the events"
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn an_older_note_only_workspace_still_restores(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     write(

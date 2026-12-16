@@ -43,7 +43,9 @@ appearance.
   button label uses the 14px control size; metadata, section labels and the status bar
   are the only roles that step down. No display sizes and no bold in the UI chrome;
   hierarchy comes from colour and position, never from weight. Markdown content keeps
-  its own emphasis.
+  its own emphasis. The kit's `DialogTitle` is the one exception: it stays the kit's
+  16px semibold (and `Dialog::title` stays plain text) because overriding either drops
+  the accessible name (M26-001).
 - Section labels (Home sections, the Garden Legend) use the 12px metadata size, so they
   read as headings while staying quieter than a row title. Item-row markers (an event's
   time) are 12px muted: state, not title text.
@@ -111,9 +113,10 @@ so zoom scales the whole app.
   Hide/Show sidebar, New note, New folder and New drawing (D-0049). A view cell is
   filled while its view is in front and reports a selected state; the bottom four are
   actions and never do. Every cell has a tooltip
-  in the form `Name - description`. Garden is also reachable from the palette and Home (M32-005). The rail shares the sidebar fill and is cut from the
-  content by a hairline. The sidebar navigates, the main area shows, and everything in
-  the main area is a tab (D-0045).
+  in the form `Name - description`. Garden is also reachable from the palette and Home
+  (M32-005). The rail shares the sidebar fill and its inner edge is a hairline; the
+  sidebar keeps its resize seam hairline against the content. The sidebar navigates, the
+  main area shows, and everything in the main area is a tab (D-0045).
 - Tabs: a note or drawing is one tab per file and each view (Home, Calendar, Garden)
   is a singleton. Opening what is
   already open selects its tab; the strip keeps the order tabs were opened in, and the
@@ -184,10 +187,11 @@ so zoom scales the whole app.
   scenery. Beds are placed first-fit on a golden-angle spiral around the world's
   middle, 0.8 tile apart each side, so they cluster without rows or columns. A slab is
   never perfect: each corner is pushed out a little by its folder's hash. Trees belong
-  to a bed: one per four notes, scattered round its rim 0.6 to 1.8 tiles out and
-  within 15% of one size, each spot drawn from the folder's hash (redrawn up to 12
-  times if it would land on a bed, in front of one, on a label or under another
-  canopy), so a busy folder has its own grove that never shuffles and a small one none. A pine (three tiers) is a folder with no note edited in
+  to a bed: one per three notes and never none, scattered round its rim 0.6 to 1.8
+  tiles out and within 15% of one size, each spot drawn from the folder's hash (redrawn
+  up to 12 times if it would land on a bed, in front of one, on a label or under
+  another canopy), so a busy folder has its own grove that never shuffles and a small
+  one has at least one. A pine (three tiers) is a folder with no note edited in
   30 days, a round tree (with a sunlit patch) one in use; both stand on a flat shadow
   and are quieter than plants (40 to 50% success green). A tree never stands on or in
   front of a bed or on a label, and the floor between beds is empty. One plant per note
@@ -214,11 +218,13 @@ so zoom scales the whole app.
   the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
   on the same note, and a wheel turn drops the hover so the status bar never names a
   plant that has left the pointer. The status bar carries the name, reference count
-  and last edit, and the empty garden offers New note. A Legend in the top-right corner
-  (popover fill, hairline, 12px, a header with Hide, then Ground, Plants and Moving
+  and last edit, and the empty garden offers New note. A Legend card in the top-right
+  corner (popover fill, hairline, 12px, a 32px header bar with Arrange and an
+  Info/legend toggle cut by a full-height hairline, then Ground, Plants, Moving and Arranging
   sections of one 24px row a mark: swatch, name, meaning) names bed, grass, tree, pine,
-  plant, leaf, bloom, gray and roots and the keys that move; Hide folds it to one
-  Legend button, and presses on it never reach the world. The garden uses only theme colours;
+  plant, leaf, bloom, gray and roots and the keys that move and arrange; the Info toggle
+  folds it to one 32px button, and presses on the card never reach the world. The card
+  sits 16px from the top and right edges. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
 - Garden daylight: the world takes the time of day (M37-006). The grade multiplies a
   colour by the hour's tint, so it works on any theme; chrome (labels, chip, Legend,
@@ -247,13 +253,16 @@ so zoom scales the whole app.
   12px metadata carrying the active tab's count and the note's word count on the left,
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
-- Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. The command palette lists notes, search, every view as `Go to <view>`
-  (Garden included), New calendar event, ICS, the View menu's toggles (sidebar, status
-  bar, readable line width, smooth scrolling, file extensions, dark theme), Change vault
-  folder and quit; while a note tab is in front it adds Find in
-  note, Toggle reading view, Rename note, Move note to trash and Close tab, and in editing
-  view Insert math block and Insert event reference. The event form has Date, Time
+- Overlays are square popover fill with a 1px border. Dialogs, the command palette, the
+  date picker and the pane-scoped event/math forms sit on a dimmed backdrop; top-bar
+  menus and `[[` completion are unscrimmed popover panels. The command palette lists
+  navigation, create and file commands (all views as `Go to <view>`, New note, New
+  drawing, New folder, New calendar event, ICS import/export, daily note, templates,
+  Open in new tab, source mode, reload, the View toggles, Garden time, full screen,
+  Change vault folder and quit); while a note tab is in front it adds Find in note,
+  Toggle reading view, Rename note, Move note to folder/trash and Close tab, and in
+  editing view Insert math block and Insert event reference; with a drawing in front it
+  adds Toggle drawing properties and Export drawing as PNG. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
   categories and a grouped Link select (open notes, then all notes; a stored link the
   vault lacks stays as Current link); both show their values as one line. A recurring event's
@@ -321,7 +330,7 @@ so zoom scales the whole app.
 - The workspace window has a 640×480 minimum. The setup window opens at 720×600 as a
   dialog, resizes down to 560×480, and keeps its form in a centred 480px column: a
   window manager that gives it more room adds background rather than wider fields.
-  Calendar and hub headers wrap to a second row instead of clipping when the
+  Calendar headers wrap to a second row instead of clipping when the
   content pane is narrow.
 
 ## Storage
@@ -334,32 +343,64 @@ without its own `settings.json` or `keymap.json` reads the config-directory file
 
 ## Motion
 
-One figure, 150 ms on the kit dropdown's ease-out curve. The top bar's menu strip
-slides out from behind its trigger and the trigger's icon fades into a close mark;
-floating surfaces (top-bar menus, the command palette, the event form) fade in while
-settling 0.5 rem from above, run the same curve
-backwards when hidden, and a backdrop fades with its panel. Opening a folder in
-the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
-settles 0.5 rem down into the bottom corner; its time bar drains linearly over the four
-seconds it is readable. The drawing inspector, snapped to the canvas edge, slides in from
-that edge and back out on the same curve. The sidebar and the right panel are the two panes that resize:
-they give their width to the content and take it back on the same curve, with the rail
-staying put and the right panel keeping its seam against the content. Only a user
-toggle animates a pane or the inspector; yielding to a narrow window, hiding on a view
-tab and the first frame of a vault are instant. Everything else is instant: panes,
-tabs, dialogs and every other dismissal never animate, because the editor must answer
-the next keystroke, not the last click. The figure lives in `app-ui/src/shell/motion.rs`
-and every transition calls it; there are no loops and no hover motion, and GPUI renders
-the settled frame when the platform asks for reduced motion.
+One figure, 150 ms on the kit dropdown's ease-out curve, lives in
+`app-ui/src/shell/motion.rs`: `enter()` is the only timing and easing, and entrances
+settle 0.5 rem from above. Every transition calls one of its helpers; there are no
+other durations, curves, loops or hover motion, and GPUI renders the settled frame
+when the platform asks for reduced motion.
 
-Mouse-wheel line steps glide on the same figure: GPUI's step is taken back and replayed
-over 150 ms, and steps add up. Touchpad pixel scrolling is already smooth and passes
-through. View > Smooth scrolling (persisted in the layout file) turns the glide off, as
-does reduced motion. The Reading view scrolls inside the kit's list and does not glide.
+- **Entrances.** The top bar's menu strip slides out from behind its trigger while the
+  trigger's icon fades into a close mark. The top-bar menus, command palette, date
+  picker, event form and math form fade in while settling 0.5 rem from above, and a
+  backdrop fades with its panel (top-bar menus have no backdrop). Opening a folder in
+  the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
+  settles 0.5 rem down into the bottom corner; its time bar drains linearly over the
+  four seconds it is readable (a refusal stays until the next action and has no bar).
+- **Reversible toggles.** Only a user toggle animates a panel out again. The drawing
+  inspector slides in from and back out past the canvas's left edge. The sidebar and
+  the right panel are the two panes that resize: they give their width to the content
+  and take it back on the same curve, with the rail staying put and the right panel
+  keeping its seam against the content. Yielding to a narrow window, hiding on a view
+  tab and the first frame of a vault are instant.
+- **Instant.** Tabs, dialogs (`DialogEntrance::None`), the anchored `[[` completion
+  list, the find bar, docked export/help popovers and every overlay dismissal appear
+  and disappear at once, so the editor answers the next keystroke, not the last click.
+- **Glides.** Mouse-wheel line steps are taken back from GPUI and replayed over 150 ms
+  ease-out, and steps add up; touchpad pixel scrolling passes through. The Garden's pan
+  eases after its target on the same figure (95% of the gap in 150 ms). View > Smooth
+  scrolling (persisted in the layout file) turns both off, as does reduced motion. The
+  Reading view scrolls inside the kit's list and does not glide.
+
+## Building UI
+
+The design system is implemented once in `app-ui/src`; a new module, component or pane
+extends it instead of restating it:
+
+| Need | Use |
+|---|---|
+| Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb |
+| Sizes | `scale.rs` constants and 4px-rem helpers (`scale::X*`, `ROW`, `BAR`, `ICON`, `ICON_SM`, `MARK`); 1px seams `px(scale::HAIRLINE_PX)` |
+| Seam / group divider | `format::divider(cx)`, full-height in its flex row; never a partial stub |
+| Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active` |
+| Buttons | kit `Button` `.primary()` (one result), `.danger()` (destructive), `.ghost()` (usually `.small()` in bars), `.outline()` (form fields); `format::text_button`/`compact_text_button` for toggle cells |
+| Dialogs / forms | `dialogs::dialog_footer` + the rules in AGENTS.md; the event and math forms share 32 rem width, popover fill, 1px border, `gap_4`/`p_4`, a fixed error line and `Cancel`/primary footer |
+| Overlays | `motion::overlay_enter` for panel and backdrop, popover fill + 1px border; kit dialogs use `DialogEntrance::None` |
+| Panes / snapped surfaces | `Shell::panel_surface` for width-animated panes; docked panels flush to the pane edge with hairlines only on open sides; widths from `scale.rs` |
+| Action results | `format::Notice` via `show_notice`/`inline_notice`; info drains the 4s bar, danger stays until the next action |
+| States | `centered_message` / `centered_hint_message` / `view_error` centred in view tabs; `empty_state_hint` / `sidebar_error` / `empty_state` top-left in narrow panes; `Role::Alert` on errors, `Role::Status` on info and confirmations |
+| Motion | `motion.rs` only (`enter`, `overlay_enter`, `width_enter`, `edge_enter`, `row_enter`, `smooth_wheel`); update the Motion section for every new animated surface |
+
+Before a new surface is done: it has loading, empty and error states that match the
+state table; every control has a role and accessible label (plus selected/expanded
+state); colours and sizes come from `theme.rs` and `scale.rs`; seams are full-span
+hairlines and docked panels are flush; errors are sentences in danger colour with
+`Role::Alert`, outside scrolling fields; motion goes through `motion.rs`; and any new
+anatomy is recorded here.
 
 ## Rules
 
-- No rounded corners, no pills, no gradients, no blur. A control is a rectangle.
+- No rounded corners, no pills, no gradients, no blur. A control is a rectangle; state
+  dots (the unsaved mark) are the only circles.
 - One accent. Never tint a whole panel or a row with it; use it on the caret, focus,
   today, unsaved and links.
 - A seam between two components is a 1px hairline that snaps to the shared edge and
@@ -396,7 +437,9 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
   | Side panel | `Loading backlinks…`, `Loading events…` | `No backlinks`, `No headings`, `No events` + a hint | message + Retry |
 
   A view tab centres its state; the sidebar and side panel keep it top-left; a section
-  inside a larger view (Home Today) renders it inline and left-aligned.
+  inside a larger view (Home Today) renders it inline and left-aligned. Loading lines
+  are muted; errors are one sentence in danger colour with `Role::Alert`; info and
+  confirmations are muted with `Role::Status`.
 - Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own
@@ -419,5 +462,7 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
   `Role::Alert`, on one fixed line above the footer and outside the scrolling fields,
   so a zoomed window cannot hide them.
 - Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
-  from a menu or click path; no surface prints shortcut text or a hint line.
+  from a menu or click path. Do not add shortcut hint rows, cheat-sheet bars or footer
+  hint text; shortcuts appear only in tooltips, command-palette `Kbd` chips, the math
+  form's status line and the drawing's `?` help panel.
 - A surface header may wrap; it never clips. Narrow panes drop no action.
