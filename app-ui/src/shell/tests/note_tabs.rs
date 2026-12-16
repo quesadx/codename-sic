@@ -14,12 +14,11 @@ fn tab_strip_and_status_bar_span_their_regions(cx: &mut TestAppContext) {
         let strip = window.find("tab-strip").bounds();
         let mode = window.find("note-mode").bounds();
         assert_eq!(mode.right(), strip.right(), "the tab bar fills the strip");
-        // The kit sizes a Tab at 32px whatever the rem size; a rem-sized strip
-        // leaves bands of bar above and below the tab at any other zoom.
+        // The strip is rem-sized like the right panel's header; the tabs carry a
+        // matching `min_h` because the kit pins a Tab to 32px.
         assert_eq!(
             strip.size.height,
-            px(32.),
-            "the strip matches the kit's tab height"
+            rems(scale::BAR).to_pixels(window.rem_size())
         );
         assert_eq!(
             mode.size.height, strip.size.height,

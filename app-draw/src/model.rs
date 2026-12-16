@@ -201,6 +201,10 @@ fn is_zero(v: &f32) -> bool {
     *v == 0.0
 }
 
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -761,6 +765,8 @@ pub struct Scene {
     extra: Map<String, Value>,
     /// Show the dot grid and snap to 20-unit steps; omitted when false.
     pub grid: bool,
+    /// Canvas background: 0 follows the app theme, 1 white, 2 paper, 3 dark. Omitted when 0.
+    pub page: u8,
     next: Id,
 }
 
@@ -787,6 +793,8 @@ struct Wire<'a> {
     v: u64,
     #[serde(skip_serializing_if = "is_false")]
     grid: bool,
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    page: u8,
     #[serde(flatten)]
     extra: &'a Map<String, Value>,
     elements: Vec<Out<'a>>,
@@ -865,6 +873,7 @@ impl Scene {
         let wire = Wire {
             v: SCHEMA,
             grid: self.grid,
+            page: self.page,
             extra: &self.extra,
             elements,
         };
@@ -893,6 +902,13 @@ impl Scene {
             Some(raw) => serde_json::from_str::<bool>(raw.get()).unwrap_or(false),
             None => false,
         };
+        let page = match root.remove("page") {
+            Some(raw) => serde_json::from_str::<u8>(raw.get())
+                .ok()
+                .filter(|p| *p <= 3)
+                .unwrap_or(0),
+            None => 0,
+        };
         let raw: Vec<&RawValue> = match root.remove("elements") {
             Some(list) => serde_json::from_str(list.get())
                 .map_err(|_| SceneError::Damaged("elements is not a list".to_owned()))?,
@@ -905,6 +921,7 @@ impl Scene {
         let mut scene = Scene {
             extra,
             grid,
+            page,
             ..Scene::default()
         };
         let mut seen = BTreeSet::new();
@@ -965,6 +982,15 @@ mod tests {
             h,
             ..Element::default()
         }
+    }
+
+    #[test]
+    fn the_page_background_round_trips_and_defaults_to_the_theme() {
+        let mut scene = Scene::new();
+        assert!(!scene.to_json().contains("page"));
+        scene.page = 2;
+        assert_eq!(Scene::from_json(&scene.to_json()).expect("parse").page, 2);
+        assert_eq!(Scene::from_json(r#"{"page":9}"#).expect("parse").page, 0);
     }
 
     #[test]

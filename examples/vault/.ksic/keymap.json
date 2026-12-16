@@ -1,0 +1,20 @@
+{
+  // Rebind an action by uncommenting its line and choosing a key,
+  // for example "palette::OpenNotes": "ctrl-k".
+  // Rebindable actions:
+  //   palette::OpenNotes
+  //   palette::OpenCommands
+  //   search::OpenSearch
+  //   note::NewNote
+  //   note::SaveNote
+  //   note::OpenInNewTab
+  //   note::ToggleSource
+  //   note::OpenDailyNote
+  //   note::FindInNote
+  //   tasks::ToggleTasks
+  //   tasks::ToggleAgenda
+  //   tasks::QuickCapture
+  //   projects::ToggleProjects
+  //   calendar::ToggleCalendar
+  //   palette::Quit
+}

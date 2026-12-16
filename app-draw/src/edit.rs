@@ -1379,6 +1379,20 @@ impl Editor {
         self.doc.edit(|scene| scene.grid = !scene.grid);
     }
 
+    pub fn set_grid(&mut self, on: bool) {
+        if self.doc.scene.grid != on {
+            self.toggle_grid();
+        }
+    }
+
+    /// Canvas background: 0 theme, 1 white, 2 paper, 3 dark.
+    pub fn set_page(&mut self, page: u8) {
+        let page = page.min(3);
+        if self.doc.scene.page != page {
+            self.doc.edit(|scene| scene.page = page);
+        }
+    }
+
     pub fn zoom_to_selection(&mut self, size: Pt) {
         let Some(b) = self.selection_bounds() else {
             return;

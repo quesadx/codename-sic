@@ -982,6 +982,7 @@ impl Shell {
                 let group = format!("tab-hover:{key}");
                 let close_label = format!("Close {label}");
                 let item = TabItem::new()
+                    .min_h(rems(scale::BAR))
                     .label(label.clone())
                     .group(group.clone())
                     .aria_label(label)
@@ -1028,6 +1029,7 @@ impl Shell {
             let group = format!("tab-hover:{}", tab.path);
             // The tree, Home and search hide the Markdown suffix; a tab says the same.
             let mut item = TabItem::new()
+                .min_h(rems(scale::BAR))
                 .label(display_name(&label).to_owned())
                 .group(group.clone())
                 .aria_label(format!(
@@ -1109,6 +1111,8 @@ impl Shell {
                     .aria_label(mode)
                     .flex()
                     .items_center()
+                    // Same height as the bar and the right panel's header, so the
+                    // divider never overshoots and the two headers line up.
                     .h(rems(scale::BAR))
                     .px_3()
                     .border_l_1()
@@ -1130,11 +1134,12 @@ impl Shell {
             .menu(has_tabs)
             .max_width(rems(scale::TAB_MAX).to_pixels(window.rem_size()))
             .track_scroll(&self.tab_scroll)
-            // The kit's Tab is a fixed 32px at every zoom; match it so the tab
-            // fills the strip instead of floating between two bands of bar.
-            // shortcut: tabs stay 32px while their text zooms; upgrade when
-            // gpui-kit sizes tabs in rem.
-            .h(px(scale::BAR_PX))
+            // Same rem height as the right panel's header so the two line up
+            // at every zoom. The kit pins a Tab to 32px, so each tab carries a
+            // `min_h` of the same height to fill the strip.
+            // shortcut: min_h stretches the tab box, its inner label stays kit-sized;
+            // upgrade when gpui-kit sizes tabs in rem.
+            .h(rems(scale::BAR))
             .bg(theme.sidebar)
             .children(tabs);
         if let Some(selected) = selected {

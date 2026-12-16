@@ -70,6 +70,22 @@ pub(super) fn overlay_enter<E: Styled + IntoElement + 'static>(
     })
 }
 
+/// Slide a panel snapped to the left edge in from (or back out past) that edge.
+///
+/// The parent clips, so the panel is covered by the edge it leaves through, like
+/// the sidebar giving its width back. `closing` runs the same curve backwards.
+pub(super) fn edge_enter<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    width: Rems,
+    closing: bool,
+) -> impl IntoElement {
+    element.with_animation(id, enter(), move |element, delta| {
+        let open = if closing { 1.0 - delta } else { delta };
+        element.left(rems(-width.0 * (1.0 - open)))
+    })
+}
+
 /// Glide a mouse wheel's line steps on the one figure instead of jumping.
 ///
 /// GPUI's own listener on the same element has already moved `handle` by the

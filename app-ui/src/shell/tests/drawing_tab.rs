@@ -863,12 +863,18 @@ fn the_inspector_names_its_target_and_shows_only_its_sections(cx: &mut TestAppCo
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(
-            window.find("drawing-props-title").label(),
-            Some("Nothing selected")
-        );
+        assert_eq!(window.find("drawing-props-title").label(), Some("Canvas"));
         assert!(window.try_find("color-0").is_none());
         assert!(window.try_find("opacity-slider").is_none());
+        assert!(window.try_find("page-0").is_some());
+        window.click("page-2", cx);
+        window.click("grid-dots", cx);
+        shell.update(cx, |shell, _| {
+            let scene = shell.drawing_editor().expect("open").scene();
+            assert_eq!((scene.page, scene.grid), (2, true));
+        });
+        window.click("page-0", cx);
+        window.click("grid-off", cx);
 
         window.click("tool-pen", cx);
         window.render_frame(cx);
@@ -1185,12 +1191,11 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert!(window.try_find("drawing-props").is_some());
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let anchor = surface.top()
-            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
         assert!(
-            panel.top() < anchor,
-            "the closing panel rises as it fades: {} vs {anchor:?}",
-            panel.top()
+            panel.left() < surface.left(),
+            "the closing panel slides out past the edge: {} vs {:?}",
+            panel.left(),
+            surface.left()
         );
     })
     .expect("mid hide");
@@ -1203,8 +1208,11 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert!(window.try_find("drawing-props").is_none());
         let toggle = window.find("drawing-props-toggle").bounds();
         let surface = window.find("drawing-surface").bounds();
-        let rem = f32::from(window.rem_size());
-        assert_eq!(toggle.left(), surface.left() + px(scale::X1 * rem));
+        assert!(
+            toggle.left() >= surface.left()
+                && toggle.right() <= surface.left() + px(scale::BAR * f32::from(window.rem_size())),
+            "the show button sits in the snapped edge cell"
+        );
         let centre = surface.top() + px(f32::from(surface.size.height) / 2.0);
         let toggle_mid = toggle.top() + px(f32::from(toggle.size.height) / 2.0);
         assert!(
@@ -1218,12 +1226,11 @@ fn drawing_props_motion_restarts_clears_and_settles(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).props_motion, Some(1));
         let surface = window.find("drawing-surface").bounds();
         let panel = window.find("drawing-props").bounds();
-        let anchor = surface.top()
-            + px((f32::from(surface.size.height) - f32::from(panel.size.height)) / 2.0);
         assert!(
-            panel.top() < anchor,
-            "the opening panel settles down from above: {} vs {anchor:?}",
-            panel.top()
+            panel.left() < surface.left(),
+            "the opening panel slides in from the edge: {} vs {:?}",
+            panel.left(),
+            surface.left()
         );
     })
     .expect("settled hide and opening");

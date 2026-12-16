@@ -27,7 +27,7 @@ use gpui_kit::{
 use image::ImageEncoder as _;
 
 use super::drawing_tiles::{self, Tile, TileCache, TileKey};
-use super::motion::{SETTLE_REMS, overlay_enter};
+use super::motion::edge_enter;
 use super::*;
 
 /// Wait after the last change before the drawing is written.
@@ -271,6 +271,21 @@ fn ink_hex(color: Hsla) -> String {
         (rgb.g * 255.0).round() as u8,
         (rgb.b * 255.0).round() as u8
     )
+}
+
+/// Canvas fills the Background control offers; index 0 follows the theme.
+const PAGES: [(&str, u32); 3] = [("White", 0xffffff), ("Paper", 0xf5f0e6), ("Dark", 0x15171b)];
+
+/// The canvas fill and the ink colour (palette 0) that reads on it.
+fn page_colors(page: u8, theme_bg: Hsla, theme_fg: Hsla) -> (Hsla, Hsla) {
+    let Some((_, rgb)) = usize::from(page)
+        .checked_sub(1)
+        .and_then(|i| PAGES.get(i).copied())
+    else {
+        return (theme_bg, theme_fg);
+    };
+    let ink = if page == 3 { 0xe4e6ec } else { 0x1b1e24 };
+    (gpui_kit::rgb(rgb).into(), gpui_kit::rgb(ink).into())
 }
 
 /// One cell of a `segment` control: an icon or short label, a matching
@@ -1179,7 +1194,12 @@ impl Shell {
         let Some(index) = self.selected else {
             return;
         };
-        let ink = ink_hex(cx.theme().foreground);
+        let (theme_bg, theme_fg) = (cx.theme().background, cx.theme().foreground);
+        let page = self
+            .drawing_at(index)
+            .and_then(DrawingTab::open)
+            .map_or(0, |open| open.editor.scene().page);
+        let ink = ink_hex(page_colors(page, theme_bg, theme_fg).1);
         let renderer = cx.svg_renderer();
         let mut jobs = Vec::new();
         {
@@ -1577,6 +1597,7 @@ impl Shell {
         let popover = theme.popover;
         let hover_bg = theme.list_hover;
         let sidebar = theme.sidebar;
+        let (canvas_bg, ink) = page_colors(editor.scene().page, background, foreground);
 
         let snapshot = Snapshot {
             elements: editor.scene().elements.clone(),
@@ -1587,8 +1608,8 @@ impl Shell {
             selection_box: (!editor.selection.is_empty())
                 .then(|| editor.selection_bounds())
                 .flatten(),
-            foreground,
-            background,
+            foreground: ink,
+            background: canvas_bg,
             accent,
             selected: editor.selection.clone(),
             erasing: editor.erasing.clone(),
@@ -1792,7 +1813,7 @@ impl Shell {
                       label: &'static str,
                       selected: bool,
                       run: fn(&mut Editor, u8)| {
-            let color = color_of(index, foreground);
+            let color = color_of(index, ink);
             let name = if index == TRANSPARENT {
                 format!("{label}, transparent")
             } else {
@@ -1868,7 +1889,9 @@ impl Shell {
         let panel_closing = !props_open && props_motion.is_some();
         let show_panel = props_open || props_motion.is_some();
         let title = match selected.len() {
-            0 if editor.tool == Tool::Select => "Nothing selected".to_owned(),
+            0 if matches!(editor.tool, Tool::Select | Tool::Hand | Tool::Eraser) => {
+                "Canvas".to_owned()
+            }
             0 => tool_name(editor.tool).to_owned(),
             1 => kind_name(selected[0].kind).to_owned(),
             count => format!("{count} selected"),
@@ -1886,6 +1909,56 @@ impl Shell {
                 .into_any_element()
         };
         let mut sections: Vec<AnyElement> = Vec::new();
+
+        if !has_target {
+            // Nothing to style, so the panel configures the page itself.
+            let current = editor.scene().page;
+            let mut pages = vec![SegmentItem::text(
+                "page-0",
+                "Follow the app theme",
+                "Theme",
+                current == 0,
+                |ed| ed.set_page(0),
+            )];
+            for (i, (name, _)) in PAGES.into_iter().enumerate() {
+                let page = i as u8 + 1;
+                pages.push(SegmentItem::text(
+                    format!("page-{page}"),
+                    format!("{name} background"),
+                    name,
+                    current == page,
+                    move |ed| ed.set_page(page),
+                ));
+            }
+            let grid_on = editor.scene().grid;
+            let grid = vec![
+                SegmentItem::text("grid-off", "No grid", "Off", !grid_on, |ed| {
+                    ed.set_grid(false)
+                }),
+                SegmentItem::text(
+                    "grid-dots",
+                    "Dot grid, snaps to 20",
+                    "Dots",
+                    grid_on,
+                    |ed| ed.set_grid(true),
+                ),
+            ];
+            let label = |text: &'static str| {
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(text)
+                    .into_any_element()
+            };
+            sections.push(section(vec![
+                label("Background"),
+                segment(cx, "page-segment", pages).into_any_element(),
+            ]));
+            sections.push(section(vec![
+                label("Grid"),
+                segment(cx, "grid-segment", grid).into_any_element(),
+            ]));
+        }
 
         if has_target {
             let width_segment = segment(
@@ -2317,18 +2390,20 @@ impl Shell {
                 .overflow_y_scroll()
                 .occlude()
                 .bg(sidebar)
+                // Flush to the canvas edge: hairlines on the three open sides.
+                .border_t_1()
                 .border_r_1()
+                .border_b_1()
                 .border_color(border)
                 .flex()
                 .flex_col()
                 .child(header)
                 .child(body);
             let panel = match props_motion {
-                Some(seq) => overlay_enter(
+                Some(seq) => edge_enter(
                     panel,
                     ("drawing-props-enter", seq),
-                    rems(0.),
-                    rems(SETTLE_REMS),
+                    rems(scale::DRAWING_PANEL),
                     panel_closing,
                 )
                 .into_any_element(),
@@ -2356,10 +2431,12 @@ impl Shell {
                     div()
                         .flex()
                         .items_center()
-                        .h(rems(scale::BAR))
-                        .px_1()
+                        .justify_center()
+                        .size(rems(scale::BAR))
                         .bg(sidebar)
+                        .border_t_1()
                         .border_r_1()
+                        .border_b_1()
                         .border_color(border)
                         .child(props_toggle_button(cx, false)),
                 )
@@ -2469,6 +2546,7 @@ impl Shell {
             .min_h_0()
             .w_full()
             .overflow_hidden()
+            .bg(canvas_bg)
             .cursor(cursor)
             .on_mouse_down(
                 MouseButton::Left,
@@ -2531,7 +2609,7 @@ impl Shell {
                     .id("drawing-empty-hint")
                     .test_support()
                     .absolute()
-                    .top(rems(scale::X18))
+                    .top(rems(scale::X8))
                     .left(rems(scale::X2))
                     .right(rems(scale::X2))
                     .flex()
@@ -2545,11 +2623,12 @@ impl Shell {
                 .id("drawing-export-panel")
                 .test_support()
                 .absolute()
-                .right(rems(scale::X2))
-                .bottom(rems(scale::X10))
-                .p_2()
-                .bg(popover)
-                .border_1()
+                .right_0()
+                .bottom_0()
+                .p_3()
+                .bg(sidebar)
+                .border_t_1()
+                .border_l_1()
                 .border_color(border)
                 .occlude()
                 .flex()
@@ -2673,11 +2752,12 @@ impl Shell {
                 .id("drawing-help")
                 .test_support()
                 .absolute()
-                .top(rems(scale::X18))
-                .right(rems(scale::X2))
+                .top_0()
+                .right_0()
                 .p_3()
-                .bg(popover)
-                .border_1()
+                .bg(sidebar)
+                .border_b_1()
+                .border_l_1()
                 .border_color(border)
                 .text_xs()
                 .occlude()
