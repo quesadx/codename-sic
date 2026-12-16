@@ -1268,30 +1268,29 @@ impl Shell {
                                                             ),
                                                         )
                                                         .child(
-                                                            div()
-                                                                .flex_1()
-                                                                .min_w(field_min)
-                                                                .child(field(
-                                                                "Link",
-                                                                "calendar-editor-link",
-                                                                Select::new(&editor.link)
-                                                                    .w_full()
-                                                                    .menu_width(rems(
-                                                                        scale::MENU_WIDE,
-                                                                    ))
-                                                                    .menu_max_h(rems(
-                                                                        scale::MENU_MAX_H,
-                                                                    ))
-                                                                    .placeholder("No link")
-                                                                    .search_placeholder(
-                                                                        "Search projects, notes and folders",
-                                                                    )
-                                                                    .cleanable(true)
-                                                                    .accessibility_label(
-                                                                        "Event link",
-                                                                    )
-                                                                    .into_any_element(),
-                                                            )),
+                                                            div().flex_1().min_w(field_min).child(
+                                                                field(
+                                                                    "Link",
+                                                                    "calendar-editor-link",
+                                                                    Select::new(&editor.link)
+                                                                        .w_full()
+                                                                        .menu_width(rems(
+                                                                            scale::MENU_WIDE,
+                                                                        ))
+                                                                        .menu_max_h(rems(
+                                                                            scale::MENU_MAX_H,
+                                                                        ))
+                                                                        .placeholder("No link")
+                                                                        .search_placeholder(
+                                                                            "Search notes",
+                                                                        )
+                                                                        .cleanable(true)
+                                                                        .accessibility_label(
+                                                                            "Event link",
+                                                                        )
+                                                                        .into_any_element(),
+                                                                ),
+                                                            ),
                                                         ),
                                                 )
                                                 .child(field(

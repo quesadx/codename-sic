@@ -71,6 +71,18 @@ UI: the app under a private Xephyr display on a small vault with one linked even
   by this change. Filed as M39-002.
 - 2026-12-16 agent: the disk was full (target/ at 238 GB); the user approved
   `cargo clean` before the UI run.
+- 2026-12-16 agent: UI under Xephyr `:119` (debug build, private config/data/state
+  dirs). Small vault with one event linked to `Week 3.md`: the welcome guide reads
+  "Step 1 of 3"; the rail has Home, Notes, Calendar, Garden; Home lists Today (14:00
+  Exam), Recent notes and Open garden; the calendar's Day panel shows the event with
+  its link button; the event form's Link picker lists "All notes" only (its search
+  placeholder still said "Search projects, notes and folders"; fixed to "Search
+  notes"); the Garden draws the root bed. A copy of the aged example vault gave the new
+  README `home.png` (three events today, recent notes). App and Xephyr stopped.
+- 2026-12-16 agent: final gate: one run hit the M39-002 flake (811/812), the rerun was
+  green (812 passed, 6 skipped).
+- 2026-12-16 agent: graphify's commit hook rebuilt the code graph; the doc-semantic
+  `/graphify . --update` pass was not run.
 
 ## Result
 

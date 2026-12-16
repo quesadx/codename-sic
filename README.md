@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="ksic home: today's events and tasks beside the note tree" width="900">
+  <img src="docs/screenshots/home.png" alt="ksic home: today's events and recent notes beside the note tree" width="900">
 </p>
 
 > [!WARNING]
