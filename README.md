@@ -12,7 +12,8 @@
 <p align="center">
   <a href="#fast-to-open">Fast to open</a> ·
   <a href="#coming-soon-ksic-in-your-browser">In the browser</a> ·
-  <a href="#run-it">Run it</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#drawings">Drawings</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#configuration">Configuration</a> ·
@@ -153,6 +154,29 @@ for a vault on first start, then remembers it.
 
 Every binding can be changed in [`keymap.json`](#configuration).
 
+## Drawings
+
+Sketch diagrams next to your notes. A drawing is an ordinary `.svg` file in your vault, so
+it opens in any browser, image viewer or editor, shows inside a note with
+`![](diagram.svg)`, and stays editable: ksic stores the scene inside
+the file and reopens it exactly. No export step, no proprietary format.
+
+<p align="center">
+  <img src="docs/drawings/showcase.svg" alt="A drawing made in ksic: rounded, hatched and rotated shapes, attached arrows with labels, pen lines and text in three fonts" width="900"><br>
+  <sub>This image is the saved file, <a href="docs/drawings/showcase.svg"><code>showcase.svg</code></a>, drawn on GitHub as is.</sub>
+</p>
+
+- **Shapes:** rectangles (square or rounded), ellipses, diamonds, lines and free pen
+  strokes, with solid, dashed or dotted strokes, hatch and cross-hatch fills, opacity and
+  rotation.
+- **Arrows that stay attached:** straight, curved or elbow, with arrowheads, dots and bars
+  at either end. Snap one to a box and it follows when the box moves.
+- **Text** in sans, serif or mono, inside shapes or on its own, in any size.
+- **Layer order, grouping, a snap grid and undo**, and a PNG or SVG export when you want a copy outside the vault.
+
+Try it in the [example vault](examples/vault/Drawings): open `Showcase.svg` and change
+anything. Drawing screenshots are under [Screenshots](#screenshots).
+
 ## Features
 
 | | |
@@ -160,7 +184,7 @@ Every binding can be changed in [`keymap.json`](#configuration).
 | **Math** | LaTeX math typeset live in your notes, inline (`$A = LU$`) and as blocks (`$$…$$`). Click a formula to edit it visually: type `/` for a fraction, `^` for a power, `_` for an index, or pick structures, Greek letters, operators and arrows from a palette. The plain LaTeX stays visible below the preview |
 | **Notes** | Live and Source editors, reading view, `[[wikilinks]]` with backlinks and link-rewriting renames, full-text search, daily notes, tabs |
 | **Calendar** | Plain `.ics` files: month and week grids, repeats, reminders, time zones, ICS import and export. An event can link to the note it belongs to |
-| **Drawings** | Shapes, attached arrows, pen, text, layers; saved as a plain `.svg` ksic can reopen; PNG and SVG export |
+| **Drawings** | Shapes, attached arrows, pen, text, layers; every drawing is a plain `.svg` any viewer shows and ksic reopens for editing; PNG and SVG export. [More](#drawings) |
 | **Garden** | Your vault as isometric beds of plants, arranged on a grid, graded by time of day |
 
 ## Screenshots

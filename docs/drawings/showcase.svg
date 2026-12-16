@@ -1,0 +1,38 @@
+<svg data-ksic="1" data-ksic-h="f02fd75b8ecbcdcd40fee963e6a2cd77" xmlns="http://www.w3.org/2000/svg" viewBox="14.5 -16.6 1161 550.6" width="1161" height="550.6">
+<metadata id="ksic-scene">{"v":1,"grid":true,"elements":[{"id":1,"kind":"rect","x":40.0,"y":40.0,"w":180.0,"h":90.0,"text":"Rounded solid\nwraps inside this box","color":4,"size":1,"fill":true,"round":true},{"id":2,"kind":"rect","x":280.0,"y":40.0,"w":180.0,"h":90.0,"color":1,"size":2,"fill":true,"bg":6,"dash":"dashed","opacity":70,"fill_style":"hatch"},{"id":3,"kind":"ellipse","x":520.0,"y":40.0,"w":140.0,"h":90.0,"color":3,"size":1,"fill":true,"bg":8,"dash":"dotted","fill_style":"cross-hatch"},{"id":4,"kind":"diamond","x":720.0,"y":30.0,"w":110.0,"h":110.0,"color":2,"size":2,"fill":true,"bg":6},{"id":5,"kind":"rect","x":880.0,"y":40.0,"w":150.0,"h":80.0,"text":"Rotated","color":5,"size":1,"angle":0.5},{"id":6,"kind":"rect","x":40.0,"y":220.0,"w":120.0,"h":70.0,"color":0,"size":1,"fill":true,"bg":13},{"id":7,"kind":"arrow","pts":[[200.0,250.0],[360.0,230.0]],"text":"label","color":4,"size":1,"from":1,"to":2,"head_start":"triangle","head_end":"dot"},{"id":8,"kind":"arrow","pts":[[500.0,240.0],[680.0,240.0]],"color":1,"size":1,"dash":"dashed","head_start":"bar","head_end":"arrow","arrow_type":"curved","bend":[590.0,180.0]},{"id":9,"kind":"arrow","pts":[[760.0,240.0],[960.0,300.0]],"color":3,"size":1,"from":1,"to":2,"head_end":"triangle","arrow_type":"elbow"},{"id":10,"kind":"line","pts":[[40.0,360.0],[160.0,380.0],[260.0,350.0],[360.0,390.0]],"color":2,"size":1,"dash":"dotted"},{"id":11,"kind":"path","pts":[[420.0,360.0],[470.0,340.0],[530.0,380.0],[600.0,350.0]],"color":5,"size":2},{"id":12,"kind":"text","x":660.0,"y":350.0,"text":"Sans S\nsecond line","color":0,"size":1,"font_family":"sans","text_align":"left","text_size":0},{"id":13,"kind":"text","x":780.0,"y":350.0,"text":"Mono M","color":4,"size":1,"font_family":"mono","text_align":"center","text_size":1},{"id":14,"kind":"text","x":920.0,"y":350.0,"text":"Serif L","color":5,"size":1,"font_family":"serif","text_align":"right","text_size":2},{"id":15,"kind":"text","x":40.0,"y":450.0,"text":"XL text","color":1,"size":1,"text_size":3},{"id":16,"kind":"rect","x":1060.0,"y":40.0,"w":90.0,"h":60.0,"color":4,"size":1,"fill":true,"group":50,"bg":2},{"id":17,"kind":"rect","x":1060.0,"y":130.0,"w":90.0,"h":60.0,"color":4,"size":1,"fill":true,"group":50,"bg":2}]}</metadata>
+<rect x="14.5" y="-16.6" width="1161" height="550.6" fill="#ffffff"/>
+<rect x="40" y="40" width="180" height="90" rx="16" ry="16" fill="#1971c2" fill-opacity="0.15" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#1971c2"><tspan x="130" y="64.7">Rounded solid</tspan><tspan x="130" y="92.2">wraps inside</tspan><tspan x="130" y="119.7">this box</tspan></text>
+<g opacity="0.7">
+<rect x="280" y="40" width="180" height="90" fill="none" stroke="#e03131" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="20 15"/>
+<path d="M447.3 40 L460 52.7 M430.3 40 L460 69.7 M413.4 40 L460 86.6 M396.4 40 L460 103.6 M379.4 40 L460 120.6 M362.4 40 L452.4 130 M345.5 40 L435.5 130 M328.5 40 L418.5 130 M311.5 40 L401.5 130 M294.6 40 L384.6 130 M280 42.4 L367.6 130 M280 59.4 L350.6 130 M280 76.4 L333.6 130 M280 93.3 L316.7 130 M280 110.3 L299.7 130 M280 127.3 L282.7 130" fill="none" stroke="#f59f00" stroke-width="1" stroke-linecap="round"/>
+</g>
+<ellipse cx="590" cy="85" rx="70" ry="45" fill="none" stroke="#2f9e44" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<path d="M622 45 L659.9 82.9 M600.5 40.5 L657.3 97.3 M583.3 40.2 L650.6 107.5 M568.3 42.2 L641.5 115.5 M555.1 46 L630.7 121.6 M543.5 51.4 L618.3 126.2 M533.6 58.4 L604.2 129.1 M525.6 67.4 L588.2 130 M520.6 79.3 L569.2 128 M523.7 99.4 L542 117.8 M524 69.9 L541.3 52.7 M520.5 90.4 L568.8 42.1 M525.5 102.4 L587.9 40 M533.4 111.5 L604 40.9 M543.3 118.5 L618.1 43.8 M554.9 123.9 L630.5 48.3 M568.1 127.7 L641.4 54.4 M583 129.8 L650.5 62.3 M600.2 129.5 L657.2 72.5 M621.5 125.2 L659.9 86.8" fill="none" stroke="#0c8599" stroke-width="1" stroke-linecap="round"/>
+<polygon points="775,30 830,85 775,140 720,85" fill="#f59f00" fill-opacity="0.15" stroke="#f08c00" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="rotate(28.6 955 80)">
+<rect x="870" y="8.9" width="170" height="142.1" fill="none" stroke="#9c36b5" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="rotate(28.6 955 80)">
+<text xml:space="preserve" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#9c36b5"><tspan x="955" y="87.1">Rotated</tspan></text>
+</g>
+<rect x="40" y="220" width="120" height="70" fill="none" stroke="#1e1e1e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="200,250 360,230" fill="none" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="360" cy="230" r="7.5" fill="#1971c2" stroke="none"/>
+<polygon points="200,250 216.1,255.5 214.2,240.7" fill="#1971c2" stroke="none"/>
+<rect x="247.2" y="224.3" width="65.6" height="31.5" fill="#ffffff" stroke="none"/>
+<text xml:space="preserve" text-anchor="middle" font-family="sans-serif" font-size="22" fill="#1971c2"><tspan x="280" y="247.2">label</tspan></text>
+<path d="M500 240 Q590 180 680 240" fill="none" stroke="#e03131" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="12 9"/>
+<path d="M671.4 225.3 L680 240 L663.2 237.7" fill="none" stroke="#e03131" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M495.3 232.9 L504.7 247.1" fill="none" stroke="#e03131" stroke-width="3" stroke-linecap="round"/>
+<polyline points="760,240 860,240 860,300 960,300" fill="none" stroke="#2f9e44" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="960,300 944.7,292.5 944.7,307.5" fill="#2f9e44" stroke="none"/>
+<polyline points="40,360 160,380 260,350 360,390" fill="none" stroke="#f08c00" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="3 6"/>
+<path d="M420 360 L470 340 L530 380 L600 350" fill="none" stroke="#9c36b5" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<text xml:space="preserve" text-anchor="start" font-family="sans-serif" font-size="16" fill="#1e1e1e"><tspan x="660" y="365.2">Sans S</tspan><tspan x="660" y="385.2">second line</tspan></text>
+<text xml:space="preserve" text-anchor="middle" font-family="monospace" font-size="22" fill="#1971c2"><tspan x="817" y="370.9">Mono M</tspan></text>
+<text xml:space="preserve" text-anchor="end" font-family="serif" font-size="32" fill="#9c36b5"><tspan x="1045.4" y="380.4">Serif L</tspan></text>
+<text xml:space="preserve" font-family="sans-serif" font-size="48" fill="#e03131"><tspan x="40" y="495.6">XL text</tspan></text>
+<rect x="1060" y="40" width="90" height="60" fill="#f08c00" fill-opacity="0.15" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1060" y="130" width="90" height="60" fill="#f08c00" fill-opacity="0.15" stroke="#1971c2" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
