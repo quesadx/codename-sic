@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#fast-to-open">Fast to open</a> ·
   <a href="#coming-soon-ksic-in-your-browser">In the browser</a> ·
   <a href="#run-it">Run it</a> ·
   <a href="#features">Features</a> ·
@@ -22,6 +23,27 @@
 <p align="center">
   <img src="docs/screenshots/home.png" alt="ksic home: today's events and recent notes beside the note tree" width="900">
 </p>
+
+## Fast to open
+
+ksic is built to be open before you have finished reaching for the key. The window renders
+its first frame **65 ms** after launch, and it idles at **13.4 MB** of private memory.
+
+| Idle, 5-note vault | Before | Now |
+|---|---:|---:|
+| Launch to first frame | 137 ms | **65 ms** (-53%) |
+| Private memory (`RssAnon`) | 16.8 MB | **13.4 MB** (-20%) |
+| Total resident, private plus file-backed | about 95 MB | **about 88 MB** |
+| CPU to start (first 6 s) | 190-240 ms | **110 ms** |
+| CPU at idle | under 0.2% | **under 0.1%** |
+| Stripped binary | 53.5 MB | 53.6 MB |
+
+It starts fast because it does less: one GPU instance, only the installed GPU's Vulkan
+driver, and shaders compiled at build time, not at launch. Measured on an AMD GPU with
+Vulkan on Linux, warm shader cache, release build, 5 runs for time and 3 for memory.
+A cold shader cache makes the first launch slower (about 120 ms). Other GPUs and operating
+systems are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
+[RAM.md](docs/RAM.md).
 
 > [!WARNING]
 > **Raw preview.** ksic is early, unfinished and rough. It is careful with your files
@@ -81,8 +103,8 @@ macOS and Windows are untested. The vault argument is optional; without it ksic 
 
 - **Files first.** Notes are plain `.md`, events are `.ics`,
   drawings are `.svg`. The SQLite index is disposable.
-- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 170 ms,
-  under 1% idle CPU, 25 MB private memory on a 5,000-note vault
+- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 65 ms,
+  under 0.1% idle CPU, 13 MB private memory on a small vault
   ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
 - **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
   goal is to type them super quickly, with no LaTeX to memorise (coming soon).
