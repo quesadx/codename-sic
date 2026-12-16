@@ -5,7 +5,7 @@
 <h1 align="center">ksic</h1>
 
 <p align="center">
-  A local-first, keyboard-driven desktop workspace for Markdown notes, tasks, calendar and projects.<br>
+  A local-first, keyboard-driven desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
   Native Rust on <a href="https://www.gpui.rs">GPUI</a>. No web view, no account, no telemetry.
 </p>
 
@@ -86,8 +86,8 @@ macOS and Windows are untested. The vault argument is optional; without it ksic 
   ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
 - **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
   goal is to type them super quickly, with no LaTeX to memorise (coming soon).
-- **Keyboard-driven.** `ctrl-p` jumps to a note, `ctrl-n` captures a task, `ctrl-shift-p`
-  opens every command.
+- **Keyboard-driven.** `ctrl-p` jumps to a note, `ctrl-shift-c` opens the calendar,
+  `ctrl-shift-p` opens every command.
 
 ## Keys
 
@@ -95,7 +95,6 @@ macOS and Windows are untested. The vault argument is optional; without it ksic 
 |---|---|
 | `ctrl-p` | Jump to a note |
 | `ctrl-shift-p` | Command palette |
-| `ctrl-n` | Capture a task |
 | `ctrl-shift-c` | Calendar |
 | `ctrl-alt-d` | Daily note |
 | `f5` | Reading view |
@@ -108,10 +107,8 @@ Every binding can be changed in [`keymap.json`](#configuration).
 |---|---|
 | **Math** | LaTeX math typeset live in your notes, inline (`$A = LU$`) and as blocks (`$$…$$`). Click a formula to edit it visually: type `/` for a fraction, `^` for a power, `_` for an index, or pick structures, Greek letters, operators and arrows from a palette. The plain LaTeX stays visible below the preview |
 | **Notes** | Live and Source editors, reading view, `[[wikilinks]]` with backlinks and link-rewriting renames, full-text search, daily notes, tabs |
-| **Tasks** | Checkbox tasks with `📅` dates and priorities. Today, Upcoming, Overdue and Done views; quick capture reads `Call mom fri` or `Lab wed 10:00-12:00` |
-| **Calendar** | Month and week grids, repeats, reminders, time zones, ICS import and export |
+| **Calendar** | Plain `.ics` files: month and week grids, repeats, reminders, time zones, ICS import and export. An event can link to the note it belongs to |
 | **Drawings** | Shapes, attached arrows, pen, text, layers; saved as a plain `.svg` ksic can reopen; PNG and SVG export |
-| **Projects** | A folder or git repository as a hub of its notes, tasks, events and read-only git status |
 | **Garden** | Your vault as isometric beds of plants, arranged on a grid, graded by time of day |
 
 ## Screenshots
@@ -123,7 +120,7 @@ Every binding can be changed in [`keymap.json`](#configuration).
   </tr>
   <tr>
     <td><img src="docs/screenshots/calendar.png" alt="Month calendar"><br><sub>Calendar, month view with the day list</sub></td>
-    <td><img src="docs/screenshots/calendar-event.png" alt="New event form"><br><sub>New event, linked to a project</sub></td>
+    <td><img src="docs/screenshots/calendar-event.png" alt="New event form"><br><sub>New event form</sub></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/drawing.png" alt="Drawing with the pen panel"><br><sub>Drawings, pen panel</sub></td>
@@ -143,7 +140,6 @@ Every binding can be changed in [`keymap.json`](#configuration).
 - Remote sync (WebDAV, Google Drive, CalDAV) is off in this build
   ([D-0034](docs/decisions/0034-remote-sync-dormant.md)).
 - Linux via Nix only: no updater, AppImage or installers, and no HTML, PDF or DOCX export.
-- Tasks: only `📅`, `⏳` and priorities are read, and repeating tasks (`🔁`) just close.
 - Calendar: editing a single occurrence of a repeating event is not supported, and new
   events use floating local time with no time-zone picker.
 - Notes must be UTF-8; other encodings open read-only.
@@ -216,8 +212,8 @@ and logs, and record that UI evidence was skipped.
 
 The desktop app reads optional `settings.json` and `keymap.json` from `<vault>/.ksic/`,
 falling back to the `ksic` config directory (`$XDG_CONFIG_HOME/ksic` on Linux, or
-`$KSIC_CONFIG_DIR` when set). `.ksic/projects.json` holds the project registry and
-`.ksic/workspace.json` the open tabs; only `workspace.json` is disposable.
+`$KSIC_CONFIG_DIR` when set). `.ksic/workspace.json` holds the open tabs and is
+disposable.
 The files support JSONC comments and trailing commas. Missing or broken files fall
 back to defaults; a broken file, a wrong value, an unknown setting or keymap action shows
 a warning when the vault opens. The app only creates a file from Settings › Open, and
@@ -229,7 +225,6 @@ never rewrites one it cannot parse.
   "vault": "~/notes",
   "theme": "light",
   "daily_folder": "Daily",        // daily notes: Daily/YYYY-MM-DD.md, ctrl-alt-d
-  "repos_root": "~/code",         // Link repository lists the repos directly under it
   "editor_font_size": 14,         // editor text size in px (8-32)
   "garden_time": "auto",          // Garden light: auto (clock), dawn, day, golden, dusk, night or "18:30"
   "garden_daylight": 100,         // 0 turns the Garden's time-of-day colour off
@@ -246,8 +241,6 @@ never rewrites one it cannot parse.
   "note::ToggleSource": "ctrl-shift-m",
   "note::FindInNote": "ctrl-f",
   "note::OpenDailyNote": "ctrl-alt-d",
-  "tasks::ToggleAgenda": "ctrl-g",
-  "tasks::QuickCapture": "ctrl-n",
   "calendar::ToggleCalendar": "ctrl-shift-c",
   "palette::Quit": "ctrl-q",
 }
@@ -294,13 +287,12 @@ between launches.
 
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
 `.ics` file per event); it opens as a tab from the rail, and `ctrl-shift-c` toggles it.
-The tab shows the month or week grid with the selected day's events and due tasks beside
-it; New event creates the folder on first save. An event can link to one project folder,
-folder or note, and that project's hub lists it. A project is a folder in
-`.ksic/projects.json` or holding a `.git`; its hub shows repository state read-only. See
+The tab shows the month or week grid with the selected day's events beside it; New
+event creates the folder on first save. An event can link to one note, and that note's
+right panel lists it. Projects, tasks and capture were removed; see
 [D-0021](docs/decisions/0021-calendar-views.md),
 [D-0040](docs/decisions/0040-event-links.md) and
-[D-0046](docs/decisions/0046-project-hub-registry.md).
+[D-0064](docs/decisions/0064-notes-calendar-garden.md).
 
 </details>
 

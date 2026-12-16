@@ -11,10 +11,6 @@
   //   note::ToggleSource
   //   note::OpenDailyNote
   //   note::FindInNote
-  //   tasks::ToggleTasks
-  //   tasks::ToggleAgenda
-  //   tasks::QuickCapture
-  //   projects::ToggleProjects
   //   calendar::ToggleCalendar
   //   palette::Quit
 }

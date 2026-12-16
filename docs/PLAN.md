@@ -7,7 +7,7 @@
 release. **M34 is open**: the same app in the browser on a Nextcloud vault, and desktop
 Nextcloud sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vault edited
 in the desktop app and in a browser, round-tripping through Nextcloud. Google Drive and
-CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (four live steps
+CalDAV stay dormant (D-0034). **M36** adds the first-run welcome guide (live steps
 after a vault opens, replayable from Help); its polish pass (M36-002) is done, and M36-003 polished the Garden (free pan,
 fuller wood, a Legend, names under the beds). M35-010 finished the drawing inspector
 redesign, its animated hide/show and the right panel's width motion; M35-011 snapped the
@@ -16,6 +16,10 @@ into flush sectioned bars. M37-001 gives Linux windows app-drawn chrome: under
 client-side decorations the existing top bar and a matching setup bar carry drag and
 window controls (D-0063); `run-with-toolbar` forces the bar under server-side fallback. M37-006 gives the Garden a
 time of day: a colour grade with soft sun-led shadows, auto or pinned.
+
+**M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
+cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
+whose events link to notes, and the Garden; the branch waits for the user's review.
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
@@ -28,14 +32,15 @@ time of day: a colour grade with soft sun-led shadows, auto or pinned.
 Then the release track:
 
 1. [M30-005](tasks/M30-005-public-release.md) — tag and publish the preview (user go-ahead).
-2. [M32-003](tasks/M32-003-capture-backslash-round-trip.md) — capture title of a lone `\` does not read back.
-3. [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
-   audit (calendar, tasks, projects, flow). Split it into tasks if one item grows.
+2. [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
+   audit (calendar and flow; its task and project items lapsed with D-0064). Split it
+   into tasks if one item grows.
+3. [M39-002](tasks/M39-002-index-concurrent-open-flake.md) — the concurrent index-open
+   test is flaky.
 
 Backlog, unscheduled (each needs a task file before work starts):
 
 - Edit one occurrence of a repeating event; edit a series with moved occurrences.
-- Repeating tasks (`🔁`), the remaining Obsidian Tasks fields (`✅`, `🛫`, `➕`).
 - A time-zone picker for new events.
 - Screen-reader text for the editors.
 - Exports (HTML, PDF, DOCX, CSV), an updater, AppImage and platform installers.

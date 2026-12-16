@@ -2,7 +2,7 @@
 id: M32-003
 title: Capture title of a lone backslash does not read back
 phase: M32
-status: todo
+status: done
 depends_on: []
 branch: ""
 ---
@@ -41,4 +41,8 @@ nix develop -c cargo test -p app-core capture
 
 ## Log
 
+- 2026-12-16 agent: withdrawn; M39-001 removed capture and its parser.
+
 ## Result
+
+Withdrawn, nothing to fix: the capture grammar no longer exists (D-0064).

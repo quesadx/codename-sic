@@ -70,3 +70,4 @@ names the newer one.
 | [D-0061](0061-png-export-image-dependency.md) | `image` as a direct `app-ui` dependency, for PNG export | accepted |
 | [D-0062](0062-drawing-format-additions.md) | Drawing format additions: styles, arrow types, text and rotation | accepted |
 | [D-0063](0063-in-app-window-bar.md) | In-app window bar on client-side decorations | accepted |
+| [D-0064](0064-notes-calendar-garden.md) | Notes, a plain .ics calendar and the Garden; projects and tasks are cut | accepted |

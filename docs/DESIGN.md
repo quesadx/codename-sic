@@ -44,14 +44,14 @@ appearance.
   are the only roles that step down. No display sizes and no bold in the UI chrome;
   hierarchy comes from colour and position, never from weight. Markdown content keeps
   its own emphasis.
-- Section labels (project sections, Tasks group headers) use the 12px metadata size, so
-  they read as headings while staying quieter than a row title. Task-list markers are
-  12px muted: state, not title text.
+- Section labels (Home sections, the Garden Legend) use the 12px metadata size, so they
+  read as headings while staying quieter than a row title. Item-row markers (an event's
+  time) are 12px muted: state, not title text.
 - Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
   modes never resizes a heading.
 - The reading view sets 1.6 line height at a 75-character measure and a 1rem
   paragraph gap; the editor keeps the pinned renderer's tighter 1.45 leading.
-  Project and calendar page titles take the 14px control size in the primary
+  Calendar page titles take the 14px control size in the primary
   text colour, so they lead without stepping up a size.
 - Tab and panel titles are sentence case.
 
@@ -62,7 +62,7 @@ rem at the 16px base, on a 4px rhythm (4, 8, 12, 16, 20, 24, 32, 40, 48, 64, 72,
 so zoom scales the whole app.
 
 - `ROW` 24px: list rows, menu rows, the status bar and small text toggles.
-- `BAR` 32px: top bar, rail width and cells, tab strip, calendar and project headers.
+- `BAR` 32px: top bar, rail width and cells, tab strip, calendar header.
 - `ICON` 14px beside control text, `ICON_SM` 12px beside metadata.
 - `MARK` 4px: accent squares, the unsaved dot and the notice time bar.
 - Hairlines are one physical pixel, never a rem.
@@ -78,7 +78,7 @@ so zoom scales the whole app.
   bar height. The trigger turns into an X while the strip is out, and the open menu
   takes the active fill. The strip is transient: running a row, or a click anywhere
   outside the top bar, folds it back behind the trigger. File carries the create
-  actions (note, folder, project, from template, daily note, capture), the note
+  actions (note, folder, from template, daily note), the note
   actions, then Go to note, Search notes, Find in note and Command palette, so every
   keyboard entry point also has a pointer path. Help carries Show welcome guide. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
@@ -92,31 +92,30 @@ so zoom scales the whole app.
   bar stays and the app shows no window controls unless `run-with-toolbar` forces the bar. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14.5rem
-  live stage inside a hairline border. Four steps (notes, capture, calendar, garden)
+  live stage inside a hairline border. Three steps (notes, calendar, garden)
   each draw a miniature from the app's own tokens, icons and controls: notes uses the
-  real tab strip and one mode cell that cycles Live/Source/Reading; capture mirrors
-  the palette prompt, action row and parse footer with the resulting item row;
-  calendar draws the month grid with its day strip of event and task rows; garden
+  real tab strip and one mode cell that cycles Live/Source/Reading;
+  calendar draws the month grid with its day strip of event rows; garden
   paints the real isometric beds, plants, labels and trees over a fixed demo vault,
   with the Legend folded at the top right. Each stage sits above its 12px muted step label (Notes,
-  Capture, Calendar, Garden) and one concise 14px line that names what the stage
+  Calendar, Garden) and one concise 14px line that names what the stage
   shows; no shortcut text appears in the guide. Nothing in it writes to the vault.
-  The footer carries `Skip` and `Step n of 4` at the leading edge, `Back` and `Next`
+  The footer carries `Skip` and `Step n of 3` at the leading edge, `Back` and `Next`
   (or `Done`) at the trailing edge; Enter advances, Escape or the backdrop dismisses,
   and every dismissal records the state marker so Help > Show welcome guide is how it
-  returns. The demo input is the one focusable field and is never focused on open.
+  returns.
 - A 32px vertical rail runs down the window edge on the sidebar's outer side (it
-  follows the sidebar when View moves it to the right): six 32px square view cells at
-  the top: Home, then Notes (reveals and focuses the tree), Tasks, Calendar, Projects
-  and Garden (which open their tabs), then, pinned to the bottom behind hairlines,
+  follows the sidebar when View moves it to the right): four 32px square view cells at
+  the top: Home, then Notes (reveals and focuses the tree), Calendar and Garden (which
+  open their tabs), then, pinned to the bottom behind hairlines,
   Hide/Show sidebar, New note, New folder and New drawing (D-0049). A view cell is
   filled while its view is in front and reports a selected state; the bottom four are
   actions and never do. Every cell has a tooltip
   in the form `Name - description`. Garden is also reachable from the palette and Home (M32-005). The rail shares the sidebar fill and is cut from the
   content by a hairline. The sidebar navigates, the main area shows, and everything in
   the main area is a tab (D-0045).
-- Tabs: a note is one tab per file, each view (Home, Tasks, Calendar, Projects, Garden)
-  is a singleton and a project hub is one tab per project folder. Opening what is
+- Tabs: a note or drawing is one tab per file and each view (Home, Calendar, Garden)
+  is a singleton. Opening what is
   already open selects its tab; the strip keeps the order tabs were opened in, and the
   open tabs, their order and the selected tab persist in `.ksic/workspace.json`. Closing
   a tab returns to the note you were in, else the nearest tab.
@@ -124,16 +123,13 @@ so zoom scales the whole app.
   (clamped to 160-480px, double-click the edge to reset). It is the Notes tree only: a
   flush 24px-row list, folders before notes at every level, 12px of indent per level, a
   chevron that folds a folder (the folded set persists in the workspace state) and the
-  Markdown suffix hidden. Selecting a folder or note never opens another view. A project
-  folder (a registry entry or a `.git` folder) carries one muted 14px mark after its
-  name: the GitHub or GitLab brand for a repository hosted there, a git branch for
-  another or remote-less repository, and a folder otherwise. `calendar/` and `.ksic/` are
+  Markdown suffix hidden. Selecting a folder or note never opens another view.
+  `calendar/` and `.ksic/` are
   not tree rows, Garden plants, search hits or tab titles. Right-clicking a note moves
   the tree cursor to that row before its menu opens; a folder clears the note cursor,
   so the highlight always names the row the menu acts on. Right-click a note for Open /
-  Open in new tab / Rename / Reveal / Move to trash, a folder for Open project (when it
-  is one) / New note / New folder / Use folder as project / Rename / Reveal / Move to
-  trash, and the empty list for the three create actions; the File menu repeats them for
+  Open in new tab / Rename / Reveal / Move to trash, a folder for New note / New
+  drawing / New folder / Rename / Move / Reveal / Move to trash, and the empty list for the three create actions; the File menu repeats them for
   keyboard users. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
@@ -142,42 +138,27 @@ so zoom scales the whole app.
   state while a view tab is selected. The note keeps at least half of the content area:
   when the window is too narrow for both, the panel hides and the toggle asks for a wider
   window, so the buffer never becomes a sliver.
-- Home answers "what now?": Today (tasks due or overdue and today's events), the Inbox
-  card (open undated vault-inbox items with toggle, date picker and open source), recent
-  projects, recent notes and a quiet Garden link. A vault with no notes adds a New note
+- Home answers "what now?": Today (today's events as item rows that open the Calendar on
+  today), recent notes and a quiet Garden link. A vault with no notes adds a New note
   row. With no restored tabs the app opens Home.
-- Tasks: a 32px header with the filters Today / Upcoming / Overdue / No date / Done (Today
-  is due today or late, the same set Home lists; Overdue is only the late part), a
-  project chip, a By project toggle and the Capture action (the one prompt for tasks and
-  events); the filter and group persist in
-  `.ksic/workspace.json`. Rows are the shared item row: marker (checkbox, or time for an
-  event), the whole title, `project - note`, date; the metadata wraps under the title
-  when narrow. `d` opens the due-date picker (Today / Tomorrow / Next week / Pick / No
-  date), `shift-d` clears it.
-- Capture is one prompt for tasks and events: `Call mom fri !high` is a task, `Exam fri
-  14:00-16:00` an event. A live line names the kind and date before Enter, `\` escapes the
-  parse, and the target line reads `Add to <note>`: the note you are in, else the vault
-  inbox (`inbox` in `.ksic/settings.json`, default `Inbox.md`).
 - Calendar: a 32px header with previous/title/next, Today, a category filter when the
   loaded events define categories, New event and Month/Week; the grid fills the tab and
   the Day panel is its right column (under the grid when narrow, at most 40% of the pane
   high so the grid stays readable at the minimum window). A month cell lists up
-  to three items, events then due tasks, then `+n`; today stays accent. The Day panel
-  lists open tasks due that day, then all-day events, then timed events, as shared item
-  rows; a task marker toggles in place, an event row opens the editor. An empty
+  to three events, then `+n`; today stays accent. The Day panel lists all-day events,
+  then timed events, as shared item rows; an event row opens the editor and its link
+  button opens the linked note. An empty
   calendar is still a calendar: the grid, the header (with New event) and the Day panel
   always draw, the Day panel reads Nothing on this day, and saving the first event
-  creates `calendar/`. Week columns list due tasks beside events, as month cells do,
-  and the grid holds its place while events load.
+  creates `calendar/`. The grid holds its place while events load.
 - Note tabs: one 32px strip above the content, flush left, with the close control
   revealed when a tab is hovered, an overflow menu, and the Live/Source/Reading mode
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
   directory and file name, or the full path when those collide. Note tabs hide the
   Markdown suffix, like the tree, Home, the quick switcher and search. There is no second
-  header row under the tabs. View tabs (Home, Tasks, Calendar, Projects, Garden, a
-  project hub) sit in the same strip, named for the view or the project, and their close
-  control closes the view.
+  header row under the tabs. View tabs (Home, Calendar, Garden, drawings) sit in the
+  same strip, named for the view or the file, and their close control closes the view.
 - Editor: the buffer starts directly under the tab strip. Readable line width (View
   menu, on by default) centers note text in a 512px column with side padding; with it
   off the buffer uses the full pane width. The reading view shares the same measure,
@@ -247,20 +228,7 @@ so zoom scales the whole app.
   `Cycle time of day` steps the preset. `auto` repaints once a minute while the Garden is
   in front; a pinned time never ticks. The first-run welcome preview stays in plain
   daylight.
-- Project hub: a 32px header that wraps when narrow, with the project name, the muted
-  folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
-  content fill so it joins its tab. One scrolling column follows: Overview (the registry
-  description, edited in place, then the folder's `README.md` read-only), Progress (`n of
-  m done`, next due, one truncated line), Open tasks, Events, Recent notes (last 8
-  edited) and Repository, each under a 12px section label (path, Open, branch, changed count, ahead/behind, last 3 commits from a background
-  read-only snapshot). A repository project hides Open tasks and Progress, because ksic
-  never writes inside a repo; its New task goes to the vault inbox and says so. A folder
-  that no longer exists shows as missing with a Remove project action. The Projects tab
-  lists one row per project (open tasks, next due, `edited <date>`, repository mark),
-  newest first, with a search box; its flush header holds the search and, behind a hairline, New project and Use folder as
-  project, wrapping them under the search when narrow; an empty
-  list says what makes a folder a project. Escape returns to the previous note.
-- Every view header (Tasks, Calendar, Projects, a project hub) is the same 32px bar on
+- Every view header (the Calendar's) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the
   top bar share the sidebar fill; the
@@ -269,14 +237,14 @@ so zoom scales the whole app.
   and the note's character count, the caret's line/column and zoom on the right, each
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
-  backdrop. The command palette lists notes, search, `Capture task or event`, every view
-  as `Go to <view>` (Garden included), Open inbox, Tasks by due, both task groupings, New
-  calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
+  backdrop. The command palette lists notes, search, every view as `Go to <view>`
+  (Garden included), New calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
   dark theme), Change vault folder and quit; while a note tab is in front it adds Find in
   note, Toggle reading view, Rename note, Move note to trash and Close tab, and in editing
   view Insert math block. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
-  categories and a grouped Link select; both show their values as one line. A recurring event's
+  categories and a grouped Link select (open notes, then all notes; a stored link the
+  vault lacks stays as Current link); both show their values as one line. A recurring event's
   editor shows a muted "Series - edits apply to every occurrence" line; a short
   window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
@@ -342,11 +310,10 @@ so zoom scales the whole app.
 ## Storage
 
 Everything ksic remembers about a vault is JSON in `<vault>/.ksic/` (D-0048):
-`settings.json`, `keymap.json` and `projects.json` are durable and commit with the vault;
+`settings.json`, `keymap.json` and `garden.json` are durable and commit with the vault;
 only `workspace.json` (tabs, filters, layout) is disposable, so delete that one file to
 reset the layout. ksic writes `.ksic/.gitignore` listing `workspace.json`. A vault
-without its own `settings.json` or `keymap.json` reads the config-directory file. ksic
-writes no marker or metadata inside a project folder, and never creates a file in a repo.
+without its own `settings.json` or `keymap.json` reads the config-directory file.
 
 ## Motion
 
@@ -395,7 +362,7 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
   weekday helps, `23 Nov - 29 Nov 2026` for a week; the year appears only when it
   disambiguates. Date ranges join with ` - `.
 - Loading is `Loading <noun>…`, an error offers Retry, and an empty state names the state
-  in the primary colour with a muted hint. A view tab (Tasks, Projects, Garden, a note)
+  in the primary colour with a muted hint. A view tab (Calendar, Garden, a note)
   centres all three in its body; only the narrow sidebar tree and side panel keep them
   top-left, above where their rows would be.
 - Every surface that loads data has all three states, and a new surface is not done
@@ -405,16 +372,14 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
   | Surface | Loading | Empty (state / hint / action) | Error |
   |---|---|---|---|
   | Note | `Loading note…` | `No note open` / choose or start one / New note | message + Retry |
-  | Home Today | `Loading tasks…` | `Nothing due today` | message + Retry (inline) |
-  | Tasks | `Loading tasks…` | `No tasks` / capture or write `- [ ]` / Capture; a filter says `Nothing due today`, `Nothing upcoming`, `Nothing overdue`, `Nothing done or cancelled` + `Try another filter.` | message + Retry |
+  | Home Today | `Loading calendar…` | `Nothing today` | message + Retry (inline) |
   | Calendar | `Loading calendar…` | the grid always draws; Day panel `Nothing on this day` | message + Retry |
-  | Projects | `Loading projects…` | `No projects` / what makes a folder a project; `No project matches` for a search | message + Retry |
   | Garden | `Loading garden…` | `No plants yet` / `Every note grows a plant here.` / New note | message + Retry |
   | Sidebar tree | n/a | `No notes yet` / `Create one to start writing.` / New note, New folder | message + Retry |
   | Side panel | `Loading backlinks…`, `Loading events…` | `No backlinks`, `No headings`, `No events` + a hint | message + Retry |
 
   A view tab centres its state; the sidebar and side panel keep it top-left; a section
-  inside a larger view (Home Today, hub sections) renders it inline and left-aligned.
+  inside a larger view (Home Today) renders it inline and left-aligned.
 - Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own

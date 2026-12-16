@@ -1,8 +1,8 @@
 # AGENTS.md — working on ksic
 
-ksic is a local-first, keyboard-driven desktop workspace for Markdown notes, calendar,
-tasks and projects, built in Rust on GPUI. The rules below are durable; what is next
-lives in [docs/PLAN.md](docs/PLAN.md) and `./scripts/status.sh`.
+ksic is a local-first, keyboard-driven desktop workspace for Markdown notes, a plain
+`.ics` calendar and the Garden, built in Rust on GPUI. The rules below are durable; what
+is next lives in [docs/PLAN.md](docs/PLAN.md) and `./scripts/status.sh`.
 
 ## Docs
 
@@ -58,8 +58,6 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
   fallback only (D-0032); never log or print them.
 - `jiff` for time in our crates; `chrono` types appear only across the `calcard`
   boundary inside `app-calendar`.
-- `app-git` stays read-only; network and git writes go through the user's `git` CLI
-  (D-0028).
 - Google Drive and CalDAV sync are dormant until after v1 (D-0034): the code and tests
   stay, but no app setting, command, keybinding or UI may call them. WebDAV/Nextcloud
   is live again for the desktop sync and the web build (D-0058).
@@ -158,9 +156,9 @@ Visual tokens, type and the flat, square, one-accent world live in
 - **Copy.** Sentence case. Name the result on buttons (`Save`, `Discard`, `Delete`),
   never `Yes` or `OK` for a decision. Titles name the object; bodies say only what
   changes.
-- **One-line entry stays in the palette** (new note/folder/project, rename, capture,
-  ICS path): top-aligned command surface, Enter commits, Escape cancels, errors in its
-  footer. Do not turn these into dialogs.
+- **One-line entry stays in the palette** (new note/folder, rename, ICS path):
+  top-aligned command surface, Enter commits, Escape cancels, errors in its footer. Do
+  not turn these into dialogs.
 - **Pane-scoped forms** (the calendar event form) follow the same width, title style,
   footer order and button variants, but keep their pane backdrop and do not dismiss on
   backdrop click, because that would drop a draft.

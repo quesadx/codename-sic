@@ -2,8 +2,8 @@
 
 <!-- impeccable:product-schema 1 -->
 
-**One-liner:** a fast, local-first desktop workspace where Markdown notes, tasks,
-calendar and projects share one vault.
+**One-liner:** a fast, local-first desktop workspace for Markdown notes, a plain `.ics`
+calendar whose events can link to notes, and the Garden.
 
 ## Platform
 
@@ -11,34 +11,27 @@ desktop (native; Rust/GPUI, Linux-first, CI on Linux only)
 
 ## Users
 
-Students who code, and developers, who keep notes in Markdown and work in git
-repositories: a semester of courses with a weekly timetable, deadlines and a dozen repos
-outside the notes folder. They want Obsidian-compatible files without a web app, plus
-tasks, calendar and project context that stay close to the notes.
+Students who code, and developers, who keep notes in Markdown: a semester of courses
+with a weekly timetable and deadlines. They want Obsidian-compatible files without a web
+app, and a calendar that stays close to the notes.
 
 ## Product Purpose
 
-A fast, local-first desktop workspace where Markdown notes, tasks, calendar and
-projects share one vault. The current release is a public preview (0.1.0-preview): safe
+A fast, local-first desktop workspace for Markdown notes, a plain `.ics` calendar and
+the Garden in one vault. The current release is a public preview (0.1.0-preview): safe
 with your files and honest about what is missing; README lists the known limits.
 
-**Core loop:** Open a vault → jump to a note by fuzzy search → write and link → turn a
-line into a task → see it in Tasks by due and the Calendar Day list → link an event to
-the project folder, note or folder it belongs to → keep the note, its tasks and events
-in a project folder with an optional repository link.
+**Core loop:** Open a vault → jump to a note by fuzzy search → write and link → put the
+lecture or exam in the calendar and link it to its note → see today's events on Home and
+the note's events in its right panel → watch the vault grow in the Garden.
 
 ## Positioning
 
 Native Rust desktop rendering (GPUI, no webview or browser stack) over
-Obsidian-compatible Markdown files, with tasks, calendar and projects kept as plain
-files in the same vault. Local-first: works offline, no account, no telemetry; SQLite
-is a disposable index and the files stay the truth.
-
-The twist is the combination: project folders group their notes, tasks and linked events
-and can point at a repository that stays outside the vault, while tasks and calendar
-events share one date axis. A semester is just a folder holding course project folders,
-so the structure needs no separate term or course entity. The files remain portable even
-when the code does not move.
+Obsidian-compatible Markdown files, with the calendar kept as plain `.ics` files in the
+same vault. Local-first: works offline, no account, no telemetry; SQLite is a disposable
+index and the files stay the truth. Projects, tasks and capture were cut (D-0064): a
+note is the unit, and an event points at the note it belongs to.
 
 ## Operating Context
 
@@ -62,34 +55,22 @@ captured under X11.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
 - **Navigation:** the sidebar is the Notes tree; everything else opens as a tab (Home,
-  Tasks, Calendar, Projects, Garden, a project hub). The rail has six view cells with the sidebar toggle and the three create actions pinned below; the tabs
-  restore on reopen. Home answers "what now?": today's tasks and events, the inbox, recent
-  projects and notes.
-- **Tasks:** Markdown checkboxes with inline metadata (due, scheduled, priority), read
-  wherever the line carries them and inside blockquotes; one Tasks tab with Today /
-  Upcoming / Overdue / No date / Done filters (each with a palette command) and a project
-  chip; hand-typed `due:` dates are read, and a scheduled date counts as the task's date.
-  Enter opens the task's note with the caret on its line. Capture is one prompt: `Call mom
-  fri #family !high` writes a task to the note you are in, else the vault inbox, and
-  `next fri`, `in 3 days`, `dec 18` and `!medium` read as typed; `Exam fri 14:00-16:00`
-  writes a linked event instead, and `Algorithms mon,wed 10:00-11:30 until 2027-05-30` a
-  weekly one (in `New project` it also creates the course). VTODO mapping.
+  Calendar, Garden, drawings). The rail has four view cells with the sidebar toggle and
+  the three create actions pinned below; the tabs restore on reopen. Home answers "what
+  now?": today's events and recent notes.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
-  Day panel beside them (events and open tasks due that day), multi-day events,
+  Day panel beside them (the day's events), multi-day events,
   reminders while the app runs, ICS import/export. The event form sets a repeat
   (daily to yearly; a rule it cannot name shows as Custom and is left untouched) and a
   reminder, reads times like `2pm`, and an end before the start means the next day.
-  Deleting an event moves its file to the vault trash. An event may link to one project
-  folder, folder or note through a grouped picker. Events carry free-text categories,
+  Deleting an event moves its file to the vault trash. An event may link to one note
+  through a grouped picker; an older folder link is kept and reads as not found. Events carry free-text categories,
   and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
   deferred (D-0034) and not compiled by default (`caldav` feature).
-- **Projects:** a folder listed in `.ksic/projects.json` or holding a `.git`; ksic writes
-  nothing inside it. Each has a hub tab: description, README, progress, open tasks,
-  events, recent notes and read-only repository state. A semester is a plain folder
-  containing course project folders.
+- **Garden:** the vault as a garden: each note grows a plant in its folder's bed, links
+  are leaves and edits are colour, with a time-of-day light (`garden_time`).
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
   folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events.
-  `repos_root` lists the repositories under one folder when linking a project.
 - **Command palette:** every command reachable by keyboard. Settings opens `settings.json`
   and `keymap.json`, creating a commented starter when missing; the window title names the
   open note, the vault and unsaved changes; `ksic --version` and `--help` print and exit.
@@ -101,12 +82,9 @@ captured under X11.
 
 - Markdown and iCalendar files are the truth; the SQLite index is disposable. Other
   state is JSON in the vault's `.ksic/`; only `workspace.json` is disposable.
-- Tasks and project membership live in the files, not only in the database; a project
-  is a folder, so moving a note changes its project. A task or event belongs to the
-  project containing its note or link.
-- An event's optional link is one vault-relative path stored in its `.ics`; the event
-  belongs to the nearest project folder containing that path. Renaming a target leaves a
-  recoverable stale link rather than rewriting the calendar behind the user's back.
+- An event's optional link is one vault-relative note path stored in its `.ics`.
+  Renaming or moving the note updates the link (D-0052); a link the vault no longer has
+  stays in the file as a recoverable stale link.
 - Event categories are standard iCalendar `CATEGORIES` values in the same `.ics`; the
   filter is derived from the loaded events, not from a separate registry.
 - Remote sync, when it returns, must produce conflict copies rather than silent
@@ -120,7 +98,7 @@ version, telemetry, bundled cloud storage, and built-in remote sync until after 
 
 Technical constraints live in [AGENTS.md](../AGENTS.md) and
 [ARCHITECTURE.md](ARCHITECTURE.md): exact dependency pins, rustls with ring
-only, permissive licences only, no `unsafe`, read-only git integration, and secrets
+only, permissive licences only, no `unsafe`, and secrets
 only from the OS keyring with an environment fallback.
 
 ## Brand Commitments
@@ -132,7 +110,8 @@ only from the OS keyring with an environment fallback.
 
 ## Evidence on Hand
 
-- Real vault notes and task records throughout `docs/`; decisions in `docs/decisions/`.
+- Real vault notes and task records (work items) throughout `docs/`; decisions in
+  `docs/decisions/`.
 - `resources/branding/ksic/` and `resources/ksic.desktop` for packaging.
 - GPUI smoke evidence in `docs/archive/spikes/gpui-smoke.md`.
 - No testimonials, customer logos, benchmarks, pricing, or marketing screenshots exist;

@@ -8,28 +8,25 @@ where it disagrees with this file, this file and the code win.
 
 ## Shape
 
-A Cargo workspace of nine crates. Files on disk are the truth; everything else is
+A Cargo workspace of seven crates. Files on disk are the truth; everything else is
 derived or disposable. Only `app-ui` knows GPUI; the domain crates exchange plain
 `&str`/`String`, paths and byte ranges, so a GPUI upgrade touches one crate.
 
 ```
-app-ui ──► app-core, app-runtime, app-calendar, app-projects, app-git, app-draw
+app-ui ──► app-core, app-runtime, app-calendar, app-draw
 app-cli ─► app-core, app-runtime, app-sync (keyring only)
 app-web ─► app-ui (wasm only; the browser entry point)
-app-projects ─► app-core, app-runtime
 app-runtime ─► app-core
 app-core ─► app-draw (marker sniff only)
-app-draw, app-calendar, app-git, app-sync: no workspace deps
+app-draw, app-calendar, app-sync: no workspace deps
 ```
 
 | Crate | Owns | Key dependencies |
 |---|---|---|
-| `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags, tasks), capture grammar, SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `winnow`, `rusqlite` (bundled; `sqlite-wasm-rs` on web), `ignore` (matcher only), `blake3`, `jiff` |
+| `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags), SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `rusqlite` (bundled; `sqlite-wasm-rs` on web), `ignore` (matcher only), `blake3`, `jiff` |
 | `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json`, `.ksic/garden.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
-| `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
-| `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
+| `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export (VTODOs in a file are preserved, not shown); CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-draw` | Drawings: scene model, the SVG file with the scene embedded, spatial index, outline budget, hatch/arrow geometry, clipboard, hit-testing, editing state machine and undo (D-0059, D-0062). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
-| `app-git` | Read-only repository snapshot: branch, upstream, change counts, last commits | `git2` without network features |
 | `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
 | `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
 | `app-web` | `wasm-bindgen` entry point: `run(base_url)` calls `app_ui::web::run`; empty off wasm | `wasm-bindgen`, `console_error_panic_hook` |
@@ -39,17 +36,15 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 
 ```
 <vault>/
-  **/*.md                notes (UTF-8); tasks are `- [ ]` lines inside them
+  **/*.md                notes (UTF-8)
   **/*.svg               drawings ksic wrote (root `data-ksic="1"`); other SVGs are plain images
-  Inbox.md               capture target when no note is active (setting `inbox`)
   Daily/YYYY-MM-DD.md    daily notes (setting `daily_folder`)
   Templates/             note templates ({{title}}, {{date}})
-  calendar/*.ics         one event per file (vdir); deleted events go to .trash/
+  calendar/*.ics         one event per file (vdir), optionally linked to a note; deleted events go to .trash/
   .trash/                deleted notes, folders and events
   .ksic/
     settings.json        optional per-vault settings (JSONC)
     keymap.json          optional per-vault keymap (JSONC)
-    projects.json        project registry
     garden.json          where each Garden bed stands: folder -> [u, v] tile cell; durable, commits with the vault
     workspace.json       open tabs, folded folders — the only disposable file here
     .gitignore           written once, ignores workspace.json
@@ -77,14 +72,10 @@ as notes.
 - **Index.** Every row is derived from note bytes. The watcher debounces events and calls
   `Index::sync_paths`, which re-reads and hashes before touching rows; anything unclear
   falls back to `Index::rescan`.
-- **Tasks.** Parsed from Markdown on index; toggling or dating a task rewrites only that
-  line atomically. Capture (`app-core::capture`) parses one prompt into a task or an
-  event.
 - **Calendar.** `app-calendar` keeps the parsed iCalendar and writes components back
   unchanged, so unknown properties, alarms and time zones survive edits. Recurrence is
-  expanded for display only. Reminders fire from `app-ui` while the app runs.
-- **Projects.** The hub combines the registry, the vault walk, the index and an `app-git`
-  snapshot; git writes and network stay with the user's `git` CLI.
+  expanded for display only. Reminders fire from `app-ui` while the app runs. An event
+  may carry one link to a note (`X-SIC-LINK`); the note's right panel lists its events.
 - **Rename.** Renaming or moving a note or folder rewrites links that point at it
   (D-0042) and event links that follow it (D-0052).
 - **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`
@@ -102,7 +93,7 @@ as notes.
 `src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
 `tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
-(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
+(`home.rs`, `calendar.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
 `sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave,
@@ -127,7 +118,7 @@ through WebGPU, falling back to WebGL2. Stable Rust 1.100 builds it because the 
 - **Entry.** `app_ui::web::run` builds the web platform, seeds a sample vault at `/vault`
   and starts the same `startup` closure as the desktop. `app-web` only exports it.
 - **Stand-ins.** Desktop-only pieces swap a stub module in through `#[cfg_attr(target_family
-  = "wasm", path = ...)]`: `app-git` (no repositories), the vault watcher, file logging and
+  = "wasm", path = ...)]`: the vault watcher, file logging and
   reminder pop-ups. The SQLite index lives in memory.
 - **Not yet.** Nothing persists across a reload, and there is no remote vault until M34-005.
 
