@@ -65,6 +65,7 @@ impl Shell {
         self.inbox = config.settings.inbox;
         self.daily_folder = config.settings.daily_folder;
         self.repos_root = config.settings.repos_root;
+        self.apply_editor_font_size(config.settings.editor_font_size, window, cx);
         let name = opened.name.clone();
         // The previous vault keeps its tabs when the user comes back to it.
         self.save_workspace();

@@ -162,7 +162,10 @@ fn view_menu_toggles_the_theme_and_saves_it(cx: &mut TestAppContext) {
         assert_eq!(theme.mode, ThemeMode::Light);
         // The mode change reloads the registered theme; the zoom must survive it.
         assert_eq!(theme.font_size, px(BASE_FONT_SIZE * 1.5));
-        assert_eq!(theme.mono_font_size, px(BASE_MONO_SIZE * 1.5));
+        assert_eq!(
+            theme.mono_font_size,
+            px(f32::from(app_runtime::Settings::EDITOR_FONT_SIZE_DEFAULT) * 1.5)
+        );
     });
 }
 

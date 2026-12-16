@@ -125,7 +125,8 @@ impl Shell {
                                     .child(
                                         TextView::new(&note.preview_state)
                                             .style(preview_style(
-                                                rems(scale::NOTE_TEXT).to_pixels(window.rem_size()),
+                                                rems(self.editor_text_rems())
+                                                    .to_pixels(window.rem_size()),
                                             ))
                                             // shortcut: Reading scrolls in the kit's list, which
                                             // clamps each wheel step itself, so it does not glide;
@@ -162,7 +163,7 @@ impl Shell {
                                     .py_6()
                                     // Zorite inherits the ambient text style; headings
                                     // scale from this size.
-                                    .text_size(rems(scale::NOTE_TEXT))
+                                    .text_size(rems(self.editor_text_rems()))
                                     .child(editor.clone()),
                             )
                             .into_any_element(),

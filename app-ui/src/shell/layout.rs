@@ -4,6 +4,103 @@ use super::motion::ENTER;
 use super::*;
 
 impl Shell {
+    pub(super) fn editor_font_in(
+        &mut self,
+        _: &EditorFontIn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_editor_font_size(
+            self.editor_font_size
+                .saturating_add(app_runtime::Settings::EDITOR_FONT_SIZE_STEP),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn editor_font_out(
+        &mut self,
+        _: &EditorFontOut,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_editor_font_size(
+            self.editor_font_size
+                .saturating_sub(app_runtime::Settings::EDITOR_FONT_SIZE_STEP),
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn editor_font_reset(
+        &mut self,
+        _: &EditorFontReset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_editor_font_size(app_runtime::Settings::EDITOR_FONT_SIZE_DEFAULT, window, cx);
+    }
+
+    pub(super) fn set_editor_font_size(
+        &mut self,
+        size: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let size = clamp_editor_font_size(size);
+        if size == self.editor_font_size {
+            return;
+        }
+        self.editor_font_size = size;
+        self.sync_editor_font(cx);
+        window.refresh();
+        let saved = self
+            .app_paths
+            .as_ref()
+            .map(|paths| paths.save_editor_font_size(self.vault_root(), size));
+        if let Some(Err(error)) = saved {
+            tracing::warn!(%error, "editor font size changed, but settings.json was not updated");
+            self.show_notice(
+                Notice::danger(format!(
+                    "Editor font size changed for now, but settings.json was not updated: {error}"
+                )),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Follow a vault's saved setting when switching vaults, without writing it back.
+    pub(super) fn apply_editor_font_size(
+        &mut self,
+        size: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let size = clamp_editor_font_size(size);
+        if size == self.editor_font_size {
+            return;
+        }
+        self.editor_font_size = size;
+        self.sync_editor_font(cx);
+        window.refresh();
+        cx.notify();
+    }
+
+    /// Keep the kit's mono token and math typesetting on the editor's text size.
+    fn sync_editor_font(&mut self, cx: &mut Context<Self>) {
+        let mono = px(self.editor_font_size as f32 * self.zoom);
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.mono_font_size = mono;
+        });
+        self.refresh_math_look(cx);
+    }
+
+    /// Editor body size in rem, so the window zoom scales it with everything else.
+    pub(super) fn editor_text_rems(&self) -> f32 {
+        f32::from(self.editor_font_size) / scale::BASE_PX
+    }
+
     pub(super) fn zoom_in(&mut self, _: &ZoomIn, window: &mut Window, cx: &mut Context<Self>) {
         self.set_zoom(self.zoom + 0.1, window, cx);
     }
@@ -28,9 +125,10 @@ impl Shell {
         }
         self.zoom = zoom;
         self.rebuild_tree();
+        let mono = px(self.editor_font_size as f32 * zoom);
         gpui_kit::component::Theme::update(cx, |theme| {
             theme.font_size = px(BASE_FONT_SIZE * zoom);
-            theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
+            theme.mono_font_size = mono;
         });
         window.set_rem_size(px(BASE_FONT_SIZE * zoom));
         self.refresh_math_look(cx);
@@ -85,6 +183,13 @@ impl Shell {
         }
         cx.notify();
     }
+}
+
+pub(super) fn clamp_editor_font_size(size: u16) -> u16 {
+    size.clamp(
+        app_runtime::Settings::EDITOR_FONT_SIZE_MIN,
+        app_runtime::Settings::EDITOR_FONT_SIZE_MAX,
+    )
 }
 
 pub(super) fn clamp_zoom(zoom: f32) -> f32 {

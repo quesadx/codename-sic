@@ -90,7 +90,7 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
         // One family everywhere; bundle version 1.3.6 (OFL-1.1, see app-ui/assets/fonts).
         theme.font_family = "IBM Plex Sans".into();
         theme.mono_font_family = "IBM Plex Sans".into();
-        // Matches shell::BASE_MONO_SIZE; the shell rescales both sizes for zoom.
+        // The shell rescales both sizes for zoom and the editor font setting.
         theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
         // Sharp corners everywhere; a rounded control would break the world.
         theme.radius = px(0.);

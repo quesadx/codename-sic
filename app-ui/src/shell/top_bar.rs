@@ -416,6 +416,12 @@ impl Shell {
         let can_zoom_in = self.zoom < 2.0;
         let can_zoom_out = self.zoom > 0.5;
         let can_reset_zoom = self.zoom != 1.0;
+        let can_increase_editor_font =
+            self.editor_font_size < app_runtime::Settings::EDITOR_FONT_SIZE_MAX;
+        let can_decrease_editor_font =
+            self.editor_font_size > app_runtime::Settings::EDITOR_FONT_SIZE_MIN;
+        let can_reset_editor_font =
+            self.editor_font_size != app_runtime::Settings::EDITOR_FONT_SIZE_DEFAULT;
         let mut rows: Vec<AnyElement> = vec![self.menu_item(
             "menu-view-notes",
             "Notes",
@@ -556,6 +562,31 @@ impl Shell {
             cx,
             |this, window, cx| this.zoom_reset(&ZoomReset, window, cx),
         ));
+        rows.push(top_menu_separator(cx));
+        rows.push(self.menu_item(
+            "menu-view-editor-font-in",
+            "Increase editor font size",
+            can_increase_editor_font,
+            false,
+            cx,
+            |this, window, cx| this.editor_font_in(&EditorFontIn, window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-view-editor-font-out",
+            "Decrease editor font size",
+            can_decrease_editor_font,
+            false,
+            cx,
+            |this, window, cx| this.editor_font_out(&EditorFontOut, window, cx),
+        ));
+        rows.push(self.menu_item(
+            "menu-view-editor-font-reset",
+            "Reset editor font size",
+            can_reset_editor_font,
+            false,
+            cx,
+            |this, window, cx| this.editor_font_reset(&EditorFontReset, window, cx),
+        ));
         rows
     }
 
@@ -568,9 +599,11 @@ impl Shell {
         };
         crate::theme::apply(cx, next);
         // A mode change reloads the registered theme, so restore the zoomed sizes.
+        let zoom = self.zoom;
+        let editor_font = self.editor_font_size;
         gpui_kit::component::Theme::update(cx, |theme| {
-            theme.font_size = px(BASE_FONT_SIZE * self.zoom);
-            theme.mono_font_size = px(BASE_MONO_SIZE * self.zoom);
+            theme.font_size = px(BASE_FONT_SIZE * zoom);
+            theme.mono_font_size = px(editor_font as f32 * zoom);
         });
         self.refresh_math_look(cx);
         // Zorite keeps its palette per editor, so every Live tab takes the new one.
@@ -697,7 +730,7 @@ impl Shell {
 }
 
 /// A new `settings.json`: every setting commented out, so opening it never changes behaviour.
-pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",           // or \"light\"\n  // \"inbox\": \"Inbox.md\",        // where Capture puts tasks\n  // \"daily_folder\": \"Daily\",   // daily notes\n  // \"repos_root\": \"~/code\",     // repositories offered when linking a project\n}\n";
+pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",            // or \"light\"\n  // \"inbox\": \"Inbox.md\",         // where Capture puts tasks\n  // \"daily_folder\": \"Daily\",    // daily notes\n  // \"repos_root\": \"~/code\",      // repositories offered when linking a project\n  // \"editor_font_size\": 14,      // editor text size in px (8-32)\n}\n";
 
 /// A new `keymap.json`: the rebindable actions with their built-in keys left to the app.
 pub(super) fn keymap_starter() -> String {

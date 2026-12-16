@@ -194,6 +194,7 @@ never rewrites one it cannot parse.
   "theme": "light",
   "daily_folder": "Daily",        // daily notes: Daily/YYYY-MM-DD.md, ctrl-alt-d
   "repos_root": "~/code",         // Link repository lists the repos directly under it
+  "editor_font_size": 14,         // editor text size in px (8-32)
 }
 ```
 
@@ -245,7 +246,10 @@ Old `sync` and `caldav` settings are ignored with a warning; see
 [D-0034](docs/decisions/0034-remote-sync-dormant.md).
 
 Zoom the whole UI with `ctrl-=` (or `ctrl-+`) and `ctrl--`; `ctrl-0` resets it. The
-zoom is kept in the app state directory, not in `settings.json`.
+zoom is kept in the app state directory, not in `settings.json`. Editor text size is
+separate: `ctrl-shift-=` and `ctrl-shift--` change it (View > Increase/Decrease editor
+font size, with Reset), and the `editor_font_size` setting in `settings.json` keeps it
+between launches.
 
 The desktop calendar reads the vault's `calendar/` folder as a vdir collection (one
 `.ics` file per event); it opens as a tab from the rail, and `ctrl-shift-c` toggles it.

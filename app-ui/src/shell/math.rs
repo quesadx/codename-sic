@@ -69,8 +69,8 @@ pub(super) fn store(cx: &mut App) -> Rc<MathStore> {
     cx.default_global::<Maths>().0.clone()
 }
 
-/// Follow the theme's text colour and the zoomed note size. Returns the em the
-/// store now typesets at, for `EditorState::set_block_math_em`.
+/// Follow the theme's text colour and the effective editor size. Returns the em
+/// the store now typesets at, for `EditorState::set_block_math_em`.
 pub(super) fn sync_look(cx: &mut App) -> f32 {
     let theme = cx.theme();
     let color = Rgba::from(theme.colors.foreground);

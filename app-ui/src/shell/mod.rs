@@ -56,7 +56,16 @@ gpui_kit::actions!(search, [OpenSearch]);
 gpui_kit::actions!(vault, [ReloadNotes]);
 gpui_kit::actions!(
     view,
-    [ShowNotes, ZoomIn, ZoomOut, ZoomReset, ToggleFullScreen]
+    [
+        ShowNotes,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        EditorFontIn,
+        EditorFontOut,
+        EditorFontReset,
+        ToggleFullScreen
+    ]
 );
 gpui_kit::actions!(
     note,
@@ -105,9 +114,8 @@ const PREVIEW_MODE: &str = "Reading";
 // shortcut: a flat line limit, upgrade when the pinned renderer's per-block cost
 // drops or a virtualized preview lands.
 const PREVIEW_MAX_LINES: usize = 1_000;
-/// Base sizes the zoom level multiplies; keep in step with `theme::init`.
+/// Base size the zoom level multiplies; keep in step with `theme::init`.
 const BASE_FONT_SIZE: f32 = crate::scale::BASE_PX;
-const BASE_MONO_SIZE: f32 = crate::scale::BASE_MONO_PX;
 /// Sidebar width in rem at first launch, and the bounds a drag clamps to.
 const SIDEBAR_WIDTH: f32 = crate::scale::SIDEBAR;
 const SIDEBAR_MIN_WIDTH: f32 = crate::scale::SIDEBAR_MIN;
@@ -291,9 +299,11 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         // both spellings so the usual ctrl-+ works without a custom keymap.
         KeyBinding::new("ctrl-=", ZoomIn, None),
         KeyBinding::new("ctrl-+", ZoomIn, None),
-        KeyBinding::new("ctrl-shift-=", ZoomIn, None),
         KeyBinding::new("ctrl--", ZoomOut, None),
         KeyBinding::new("ctrl-0", ZoomReset, None),
+        KeyBinding::new("ctrl-shift-=", EditorFontIn, None),
+        KeyBinding::new("ctrl-shift--", EditorFontOut, None),
+        KeyBinding::new("ctrl-shift-0", EditorFontReset, None),
         // gpui-component clears a palette query before cancelling. Binding the
         // same context later makes Escape close our overlay on the first press.
         KeyBinding::new("escape", DismissPalette, Some("Command")),
@@ -632,6 +642,8 @@ pub struct Shell {
     zoom: f32,
     /// Where the zoom preference is kept; None in tests.
     zoom_path: Option<PathBuf>,
+    /// Editor text size in px at 100% UI zoom, saved in settings.json.
+    editor_font_size: u16,
     /// Sidebar width in rem, changed by the edge handle.
     sidebar_width: f32,
     /// Where the sidebar width is kept; None in tests.
@@ -1286,11 +1298,6 @@ impl Shell {
             .map_or(SIDEBAR_WIDTH, load_sidebar_width);
         let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
         let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
-        gpui_kit::component::Theme::update(cx, |theme| {
-            theme.font_size = px(BASE_FONT_SIZE * zoom);
-            theme.mono_font_size = px(BASE_MONO_SIZE * zoom);
-        });
-        window.set_rem_size(px(BASE_FONT_SIZE * zoom));
 
         let (mut vault, error) = match vault.map(|path| open_vault(&path)) {
             None => (None, None),
@@ -1311,6 +1318,13 @@ impl Shell {
             }
             Some(Err(error)) => (None, Some(error)),
         };
+        let config = vault_config(app.as_ref(), vault.as_ref().map(|view| view.vault.root()));
+        let editor_font_size = config.settings.editor_font_size;
+        gpui_kit::component::Theme::update(cx, |theme| {
+            theme.font_size = px(BASE_FONT_SIZE * zoom);
+            theme.mono_font_size = px(editor_font_size as f32 * zoom);
+        });
+        window.set_rem_size(px(BASE_FONT_SIZE * zoom));
         let workspace = vault
             .as_ref()
             .map(|view| Workspace::load(view.vault.root()))
@@ -1350,7 +1364,6 @@ impl Shell {
             TreeRows::build(view, &collapsed, tree_row_height(zoom))
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
-        let config = vault_config(app.as_ref(), vault.as_ref().map(|view| view.vault.root()));
         let config_notice = config_notice(&config.warnings);
         let (opacity_slider, opacity_events) = Self::drawing_opacity_slider(window, cx);
         let mut shell = Self {
@@ -1410,6 +1423,7 @@ impl Shell {
             config_dir,
             zoom,
             zoom_path,
+            editor_font_size,
             sidebar_split: cx.focus_handle().tab_stop(true),
             sidebar_width,
             sidebar_width_path,

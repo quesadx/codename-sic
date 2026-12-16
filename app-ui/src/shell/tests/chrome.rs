@@ -649,6 +649,91 @@ fn zoom_keys_scale_the_rem_and_clamp(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn editor_font_size_keys_menu_and_persists_in_ksic(cx: &mut TestAppContext) {
+    let vault = note_fixture();
+    let config = tempfile::tempdir().expect("config dir");
+    write(
+        &vault.path().join(".ksic/settings.json"),
+        r#"{"inbox":"Capture.md"}"#,
+    );
+    let app = AppPaths::from_dirs(
+        config.path().to_path_buf(),
+        config.path().join("data"),
+        config.path().join("state"),
+    );
+    let (handle, shell) = open_shell_with_paths(
+        Some(vault.path().to_path_buf()),
+        ShellPaths {
+            app: Some(app.clone()),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("first frame");
+    let row_height = |shell: &Entity<Shell>, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            active_editor(shell.read(cx))
+                .read(cx)
+                .row_layout()
+                .first()
+                .map(|(_, height)| f32::from(*height))
+                .expect("editor painted")
+        })
+    };
+    let before = row_height(&shell, cx);
+    assert_eq!(cx.update(|cx| shell.read(cx).editor_font_size), 14);
+
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        window.click("menu-view-editor-font-in", cx);
+        window.render_frame(cx);
+    })
+    .expect("menu increase");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell.read(cx).editor_font_size), 15);
+    let after = row_height(&shell, cx);
+    assert!(after > before, "editor text grew: {before} -> {after}");
+    cx.update(|cx| assert_eq!(Theme::global(cx).mono_font_size, px(15.0)));
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift-=", cx);
+        window.render_frame(cx);
+    })
+    .expect("key increase");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell.read(cx).editor_font_size), 16);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift--", cx);
+        window.render_frame(cx);
+    })
+    .expect("key decrease");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell.read(cx).editor_font_size), 15);
+
+    let saved =
+        fs::read_to_string(vault.path().join(".ksic/settings.json")).expect("vault settings");
+    assert!(saved.contains(r#""editor_font_size": 15"#), "{saved}");
+    assert!(saved.contains(r#""inbox": "Capture.md""#), "{saved}");
+    let loaded = app_runtime::Config::load_for(&app, Some(vault.path()));
+    assert_eq!(loaded.settings.editor_font_size, 15);
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.press("ctrl-shift-0", cx);
+        window.render_frame(cx);
+    })
+    .expect("key reset");
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| shell.read(cx).editor_font_size), 14);
+}
+
+#[gpui_kit::test]
 fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
@@ -679,7 +764,10 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Full screen",
                 "Zoom in",
                 "Zoom out",
-                "Reset zoom"
+                "Reset zoom",
+                "Increase editor font size",
+                "Decrease editor font size",
+                "Reset editor font size"
             ]
         );
         window.click("menu-view-zoom-in", cx);

@@ -25,6 +25,15 @@ pub struct Settings {
     pub daily_folder: String,
     /// Folder whose direct children that hold `.git` are offered as course repositories.
     pub repos_root: Option<PathBuf>,
+    /// Editor text size in px at 100% UI zoom.
+    pub editor_font_size: u16,
+}
+
+impl Settings {
+    pub const EDITOR_FONT_SIZE_DEFAULT: u16 = 14;
+    pub const EDITOR_FONT_SIZE_MIN: u16 = 8;
+    pub const EDITOR_FONT_SIZE_MAX: u16 = 32;
+    pub const EDITOR_FONT_SIZE_STEP: u16 = 1;
 }
 
 impl Default for Settings {
@@ -35,6 +44,7 @@ impl Default for Settings {
             inbox: DEFAULT_INBOX.to_owned(),
             daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
             repos_root: None,
+            editor_font_size: Self::EDITOR_FONT_SIZE_DEFAULT,
         }
     }
 }
@@ -118,6 +128,17 @@ impl AppPaths {
         let root = root.to_str().ok_or(SaveSettingsError::PathNotUtf8)?;
         let path = self.vault_file(vault, "settings.json");
         save_setting(&path, "repos_root", Value::String(root.to_owned()))
+    }
+
+    /// Write the editor font size into the settings file in effect for `vault`, as
+    /// [`save_theme`](Self::save_theme) does.
+    pub fn save_editor_font_size(
+        &self,
+        vault: Option<&Path>,
+        size: u16,
+    ) -> Result<(), SaveSettingsError> {
+        let path = self.vault_file(vault, "settings.json");
+        save_setting(&path, "editor_font_size", Value::from(u64::from(size)))
     }
 
     /// The file in effect for `name`: the vault's `.ksic/` copy when it exists, else the
@@ -286,7 +307,12 @@ impl Config {
             .filter(|key| {
                 !matches!(
                     key.as_str(),
-                    "vault" | "theme" | "inbox" | "daily_folder" | "repos_root"
+                    "vault"
+                        | "theme"
+                        | "inbox"
+                        | "daily_folder"
+                        | "repos_root"
+                        | "editor_font_size"
                 )
             })
             .map(String::as_str)
@@ -338,6 +364,27 @@ impl Config {
 
         let theme = optional_field::<Theme>(&settings, "theme", &settings_path, &mut warnings)
             .unwrap_or_default();
+        let editor_font_size =
+            optional_field::<u16>(&settings, "editor_font_size", &settings_path, &mut warnings)
+                .and_then(|value| {
+                    if (Settings::EDITOR_FONT_SIZE_MIN..=Settings::EDITOR_FONT_SIZE_MAX)
+                        .contains(&value)
+                    {
+                        Some(value)
+                    } else {
+                        warn(
+                            &mut warnings,
+                            &settings_path,
+                            format!(
+                                "ignoring editor_font_size {value}: use {}..={}",
+                                Settings::EDITOR_FONT_SIZE_MIN,
+                                Settings::EDITOR_FONT_SIZE_MAX
+                            ),
+                        );
+                        None
+                    }
+                })
+                .unwrap_or(Settings::EDITOR_FONT_SIZE_DEFAULT);
         let keymap_path = paths.vault_file(root.as_deref(), "keymap.json");
         let raw_keymap: KeymapFile =
             load_json(&keymap_path, "keymap", &mut warnings).unwrap_or_default();
@@ -348,6 +395,7 @@ impl Config {
                 inbox,
                 daily_folder,
                 repos_root,
+                editor_font_size,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -563,6 +611,7 @@ mod tests {
                 inbox: DEFAULT_INBOX.to_owned(),
                 daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
                 repos_root: None,
+                editor_font_size: Settings::EDITOR_FONT_SIZE_DEFAULT,
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -957,6 +1006,41 @@ mod tests {
                 Some(PathBuf::from(home).join("code"))
             );
         }
+    }
+
+    #[test]
+    fn editor_font_size_defaults_validates_and_saves_to_the_file_in_effect() {
+        let config = fixture();
+        let paths = paths(config.path());
+        let load = |text: &str| {
+            let vault = vault_with(&[("settings.json", text)]);
+            Config::load_for(&paths, Some(vault.path()))
+        };
+
+        assert_eq!(
+            load("{}").settings.editor_font_size,
+            Settings::EDITOR_FONT_SIZE_DEFAULT
+        );
+        let valid = load(r#"{"editor_font_size":18}"#);
+        assert_eq!(valid.settings.editor_font_size, 18);
+        assert!(valid.warnings.is_empty(), "{:?}", valid.warnings);
+        for bad in ["2", "99", r#""big""#] {
+            let loaded = load(&format!(r#"{{"editor_font_size":{bad}}}"#));
+            assert_eq!(
+                loaded.settings.editor_font_size,
+                Settings::EDITOR_FONT_SIZE_DEFAULT,
+                "{bad}"
+            );
+            assert_eq!(loaded.warnings.len(), 1, "{bad}");
+        }
+
+        let owned = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        paths
+            .save_editor_font_size(Some(owned.path()), 18)
+            .expect("save editor font size");
+        let loaded = Config::load_for(&paths, Some(owned.path()));
+        assert_eq!(loaded.settings.editor_font_size, 18);
+        assert_eq!(loaded.settings.inbox, "Capture.md");
     }
 
     #[test]
