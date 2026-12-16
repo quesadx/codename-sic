@@ -289,7 +289,8 @@ The desktop calendar reads the vault's `calendar/` folder as a vdir collection (
 `.ics` file per event); it opens as a tab from the rail, and `ctrl-shift-c` toggles it.
 The tab shows the month or week grid with the selected day's events beside it; New
 event creates the folder on first save. An event can link to one note, and that note's
-right panel lists it. Projects, tasks and capture were removed; see
+right panel lists it. Right-click in a note and choose Insert event reference to link
+the other way; clicking that link opens the event. Projects, tasks and capture were removed; see
 [D-0021](docs/decisions/0021-calendar-views.md),
 [D-0040](docs/decisions/0040-event-links.md) and
 [D-0064](docs/decisions/0064-notes-calendar-garden.md).

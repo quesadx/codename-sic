@@ -241,7 +241,7 @@ so zoom scales the whole app.
   (Garden included), New calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
   dark theme), Change vault folder and quit; while a note tab is in front it adds Find in
   note, Toggle reading view, Rename note, Move note to trash and Close tab, and in editing
-  view Insert math block. The event form has Date, Time
+  view Insert math block and Insert event reference. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),
   categories and a grouped Link select (open notes, then all notes; a stored link the
   vault lacks stays as Current link); both show their values as one line. A recurring event's
@@ -272,7 +272,10 @@ so zoom scales the whole app.
   `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter commits, Escape
   cancels, the backdrop does not dismiss. A click on a formula opens the form; an arrow
   or word-jump steps past it. Right-clicking a block offers `Edit math…` and `Copy
-  LaTeX`; the note's right-click menu has `Insert math block` under `Turn into`.
+  LaTeX`; the note's right-click menu has `Insert math block` and `Insert event reference` under `Turn into`.
+  The latter opens a palette list of events (upcoming first, then past) and writes
+  `[Exam - Wed 16 Dec 14:00](event:UID)` at the caret; clicking it opens the event in
+  the Calendar.
 - Drawing tab: with nothing selected the inspector is titled Canvas and sets the Background (Theme, White, Paper, Dark; stored in the file, ink follows it) and the Grid. The toolbar is a flush 32px bar on the content fill under the tab
   strip, with tools and history divided by a full-height hairline. The properties
   inspector is snapped to the drawing's left edge at the vertical middle: 14rem wide,

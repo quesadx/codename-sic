@@ -76,6 +76,8 @@ as notes.
   unchanged, so unknown properties, alarms and time zones survive edits. Recurrence is
   expanded for display only. Reminders fire from `app-ui` while the app runs. An event
   may carry one link to a note (`X-SIC-LINK`); the note's right panel lists its events.
+  A note can point back with an `event:<uid>` Markdown link, inserted from the editor's
+  right-click menu and opened in the Calendar on click (D-0065).
 - **Rename.** Renaming or moving a note or folder rewrites links that point at it
   (D-0042) and event links that follow it (D-0052).
 - **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`

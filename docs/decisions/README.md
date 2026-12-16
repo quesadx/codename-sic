@@ -71,3 +71,4 @@ names the newer one.
 | [D-0062](0062-drawing-format-additions.md) | Drawing format additions: styles, arrow types, text and rotation | accepted |
 | [D-0063](0063-in-app-window-bar.md) | In-app window bar on client-side decorations | accepted |
 | [D-0064](0064-notes-calendar-garden.md) | Notes, a plain .ics calendar and the Garden; projects and tasks are cut | accepted |
+| [D-0065](0065-event-references.md) | Notes reference events with `event:` links | accepted |

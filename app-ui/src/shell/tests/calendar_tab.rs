@@ -2362,3 +2362,82 @@ fn an_untouched_end_keeps_the_event_length(cx: &mut TestAppContext) {
     assert!(text.contains("SUMMARY:Whole day"), "{text}");
     assert!(text.contains("DTEND:20261215T090000"), "{text}");
 }
+
+#[gpui_kit::test]
+fn a_note_references_an_event_and_the_reference_opens_it(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    // The picker lists the stored events; Enter on a row writes a link at the caret.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_event_picker(window, cx);
+            assert_eq!(
+                shell.palette.as_ref().map(|palette| palette.mode),
+                Some(PaletteMode::InsertEvent)
+            );
+            let labels: Vec<_> = shell.event_choices().into_iter().map(|(_, l)| l).collect();
+            let row = labels
+                .iter()
+                .position(|label| label.starts_with("Standup - "))
+                .expect("the picker lists Standup");
+            shell.confirm_palette(IndexPath::default().row(row), window, cx);
+            assert!(shell.palette.is_none());
+        });
+    })
+    .expect("insert a reference");
+    cx.run_until_parked();
+    let text = cx.update(|cx| active_editor(shell.read(cx)).read(cx).text().to_owned());
+    assert!(
+        text.contains("](event:timed)") && text.contains("[Standup - "),
+        "{text:?}"
+    );
+
+    // A click on the link opens that event's form in the Calendar.
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_markdown_link("event:timed", window, cx);
+        });
+    })
+    .expect("open the reference");
+    cx.run_until_parked();
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        assert!(shell.calendar_selected());
+        assert_eq!(
+            shell
+                .calendar_editor
+                .as_ref()
+                .map(|editor| editor.uid.as_str()),
+            Some("timed")
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn a_reference_to_a_deleted_event_says_so_and_an_empty_calendar_has_nothing_to_pick(
+    cx: &mut TestAppContext,
+) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("note.md"), "# Note\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.open_event_picker(window, cx);
+            assert!(shell.palette.is_none(), "no events, no picker");
+            assert!(
+                shell
+                    .notes_notice
+                    .as_ref()
+                    .is_some_and(|notice| notice.message.contains("No events yet"))
+            );
+            shell.open_markdown_link("event:gone", window, cx);
+            let message = shell.active_tab().and_then(|note| note.message.clone());
+            assert_eq!(message.as_deref(), Some("That event no longer exists."));
+        });
+    })
+    .expect("nothing to reference");
+}

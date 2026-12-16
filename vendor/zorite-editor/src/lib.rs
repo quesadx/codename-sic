@@ -588,6 +588,9 @@ pub enum EditorEvent {
     /// sic patch: the right-click menu's "Insert math block" row was chosen. The caret is
     /// already at the click; the host opens its math editor and inserts a `$$…$$` block.
     InsertMath,
+    /// sic patch: the right-click menu's "Insert event reference" row was chosen. The
+    /// caret is already at the click; the host picks an event and inserts a link.
+    InsertEvent,
     /// A `$$…$$` math block was right-clicked: the LaTeX source and the window-space click
     /// position, so the host can show a context menu (Copy LaTeX / Export).
     MathMenu {
@@ -773,6 +776,8 @@ pub struct Labels {
     pub math_block: SharedString,
     /// sic patch: the right-click "Insert math block" row.
     pub insert_math_block: SharedString,
+    /// sic patch: the right-click "Insert event reference" row.
+    pub insert_event: SharedString,
     /// Table right-click menu.
     pub insert_row_above: SharedString,
     pub insert_row_below: SharedString,
@@ -807,6 +812,7 @@ impl Default for Labels {
             math_copy: "Copy".into(),
             turn_into: "Turn into".into(),
             insert_math_block: "Insert math block".into(),
+            insert_event: "Insert event reference".into(),
             text: "Text".into(),
             heading_1: "Heading 1".into(),
             heading_2: "Heading 2".into(),
@@ -3606,6 +3612,14 @@ impl EditorState {
         cx.notify();
     }
 
+    /// sic patch: the right-click "Insert event reference" row: close the menu and ask
+    /// the host to pick an event.
+    fn insert_event_from_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.emit(EditorEvent::InsertEvent);
+        cx.notify();
+    }
+
     /// If the caret sits inside a `$$…$$` block, ask the host to open the structural editor
     /// for it (caret at the formula's start). Lets the host turn a freshly-inserted, empty
     /// math block (the `/math` snippet) straight into a live editor instead of raw source.
@@ -6228,6 +6242,30 @@ impl Render for EditorState {
                             editor.insert_math_from_menu(cx);
                         }),
                     );
+                // sic patch: the sibling row that asks the host for an event reference.
+                let insert_event_row = div()
+                    .id("menu-insert-event")
+                    .flex_shrink_0()
+                    .px(px(10.))
+                    .py(px(3.))
+                    .hover(move |s| s.bg(hover))
+                    .child(self.labels.insert_event.clone())
+                    .on_hover(cx.listener(|editor, hovered: &bool, _, cx| {
+                        if *hovered
+                            && let Some(m) = editor.menu.as_mut()
+                            && m.turn_into
+                        {
+                            m.turn_into = false;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|editor, _: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            editor.insert_event_from_menu(cx);
+                        }),
+                    );
                 let turn_labels = self.labels.clone();
                 let turn_flyout = menu_turn_into.then(|| {
                     let rows: Vec<_> = TurnKind::ALL
@@ -6338,7 +6376,8 @@ impl Render for EditorState {
                                         .flex_col()
                                         .py(px(4.))
                                         .child(turn_row)
-                                        .child(insert_math_row),
+                                        .child(insert_math_row)
+                                        .child(insert_event_row),
                                 )
                                 .children(thumb),
                         ),
@@ -7723,7 +7762,8 @@ mod tests {
     }
 
     /// sic patch: `EditMath` tells a pointed entry from an arrowed one, and the
-    /// right-click "Insert math block" row emits `InsertMath`.
+    /// right-click "Insert math block" and "Insert event reference" rows emit
+    /// `InsertMath` and `InsertEvent`.
     #[gpui::test]
     fn math_events_carry_pointer_and_insert(cx: &mut gpui::TestAppContext) {
         use std::{cell::RefCell, rc::Rc};
@@ -7747,6 +7787,7 @@ mod tests {
                 e.selected_range = 4..4;
                 e.edit_math_at_caret(cx);
                 e.insert_math_from_menu(cx);
+                e.insert_event_from_menu(cx);
             })
             .unwrap();
         cx.run_until_parked();
@@ -7759,7 +7800,11 @@ mod tests {
             })
             .collect();
         assert_eq!(pointers, vec![false, true]);
-        assert!(matches!(seen.borrow().last(), Some(super::EditorEvent::InsertMath)));
+        let tail: Vec<_> = seen.borrow().iter().rev().take(2).cloned().collect();
+        assert!(matches!(
+            tail.as_slice(),
+            [super::EditorEvent::InsertEvent, super::EditorEvent::InsertMath]
+        ));
     }
 
     #[gpui::test]

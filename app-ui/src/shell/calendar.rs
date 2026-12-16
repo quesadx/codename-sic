@@ -231,6 +231,120 @@ impl Shell {
         }
     }
 
+    /// The events a note can reference, one row per stored event as `(uid, label)`:
+    /// upcoming soonest first, then past ones newest first.
+    pub(super) fn event_choices(&self) -> Vec<(String, String)> {
+        let CalendarLoad::Loaded(data) = &self.calendar_data else {
+            return Vec::new();
+        };
+        let upcoming = data.next_per_event(jiff::ZonedDateTime::now().datetime(), |_| true);
+        let mut seen: BTreeSet<&str> = upcoming.iter().map(|item| item.uid.as_str()).collect();
+        let past = data
+            .items
+            .iter()
+            .rev()
+            .filter(|item| seen.insert(item.uid.as_str()));
+        upcoming
+            .iter()
+            .copied()
+            .chain(past)
+            .map(|item| (item.uid.clone(), calendar_view::event_label(item)))
+            .collect()
+    }
+
+    /// The calendar read for a picker or a click that arrives before the Calendar tab
+    /// ever loaded it.
+    // shortcut: a synchronous read on the UI thread, only when nothing is loaded yet;
+    // upgrade when a vault with thousands of events makes that first click visible.
+    fn ensure_calendar_loaded(&mut self) {
+        if matches!(self.calendar_data, CalendarLoad::Loaded(_)) {
+            return;
+        }
+        if let Some(root) = self.vault_root().map(|root| root.join(CALENDAR_DIR)) {
+            self.calendar_data = match calendar_view::load(&root) {
+                Ok(data) => CalendarLoad::Loaded(data),
+                Err(error) => CalendarLoad::Error(error),
+            };
+        }
+    }
+
+    /// The right-click row and the palette command: pick an event to reference at the
+    /// caret.
+    pub(super) fn open_event_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() || self.note_editor_for_insert().is_none() {
+            return;
+        }
+        self.ensure_calendar_loaded();
+        if self.event_choices().is_empty() {
+            self.show_notice(
+                Notice::info("No events yet: add one in the Calendar.".to_owned()),
+                cx,
+            );
+            return;
+        }
+        self.open_palette(PaletteMode::InsertEvent, window, cx);
+    }
+
+    /// The editing buffer of the note in front, when it takes text.
+    fn note_editor_for_insert(&self) -> Option<Entity<EditorState>> {
+        match self.active_tab() {
+            Some(NoteView {
+                preview: false,
+                body: NoteBody::Loaded { editor, .. },
+                ..
+            }) if !self.view_selected() => Some(editor.clone()),
+            _ => None,
+        }
+    }
+
+    /// Insert the reference for row `row` of the picker at the caret.
+    pub(super) fn insert_event_reference(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let uid = self
+            .event_choices()
+            .into_iter()
+            .nth(row)
+            .map(|(uid, _)| uid);
+        let item = match (&self.calendar_data, uid) {
+            (CalendarLoad::Loaded(data), Some(uid)) => data.event_item(&uid).cloned(),
+            _ => None,
+        };
+        let (Some(item), Some(editor)) = (item, self.note_editor_for_insert()) else {
+            return;
+        };
+        self.close_palette(window, cx);
+        let text = calendar_view::event_reference(&item);
+        editor.update(cx, |editor, cx| {
+            let at = editor.cursor();
+            editor.replace_range(at..at, &text, cx);
+        });
+        if let Some(note) = self.active_tab_mut() {
+            note.reveal_caret = true;
+        }
+    }
+
+    /// A click on `[label](event:UID)` in a note: open that event in the Calendar.
+    pub(super) fn open_event_reference(
+        &mut self,
+        uid: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ensure_calendar_loaded();
+        let item = match &self.calendar_data {
+            CalendarLoad::Loaded(data) => data.event_item(uid).cloned(),
+            _ => None,
+        };
+        match item {
+            Some(item) => self.open_calendar_event(item.name, item.uid, item.start, window, cx),
+            None => self.set_active_message("That event no longer exists.".to_owned(), cx),
+        }
+    }
+
     /// Open one event's form on its day, from outside the Calendar.
     pub(super) fn open_calendar_event(
         &mut self,

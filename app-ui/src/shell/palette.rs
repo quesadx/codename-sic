@@ -12,6 +12,7 @@ impl Shell {
             commands.extend(NOTE_COMMANDS);
             if self.active_tab().is_some_and(|tab| !tab.preview) {
                 commands.push(("Insert math block", CommandId::InsertMath));
+                commands.push(("Insert event reference", CommandId::InsertEvent));
             }
             // The "changed on disk" bar's two buttons, so a conflict needs no pointer.
             if self.active_tab().is_some_and(|tab| tab.conflict) {
@@ -386,6 +387,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.insert_math_command(window, cx);
                     }
+                    CommandId::InsertEvent => {
+                        self.close_palette(window, cx);
+                        self.open_event_picker(window, cx);
+                    }
                     CommandId::TogglePreview => {
                         self.close_palette(window, cx);
                         self.toggle_preview(&TogglePreview, window, cx);
@@ -474,6 +479,7 @@ impl Shell {
                     palette.template = Some(path);
                 }
             }
+            PaletteMode::InsertEvent => self.insert_event_reference(index.row, window, cx),
             PaletteMode::Search => {
                 // Enter while the new query has no rows yet must not close the palette.
                 let Some(hit) = hit else {
@@ -663,6 +669,13 @@ impl Shell {
                         path.rsplit('/').next().unwrap_or(path),
                     ))
                 })),
+            PaletteMode::InsertEvent => Command::new(&palette.state)
+                .placeholder("Reference an event")
+                .items(
+                    self.event_choices()
+                        .into_iter()
+                        .map(|(_, label)| CommandItem::new().label(label)),
+                ),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("Note name - in {folder}"),
@@ -830,6 +843,9 @@ fn command_item(label: &'static str, id: CommandId) -> CommandItem {
     }
     if id == CommandId::InsertMath {
         item = item.keywords(["latex", "equation", "formula"]);
+    }
+    if id == CommandId::InsertEvent {
+        item = item.keywords(["calendar", "link"]);
     }
     let Some(action) = command_action(id) else {
         return item;

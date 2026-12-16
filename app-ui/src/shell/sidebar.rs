@@ -209,6 +209,10 @@ impl Shell {
             cx.open_url(target);
             return;
         }
+        if let Some(uid) = calendar_view::event_reference_uid(target) {
+            self.open_event_reference(&uid, window, cx);
+            return;
+        }
         let source = self.active_tab().map(|tab| tab.path.clone());
         let resolved = source.and_then(|source| {
             self.vault.as_ref().and_then(|vault| {

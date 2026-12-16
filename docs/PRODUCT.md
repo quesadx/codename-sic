@@ -70,7 +70,8 @@ captured under X11.
 - **Garden:** the vault as a garden: each note grows a plant in its folder's bed, links
   are leaves and edits are colour, with a time-of-day light (`garden_time`).
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
-  folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events.
+  folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events, and a note can reference an event
+  from the right-click menu (`Insert event reference`).
 - **Command palette:** every command reachable by keyboard. Settings opens `settings.json`
   and `keymap.json`, creating a commented starter when missing; the window title names the
   open note, the vault and unsaved changes; `ksic --version` and `--help` print and exit.

@@ -30,6 +30,11 @@ Deltas:
   the block click and `edit_math_at_caret`; `EditorEvent::MathMenu` gains the block's
   `range`. Test: `tests::math_events_carry_pointer_and_insert`.
 
+- **Event reference hook (M40-001).** `src/lib.rs`: `EditorEvent::InsertEvent`, emitted by
+  a right-click row "Insert event reference" under "Insert math block"
+  (`Labels::insert_event`, `insert_event_from_menu`). Covered by the same test,
+  `tests::math_events_carry_pointer_and_insert`.
+
 Updating to a new zorite version: copy the new registry source over this
 directory, bump the exact pin in `app-ui/Cargo.toml` to match, re-apply every
 delta above, then run `./scripts/check.sh`. The vendored crate is not a workspace

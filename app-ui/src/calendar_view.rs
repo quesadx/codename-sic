@@ -150,6 +150,15 @@ impl CalendarData {
             .collect()
     }
 
+    /// The occurrence to show for event `uid`: its next one, else its latest.
+    pub(crate) fn event_item(&self, uid: &str) -> Option<&CalendarItem> {
+        let now = jiff::ZonedDateTime::now().datetime();
+        self.next_per_event(now, |item| item.uid == uid)
+            .into_iter()
+            .next()
+            .or_else(|| self.items.iter().rev().find(|item| item.uid == uid))
+    }
+
     /// Stored events, not occurrences: a series counts once.
     pub(crate) fn event_count(&self) -> usize {
         self.items
@@ -179,6 +188,49 @@ impl CalendarData {
             })
             .collect()
     }
+}
+
+/// The scheme of an event reference in a note: `[Exam - Wed 16 Dec 14:00](event:UID)`.
+pub(crate) const EVENT_SCHEME: &str = "event:";
+
+/// An event's reference link, with the UID escaped so any imported UID stays one
+/// Markdown destination.
+pub(crate) fn event_reference(item: &CalendarItem) -> String {
+    let mut href = String::from(EVENT_SCHEME);
+    for byte in item.uid.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~@".contains(&byte) {
+            href.push(byte as char);
+        } else {
+            href.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    let label = event_label(item).replace(['[', ']'], "");
+    format!("[{label}]({href})")
+}
+
+/// The UID in an `event:` link target; `None` when it is not an event reference.
+pub(crate) fn event_reference_uid(target: &str) -> Option<String> {
+    let rest = target.strip_prefix(EVENT_SCHEME)?;
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut chars = rest.bytes();
+    while let Some(byte) = chars.next() {
+        if byte == b'%' {
+            let hex: Vec<u8> = chars.by_ref().take(2).collect();
+            bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+        } else {
+            bytes.push(byte);
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// `Exam - Wed 16 Dec 14:00`: what the picker lists and a reference reads as.
+pub(crate) fn event_label(item: &CalendarItem) -> String {
+    let time = item
+        .time
+        .as_deref()
+        .map_or(String::new(), |t| format!(" {t}"));
+    format!("{} - {}{time}", item.summary, day_date(item.start))
 }
 
 pub(crate) fn item_text(item: &CalendarItem) -> String {
@@ -432,6 +484,38 @@ pub(crate) fn week_label(days: &[Date]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_event_reference_round_trips_any_uid() {
+        let item = |uid: &str| CalendarItem {
+            name: "a.ics".into(),
+            uid: uid.into(),
+            start: jiff::civil::date(2026, 12, 16),
+            last: jiff::civil::date(2026, 12, 16),
+            time: Some("14:00".into()),
+            summary: "Exam [final]".into(),
+            recurring: false,
+            moved: false,
+            link: None,
+            categories: Vec::new(),
+            location: None,
+            occurrence: jiff::civil::date(2026, 12, 16).at(14, 0, 0, 0),
+        };
+        for uid in ["plain@ksic", "a b(c)d", "ünï/cødé%41"] {
+            let reference = event_reference(&item(uid));
+            let target = reference
+                .rsplit_once("](")
+                .expect("link")
+                .1
+                .trim_end_matches(')');
+            assert!(!target.contains([' ', '(', ')']), "{reference}");
+            assert_eq!(event_reference_uid(target).as_deref(), Some(uid));
+        }
+        assert!(
+            event_reference(&item("x")).starts_with("[Exam final - Wed 16 Dec 14:00](event:x)")
+        );
+        assert_eq!(event_reference_uid("notes/a.md"), None);
+    }
     use app_core::fs;
 
     use jiff::civil::{Weekday, date};

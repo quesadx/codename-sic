@@ -173,6 +173,7 @@ enum CommandId {
     ExportIcs,
     FindInNote,
     InsertMath,
+    InsertEvent,
     TogglePreview,
     RenameNote,
     TrashNote,
@@ -893,6 +894,7 @@ impl NoteView {
                             EditorEvent::InsertMath => {
                                 shell.open_math_insert(editor.clone(), window, cx);
                             }
+                            EditorEvent::InsertEvent => shell.open_event_picker(window, cx),
                             EditorEvent::MathMenu {
                                 range,
                                 source,
@@ -1043,6 +1045,8 @@ enum PaletteMode {
     ExportIcs,
     /// Pick a note from `Templates/` before the new-note prompt.
     Templates,
+    /// Pick a calendar event to reference at the caret.
+    InsertEvent,
 }
 
 impl Shell {
