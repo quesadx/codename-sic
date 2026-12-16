@@ -48,6 +48,33 @@ const SUBPIXEL_WEBGL_SHADERS: &str = concat!(
     include_str!("shaders_subpixel.wgsl"),
 );
 
+/// The Vulkan storage-buffer subpixel shaders, compiled to SPIR-V by `build.rs`.
+fn precompiled_subpixel_module(device: &wgpu::Device) -> wgpu::ShaderModule {
+    static SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/subpixel_storage.spv"));
+    static ENTRY_POINTS: &str = include_str!(concat!(env!("OUT_DIR"), "/entry_points.txt"));
+    let words: Vec<u32> = SPIRV
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
+        .collect();
+    let entry_points: Vec<_> = ENTRY_POINTS
+        .lines()
+        .map(|name| wgpu::PassthroughShaderEntryPoint {
+            name: name.into(),
+            workgroup_size: (0, 0, 0),
+        })
+        .collect();
+    // Safety: the words come from naga's own validated output for the shipped WGSL (see
+    // `build.rs`), and PASSTHROUGH_SHADERS is enabled on this device.
+    unsafe {
+        device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
+            label: Some("gpui_subpixel_shaders"),
+            entry_points: entry_points.into(),
+            spirv: Some(words.into()),
+            ..Default::default()
+        })
+    }
+}
+
 fn least_common_multiple(left: u64, right: u64) -> u64 {
     let mut first = left;
     let mut second = right;
@@ -759,18 +786,28 @@ impl WgpuRendererCore {
         } else {
             (STORAGE_BUFFER_SHADERS, SUBPIXEL_STORAGE_BUFFER_SHADERS)
         };
-        let shader_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("gpui_shaders"),
-            source: wgpu::ShaderSource::Wgsl(shader_source.into()),
-        });
-
-        let subpixel_shader_module = if dual_source_blending {
-            Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("gpui_subpixel_shaders"),
-                source: wgpu::ShaderSource::Wgsl(subpixel_shader_source.into()),
-            }))
+        // ksic patch: the subpixel source holds every entry point of the plain one, so
+        // with dual-source blending one module serves all pipelines. Compiling the
+        // 58 KB WGSL twice cost about 10 ms of start and a 2 MB heap spike.
+        let compile = |label, source: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let precompiled = dual_source_blending
+            && !uses_texture_instance_data
+            && device
+                .features()
+                .contains(wgpu::Features::PASSTHROUGH_SHADERS);
+        let (shader_module, subpixel_shader_module) = if precompiled {
+            let module = precompiled_subpixel_module(device);
+            (module.clone(), Some(module))
+        } else if dual_source_blending {
+            let module = compile("gpui_subpixel_shaders", subpixel_shader_source);
+            (module.clone(), Some(module))
         } else {
-            None
+            (compile("gpui_shaders", shader_source), None)
         };
 
         let premultiplied_alpha = alpha_mode == wgpu::CompositeAlphaMode::PreMultiplied;

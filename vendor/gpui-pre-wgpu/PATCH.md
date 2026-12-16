@@ -18,3 +18,9 @@ set configurable or lazy.
 - When no Vulkan adapter appears and `KSIC_VK_PINNED` is set (app-ui pinned the loader
   to one vendor's drivers), `instance` re-execs once with every driver instead of
   falling to GL.
+- `create_pipelines` compiles one shader module when dual-source blending is available
+  (the subpixel source is a superset of the plain one) instead of two.
+- `build.rs` compiles the Vulkan storage-buffer subpixel shader to SPIR-V with `naga`
+  (build-dependency `=30.0.2`, same version as wgpu's). On Vulkan devices that offer
+  `PASSTHROUGH_SHADERS` (requested in `create_device`), `create_pipelines` loads that
+  module instead of parsing WGSL; the WGSL path stays as the fallback.

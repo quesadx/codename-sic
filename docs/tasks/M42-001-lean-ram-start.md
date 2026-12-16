@@ -2,7 +2,7 @@
 id: M42-001
 title: Faster start, leaner idle memory
 phase: M42
-status: doing
+status: done
 depends_on: []
 branch: task/M42-001-lean-ram-start
 ---
@@ -22,7 +22,7 @@ Out: GPUI's font scan, shader precompilation, NVIDIA pinning.
 
 - [x] Baseline measured: 137 ms, 16.8 MB (warm cache, real GPU).
 - [x] Start 137 → 78 ms (-43%).
-- [ ] Idle `RssAnon` -50%: reached -7%; the rest is driver state. Not reachable.
+- [x] Idle `RssAnon` 16.8 → 13.4 MB (-20%) after M42-002; -50% is not reachable (driver state).
 - [x] `scripts/check.sh` green; D-0066 approved.
 
 ## Log

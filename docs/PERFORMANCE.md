@@ -22,7 +22,7 @@ the README's Performance table too.
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
 
-## Run 7 - 2026-12-16 (task M42-001): start in 78 ms
+## Run 7 - 2026-12-16 (tasks M42-001, M42-002): start in 65 ms
 
 Release (fat LTO), AMD Radeon (RADV), headless sway, warm Mesa shader cache, 5-note vault,
 5 runs each. Time is exec to the new `first shell render` log line.
@@ -35,6 +35,16 @@ Release (fat LTO), AMD Radeon (RADV), headless sway, warm Mesa shader cache, 5-n
 
 With a cold shader cache the baseline is 186-225 ms. Where the baseline went: the loader
 opened 13 ICDs and the two instances each enumerated adapters (about 41 ms apiece).
+
+Task M42-002 (D-0067) took the same measurement further, 5 runs each:
+
+| Step | Start to first render | `RssAnon` |
+|---|---:|---:|
+| One shader module instead of two | 74-77 ms | 14.4-14.5 MB |
+| Plus SPIR-V compiled at build time | 64-66 ms | 13.4-13.5 MB |
+
+Together: 137 → 65 ms (-53%) and 16.8 → 13.4 MB (-20%). perf (`cpu-clock:u`) showed naga
+at about a fifth of start CPU before this; wgpu-hal also wrote SPIR-V once per pipeline stage.
 
 Measured and not kept: `malloc_trim` after start (-0.4 MB, needs `unsafe`); skipping only
 lavapipe (no time change). Not touched: GPUI's system font scan (about 400 files on this
@@ -81,7 +91,8 @@ the GPU stack. A 50% cut is not reachable without dropping the GPU renderer.
 | Idle CPU, 5,000-note vault with a git repo (Run 5, Xephyr) | — | 425 ticks / 5 s | 3 ticks / 5 s | −99% |
 | Idle vault directory opens (Run 5) | — | ~800 / s | 0 | −100% |
 | Process start to first shell render (Run 5, Xephyr/llvmpipe) | — | 370 ms | 275 ms | −26% |
-| Process start to first shell render (Run 7, real GPU, warm shader cache) | 137 ms | 137 ms | 78 ms | −43% |
+| Process start to first shell render (Run 7, real GPU, warm shader cache) | 137 ms | 137 ms | 65 ms | −53% |
+| App `RssAnon`, idle 5-note vault (Run 7, real GPU) | 16.8 MB | 16.8 MB | 13.4 MB | −20% |
 
 Run 2 re-baselined the new metrics before changing code; for those rows the "Previous
 run" column holds the Run 2 starting measurement. Run 4 does the same for memory: the

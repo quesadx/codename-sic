@@ -13,7 +13,7 @@
 edition = "2024"
 name = "gpui-pre-wgpu"
 version = "0.3.16"
-build = false
+build = "build.rs"
 publish = true
 autolib = false
 autobins = false
@@ -52,6 +52,11 @@ doctest = false
 name = "layout_line"
 path = "benches/layout_line.rs"
 harness = false
+
+[build-dependencies.naga]
+version = "=30.0.2"
+features = ["wgsl-in", "spv-out"]
+default-features = false
 
 [dependencies.anyhow]
 version = "1.0.86"

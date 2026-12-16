@@ -449,6 +449,11 @@ impl WgpuContext {
             required_features |= adapter.features()
                 & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PIPELINE_STATISTICS_QUERY);
         }
+        // ksic patch: lets the renderer load its build-time SPIR-V (Vulkan only) instead of
+        // compiling WGSL at start.
+        if adapter.get_info().backend == wgpu::Backend::Vulkan {
+            required_features |= adapter.features() & wgpu::Features::PASSTHROUGH_SHADERS;
+        }
         if dual_source_blending {
             required_features |= wgpu::Features::DUAL_SOURCE_BLENDING;
         } else {

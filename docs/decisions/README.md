@@ -73,3 +73,4 @@ names the newer one.
 | [D-0064](0064-notes-calendar-garden.md) | Notes, a plain .ics calendar and the Garden; projects and tasks are cut | accepted |
 | [D-0065](0065-event-references.md) | Notes reference events with `event:` links | accepted |
 | [D-0066](0066-faster-gpu-start.md) | Pin the Vulkan loader to one GPU vendor, probe adapters once | accepted |
+| [D-0067](0067-precompiled-shaders.md) | One shader module, precompiled to SPIR-V at build time | accepted |
