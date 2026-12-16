@@ -30,6 +30,22 @@ pub(super) fn preview_limit_message(lines: usize) -> String {
     )
 }
 
+/// Dialog copy as one sentence: capitalised, ending in a full stop unless it already
+/// ends in `!`, `?` or an ellipsis. Domain and I/O errors pass through here too.
+pub(crate) fn sentence(message: &str) -> String {
+    let body = message.trim().trim_end_matches('.');
+    let mut chars = body.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let end = if body.ends_with(['!', '?', '…']) {
+        ""
+    } else {
+        "."
+    };
+    format!("{}{}{end}", first.to_uppercase(), chars.as_str())
+}
+
 /// Tabs show the file name, then the last directory/name, then the full path.
 pub(super) fn tab_labels(paths: &[&str]) -> Vec<String> {
     let mut basenames = BTreeMap::new();
@@ -478,4 +494,24 @@ fn text_button_sized(
         }))
         .child(label)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sentence;
+
+    #[test]
+    fn sentence_copy_capitalises_and_terminates() {
+        assert_eq!(
+            sentence("an event needs a title"),
+            "An event needs a title."
+        );
+        assert_eq!(sentence("already done."), "Already done.");
+        assert_eq!(sentence("really?"), "Really?");
+        assert_eq!(
+            sentence("cannot write /tmp/file: denied"),
+            "Cannot write /tmp/file: denied."
+        );
+        assert_eq!(sentence("   "), "");
+    }
 }

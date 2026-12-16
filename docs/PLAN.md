@@ -19,6 +19,9 @@ time of day: a colour grade with soft sun-led shadows, auto or pinned. M41-001 g
 the Notes tree type icons for notes, drawings and other vault files, and opens
 unsupported files on a quiet tab that says the type is not supported; M41-002 adds
 View > Show file extensions (and the `Toggle file extensions` palette command).
+M43-001 gives every dialog and one-line prompt one form standard: danger `*` required
+marks, placeholders that describe values, disabled primaries until required fields are
+filled, and sentence errors fixed above the footer outside scrolling fields.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -102,5 +105,6 @@ Every phase below is done. The task files are the evidence.
 | M36 | First-run welcome guide: notes, capture, calendar and real garden stages, `welcome-seen` marker, Help replay | 2026-12-15 |
 | M37 | In-app window bar on client-side decorations for the workspace and setup windows (D-0063) | 2026-12-15 |
 | M41 | Vault tree type icons, unsupported-file tabs and Show file extensions | 2026-12-16 |
+| M43 | Dialog form standard: required marks, disabled primaries, fixed sentence errors | 2026-12-16 |
 
 Finished plans and spikes are in [archive/](archive/).

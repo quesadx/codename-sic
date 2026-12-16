@@ -90,7 +90,7 @@ impl Shell {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 8)
-                .placeholder(r"\frac{a}{b}")
+                .placeholder("Type LaTeX or use the boxes above")
                 .default_value(source.clone())
         });
         let end = source.len();
@@ -423,6 +423,10 @@ impl Shell {
         };
         let latex = form.input.read(cx).value().to_string();
         if latex.trim().is_empty() {
+            if let Some(form) = &mut self.math_form {
+                form.message = Some("Type a formula.".to_owned());
+            }
+            cx.notify();
             return;
         }
         let editor = form.editor.clone();
@@ -909,6 +913,7 @@ impl Shell {
                                 .child(
                                     div()
                                         .id("math-form-fields")
+                                        .test_support()
                                         .flex_1()
                                         .min_h_0()
                                         .overflow_y_scroll()
@@ -945,11 +950,18 @@ impl Shell {
                                                         .text_sm(),
                                                 ),
                                         )
-                                        .child(status_line)
                                         .child(tabs)
                                         .child(gallery),
                                 )
-                                .child(footer),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .flex_shrink_0()
+                                        .child(status_line)
+                                        .child(footer),
+                                ),
                             "math-form-panel",
                             rems(0.),
                             rems(SETTLE_REMS),

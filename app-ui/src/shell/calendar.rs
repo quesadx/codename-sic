@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use app_core::clock::parse_clock;
 
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::component::menu::DropdownMenu;
 
@@ -469,7 +470,7 @@ impl Shell {
                 self.load_calendar(window, cx);
             }
             Err(message) => {
-                self.ics_message = Some(message);
+                self.ics_message = Some(sentence(&message));
                 cx.notify();
             }
         }
@@ -500,7 +501,7 @@ impl Shell {
                 return;
             }
             Err(error) => {
-                self.ics_message = Some(error.to_string());
+                self.ics_message = Some(sentence(&error.to_string()));
                 cx.notify();
                 return;
             }
@@ -519,7 +520,7 @@ impl Shell {
                 self.set_calendar_notice(notice, cx);
             }
             Err(error) => {
-                self.ics_message = Some(error.to_string());
+                self.ics_message = Some(sentence(&error.to_string()));
                 cx.notify();
             }
         }
@@ -703,7 +704,7 @@ impl Shell {
                 cx.notify();
             }
             Err(message) => {
-                editor.message = Some(message);
+                editor.message = Some(sentence(&message));
                 self.calendar_editor = Some(editor);
                 cx.notify();
             }
@@ -967,7 +968,7 @@ impl Shell {
             }
             Err(message) => {
                 if let Some(editor) = self.calendar_editor.as_mut() {
-                    editor.message = Some(message);
+                    editor.message = Some(sentence(&message));
                 }
             }
         }
@@ -1092,6 +1093,7 @@ impl Shell {
     ) {
         if let (Some(date), Some(editor)) = (date, self.calendar_editor.as_mut()) {
             editor.date = date;
+            editor.message = None;
         }
         self.close_date_picker(window, cx);
         if let Some(editor) = &self.calendar_editor {
@@ -1129,12 +1131,30 @@ impl Shell {
         let border = theme.border;
         let overlay = theme.overlay;
 
-        let field = |label: &'static str, id: &'static str, input: AnyElement| {
+        let field = |label: &'static str, required: bool, id: &'static str, input: AnyElement| {
             div()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_xs().text_color(muted).child(label))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(label)
+                        .when(required, |row| {
+                            row.child(
+                                div()
+                                    .id(format!("{id}-required"))
+                                    .test_support()
+                                    .aria_label("Required")
+                                    .text_color(danger)
+                                    .child("*"),
+                            )
+                        }),
+                )
                 .child(div().id(id).test_support().child(input))
                 .into_any_element()
         };
@@ -1175,7 +1195,7 @@ impl Shell {
                         ),
                     ),
             )
-            .accessibility_label(format!("Event date, {date_text}"))
+            .accessibility_label(format!("Event date, {date_text} (required)"))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_event_date_picker(window, cx);
             }));
@@ -1206,6 +1226,7 @@ impl Shell {
             Button::new("calendar-editor-save")
                 .label("Save")
                 .primary()
+                .disabled(editor.title.read(cx).value().trim().is_empty())
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.save_calendar_event(window, cx);
                 })),
@@ -1279,9 +1300,10 @@ impl Shell {
                                                 .gap_3()
                                                 .child(field(
                                                     "Title",
+                                                    true,
                                                     "calendar-editor-title",
                                                     Input::new(&editor.title)
-                                                        .aria_label("Event title")
+                                                        .aria_label("Event title (required)")
                                                         .text_sm()
                                                         .into_any_element(),
                                                 ))
@@ -1294,6 +1316,7 @@ impl Shell {
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
                                                                     "Date",
+                                                                    true,
                                                                     "calendar-editor-date",
                                                                     date_button.into_any_element(),
                                                                 ),
@@ -1310,6 +1333,7 @@ impl Shell {
                                                                     div().flex_1().min_w_0().child(
                                                                         field(
                                                                             "Time",
+                                                                            false,
                                                                             "calendar-editor-time",
                                                                             Input::new(
                                                                                 &editor.time,
@@ -1326,6 +1350,7 @@ impl Shell {
                                                                     div().flex_1().min_w_0().child(
                                                                         field(
                                                                             "End",
+                                                                            false,
                                                                             "calendar-editor-end",
                                                                             Input::new(&editor.end)
                                                                                 .aria_label(
@@ -1347,6 +1372,7 @@ impl Shell {
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
                                                                     "Repeat",
+                                                                    false,
                                                                     "calendar-editor-repeat",
                                                                     repeat_menu,
                                                                 ),
@@ -1356,6 +1382,7 @@ impl Shell {
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
                                                                     "Reminder",
+                                                                    false,
                                                                     "calendar-editor-reminder",
                                                                     reminder_menu,
                                                                 ),
@@ -1371,6 +1398,7 @@ impl Shell {
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
                                                                     "Categories",
+                                                                    false,
                                                                     "calendar-editor-categories",
                                                                     Input::new(&editor.categories)
                                                                         .aria_label(
@@ -1385,6 +1413,7 @@ impl Shell {
                                                             div().flex_1().min_w(field_min).child(
                                                                 field(
                                                                     "Link",
+                                                                    false,
                                                                     "calendar-editor-link",
                                                                     Select::new(&editor.link)
                                                                         .w_full()
@@ -1409,6 +1438,7 @@ impl Shell {
                                                 )
                                                 .child(field(
                                                     "Location",
+                                                    false,
                                                     "calendar-editor-location",
                                                     Input::new(&editor.location)
                                                         .aria_label("Event location")
@@ -1417,6 +1447,7 @@ impl Shell {
                                                 ))
                                                 .child(field(
                                                     "Notes",
+                                                    false,
                                                     "calendar-editor-notes",
                                                     Textarea::new(&editor.notes)
                                                         .aria_label("Event notes")
@@ -1437,23 +1468,22 @@ impl Shell {
                                                     "Series - edits apply to every occurrence",
                                                 ),
                                         )
-                                                })
-                                                .when_some(
-                                                    editor.message.clone(),
-                                                    |fields, message| {
-                                                        fields.child(
-                                                            div()
-                                                                .id("calendar-editor-message")
-                                                                .test_support()
-                                                                .aria_label(message.clone())
-                                                                .text_xs()
-                                                                .text_color(danger)
-                                                                .child(message),
-                                                        )
-                                                    },
-                                                ),
+                                                }),
                                         ),
                                 )
+                                .when_some(editor.message.clone(), |panel, message| {
+                                    panel.child(
+                                        div()
+                                            .id("calendar-editor-message")
+                                            .test_support()
+                                            .role(Role::Alert)
+                                            .aria_label(message.clone())
+                                            .flex_shrink_0()
+                                            .text_xs()
+                                            .text_color(danger)
+                                            .child(message),
+                                    )
+                                })
                                 .child(footer),
                             "calendar-editor-panel",
                             rems(0.),
@@ -2239,9 +2269,7 @@ impl Shell {
 /// An event edit's error as the user reads it: the "invalid event: " prefix is ours.
 fn event_error(error: app_calendar::Error) -> String {
     let text = error.to_string();
-    text.strip_prefix("invalid event: ")
-        .unwrap_or(&text)
-        .to_owned()
+    sentence(text.strip_prefix("invalid event: ").unwrap_or(&text))
 }
 
 pub(super) fn new_calendar_editor(
@@ -2259,7 +2287,7 @@ pub(super) fn new_calendar_editor(
         .unwrap_or_default();
     let title = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("Required")
+            .placeholder("Event name")
             .default_value(fields.summary)
     });
     let time = cx.new(|cx| {
@@ -2278,7 +2306,7 @@ pub(super) fn new_calendar_editor(
     });
     let categories = cx.new(|cx| {
         InputState::new(window, cx)
-            .placeholder("None - separate with commas")
+            .placeholder("None - comma separated")
             .default_value(fields.categories.join(", "))
     });
     let location = cx.new(|cx| {
@@ -2297,20 +2325,33 @@ pub(super) fn new_calendar_editor(
     events.push(cx.subscribe_in(
         &notes,
         window,
-        |shell, _, event: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = event {
-                shell.save_calendar_event(window, cx);
+        |shell, _, event: &InputEvent, window, cx| match event {
+            InputEvent::Change => {
+                if let Some(editor) = &mut shell.calendar_editor {
+                    editor.message = None;
+                }
+                cx.notify();
             }
+            InputEvent::PressEnter { .. } => shell.save_calendar_event(window, cx),
+            _ => {}
         },
     ));
     for input in [&title, &time, &end, &categories, &location] {
         events.push(
-            cx.subscribe_in(input, window, |shell, _, event: &InputEvent, window, cx| {
-                // Typing repaints the input itself; only Enter saves.
-                if let InputEvent::PressEnter { .. } = event {
-                    shell.save_calendar_event(window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                input,
+                window,
+                |shell, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        if let Some(editor) = &mut shell.calendar_editor {
+                            editor.message = None;
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => shell.save_calendar_event(window, cx),
+                    _ => {}
+                },
+            ),
         );
     }
     title.update(cx, |state, cx| state.focus(window, cx));
@@ -2561,6 +2602,7 @@ fn form_menu<T: Copy + 'static>(
                                     if choice.label != text {
                                         choice.picked = Some(value);
                                         choice.label = text.clone();
+                                        editor.message = None;
                                     }
                                 }
                                 cx.notify();

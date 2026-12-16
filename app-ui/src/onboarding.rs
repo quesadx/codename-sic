@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::shell::format::file_url;
+use crate::shell::format::{file_url, sentence};
 use crate::window_chrome;
 use app_runtime::AppPaths;
 use gpui_kit::PathPromptOptions;
@@ -56,7 +56,7 @@ impl Onboarding {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Required"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Folder name"));
         let events = vec![cx.subscribe_in(
             &name,
             window,
@@ -73,9 +73,12 @@ impl Onboarding {
         )];
         name.update(cx, |input, cx| input.focus(window, cx));
         let warnings = app_runtime::Config::load(&paths).warnings;
-        let config_message = warnings.first().map(|first| match warnings.len() {
-            1 => first.clone(),
-            more => format!("{first} (+{} more)", more - 1),
+        let config_message = warnings.first().map(|first| {
+            let first = sentence(first);
+            match warnings.len() {
+                1 => first,
+                more => format!("{first} (+{} more)", more - 1),
+            }
         });
         Self {
             name,
@@ -94,7 +97,7 @@ impl Onboarding {
     fn create_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         let message = if name.is_empty() {
-            Some("Name the vault first.".to_owned())
+            Some("A vault needs a name.".to_owned())
         } else if name.contains(['/', '\\']) || name == "." || name == ".." {
             Some("A vault name cannot contain a path separator.".to_owned())
         } else {
@@ -107,12 +110,15 @@ impl Onboarding {
                             self.open_vault(target, MessageSlot::Create, window, cx);
                             return;
                         }
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Some(
-                            format!("{name} already exists; open it as a folder instead."),
-                        ),
-                        Err(error) => {
-                            Some(format!("Could not create {}: {error}", target.display()))
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            Some(format!(
+                                "A folder named {name} already exists. Open it as a folder instead."
+                            ))
                         }
+                        Err(error) => Some(sentence(&format!(
+                            "Could not create {}: {error}",
+                            target.display()
+                        ))),
                     }
                 }
             }
@@ -141,7 +147,8 @@ impl Onboarding {
                 }
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
-                    onboarding.create_message = Some(format!("Could not choose a folder: {error}"));
+                    onboarding.create_message =
+                        Some(sentence(&format!("Could not choose a folder: {error}")));
                     cx.notify();
                 }
                 Err(_) => {
@@ -172,7 +179,8 @@ impl Onboarding {
                 }
                 Ok(Ok(None)) => {}
                 Ok(Err(error)) => {
-                    onboarding.open_message = Some(format!("Could not choose a folder: {error}"));
+                    onboarding.open_message =
+                        Some(sentence(&format!("Could not choose a folder: {error}")));
                     cx.notify();
                 }
                 Err(_) => {
@@ -197,7 +205,7 @@ impl Onboarding {
         let root = match app_core::fs::canonicalize(&path) {
             Ok(root) => root,
             Err(error) => {
-                let message = format!("Could not open {}: {error}", path.display());
+                let message = sentence(&format!("Could not open {}: {error}", path.display()));
                 match slot {
                     MessageSlot::Create => self.create_message = Some(message),
                     MessageSlot::Open => self.open_message = Some(message),
@@ -259,6 +267,7 @@ impl Onboarding {
         let danger = theme.danger_foreground;
         let name = self.name.read(cx).value().trim().to_owned();
         let name_empty = name.is_empty();
+        let parent_missing = self.parent.is_none();
         let parent = self.parent.as_deref().map(shown_path);
         // The folder Create makes, shown after the parent so the result is visible
         // before the click.
@@ -275,18 +284,22 @@ impl Onboarding {
             .gap_3()
             .child(field(
                 "Vault name",
+                true,
                 "onboarding-name",
                 muted,
+                danger,
                 Input::new(&self.name)
-                    .aria_label("Vault name")
+                    .aria_label("Vault name (required)")
                     .text_sm()
                     .w_full()
                     .into_any_element(),
             ))
             .child(field(
                 "Location",
+                true,
                 "onboarding-location",
                 muted,
+                danger,
                 div()
                     .flex()
                     .items_center()
@@ -368,7 +381,7 @@ impl Onboarding {
                     Button::new("onboarding-create-button")
                         .label("Create vault")
                         .primary()
-                        .disabled(name_empty)
+                        .disabled(name_empty || parent_missing)
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.create_vault(window, cx);
                         })),
@@ -569,12 +582,37 @@ fn refusal(id: &'static str, message: &str, color: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-fn field(label: &'static str, id: &'static str, color: Hsla, input: AnyElement) -> AnyElement {
+fn field(
+    label: &'static str,
+    required: bool,
+    id: &'static str,
+    color: Hsla,
+    danger: Hsla,
+    input: AnyElement,
+) -> AnyElement {
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_xs().text_color(color).child(label))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(color)
+                .child(label)
+                .when(required, |row| {
+                    row.child(
+                        div()
+                            .id(format!("{id}-required"))
+                            .test_support()
+                            .aria_label("Required")
+                            .text_color(danger)
+                            .child("*"),
+                    )
+                }),
+        )
         .child(div().id(id).test_support().child(input))
         .into_any_element()
 }
@@ -663,11 +701,24 @@ mod tests {
             window.render_frame(cx);
             assert!(window.try_find("onboarding-mark").is_some());
             assert!(window.try_find("onboarding-open-button").is_some());
+            assert!(window.try_find("onboarding-name-required").is_some());
+            assert!(window.try_find("onboarding-location-required").is_some());
+            assert_eq!(
+                window.find("onboarding-create-button").disabled(),
+                Some(true),
+                "Create vault waits for a name"
+            );
             view.update(cx, |view, _| {
                 view.parent = Some(parent.path().to_path_buf())
             });
             // The name field holds focus on a first run.
             window.input("Notes", cx);
+            window.render_frame(cx);
+            assert_ne!(
+                window.find("onboarding-create-button").disabled(),
+                Some(true),
+                "typing enables Create vault"
+            );
             assert_eq!(view.read(cx).name.read(cx).value().to_string(), "Notes");
             window.press("enter", cx);
         })
@@ -702,7 +753,7 @@ mod tests {
         .expect("refuse an existing folder");
         assert_eq!(
             cx.update(|cx| view.read(cx).create_message.clone()),
-            Some("Taken already exists; open it as a folder instead.".to_owned())
+            Some("A folder named Taken already exists. Open it as a folder instead.".to_owned())
         );
 
         cx.update_window(handle, |_, window, cx| {
@@ -751,6 +802,45 @@ mod tests {
             );
         })
         .expect("render client-decorated setup window");
+    }
+
+    #[gpui_kit::test]
+    fn create_vault_waits_for_a_name_and_a_location(cx: &mut TestAppContext) {
+        let (handle, view, chosen, _, _app) = open(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("onboarding-create-button").disabled(),
+                Some(true)
+            );
+            window.input("Notes", cx);
+            view.update(cx, |view, _| view.parent = None);
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("onboarding-create-button").disabled(),
+                Some(true),
+                "Create vault waits for a location"
+            );
+            window.press("enter", cx);
+        })
+        .expect("create vault waits");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let message = window
+                .find("onboarding-create-message")
+                .label()
+                .map(str::to_owned);
+            assert!(
+                message
+                    .as_deref()
+                    .is_some_and(|text| text.contains("Choose where")),
+                "{message:?}"
+            );
+        })
+        .expect("refusal visible");
+        assert!(chosen.borrow().is_none());
     }
 
     #[gpui_kit::test]

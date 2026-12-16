@@ -2,7 +2,23 @@
 
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
+use gpui_kit::base::Disableable as _;
 use gpui_kit::component::kbd::Kbd;
+
+impl PaletteMode {
+    /// Whether an empty value cannot be confirmed. Move allows empty for the vault root.
+    fn needs_value(self) -> bool {
+        matches!(
+            self,
+            Self::NewNote
+                | Self::NewDrawing
+                | Self::NewFolder
+                | Self::RenameNote
+                | Self::ImportIcs
+                | Self::ExportIcs
+        )
+    }
+}
 
 impl Shell {
     /// Every command, plus the ones the note or drawing in front adds.
@@ -302,6 +318,9 @@ impl Shell {
         };
         let mode = palette.mode;
         let state = palette.state.clone();
+        if mode.needs_value() && state.read(cx).query(cx).trim().is_empty() {
+            return;
+        }
         let target = palette.target.clone();
         let template = palette.template.clone();
         let path = palette.ranked.get(index.row).cloned();
@@ -547,6 +566,9 @@ impl Shell {
         let confirm = cx.entity().downgrade();
         let on_query = confirm.clone();
         let cancel = confirm.clone();
+        let prompt_shell = confirm.clone();
+        let prompt_disabled =
+            palette.mode.needs_value() && palette.state.read(cx).query(cx).trim().is_empty();
         let empty_status = palette.status.clone();
         let show_extensions = self.layout.show_extensions;
 
@@ -692,45 +714,79 @@ impl Shell {
                     Some(folder) => format!("Note name - in {folder}"),
                     None => "Note name - at the vault root".to_owned(),
                 };
-                prompt_command(&palette.state, placeholder, "Create note")
+                prompt_command(
+                    &palette.state,
+                    placeholder,
+                    "Create note",
+                    prompt_disabled,
+                    prompt_shell.clone(),
+                )
             }
             PaletteMode::NewDrawing => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("Drawing name - in {folder}"),
                     None => "Drawing name - at the vault root".to_owned(),
                 };
-                prompt_command(&palette.state, placeholder, "Create drawing")
+                prompt_command(
+                    &palette.state,
+                    placeholder,
+                    "Create drawing",
+                    prompt_disabled,
+                    prompt_shell.clone(),
+                )
             }
             PaletteMode::NewFolder => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("Folder name - in {folder}"),
                     None => "Folder name - at the vault root".to_owned(),
                 };
-                prompt_command(&palette.state, placeholder, "Create folder")
+                prompt_command(
+                    &palette.state,
+                    placeholder,
+                    "Create folder",
+                    prompt_disabled,
+                    prompt_shell.clone(),
+                )
             }
             PaletteMode::MoveEntry => {
                 let placeholder = match &palette.target {
                     Some(path) => format!("Folder path - empty moves {path} to the vault root"),
-                    None => "Folder path - empty for the vault root".to_owned(),
+                    None => "Folder path - empty moves to the vault root".to_owned(),
                 };
-                prompt_command(&palette.state, placeholder, "Move")
+                prompt_command(
+                    &palette.state,
+                    placeholder,
+                    "Move",
+                    prompt_disabled,
+                    prompt_shell.clone(),
+                )
             }
             PaletteMode::RenameNote => {
                 let placeholder = match &palette.target {
                     Some(path) => format!("New name - for {path}"),
-                    None => "New name".to_owned(),
+                    None => "New name - for this item".to_owned(),
                 };
-                prompt_command(&palette.state, placeholder, "Rename")
+                prompt_command(
+                    &palette.state,
+                    placeholder,
+                    "Rename",
+                    prompt_disabled,
+                    prompt_shell.clone(),
+                )
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,
-                "File path - the .ics to import",
+                "ICS file path - to import",
                 "Import file",
+                prompt_disabled,
+                prompt_shell.clone(),
             ),
             PaletteMode::ExportIcs => prompt_command(
                 &palette.state,
-                "File path - where to save the .ics",
+                "ICS file path - where to save",
                 "Export calendar",
+                prompt_disabled,
+                prompt_shell.clone(),
             ),
         };
         let command = command
@@ -749,11 +805,11 @@ impl Shell {
             | PaletteMode::RenameNote => self
                 .entry_message
                 .clone()
-                .map(|message| ("new-note-message", message, NoticeTone::Danger)),
+                .map(|message| ("new-note-message", sentence(&message), NoticeTone::Danger)),
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
-                .map(|message| ("ics-message", message, NoticeTone::Danger)),
+                .map(|message| ("ics-message", sentence(&message), NoticeTone::Danger)),
             PaletteMode::Search if !palette.hits.is_empty() => palette
                 .status
                 .clone()
@@ -815,11 +871,16 @@ fn prompt_command(
     state: &Entity<CommandState>,
     placeholder: impl Into<SharedString>,
     label: impl Into<SharedString>,
+    disabled: bool,
+    shell: WeakEntity<Shell>,
 ) -> Command {
     Command::new(state)
         .filterable(false)
         .placeholder(placeholder)
-        .items([CommandItem::new().label(label)])
+        .items([CommandItem::new().label(label).disabled(disabled)])
+        .on_query(move |_, _, cx| {
+            let _ = shell.update(cx, |_, cx| cx.notify());
+        })
 }
 
 /// The bound action behind a palette command, for its key hint.

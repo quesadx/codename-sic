@@ -307,10 +307,19 @@ fn escape_and_cancel_drop_the_draft_and_empty_source_cannot_commit(cx: &mut Test
     let (_temp, handle, shell) = open_math_note("Note", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
     open_source(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("math-form-save").disabled(), Some(true));
+    })
+    .expect("disabled primary");
     press(handle, "ctrl-enter", cx);
     assert!(
         cx.update(|cx| shell.read(cx).math_form.is_some()),
         "an empty source does not insert"
+    );
+    assert_eq!(
+        label(handle, "math-form-status", cx).as_deref(),
+        Some("Type a formula.")
     );
     press(handle, "escape", cx);
     assert!(cx.update(|cx| shell.read(cx).math_form.is_none()));
@@ -329,6 +338,31 @@ fn escape_and_cancel_drop_the_draft_and_empty_source_cannot_commit(cx: &mut Test
         );
     })
     .expect("focus");
+}
+
+#[gpui_kit::test]
+fn the_math_form_keeps_its_status_above_the_scrolling_fields(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note("", cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    open_source(handle, cx);
+    type_in(handle, r"\frac{", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.set_zoom(1.5, window, cx));
+        window.render_frame(cx);
+        let window_bounds = window.bounds();
+        let fields = window.find("math-form-fields").bounds();
+        let status = window.find("math-form-status").bounds();
+        assert!(
+            status.top() >= fields.bottom() - px(1.),
+            "the status sits outside the scrolling fields: {status:?} below {fields:?}"
+        );
+        assert!(
+            status.top() >= window_bounds.top() && status.bottom() <= window_bounds.bottom(),
+            "the error stays in the window at zoom: {status:?} in {window_bounds:?}"
+        );
+    })
+    .expect("zoomed math status stays visible");
 }
 
 #[gpui_kit::test]

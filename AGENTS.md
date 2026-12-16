@@ -156,6 +156,17 @@ Visual tokens, type and the flat, square, one-accent world live in
 - **Copy.** Sentence case. Name the result on buttons (`Save`, `Discard`, `Delete`),
   never `Yes` or `OK` for a decision. Titles name the object; bodies say only what
   changes.
+- **Required fields.** A labelled field that must have a value puts a danger-coloured
+  `*` right after its label and `(required)` in its accessible name; placeholders
+  describe the value or what empty means, never `Required`.
+- **Disabled primaries.** `Save`, `Create` and `Insert` buttons and one-line prompt
+  rows stay disabled until their required values are filled; typing updates them at
+  once, and a disabled primary never commits (`Move` allows an empty folder path for
+  the vault root). Enter on an empty form keeps it open with the validation error.
+- **Errors.** One sentence, sentence case ending in a period, in the danger colour with
+  `Role::Alert`. In a scrolling form the error is a fixed line above the footer, never
+  inside the scrolled fields, so zoom cannot hide it. Pass raw domain/I/O errors through
+  `format::sentence`.
 - **One-line entry stays in the palette** (new note/folder, rename, ICS path):
   top-aligned command surface, Enter commits, Escape cancels, errors in its footer. Do
   not turn these into dialogs.

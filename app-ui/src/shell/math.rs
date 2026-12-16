@@ -398,13 +398,13 @@ fn in_code_fence(text: &str, offset: usize) -> bool {
     fence.is_some()
 }
 
-/// A parser message as a sentence: capitalised, ending in a full stop.
+/// A parser message as a sentence, with the fallback ratex sometimes needs.
 fn sentence(message: &str) -> String {
-    let message = message.trim().trim_end_matches('.');
-    let mut chars = message.chars();
-    match chars.next() {
-        Some(first) => format!("{}{}.", first.to_uppercase(), chars.as_str()),
-        None => "The formula is not valid LaTeX.".to_owned(),
+    let sentence = super::format::sentence(message);
+    if sentence.is_empty() {
+        "The formula is not valid LaTeX.".to_owned()
+    } else {
+        sentence
     }
 }
 

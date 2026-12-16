@@ -258,7 +258,8 @@ so zoom scales the whole app.
   categories and a grouped Link select (open notes, then all notes; a stored link the
   vault lacks stays as Current link); both show their values as one line. A recurring event's
   editor shows a muted "Series - edits apply to every occurrence" line; a short
-  window scrolls the form's fields while Save and Cancel stay in view. List rows, tabs
+  window scrolls the form's fields while the error line, Save and Cancel stay in view.
+  List rows, tabs
   and calendar entries carry a right-click menu with the same actions as their keyboard
   and click paths.
 - Math (D-0060) renders in Live mode in the note's text colour, display blocks at 1.21×
@@ -274,13 +275,14 @@ so zoom scales the whole app.
   box, Home/End to the ends of a box, Backspace removes an empty structure and steps
   into a full one, a click puts the caret in the box under it. Inside a matrix, cases or
   aligned block a row of ghost buttons adds and removes rows and columns, and Enter adds
-  a row. Under it, the LaTeX source in mono (2 to 8 lines); either edits the other. Then
-  one 12px status line (the parser's sentence in the danger colour, else a muted hint),
-  six text tabs (Structures, Greek, Operators, Relations, Arrows, Accents) and the
-  gallery's wrapping grid of 2.5rem ghost buttons, inserting into whichever of the two
-  was used last; the fields scroll as one when the window is short. Structures and
-  accents show their own typeset face with empty boxes; symbols show the glyph; every
-  button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only when editing,
+  a row. Under it, the LaTeX source in mono (2 to 8 lines); either edits the other.
+  Six text tabs (Structures, Greek, Operators, Relations, Arrows, Accents) and the
+  gallery's wrapping grid of 2.5rem ghost buttons follow, inserting into whichever of
+  the two was used last; the preview, source, grid bar, tabs and gallery scroll together
+  when the window is short. Below that scroll area one fixed 12px status line
+  (the parser's sentence in the danger colour, else a muted hint) sits above the footer.
+  Structures and accents show their own typeset face with empty boxes; symbols show the
+  glyph; every button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only when editing,
   `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter commits, Escape
   cancels, the backdrop does not dismiss. A click on a formula opens the form; an arrow
   or word-jump steps past it. Right-clicking a block offers `Edit math…` and `Copy
@@ -405,8 +407,17 @@ does reduced motion. The Reading view scrolls inside the kit's list and does not
   Search and pick fields name the verb and scope (`Search notes`, `Go to note`,
   `Find in note`, `Run a command`). One-line palette entries name the value, then ` - `
   and where it goes or what empty does (`Note name - in Daily`, `Description - empty
-  clears it`). Labelled form fields say `Required`, or what an empty field means
-  (`All day`, `No end`, `No link`, `None`); a format hint follows ` - `.
+  clears it`). Labelled form fields say what goes in them, or what an empty field
+  means (`All day`, `No end`, `No link`, `None`); a format hint follows ` - `. A
+  required field puts a danger-coloured `*` right after its label and `(required)` in
+  its accessible name; never use `Required` as a placeholder.
+- Forms and dialogs: the primary action (`Save`, `Create vault`, `Insert`, a one-line
+  prompt's row) is disabled until every required field has a value (`Move` allows an
+  empty folder path because that means the vault root). Typing in a required field
+  updates the control at once, and a disabled primary never commits. Validation
+  errors are one sentence, sentence case ending in a period, in the danger colour with
+  `Role::Alert`, on one fixed line above the footer and outside the scrolling fields,
+  so a zoomed window cannot hide them.
 - Keyboard first, but quiet: shortcuts stay in the keymap and every action is reachable
   from a menu or click path; no surface prints shortcut text or a hint line.
 - A surface header may wrap; it never clips. Narrow panes drop no action.

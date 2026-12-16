@@ -131,7 +131,12 @@ fn retarget_work(
         }
     }
     if let Err(error) = vault.rename(from, to) {
-        outcome.result = Err(error.to_string());
+        outcome.result = Err(match error {
+            VaultError::AlreadyExists(path) => {
+                format!("A file or folder named {path} already exists.")
+            }
+            other => other.to_string(),
+        });
         return outcome;
     }
     // Event links follow the move too (D-0052); a vault without a calendar has none.
@@ -1230,9 +1235,7 @@ impl Shell {
     ) {
         let title = title.trim();
         if !valid_entry_name(title) {
-            self.entry_message = Some(
-                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
-            );
+            self.entry_message = Some(INVALID_NAME.to_owned());
             cx.notify();
             return;
         }
@@ -1277,7 +1280,7 @@ impl Shell {
                 cx.notify();
             }
             Err(message) => {
-                self.entry_message = Some(message);
+                self.entry_message = Some(sentence(&message));
                 cx.notify();
             }
         }
@@ -1293,9 +1296,7 @@ impl Shell {
     ) {
         let title = title.trim();
         if !valid_entry_name(title) {
-            self.entry_message = Some(
-                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
-            );
+            self.entry_message = Some(INVALID_NAME.to_owned());
             cx.notify();
             return;
         }
@@ -1316,7 +1317,9 @@ impl Shell {
             Ok(_) => Ok(false),
             // An existing drawing is opened, never overwritten; any other file is not ours.
             Err(VaultError::AlreadyExists(_)) if view.drawings.contains(&relative) => Ok(true),
-            Err(VaultError::AlreadyExists(_)) => Err(format!("{relative} already exists.")),
+            Err(VaultError::AlreadyExists(_)) => {
+                Err(format!("A file named {relative} already exists."))
+            }
             Err(error) => Err(error.to_string()),
         };
         match result {
@@ -1335,7 +1338,7 @@ impl Shell {
                 cx.notify();
             }
             Err(message) => {
-                self.entry_message = Some(message);
+                self.entry_message = Some(sentence(&message));
                 cx.notify();
             }
         }
@@ -1378,9 +1381,7 @@ impl Shell {
     ) {
         let name = name.trim().trim_end_matches('/');
         if !valid_entry_name(name) {
-            self.entry_message = Some(
-                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
-            );
+            self.entry_message = Some(INVALID_NAME.to_owned());
             cx.notify();
             return;
         }
@@ -1397,7 +1398,9 @@ impl Shell {
             };
             match view.vault.create_folder(&relative) {
                 Ok(()) => Ok(()),
-                Err(VaultError::AlreadyExists(_)) => Err(format!("{relative} already exists.")),
+                Err(VaultError::AlreadyExists(_)) => {
+                    Err(format!("A folder named {relative} already exists."))
+                }
                 Err(error) => Err(error.to_string()),
             }
         };
@@ -1410,7 +1413,7 @@ impl Shell {
                 cx.notify();
             }
             Err(message) => {
-                self.entry_message = Some(message);
+                self.entry_message = Some(sentence(&message));
                 cx.notify();
             }
         }
@@ -1452,9 +1455,7 @@ impl Shell {
     ) {
         let title = title.trim();
         if !valid_entry_name(title) {
-            self.entry_message = Some(
-                "Use a name without # | ^ [ ] or empty and dot-prefixed path segments.".to_owned(),
-            );
+            self.entry_message = Some(INVALID_NAME.to_owned());
             cx.notify();
             return;
         }
@@ -1500,8 +1501,7 @@ impl Shell {
         let destination = destination.trim().replace('\\', "/");
         let destination = destination.trim_matches('/');
         if !destination.is_empty() && !valid_entry_name(destination) {
-            self.entry_message =
-                Some("Use an existing vault folder path without dot segments.".to_owned());
+            self.entry_message = Some(INVALID_FOLDER_PATH.to_owned());
             cx.notify();
             return;
         }
@@ -1521,7 +1521,7 @@ impl Shell {
                 .is_err()
             && !app_core::fs::is_dir(view.vault.root().join(destination))
         {
-            self.entry_message = Some(format!("Folder {destination} was not found in the vault."));
+            self.entry_message = Some(format!("No folder at {destination} in the vault."));
             cx.notify();
             return;
         }
@@ -1621,7 +1621,7 @@ impl Shell {
             written,
         } = outcome;
         if let Err(message) = result {
-            self.entry_message = Some(message);
+            self.entry_message = Some(sentence(&message));
             cx.notify();
             return;
         }
@@ -1794,6 +1794,11 @@ pub(super) fn in_entry(path: &str, entry: &str) -> bool {
             .strip_prefix(entry)
             .is_some_and(|rest| rest.starts_with('/'))
 }
+
+const INVALID_NAME: &str =
+    "A name cannot contain # | ^ [ ] or have empty or dot-prefixed path segments.";
+const INVALID_FOLDER_PATH: &str =
+    "A folder path cannot contain # | ^ [ ] or have empty or dot-prefixed path segments.";
 
 /// A name the vault accepts: no separators other than `/`, no empty segments, no
 /// dot-prefixed ones and none of the characters that break a `[[wikilink]]`.

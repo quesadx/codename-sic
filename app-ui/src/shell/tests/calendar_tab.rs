@@ -1389,8 +1389,19 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
         window.press("n", cx);
         window.render_frame(cx);
 
-        // An empty title keeps the overlay open with its message.
-        window.click("calendar-editor-save", cx);
+        // Required fields wear the star mark and Save waits for the title.
+        assert!(window.try_find("calendar-editor-title-required").is_some());
+        assert!(window.try_find("calendar-editor-date-required").is_some());
+        assert_eq!(window.find("calendar-editor-save").disabled(), Some(true));
+        assert!(window.try_find("calendar-editor-message").is_none());
+
+        // Enter still validates an empty form and keeps the error in view.
+        window.press("enter", cx);
+    })
+    .expect("invalid event");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         let message = window
@@ -1399,9 +1410,28 @@ fn calendar_editor_validates_and_creates_the_missing_folder(cx: &mut TestAppCont
             .expect("validation message")
             .to_owned();
         assert!(message.contains("title"), "{message}");
+        assert_eq!(
+            window.find("calendar-editor-message").role(),
+            Some(Role::Alert)
+        );
+
+        // Typing clears the error and enables Save at once.
+        window.input("First event", cx);
     })
-    .expect("invalid event");
+    .expect("validation shown");
+    cx.run_until_parked();
     assert!(!temp.path().join("calendar").exists());
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_ne!(
+            window.find("calendar-editor-save").disabled(),
+            Some(true),
+            "typing enables Save"
+        );
+        assert!(window.try_find("calendar-editor-message").is_none());
+    })
+    .expect("typing clears the error");
 
     // Escape cancels; a fresh form then creates the folder on save.
     cx.update_window(handle, |_, window, cx| {
@@ -2037,6 +2067,45 @@ fn the_event_form_keeps_its_footer_in_view_at_the_minimum_window(cx: &mut TestAp
         );
     })
     .expect("minimum window");
+}
+
+#[gpui_kit::test]
+fn the_event_form_error_stays_visible_above_the_footer_at_high_zoom(cx: &mut TestAppContext) {
+    let (temp, _, _) = calendar_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    open_calendar(handle, cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.set_zoom(1.5, window, cx));
+        window.render_frame(cx);
+        window.press("n", cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+    })
+    .expect("open and submit the empty form");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let window_bounds = window.bounds();
+        let fields = window.find("calendar-editor-fields").bounds();
+        let message = window.find("calendar-editor-message").bounds();
+        let save = window.find("calendar-editor-save").bounds();
+        assert!(
+            message.top() >= fields.bottom() - px(1.),
+            "the error sits outside the scrolling fields: {message:?} below {fields:?}"
+        );
+        assert!(
+            message.top() >= window_bounds.top() && message.bottom() <= window_bounds.bottom(),
+            "the error stays in the window at zoom: {message:?} in {window_bounds:?}"
+        );
+        assert!(
+            message.bottom() <= save.top() + px(1.),
+            "the error sits above the footer: {message:?} vs {save:?}"
+        );
+    })
+    .expect("zoomed error stays visible");
 }
 
 #[gpui_kit::test]

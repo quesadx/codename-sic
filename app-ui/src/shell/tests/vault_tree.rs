@@ -788,6 +788,70 @@ fn new_note_creates_opens_and_refuses_dot_names(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_prompt_row_waits_for_a_value_before_it_confirms(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-n", cx);
+        window.render_frame(cx);
+        let rows = window.find_all_by_role(Role::ListBoxOption);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].label(), Some("Create note"));
+        assert_eq!(rows[0].disabled(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert!(
+            window.try_find("palette").is_some(),
+            "an empty prompt does not confirm"
+        );
+        assert!(window.try_find("new-note-message").is_none());
+
+        window.input("gated", cx);
+        window.render_frame(cx);
+        let rows = window.find_all_by_role(Role::ListBoxOption);
+        assert_ne!(rows[0].disabled(), Some(true));
+        window.press("enter", cx);
+    })
+    .expect("prompt gate");
+    cx.run_until_parked();
+    assert!(temp.path().join("gated.md").is_file());
+}
+
+#[gpui_kit::test]
+fn an_optional_prompt_confirms_empty(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_entry_prompt(
+                PaletteMode::MoveEntry,
+                Some("folder/beta.md".to_owned()),
+                None,
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        let rows = window.find_all_by_role(Role::ListBoxOption);
+        assert_eq!(rows.len(), 1);
+        assert_ne!(
+            rows[0].disabled(),
+            Some(true),
+            "empty moves to the vault root"
+        );
+        window.press("enter", cx);
+    })
+    .expect("move to root");
+    cx.run_until_parked();
+    assert!(temp.path().join("beta.md").is_file());
+}
+
+#[gpui_kit::test]
 fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
