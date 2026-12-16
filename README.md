@@ -64,44 +64,60 @@ your own Nextcloud. Work in progress: a sample vault today (see [Web build](#web
   <img src="docs/screenshots/web.png" alt="ksic running in Chromium at localhost:8765, compiled to WebAssembly" width="900">
 </p>
 
-## Run it
+## Install
 
-Linux with [Nix](https://nixos.org/download) (flakes enabled):
+Linux only. Pick the row that matches you:
+
+| You are on | Use |
+|---|---|
+| NixOS | `nix run github:quesadx/ksic` |
+| Arch, Fedora, Ubuntu... with Nix (AMD or Intel GPU) | `nix run github:quesadx/ksic#gl` |
+| Arch, Fedora, Ubuntu... with Nix (NVIDIA driver) | [NVIDIA below](#nvidia-with-nix) |
+| No Nix | [Flatpak below](#flatpak) |
+
+### With Nix
+
+Needs [Nix](https://nixos.org/download) with flakes enabled. Try it without installing
+anything, or install it:
 
 ```sh
-nix run github:quesadx/ksic -- ~/notes   # try it, nothing installed
-nix profile add github:quesadx/ksic      # install `ksic`
+nix run github:quesadx/ksic -- ~/notes        # NixOS: try it
+nix run github:quesadx/ksic#gl -- ~/notes     # other distros: try it
+nix profile add github:quesadx/ksic#gl        # install `ksic` (drop `#gl` on NixOS)
 ksic ~/notes
 ```
 
-Prebuilt binaries come from the `ksic` Cachix cache. Accept the flake's cache when Nix asks
-(or `cachix use ksic`); otherwise the first run compiles for about 15 minutes. Nix ignores
-the cache unless you are a trusted user (`trusted-users` in `nix.conf`), or you list
-`https://ksic.cachix.org` and its key from `flake.nix` under `substituters` yourself.
+The first run downloads a prebuilt binary from the `ksic` Cachix cache. Answer `y` when Nix
+asks to trust the flake's cache, or add `--accept-flake-config` to the command. Without
+the cache Nix compiles ksic itself, about 15 minutes. (Nix also trusts it if you are in
+`trusted-users` in `nix.conf`.)
 
-Not on NixOS (Arch, Fedora, Ubuntu...)? Nix cannot see your GPU driver there, so use the
-wrapped build, which runs ksic on Nix's Mesa (AMD, Intel):
+**Why `#gl`?** Off NixOS, Nix cannot see your system GPU driver and ksic fails with
+`Failed to create surface`. `#gl` runs ksic on Nix's own Mesa instead.
 
-```sh
-nix run github:quesadx/ksic#gl -- ~/notes
-```
+#### NVIDIA with Nix
 
-On the proprietary NVIDIA driver, wrap it with
-[nixGL](https://github.com/nix-community/nixGL) instead (`Failed to create surface` is the
-symptom):
+`#gl` does not cover the proprietary NVIDIA driver. Wrap ksic with
+[nixGL](https://github.com/nix-community/nixGL):
 
 ```sh
 nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic
 ```
 
-No Nix? Each [release](https://github.com/quesadx/ksic/releases) has a Flatpak bundle:
+### Flatpak
+
+No Nix needed. Download `ksic-x86_64.flatpak` from the
+[latest release](https://github.com/quesadx/ksic/releases), then:
 
 ```sh
 flatpak install --user ./ksic-x86_64.flatpak
 flatpak run io.github.quesadx.ksic
 ```
 
-From a clone:
+It also appears in your app launcher as ksic. To remove it:
+`flatpak uninstall io.github.quesadx.ksic`.
+
+### From a clone
 
 ```sh
 ./scripts/install.sh            # build and install to ~/.local/bin, with a desktop entry
@@ -110,8 +126,8 @@ From a clone:
 nix run .# -- ~/notes           # or build and launch straight from the flake
 ```
 
-macOS and Windows are untested. The vault argument is optional; without it ksic uses
-`settings.json`.
+macOS and Windows are untested. The vault argument is optional; without it ksic asks
+for a vault on first start, then remembers it.
 
 ## Why
 
