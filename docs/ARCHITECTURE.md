@@ -25,7 +25,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
 | Crate | Owns | Key dependencies |
 |---|---|---|
 | `app-core` | Vault walk and atomic note I/O, trash, frontmatter, Markdown parse (headings, links, tags, tasks), capture grammar, SQLite + FTS5 index | `pulldown-cmark`, `serde-saphyr`, `winnow`, `rusqlite` (bundled; `sqlite-wasm-rs` on web), `ignore` (matcher only), `blake3`, `jiff` |
-| `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
+| `app-runtime` | Settings and keymap (JSONC), app paths, logging, file watcher that keeps the index current, `.ksic/workspace.json`, `.ksic/garden.json` | `serde_json_lenient`, `notify` 8 + debouncer, `tracing`, `dirs` |
 | `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export, VTODO mapping; CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-projects` | Project registry `.ksic/projects.json` and `.git` detection; never writes inside a project | `serde_json_lenient` |
 | `app-draw` | Drawings: scene model, the SVG file with the scene embedded, spatial index, outline budget, hatch/arrow geometry, clipboard, hit-testing, editing state machine and undo (D-0059, D-0062). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
@@ -50,6 +50,7 @@ app-draw, app-calendar, app-git, app-sync: no workspace deps
     settings.json        optional per-vault settings (JSONC)
     keymap.json          optional per-vault keymap (JSONC)
     projects.json        project registry
+    garden.json          where each Garden bed stands: folder -> [u, v] tile cell; durable, commits with the vault
     workspace.json       open tabs, folded folders — the only disposable file here
     .gitignore           written once, ignores workspace.json
   .obsidian/             preserved, ignored

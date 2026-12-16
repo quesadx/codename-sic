@@ -8,6 +8,7 @@ use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use super::panes::pane_index;
+use app_runtime::garden::Cell;
 use gpui_kit::{
     Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent,
     Point, canvas,
@@ -19,6 +20,9 @@ pub(super) struct Garden {
     pub plants: Vec<Plant>,
     beds: Vec<Bed>,
     adjacency: Vec<Vec<usize>>,
+    /// Where the user put each bed (folder to top-corner cell); a folder with no
+    /// entry is placed by the layout.
+    positions: BTreeMap<String, Cell>,
 }
 
 #[derive(Clone)]
@@ -69,6 +73,9 @@ pub(super) struct GardenView {
     /// Whether a frame loop is already chasing `target`.
     following: bool,
     drag: Option<Drag>,
+    /// Arrange mode: the grid shows and a press on a bed picks it up.
+    pub arranging: bool,
+    bed_drag: Option<BedDrag>,
     pub legend_hidden: bool,
     /// How much the world is scaled; the Garden's own, not the window zoom.
     /// shortcut: not saved between sessions, upgrade if people want it kept.
@@ -96,6 +103,19 @@ struct Drag {
     moved: bool,
 }
 
+/// A bed held in arrange mode. It snaps from cell to cell and only ever rests on
+/// a free one; a cell it cannot have is shown, not entered.
+struct BedDrag {
+    bed: usize,
+    /// Where the pointer took hold, in tiles from the bed's top corner.
+    grab: (f32, f32),
+    /// Every bed's cell when it was picked up, for Escape.
+    before: BTreeMap<String, Cell>,
+    /// The cell under the pointer when the bed cannot go there.
+    blocked: Option<Cell>,
+    moved: bool,
+}
+
 impl Default for GardenView {
     fn default() -> Self {
         Self {
@@ -108,7 +128,9 @@ impl Default for GardenView {
             target: None,
             following: false,
             drag: None,
-            legend_hidden: false,
+            arranging: false,
+            bed_drag: None,
+            legend_hidden: true,
             zoom: 1.,
         }
     }
@@ -232,6 +254,7 @@ impl Garden {
             plants,
             beds,
             adjacency,
+            positions: BTreeMap::new(),
         }
     }
 }
@@ -270,6 +293,9 @@ struct Layout {
     /// The world's size; the pane pans over it.
     width: f32,
     height: f32,
+    /// What the world was moved by so its first bed clears the padding. Frozen
+    /// while a bed is dragged, so the world does not slide under the pointer.
+    shift: (f32, f32),
     /// The rem size this was computed for; `None` after a reload, so a pan or a
     /// hover never redoes the placement.
     rem: Option<u32>,
@@ -311,6 +337,8 @@ struct Spot {
 struct Plot {
     top_x: f32,
     top_y: f32,
+    /// The top corner's tile cell: `u` along the columns, `v` along the rows.
+    cell: Cell,
     cols: usize,
     rows: usize,
     /// Plants on this plot, which sets how much grows around them.
@@ -337,8 +365,7 @@ impl Plot {
             && (-margin..=self.rows as f32 + margin).contains(&v)
     }
 
-    /// The four corners of one plant cell, interpolated across the slab's pushed
-    /// corners so the hover marker sits on the bed's warped surface.
+    /// The four corners of one plant cell, so the hover marker sits on the slab.
     fn cell_corners(&self, col: usize, row: usize, dx: f32, dy: f32) -> [(f32, f32); 4] {
         let [top, right, bottom, left] = self.corners(dx, dy);
         let (cols, rows) = (self.cols as f32, self.rows as f32);
@@ -359,36 +386,119 @@ impl Plot {
         [at(u, v), at(u + 1., v), at(u + 1., v + 1.), at(u, v + 1.)]
     }
 
-    /// Top, right, bottom, left. Each corner is pushed out a little by the bed's
-    /// seed, so no bed is a perfect rhombus; the pushes stay inside the gaps.
+    /// Top, right, bottom, left: the slab is a ruled rhombus whose corners stand on
+    /// grid lines, so a bed, its cells and the arrange grid always agree.
     fn corners(&self, dx: f32, dy: f32) -> [(f32, f32); 4] {
         let (cols, rows) = (self.cols as f32, self.rows as f32);
-        let by = |lane: u32, span: f32| (jitter(self.seed, lane) - 0.5) * span;
-        let out = |lane: u32, span: f32| jitter(self.seed, lane) * span;
-        let (top, right) = (self.at(0., 0., dx, dy), self.at(cols, 0., dx, dy));
-        let (bottom, left) = (self.at(cols, rows, dx, dy), self.at(0., rows, dx, dy));
         [
-            (top.0 + by(10, dx * 0.3), top.1 - out(11, dy * 0.4)),
-            (right.0 + out(12, dx * 0.15), right.1 + by(13, dy * 0.4)),
-            (bottom.0 + by(14, dx * 0.3), bottom.1 + out(15, dy * 0.3)),
-            (left.0 - out(16, dx * 0.15), left.1 + by(17, dy * 0.4)),
+            self.at(0., 0., dx, dy),
+            self.at(cols, 0., dx, dy),
+            self.at(cols, rows, dx, dy),
+            self.at(0., rows, dx, dy),
         ]
     }
 }
 
-/// The golden angle in radians: successive spiral probes never line up.
-const GOLDEN_ANGLE: f32 = 2.399_963;
+/// A bed's slab as columns by rows: squarish, so a folder reads as a plot.
+fn bed_size(len: usize) -> (usize, usize) {
+    let cols = ((len as f32).sqrt().ceil() as usize).max(1);
+    (cols, len.div_ceil(cols).max(1))
+}
+
+/// A bed's top corner in world pixels, before the world's shift.
+fn cell_top(cell: Cell, dx: f32, dy: f32) -> (f32, f32) {
+    ((cell.0 - cell.1) as f32 * dx, (cell.0 + cell.1) as f32 * dy)
+}
+
+/// The cells of one band of distance from the origin, nearest first. Distance is
+/// on screen, with sideways counting twice: a bed's room is wider than it is
+/// tall, so beds gather round a point and stack down the pane before they run
+/// along it. Each cell is visited once over all bands.
+fn band(band: i32) -> Vec<Cell> {
+    const WIDTH: i32 = 64;
+    let (lo, hi) = (band * WIDTH, (band + 1) * WIDTH);
+    let reach = (hi as f32).sqrt().ceil() as i32;
+    let mut cells = Vec::new();
+    // `side` is u - v and `down` is u + v, which always share a parity.
+    for side in -reach / 2 - 1..=reach / 2 + 1 {
+        for down in -reach..=reach {
+            let key = (2 * side).pow(2) + down.pow(2);
+            if (side + down) % 2 == 0 && (lo..hi).contains(&key) {
+                cells.push((key, ((down + side) / 2, (down - side) / 2)));
+            }
+        }
+    }
+    cells.sort();
+    cells.into_iter().map(|(_, cell)| cell).collect()
+}
+
+/// The cells a bed holds: its slab and a one-tile margin on the front sides, so two
+/// beds that share no cell are at least a tile apart.
+fn claim(cell: Cell, (cols, rows): (usize, usize)) -> [i32; 4] {
+    [
+        cell.0,
+        cell.1,
+        cell.0 + cols as i32 + 1,
+        cell.1 + rows as i32 + 1,
+    ]
+}
+
+fn clear(a: &[i32; 4], b: &[i32; 4]) -> bool {
+    a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]
+}
+
+/// Every bed's cell. A bed the user placed keeps its cell unless another bed's
+/// cells are in the way (it grew, or the file was edited by hand); then, like a bed
+/// with no saved cell, it takes the nearest free cell round its start. Placed beds
+/// go first, so a new folder never bumps one. Only cells decide for a placed bed,
+/// so beds can be packed tight by hand; a bed placed here also keeps its `reach`
+/// (slab, headroom, name and a margin for the wood) clear of the others.
+///
+/// shortcut: a bed is tested against every placed bed and searches band by band,
+/// so an unsaved bed in a vault of hundreds of folders walks the whole cluster;
+/// upgrade to a spatial grid when that shows on a profile.
+fn place(garden: &Garden, sizes: &[(usize, usize)], reach: &[Rect], dx: f32, dy: f32) -> Vec<Cell> {
+    let mut order: Vec<usize> = (0..garden.beds.len()).collect();
+    order.sort_by_key(|&i| !garden.positions.contains_key(&garden.beds[i].folder));
+    let mut rooms: Vec<Rect> = Vec::new();
+    let mut held: Vec<[i32; 4]> = Vec::new();
+    let mut cells = vec![(0, 0); garden.beds.len()];
+    for i in order {
+        let saved = garden.positions.get(&garden.beds[i].folder).copied();
+        let start = saved.unwrap_or((0, 0));
+        let free = |cell: Cell| {
+            let mine = claim(cell, sizes[i]);
+            held.iter().all(|other| clear(&mine, other))
+                && (saved.is_some()
+                    || !rooms
+                        .iter()
+                        .any(|other| overlaps(other, &reach_at(&reach[i], cell, dx, dy))))
+        };
+        let cell = (0..)
+            .flat_map(band)
+            .map(|(a, b)| (start.0 + a, start.1 + b))
+            .find(|&cell| free(cell))
+            .unwrap_or(start);
+        rooms.push(reach_at(&reach[i], cell, dx, dy));
+        held.push(claim(cell, sizes[i]));
+        cells[i] = cell;
+    }
+    cells
+}
+
+/// A bed's reach with its top corner on `cell`.
+fn reach_at(reach: &Rect, cell: Cell, dx: f32, dy: f32) -> Rect {
+    let (x, y) = cell_top(cell, dx, dy);
+    [x + reach[0], y + reach[1], x + reach[2], y + reach[3]]
+}
 
 impl Layout {
-    /// Lay the garden out as a small world: each bed is a squarish iso plot,
-    /// placed first-fit on a spiral around the middle with its own gap, so beds
-    /// cluster like clearings instead of filling shelves. Trees and loose grass
-    /// then fill the floor between them, never on a bed or its label.
-    ///
-    /// shortcut: first-fit probes every placed bed per spiral step (beds^2 times
-    /// the steps), upgrade to a spatial grid when a vault of hundreds of folders
-    /// shows the placement on a profile.
-    fn compute(garden: &Garden, rem: f32) -> Self {
+    /// Lay the garden out as a grid of beds: each is a squarish iso plot on its
+    /// own tile cell, a tile clear of every other, so beds can be carried about
+    /// without ever overlapping. Trees and loose grass then fill the floor between
+    /// them, never on a bed or its label. `frozen` keeps the world's shift, so a
+    /// bed can be dragged without the world sliding under the pointer.
+    fn compute(garden: &Garden, rem: f32, frozen: Option<(f32, f32)>) -> Self {
         let dx = rem * scale::ISO_DX;
         let dy = rem * scale::ISO_DY;
         let bed_label = rem * scale::X6;
@@ -403,18 +513,21 @@ impl Layout {
         struct Placed {
             cols: usize,
             rows: usize,
+            cell: Cell,
             /// Plot, headroom, skirt and label around the top corner.
             rel: Rect,
+            /// `rel` with a margin for the wood.
+            reach: Rect,
             /// The label box, as an x offset from the top corner and a width.
             label: (f32, f32),
             top_x: f32,
             top_y: f32,
         }
-        let mut taken: Vec<Rect> = Vec::new();
+        // Room for the bed's grove, which stands up to 1.8 tiles out.
+        let half_gap = dx * 0.8;
         let mut placed = Vec::new();
         for bed in &garden.beds {
-            let cols = ((bed.len as f32).sqrt().ceil() as usize).max(1);
-            let rows = bed.len.div_ceil(cols).max(1);
+            let (cols, rows) = bed_size(bed.len);
             // Only stems taller than their distance from the top corner reach
             // above the plot, so only they need headroom.
             let headroom = (0..bed.len)
@@ -439,37 +552,33 @@ impl Layout {
                 right,
                 slab_bottom + gap + bed_label,
             ];
-            let (w, h) = (rel[2] - rel[0], rel[3] - rel[1]);
-            // Room for the bed's grove, which stands up to 1.8 tiles out.
-            let half_gap = dx * 0.8;
-            let turn = jitter(bed.seed, 21) * std::f32::consts::TAU;
-            let mut step = 0u32;
-            let (top_x, top_y) = loop {
-                let radius = dx * 0.5 * (step as f32).sqrt();
-                let angle = step as f32 * GOLDEN_ANGLE + turn;
-                // Wider than deep, like the pane it is seen through.
-                let (cx, cy) = (radius * angle.cos(), radius * angle.sin() * 0.75);
-                let (tx, ty) = (cx - rel[0] - w / 2., cy - rel[1] - h / 2.);
-                let grown = [
-                    tx + rel[0] - half_gap,
-                    ty + rel[1] - half_gap,
-                    tx + rel[2] + half_gap,
-                    ty + rel[3] + half_gap,
-                ];
-                if !taken.iter().any(|other| overlaps(other, &grown)) {
-                    taken.push(grown);
-                    break (tx, ty);
-                }
-                step += 1;
-            };
             placed.push(Placed {
                 cols,
                 rows,
+                cell: (0, 0),
                 rel,
+                reach: [
+                    rel[0] - half_gap,
+                    rel[1] - half_gap,
+                    rel[2] + half_gap,
+                    rel[3] + half_gap,
+                ],
                 label: (front - half, half * 2.),
-                top_x,
-                top_y,
+                top_x: 0.,
+                top_y: 0.,
             });
+        }
+        let reach: Vec<Rect> = placed.iter().map(|placed| placed.reach).collect();
+        let sizes: Vec<(usize, usize)> = placed
+            .iter()
+            .map(|placed| (placed.cols, placed.rows))
+            .collect();
+        let cells = place(garden, &sizes, &reach, dx, dy);
+        let mut taken: Vec<Rect> = Vec::new();
+        for (placed, &cell) in placed.iter_mut().zip(&cells) {
+            placed.cell = cell;
+            (placed.top_x, placed.top_y) = cell_top(cell, dx, dy);
+            taken.push(reach_at(&placed.reach, cell, dx, dy));
         }
 
         let (min_x, min_y, max_x, max_y) = taken.iter().fold(
@@ -483,22 +592,23 @@ impl Layout {
                 )
             },
         );
-        let (shift_x, shift_y) = if taken.is_empty() {
+        let (shift_x, shift_y) = frozen.unwrap_or(if taken.is_empty() {
             (pad, pad)
         } else {
             (pad - min_x, pad - min_y)
-        };
+        });
         let mut layout = Layout {
             width: if taken.is_empty() {
                 pad * 2.
             } else {
-                max_x - min_x + pad * 2.
+                max_x + shift_x + pad
             },
             height: if taken.is_empty() {
                 pad * 2.
             } else {
-                max_y - min_y + pad * 2.
+                max_y + shift_y + pad
             },
+            shift: (shift_x, shift_y),
             ..Layout::default()
         };
 
@@ -517,6 +627,7 @@ impl Layout {
             layout.plots.push(Plot {
                 top_x,
                 top_y,
+                cell: placed.cell,
                 cols,
                 rows,
                 count: bed.len,
@@ -627,17 +738,49 @@ impl Layout {
         layout.trees = trees;
 
         let mut paint_order: Vec<usize> = (0..layout.spots.len()).collect();
-        // Back to front by where each plant really stands, nudges included. Beds
-        // never overlap, so painting bed by bed is safe.
+        // Back to front: bed by bed, the nearer bed last, then by where each plant
+        // really stands, nudges included. Beds never overlap, so painting bed by
+        // bed is safe; the centre's depth orders any two that touch on screen.
+        let depth = |plot: usize| {
+            let plot = &layout.plots[plot];
+            (plot.cell.0 + plot.cell.1) * 2 + (plot.cols + plot.rows) as i32
+        };
         paint_order.sort_by(|&a, &b| {
             let (a, b) = (&layout.spots[a], &layout.spots[b]);
-            (a.plot.cmp(&b.plot))
+            (depth(a.plot).cmp(&depth(b.plot)))
+                .then(a.plot.cmp(&b.plot))
                 .then(a.base.total_cmp(&b.base))
                 .then(a.x.total_cmp(&b.x))
         });
         layout.paint_order = paint_order;
         layout.rem = Some(rem.to_bits());
         layout
+    }
+
+    /// A world point in tile units, from the world's own origin (the inverse of
+    /// `cell_top` plus the shift), so it does not depend on any one bed.
+    fn tiles(&self, x: f32, y: f32, dx: f32, dy: f32) -> (f32, f32) {
+        let (a, b) = ((x - self.shift.0) / dx, (y - self.shift.1) / dy);
+        ((a + b) / 2., (b - a) / 2.)
+    }
+
+    /// The bed whose slab lies under a world point.
+    fn bed_at(&self, x: f32, y: f32, dx: f32, dy: f32) -> Option<usize> {
+        self.plots
+            .iter()
+            .position(|plot| plot.covers(x, y, dx, dy, 0.))
+    }
+
+    /// Whether bed `bed` could stand on `cell`: no cell shared with another bed
+    /// and a tile of ground between them.
+    fn fits(&self, bed: usize, cell: Cell) -> bool {
+        let Some(own) = self.plots.get(bed) else {
+            return false;
+        };
+        let mine = claim(cell, (own.cols, own.rows));
+        self.plots.iter().enumerate().all(|(index, other)| {
+            index == bed || clear(&mine, &claim(other.cell, (other.cols, other.rows)))
+        })
     }
 
     fn spot(&self, index: usize) -> Option<&Spot> {
@@ -778,6 +921,7 @@ impl Shell {
                     plants: Vec::new(),
                     beds: Vec::new(),
                     adjacency: Vec::new(),
+                    positions: BTreeMap::new(),
                 }));
             }
             cx.notify();
@@ -794,7 +938,9 @@ impl Shell {
                     let index = pane_index(&vault, index_path.as_deref())?;
                     let notes = index.note_summaries().map_err(|error| error.to_string())?;
                     let edges = index.link_edges().map_err(|error| error.to_string())?;
-                    Ok(Garden::build(notes, edges))
+                    let mut garden = Garden::build(notes, edges);
+                    garden.positions = app_runtime::garden::load(vault.root());
+                    Ok(garden)
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
@@ -859,10 +1005,23 @@ impl Shell {
             }
             GardenLoad::Loaded(garden) => {
                 if view.layout.borrow().rem != Some(rem.to_bits()) {
-                    *view.layout.borrow_mut() = Layout::compute(garden.as_ref(), rem);
+                    *view.layout.borrow_mut() = Layout::compute(garden.as_ref(), rem, None);
                 }
                 let (pan_x, pan_y) = view.pan();
-                let selected = view.hover.or(view.focus);
+                // Arranging is about beds: no plant is pointed at or opened.
+                let selected = if view.arranging {
+                    None
+                } else {
+                    view.hover.or(view.focus)
+                };
+                let arrange = view.arranging.then(|| Arrange {
+                    danger: theme.colors.danger,
+                    held: view.bed_drag.as_ref().map(|held| held.bed),
+                    refused: view
+                        .bed_drag
+                        .as_ref()
+                        .and_then(|held| held.blocked.map(|cell| (held.bed, cell))),
+                });
                 let foreground = theme.foreground;
                 let layout = view.layout.clone();
                 let bounds = view.bounds.clone();
@@ -878,8 +1037,10 @@ impl Shell {
                     .w_full()
                     .overflow_hidden()
                     .map(|garden| {
-                        if dragging {
+                        if dragging || view.bed_drag.is_some() {
                             garden.cursor_grabbing()
+                        } else if view.arranging {
+                            garden.cursor_grab()
                         } else if view.hover.is_some() {
                             garden.cursor_pointer()
                         } else {
@@ -899,6 +1060,16 @@ impl Shell {
                             let Some(view) = this.garden_view_mut() else {
                                 return;
                             };
+                            if view.bed_drag.is_some() {
+                                // A release outside the pane (or over the legend) never
+                                // reached us: the bed lands where it last fitted.
+                                if event.pressed_button == Some(MouseButton::Left) {
+                                    this.garden_carry(event.position, rem, cx);
+                                } else {
+                                    this.garden_drop(rem, cx);
+                                }
+                                return;
+                            }
                             if event.pressed_button == Some(MouseButton::Left)
                                 && let Some(drag) = &mut view.drag
                             {
@@ -916,7 +1087,11 @@ impl Shell {
                             }
                             // A release outside the pane never reached us.
                             view.drag = None;
-                            let hit = view.hit_at(event.position, rem);
+                            let hit = if view.arranging {
+                                None
+                            } else {
+                                view.hit_at(event.position, rem)
+                            };
                             if view.hover != hit {
                                 view.hover = hit;
                                 cx.notify();
@@ -947,7 +1122,10 @@ impl Shell {
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _, _| {
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            if this.garden_grab(event.position, rem, cx) {
+                                return;
+                            }
                             if let Some(view) = this.garden_view_mut() {
                                 view.drag = Some(Drag {
                                     from: event.position,
@@ -960,9 +1138,12 @@ impl Shell {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(move |this, event: &MouseUpEvent, window, cx| {
+                            if this.garden_drop(rem, cx) {
+                                return;
+                            }
                             let path = this.garden_view_mut().and_then(|view| {
                                 let drag = view.drag.take()?;
-                                if drag.moved {
+                                if drag.moved || view.arranging {
                                     cx.notify();
                                     return None;
                                 }
@@ -1010,7 +1191,10 @@ impl Shell {
                                     &layout.borrow(),
                                     &paint_garden,
                                     colors,
-                                    selected,
+                                    Marks {
+                                        selected,
+                                        arrange: arrange.as_ref(),
+                                    },
                                     origin,
                                     [-pan_x, -pan_y, -pan_x + w, -pan_y + h],
                                     window,
@@ -1089,7 +1273,13 @@ impl Shell {
                     }
                 }
                 content
-                    .child(self.garden_legend(view.legend_hidden, colors, ui_rem, cx))
+                    .child(self.garden_legend(
+                        view.legend_hidden,
+                        view.arranging,
+                        colors,
+                        ui_rem,
+                        cx,
+                    ))
                     .into_any_element()
             }
         }
@@ -1118,7 +1308,15 @@ impl Shell {
         };
         let count = garden.plants.len();
         if key == "escape" {
-            self.close_garden(window, cx);
+            // One step back at a time: the bed in hand, then arranging, then the tab.
+            match self.garden_view_mut() {
+                Some(view) if view.bed_drag.is_some() => {
+                    view.cancel_carry();
+                    cx.notify();
+                }
+                Some(view) if view.arranging => self.garden_toggle_arrange(cx),
+                _ => self.close_garden(window, cx),
+            }
             return;
         }
         // An empty garden has nowhere to move; arrows and Enter leave it open.
@@ -1126,6 +1324,7 @@ impl Shell {
             return;
         }
         match key {
+            "m" => self.garden_toggle_arrange(cx),
             "=" | "+" | "plus" => self.garden_zoom(ZOOM_STEP, None, window, cx),
             "-" | "minus" => self.garden_zoom(1. / ZOOM_STEP, None, window, cx),
             "0" => {
@@ -1237,7 +1436,7 @@ impl Shell {
         view.zoom = zoom;
         view.target = None;
         view.hover = None;
-        *view.layout.borrow_mut() = Layout::compute(&garden, ui_rem * zoom);
+        *view.layout.borrow_mut() = Layout::compute(&garden, ui_rem * zoom, None);
         view.pan_to(pan);
         cx.notify();
     }
@@ -1307,6 +1506,175 @@ impl Shell {
         );
     }
 
+    /// Arrange mode on or off. Leaving it drops a bed in hand where it started.
+    pub(super) fn garden_toggle_arrange(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.garden_view_mut() else {
+            return;
+        };
+        view.arranging = !view.arranging;
+        view.hover = None;
+        view.drag = None;
+        view.cancel_carry();
+        cx.notify();
+    }
+
+    /// A press in arrange mode: pick up the bed under the pointer. False when
+    /// nothing was picked up, so the press pans as it always did.
+    pub(super) fn garden_grab(
+        &mut self,
+        position: Point<Pixels>,
+        rem: f32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(view) = self.garden_view_mut().filter(|view| view.arranging) else {
+            return false;
+        };
+        let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        let Some((x, y)) = view.world_at(position) else {
+            return false;
+        };
+        let grabbed = {
+            let layout = view.layout.borrow();
+            layout.bed_at(x, y, dx, dy).map(|bed| {
+                let (u, v) = layout.tiles(x, y, dx, dy);
+                let cell = layout.plots[bed].cell;
+                // Every bed where it stands now, so only the carried one changes.
+                let standing: BTreeMap<String, Cell> = layout
+                    .plots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, plot)| {
+                        Some((view.bed_folder(index)?.to_owned(), plot.cell))
+                    })
+                    .collect();
+                (bed, (u - cell.0 as f32, v - cell.1 as f32), standing)
+            })
+        };
+        let Some((bed, grab, standing)) = grabbed else {
+            return false;
+        };
+        let Some(garden) = view.garden_mut() else {
+            return false;
+        };
+        let before = std::mem::replace(&mut garden.positions, standing);
+        view.bed_drag = Some(BedDrag {
+            bed,
+            grab,
+            before,
+            blocked: None,
+            moved: false,
+        });
+        cx.notify();
+        true
+    }
+
+    /// The pointer moves with a bed in hand: it follows cell by cell, and a cell
+    /// it cannot have is marked instead of entered.
+    pub(super) fn garden_carry(
+        &mut self,
+        position: Point<Pixels>,
+        rem: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.garden_view_mut() else {
+            return;
+        };
+        let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        let (Some((x, y)), Some(drag)) = (view.world_at(position), view.bed_drag.as_ref()) else {
+            return;
+        };
+        let (bed, grab, blocked) = (drag.bed, drag.grab, drag.blocked);
+        let (target, standing, fits, shift) = {
+            let layout = view.layout.borrow();
+            let (u, v) = layout.tiles(x, y, dx, dy);
+            let target = ((u - grab.0).round() as i32, (v - grab.1).round() as i32);
+            (
+                target,
+                layout.plots.get(bed).map(|plot| plot.cell),
+                layout.fits(bed, target),
+                layout.shift,
+            )
+        };
+        let Some(standing) = standing else {
+            return;
+        };
+        if target == standing {
+            if blocked.is_some() {
+                view.set_blocked(None);
+                cx.notify();
+            }
+            return;
+        }
+        if !fits {
+            if blocked != Some(target) {
+                view.set_blocked(Some(target));
+                cx.notify();
+            }
+            return;
+        }
+        let Some(folder) = view.bed_folder(bed).map(str::to_owned) else {
+            return;
+        };
+        if let Some(garden) = view.garden_mut() {
+            garden.positions.insert(folder, target);
+        }
+        view.relayout(rem, Some(shift));
+        if let Some(drag) = &mut view.bed_drag {
+            drag.moved = true;
+            drag.blocked = None;
+        }
+        cx.notify();
+    }
+
+    /// The bed is let go: the world re-centres on its beds without the picture
+    /// moving, and the garden is saved if anything moved. False with no bed in hand.
+    pub(super) fn garden_drop(&mut self, rem: f32, cx: &mut Context<Self>) -> bool {
+        let Some(view) = self.garden_view_mut() else {
+            return false;
+        };
+        let Some(drag) = view.bed_drag.take() else {
+            return false;
+        };
+        cx.notify();
+        if !drag.moved {
+            if let Some(garden) = view.garden_mut() {
+                garden.positions = drag.before;
+            }
+            return true;
+        }
+        let (was, pan) = (view.layout.borrow().shift, view.pan());
+        view.relayout(rem, None);
+        let now = view.layout.borrow().shift;
+        view.target = None;
+        view.pan_to((pan.0 + was.0 - now.0, pan.1 + was.1 - now.1));
+        let beds = match &view.state {
+            GardenLoad::Loaded(garden) => garden.positions.clone(),
+            _ => return true,
+        };
+        let Some(root) = self
+            .vault
+            .as_ref()
+            .map(|view| view.vault.root().to_path_buf())
+        else {
+            return true;
+        };
+        cx.spawn(async move |this, cx| {
+            let saved = cx
+                .background_spawn(async move { app_runtime::garden::save(&root, &beds) })
+                .await;
+            if let Err(error) = saved {
+                let _ = this.update(cx, |shell, cx| {
+                    shell.show_notice(
+                        Notice::danger(format!("Could not save the garden layout: {error}")),
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
     /// Name, reference count and last edit for the hovered or focused plant.
     pub(super) fn garden_status(&self, window: &Window) -> Option<Vec<String>> {
         if !self.garden_selected() {
@@ -1320,6 +1688,12 @@ impl Shell {
             .hover
             .or(view.focus)
             .and_then(|index| garden.plants.get(index));
+        if view.arranging {
+            return Some(vec![
+                "Arranging".to_owned(),
+                count_label(garden.beds.len(), "bed"),
+            ]);
+        }
         Some(match selected {
             Some(plant) => vec![
                 status_title(&plant.title, window),
@@ -1346,6 +1720,7 @@ impl GardenView {
         self.hover = None;
         self.focus = None;
         self.drag = None;
+        self.bed_drag = None;
         self.layout.borrow_mut().rem = None;
         self.state = match result {
             Ok(garden) => {
@@ -1389,6 +1764,58 @@ impl GardenView {
         self.pan = Some(self.pan());
     }
 
+    fn garden_mut(&mut self) -> Option<&mut Garden> {
+        match &mut self.state {
+            GardenLoad::Loaded(garden) => Some(Rc::make_mut(garden)),
+            _ => None,
+        }
+    }
+
+    fn bed_folder(&self, bed: usize) -> Option<&str> {
+        match &self.state {
+            GardenLoad::Loaded(garden) => garden.beds.get(bed).map(|bed| bed.folder.as_str()),
+            _ => None,
+        }
+    }
+
+    fn set_blocked(&mut self, cell: Option<Cell>) {
+        if let Some(drag) = &mut self.bed_drag {
+            drag.blocked = cell;
+        }
+    }
+
+    /// Lay the world out again, keeping `frozen`'s shift while a bed is carried.
+    fn relayout(&mut self, rem: f32, frozen: Option<(f32, f32)>) {
+        if let GardenLoad::Loaded(garden) = &self.state {
+            *self.layout.borrow_mut() = Layout::compute(garden, rem, frozen);
+        }
+    }
+
+    /// Put a bed in hand back where it was picked up.
+    fn cancel_carry(&mut self) {
+        let Some(drag) = self.bed_drag.take() else {
+            return;
+        };
+        let rem = self.layout.borrow().rem.map(f32::from_bits);
+        let frozen = Some(self.layout.borrow().shift);
+        if let Some(garden) = self.garden_mut() {
+            garden.positions = drag.before;
+        }
+        if let Some(rem) = rem {
+            self.relayout(rem, frozen);
+        }
+    }
+
+    /// A window position in world pixels, before the world's pan.
+    fn world_at(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
+        let bounds = (*self.bounds.borrow())?;
+        let (pan_x, pan_y) = self.pan();
+        Some((
+            f32::from(position.x - bounds.origin.x) - pan_x,
+            f32::from(position.y - bounds.origin.y) - pan_y,
+        ))
+    }
+
     /// The plant under a window position.
     fn hit_at(&self, position: Point<Pixels>, rem: f32) -> Option<usize> {
         let bounds = (*self.bounds.borrow())?;
@@ -1399,22 +1826,67 @@ impl GardenView {
     }
 }
 
+/// Reads for the shell tests, which cannot see the layout.
+#[cfg(test)]
+impl GardenView {
+    /// Every bed's cell, in bed order.
+    pub(super) fn cells(&self) -> Vec<Cell> {
+        self.layout
+            .borrow()
+            .plots
+            .iter()
+            .map(|plot| plot.cell)
+            .collect()
+    }
+
+    /// The cell a bed in hand was refused.
+    pub(super) fn refused(&self) -> Option<Cell> {
+        self.bed_drag.as_ref().and_then(|drag| drag.blocked)
+    }
+
+    /// Whether any two beds' rooms touch.
+    pub(super) fn crowded(&self) -> bool {
+        let layout = self.layout.borrow();
+        (0..layout.plots.len()).any(|bed| !layout.fits(bed, layout.plots[bed].cell))
+    }
+
+    /// A window position over the middle of a bed's slab.
+    pub(super) fn bed_point(&self, bed: usize, rem: f32) -> Option<Point<Pixels>> {
+        let bounds = (*self.bounds.borrow())?;
+        let (pan_x, pan_y) = self.pan();
+        let layout = self.layout.borrow();
+        let plot = layout.plots.get(bed)?;
+        let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+        let (x, y) = plot.at(cols / 2., rows / 2., dx, dy);
+        Some(point(
+            bounds.origin.x + px(x + pan_x),
+            bounds.origin.y + px(y + pan_y),
+        ))
+    }
+}
+
 impl Shell {
     /// What the marks mean and how to move, in the top-right corner; it folds to
     /// one button.
     fn garden_legend(
         &self,
         hidden: bool,
+        arranging: bool,
         colors: PlantColors,
         rem: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
-        let toggle = |label: &'static str| {
+        // One icon for both states: the key to the marks, lit while it is open.
+        let toggle = || {
             Button::new("garden-legend-toggle")
-                .label(label)
+                .icon(Icon::new(IconName::Info))
                 .xsmall()
                 .ghost()
+                .selected(!hidden)
+                .accessibility_label("Legend")
+                .tooltip(if hidden { "Show legend" } else { "Hide legend" }.to_owned())
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                     if let Some(view) = this.garden_view_mut() {
                         view.legend_hidden = !view.legend_hidden;
@@ -1436,8 +1908,48 @@ impl Shell {
             // Presses on the card are not drags or clicks on the world under it.
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let arrange = Button::new("garden-arrange")
+            .label(if arranging { "Done" } else { "Arrange" })
+            .xsmall()
+            .ghost()
+            .selected(arranging)
+            .tooltip(
+                if arranging {
+                    "Leave arrange mode"
+                } else {
+                    "Move the beds on the grid (M)"
+                }
+                .to_owned(),
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.garden_toggle_arrange(cx);
+            }));
+        // The bar is the same folded or open, so nothing jumps when the key opens:
+        // two full-height cells cut by the app's hairline, the icon's one square.
+        let bar_h = px(rem * scale::X8);
+        let bar = div()
+            .flex()
+            .items_stretch()
+            .h(bar_h)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .px(px(rem * scale::X2))
+                    .child(arrange),
+            )
+            .child(divider(cx))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(bar_h)
+                    .child(toggle()),
+            );
         if hidden {
-            return card.child(toggle("Legend")).into_any_element();
+            return card.child(bar).into_any_element();
         }
         let swatch = |color: Hsla| div().flex_none().size(px(rem * scale::X2)).bg(color);
         let blank = || div().flex_none().size(px(rem * scale::X2));
@@ -1469,20 +1981,7 @@ impl Shell {
         let green = colors.green;
         card.flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(rem * scale::X8))
-                    .pl(px(rem * scale::X3))
-                    .pr(px(rem * scale::X1))
-                    .h(px(rem * scale::X8))
-                    .border_b_1()
-                    .border_color(theme.border)
-                    .child(div().text_color(theme.foreground).child("Legend"))
-                    .child(toggle("Hide")),
-            )
+            .child(bar.border_b_1().border_color(theme.border))
             .child(
                 div()
                     .flex()
@@ -1522,7 +2021,12 @@ impl Shell {
                     .child(row(None, "+  -  0", "zoom in, out, reset"))
                     .child(row(None, "Arrows", "walk from plant to plant"))
                     .child(row(None, "Shift+arrows", "look around"))
-                    .child(row(None, "Enter", "open the plant's note")),
+                    .child(row(None, "Enter", "open the plant's note"))
+                    .child(section("Arranging"))
+                    .child(row(None, "M", "or Arrange, to move the beds"))
+                    .child(row(None, "Drag a bed", "it snaps to the grid"))
+                    .child(row(None, "Red tile", "taken: beds never overlap"))
+                    .child(row(None, "Esc", "drop it back, then leave")),
             )
             .into_any_element()
     }
@@ -1621,11 +2125,12 @@ fn paint(
     layout: &Layout,
     garden: &Garden,
     colors: PlantColors,
-    selected: Option<usize>,
+    marks: Marks,
     origin: Point<Pixels>,
     view: Rect,
     window: &mut Window,
 ) {
+    let Marks { selected, arrange } = marks;
     // The rem the layout was made for, so a zoomed world paints at its own scale.
     let rem = layout
         .rem
@@ -1651,6 +2156,10 @@ fn paint(
             .collect();
         path.add_polygon(&ring, true);
     };
+
+    if let Some(arrange) = arrange {
+        paint_arrange(layout, arrange, colors, rem, &p, &view, window);
+    }
 
     // The wood first: it never touches a bed, so the beds need not sort with it.
     let mut shadows = PathBuilder::fill();
@@ -1955,6 +2464,105 @@ fn paint(
     }
 }
 
+/// What is pointed at and what is being moved, on top of the world itself.
+#[derive(Default)]
+struct Marks<'a> {
+    selected: Option<usize>,
+    arrange: Option<&'a Arrange>,
+}
+
+/// What arrange mode adds to the painted world.
+struct Arrange {
+    danger: Hsla,
+    /// The bed in hand: its footprint is tinted where it stands.
+    held: Option<usize>,
+    /// The bed in hand and the cell it was refused.
+    refused: Option<(usize, Cell)>,
+}
+
+/// The tile grid under the beds, and the slab of a bed in hand, tinted where it
+/// stands or where it was refused. Only the lines the pane can see are built, in
+/// one stroke.
+fn paint_arrange(
+    layout: &Layout,
+    arrange: &Arrange,
+    colors: PlantColors,
+    rem: f32,
+    p: &impl Fn(f32, f32) -> Point<Pixels>,
+    view: &Rect,
+    window: &mut Window,
+) {
+    let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+    // A tile corner in the world.
+    let at = |u: f32, v: f32| (layout.shift.0 + (u - v) * dx, layout.shift.1 + (u + v) * dy);
+    let corners = [
+        layout.tiles(view[0], view[1], dx, dy),
+        layout.tiles(view[2], view[1], dx, dy),
+        layout.tiles(view[0], view[3], dx, dy),
+        layout.tiles(view[2], view[3], dx, dy),
+    ];
+    let span = |pick: fn(&(f32, f32)) -> f32| {
+        let lo = corners.iter().map(pick).fold(f32::MAX, f32::min).floor();
+        let hi = corners.iter().map(pick).fold(f32::MIN, f32::max).ceil();
+        (lo, hi)
+    };
+    let ((u0, u1), (v0, v1)) = (span(|c| c.0), span(|c| c.1));
+    // shortcut: no grid when zoomed so far out that its lines would be a haze,
+    // upgrade if the zoom range ever allows that.
+    if (u1 - u0) + (v1 - v0) <= 600. {
+        let mut grid = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+        let mut u = u0;
+        while u <= u1 {
+            let (from, to) = (at(u, v0), at(u, v1));
+            grid.move_to(p(from.0, from.1));
+            grid.line_to(p(to.0, to.1));
+            u += 1.;
+        }
+        let mut v = v0;
+        while v <= v1 {
+            let (from, to) = (at(u0, v), at(u1, v));
+            grid.move_to(p(from.0, from.1));
+            grid.line_to(p(to.0, to.1));
+            v += 1.;
+        }
+        if let Ok(path) = grid.build() {
+            window.paint_path(path, colors.border.opacity(0.6));
+        }
+    }
+    let mut footprint = |plot: usize, cell: Cell, color: Hsla| {
+        let Some(plot) = layout.plots.get(plot) else {
+            return;
+        };
+        let (u, v) = (cell.0 as f32, cell.1 as f32);
+        let (cols, rows) = (plot.cols as f32, plot.rows as f32);
+        let ring: Vec<_> = [(u, v), (u + cols, v), (u + cols, v + rows), (u, v + rows)]
+            .iter()
+            .map(|&(u, v)| {
+                let (x, y) = at(u, v);
+                p(x, y)
+            })
+            .collect();
+        let mut fill = PathBuilder::fill();
+        fill.add_polygon(&ring, true);
+        if let Ok(path) = fill.build() {
+            window.paint_path(path, color.opacity(0.16));
+        }
+        let mut edge = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+        edge.add_polygon(&ring, true);
+        if let Ok(path) = edge.build() {
+            window.paint_path(path, color);
+        }
+    };
+    if let Some(held) = arrange.held
+        && let Some(plot) = layout.plots.get(held)
+    {
+        footprint(held, plot.cell, colors.accent);
+    }
+    if let Some((held, cell)) = arrange.refused {
+        footprint(held, cell, arrange.danger);
+    }
+}
+
 /// A read-only Garden miniature for the welcome stage: the real model, layout
 /// and painter over a fixed demo vault, with no hover, pan or vault access.
 pub(super) struct GardenPreview {
@@ -1998,8 +2606,12 @@ impl GardenPreview {
             edge("Uni/Lecture 04.md", "Uni/Reading list.md"),
             edge("Uni/Reading list.md", "Uni/Week 3.md"),
         ];
+        let mut garden = Garden::build(notes, edges);
+        // Side by side, on cells that keep the miniature inside its stage.
+        garden.positions =
+            BTreeMap::from([("Reading".to_owned(), (0, 0)), ("Uni".to_owned(), (3, -3))]);
         Self {
-            garden: Rc::new(Garden::build(notes, edges)),
+            garden: Rc::new(garden),
         }
     }
 
@@ -2015,7 +2627,7 @@ impl GardenPreview {
         foreground: Hsla,
         muted: Hsla,
     ) -> AnyElement {
-        let layout = Layout::compute(&self.garden, rem);
+        let layout = Layout::compute(&self.garden, rem, None);
         let bounds = preview_bounds(&layout, rem);
         let width = (bounds[2] - bounds[0]).max(1.);
         let height = (bounds[3] - bounds[1]).max(1.);
@@ -2049,7 +2661,7 @@ impl GardenPreview {
                             &paint_layout,
                             &paint_garden,
                             colors,
-                            None,
+                            Marks::default(),
                             origin,
                             [-pan.0, -pan.1, -pan.0 + w, -pan.1 + h],
                             window,
@@ -2217,7 +2829,7 @@ mod tests {
             (0..5).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         assert_eq!(layout.labels[0].name, "Vault root");
         assert_eq!(layout.labels[0].count, 5);
         assert_eq!(layout.plots.len(), 1);
@@ -2256,7 +2868,7 @@ mod tests {
                 Vec::new(),
             );
             for rem in [14., 16., 20.] {
-                let layout = Layout::compute(&garden, rem);
+                let layout = Layout::compute(&garden, rem, None);
                 assert_eq!(layout.spots.len(), count, "{count} notes at {rem}");
                 let dx = rem * scale::ISO_DX;
                 let inside = |x: f32, y: f32| {
@@ -2328,13 +2940,13 @@ mod tests {
         ]
         .concat();
         let garden = Garden::build(notes, Vec::new());
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         // 2 + 4 + 10 + 1 trees (even a lone note's folder has one); the two rested
         // folders grow pines.
         let pines = layout.trees.iter().filter(|tree| tree.pine).count();
         assert_eq!((layout.trees.len(), pines), (17, 6));
         // The grove comes from the folder's hash, so it never shuffles.
-        let again = Layout::compute(&garden, 16.);
+        let again = Layout::compute(&garden, 16., None);
         assert!(
             layout
                 .trees
@@ -2406,7 +3018,7 @@ mod tests {
             (0..12).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         let sums: Vec<usize> = layout
             .paint_order
             .iter()
@@ -2421,7 +3033,7 @@ mod tests {
     #[test]
     fn a_plants_tile_and_stem_are_its_target() {
         let garden = Garden::build(vec![note("a.md"), note("b.md")], Vec::new());
-        let layout = Layout::compute(&garden, 14.);
+        let layout = Layout::compute(&garden, 14., None);
         let (back, front) = (&layout.spots[0], &layout.spots[1]);
         assert_eq!(layout.hit(front.x, front.base, 14.), Some(1));
         // Up the stem, clear of the neighbour's tile.
@@ -2438,7 +3050,7 @@ mod tests {
             (0..20).map(|index| note(&format!("n{index}.md"))).collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
         let nudged = layout
             .spots
@@ -2455,7 +3067,7 @@ mod tests {
             assert!((spot.base - spot.cy).abs() <= dy * 0.5 + 0.01);
         }
         // The same garden lays out the same way.
-        let again = Layout::compute(&garden, 16.);
+        let again = Layout::compute(&garden, 16., None);
         assert!(
             layout
                 .spots
@@ -2476,39 +3088,135 @@ mod tests {
     }
 
     #[test]
-    fn a_beds_corners_are_pushed_out_but_stay_clear_of_its_neighbours() {
+    fn every_bed_stands_exactly_on_the_grid() {
+        // Beds of every shape, 1x1 included: slab corners, plant cells and the
+        // arrange grid are one lattice, so nothing sits a few pixels off a line.
         let garden = Garden::build(
-            (0..8)
-                .map(|index| note(&format!("a/n{index}.md")))
+            [1, 2, 3, 4, 8, 9, 30]
+                .iter()
+                .flat_map(|&count| {
+                    (0..count).map(move |index| note(&format!("f{count}/n{index}.md")))
+                })
                 .collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 16.);
-        let plot = &layout.plots[0];
-        let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
-        let [top, right, _, left] = plot.corners(dx, dy);
-        let ruled_top = plot.at(0., 0., dx, dy);
-        let ruled_right = plot.at(plot.cols as f32, 0., dx, dy);
-        let ruled_left = plot.at(0., plot.rows as f32, dx, dy);
-        // Out, never in, and by less than the gap between beds.
-        assert!(top.1 <= ruled_top.1);
-        assert!((0. ..=dx * 0.15 + 0.01).contains(&(right.0 - ruled_right.0)));
-        assert!((0. ..=dx * 0.15 + 0.01).contains(&(ruled_left.0 - left.0)));
+        for rem in [14., 16., 21.5] {
+            let layout = Layout::compute(&garden, rem, None);
+            let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+            for plot in &layout.plots {
+                let (cols, rows) = (plot.cols as i32, plot.rows as i32);
+                let on_grid = |(x, y): (f32, f32), u: i32, v: i32| {
+                    let want = (
+                        layout.shift.0 + (u - v) as f32 * dx,
+                        layout.shift.1 + (u + v) as f32 * dy,
+                    );
+                    (x - want.0).abs() < 1e-3 && (y - want.1).abs() < 1e-3
+                };
+                let (u, v) = plot.cell;
+                let [top, right, bottom, left] = plot.corners(dx, dy);
+                assert!(on_grid(top, u, v), "top corner off the grid at {rem}");
+                assert!(on_grid(right, u + cols, v), "right corner off the grid");
+                assert!(on_grid(bottom, u + cols, v + rows), "bottom off the grid");
+                assert!(on_grid(left, u, v + rows), "left corner off the grid");
+                // Every plant cell is a whole grid cell inside the slab.
+                for (col, row) in [(0, 0), (cols - 1, rows - 1)] {
+                    let cell = plot.cell_corners(col as usize, row as usize, dx, dy);
+                    assert!(on_grid(cell[0], u + col, v + row));
+                    assert!(on_grid(cell[2], u + col + 1, v + row + 1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn saved_cells_are_kept_and_a_clash_moves_to_the_nearest_free_cell() {
+        let notes = || {
+            ["a", "b", "c"]
+                .iter()
+                .flat_map(|folder| (0..4).map(move |k| note(&format!("{folder}/n{k}.md"))))
+                .collect::<Vec<_>>()
+        };
+        let mut garden = Garden::build(notes(), Vec::new());
+        garden.positions = BTreeMap::from([
+            ("a".to_owned(), (0, 0)),
+            ("b".to_owned(), (9, -9)),
+            // On top of `a`: it must give way, not overlap.
+            ("c".to_owned(), (0, 0)),
+        ]);
+        let layout = Layout::compute(&garden, 16., None);
+        let cells: Vec<Cell> = layout.plots.iter().map(|plot| plot.cell).collect();
+        assert_eq!(&cells[..2], &[(0, 0), (9, -9)], "saved beds stay put");
+        assert_ne!(cells[2], (0, 0), "the clashing bed moved");
+        assert!((0..3).all(|bed| layout.fits(bed, cells[bed])));
+        // The same arrangement lays out the same way, and a new folder never
+        // bumps a bed the user placed.
+        let again = Layout::compute(&garden, 16., None);
         assert!(
-            top != ruled_top,
-            "a bed that is a perfect rhombus is not a garden"
+            layout
+                .plots
+                .iter()
+                .zip(&again.plots)
+                .all(|(a, b)| a.cell == b.cell)
+        );
+        let mut more = notes();
+        more.push(note("0new/n.md"));
+        let mut grown = Garden::build(more, Vec::new());
+        grown.positions = garden.positions.clone();
+        let layout = Layout::compute(&grown, 16., None);
+        let kept: Vec<Cell> = ["a", "b"]
+            .iter()
+            .filter_map(|folder| {
+                let bed = grown.beds.iter().position(|bed| bed.folder == *folder)?;
+                Some(layout.plots[bed].cell)
+            })
+            .collect();
+        assert_eq!(kept, [(0, 0), (9, -9)]);
+    }
+
+    #[test]
+    fn a_bed_only_fits_cells_clear_of_the_others() {
+        let garden = Garden::build(
+            (0..8)
+                .map(|index| note(&format!("a/n{index}.md")))
+                .chain((0..8).map(|index| note(&format!("b/n{index}.md"))))
+                .collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 16., None);
+        let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
+        let other = layout.plots[1].cell;
+        assert!(!layout.fits(0, other), "not on top of another bed");
+        assert!(!layout.fits(0, (other.0 + 1, other.1)), "nor beside it");
+        assert!(layout.fits(0, (other.0 + 40, other.1 - 40)));
+        // Packed by hand: a tile of ground between two slabs is enough.
+        let width = layout.plots[1].cols as i32;
+        assert!(!layout.fits(0, (other.0 + width, other.1)), "touching");
+        assert!(
+            layout.fits(0, (other.0 + width + 1, other.1)),
+            "a tile apart"
+        );
+        assert!(
+            layout.fits(0, layout.plots[0].cell),
+            "its own cell is free to it"
+        );
+        // The pointer maps to tiles and back through the world's shift.
+        let (x, y) = layout.plots[0].at(0.5, 0.5, dx, dy);
+        let (u, v) = layout.tiles(x, y, dx, dy);
+        let cell = layout.plots[0].cell;
+        assert!(
+            (u - (cell.0 as f32 + 0.5)).abs() < 1e-3 && (v - (cell.1 as f32 + 0.5)).abs() < 1e-3
         );
     }
 
     #[test]
-    fn cell_markers_tile_the_warped_slab() {
+    fn cell_markers_tile_the_slab() {
         let garden = Garden::build(
             (0..6)
                 .map(|index| note(&format!("a/n{index}.md")))
                 .collect(),
             Vec::new(),
         );
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         let plot = &layout.plots[0];
         let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
         let slab = plot.corners(dx, dy);
@@ -2620,7 +3328,7 @@ mod tests {
             .flat_map(|folder| (0..4).map(move |index| note(&format!("{folder}/n{index}.md"))))
             .collect();
         let garden = Garden::build(notes, Vec::new());
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         assert_eq!(layout.plots.len(), 5);
         // Neither one row nor one column: the beds spread both ways.
         let spread = |at: fn(&Plot) -> f32| {
@@ -2648,7 +3356,7 @@ mod tests {
     fn the_welcome_garden_preview_fits_its_stage_with_real_beds_and_labels() {
         let preview = GardenPreview::demo();
         assert_eq!(preview.garden.plants.len(), 6);
-        let layout = Layout::compute(&preview.garden, 16.);
+        let layout = Layout::compute(&preview.garden, 16., None);
         let labels: Vec<(&str, usize)> = layout
             .labels
             .iter()
@@ -2680,7 +3388,7 @@ mod tests {
             .chain((0..3).map(|index| note(&format!("small/n{index}.md"))))
             .collect();
         let garden = Garden::build(notes, Vec::new());
-        let layout = Layout::compute(&garden, 16.);
+        let layout = Layout::compute(&garden, 16., None);
         for label in &layout.labels {
             let bottom = label.y + 16. * scale::X6;
             for spot in &layout.spots {

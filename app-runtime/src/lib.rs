@@ -7,6 +7,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod config;
+pub mod garden;
 // The web build has no log files and no file watcher (D-0058).
 #[cfg_attr(target_family = "wasm", path = "logging_web.rs")]
 mod logging;

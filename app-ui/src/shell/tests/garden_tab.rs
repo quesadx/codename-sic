@@ -86,7 +86,7 @@ fn the_garden_has_no_plumbing_plants() {
 }
 
 #[gpui_kit::test]
-fn the_garden_legend_folds_away_and_comes_back(cx: &mut TestAppContext) {
+fn the_garden_legend_starts_folded_and_opens_from_its_icon(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -96,29 +96,24 @@ fn the_garden_legend_folds_away_and_comes_back(cx: &mut TestAppContext) {
     .expect("open the garden");
     cx.run_until_parked();
 
+    let hidden = |shell: &Entity<Shell>, cx: &mut App| {
+        shell
+            .read(cx)
+            .garden_view()
+            .is_some_and(|view| view.legend_hidden)
+    };
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(
-            window.try_find("garden-legend").is_some(),
-            "the legend starts open"
-        );
+        assert!(hidden(&shell, cx), "the legend starts folded to its icon");
+        assert!(window.try_find("garden-legend-toggle").is_some());
         window.click("garden-legend-toggle", cx);
         window.render_frame(cx);
-        assert!(
-            shell
-                .read(cx)
-                .garden_view()
-                .is_some_and(|view| view.legend_hidden)
-        );
-        // Folded, the card is only its button; a press on it is not a click on a plant.
+        assert!(!hidden(&shell, cx), "the icon opens it");
+        // Open, the same icon folds it again; a press on the card is not a click
+        // on a plant.
         window.click("garden-legend-toggle", cx);
         window.render_frame(cx);
-        assert!(
-            shell
-                .read(cx)
-                .garden_view()
-                .is_some_and(|view| !view.legend_hidden)
-        );
+        assert!(hidden(&shell, cx));
         assert!(shell.read(cx).garden_selected());
     })
     .expect("garden legend");
@@ -154,4 +149,140 @@ fn plus_minus_and_zero_zoom_the_garden_within_limits(cx: &mut TestAppContext) {
         assert_eq!(shell.read(cx).zoom, 1.);
     })
     .expect("garden zoom");
+}
+
+#[gpui_kit::test]
+fn arranging_carries_a_bed_cell_by_cell_and_saves_where_it_lands(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    let rem = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            f32::from(window.rem_size())
+        })
+        .expect("first frame");
+    let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+    let view_of = |shell: &Entity<Shell>, cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, _, cx| {
+            let shell = shell.read(cx);
+            let view = shell.garden_view().expect("garden tab");
+            (
+                view.cells(),
+                view.refused(),
+                view.crowded(),
+                view.bed_point(0, rem),
+                view.bed_point(1, rem),
+            )
+        })
+        .expect("garden view")
+    };
+    let (start, _, crowded, first, second) = view_of(&shell, cx);
+    assert_eq!(start.len(), 2, "the root and `folder`");
+    assert!(!crowded);
+    let (first, second) = (first.expect("bed 0"), second.expect("bed 1"));
+
+    // Without arrange mode a press on a bed picks nothing up.
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, cx| {
+            assert!(!shell.garden_grab(first, rem, cx));
+        });
+    })
+    .expect("no grab");
+
+    // `m` arranges; a bed is carried onto the other and refused, then moved clear.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("m", cx);
+        shell.update(cx, |shell, cx| {
+            assert!(shell.garden_grab(first, rem, cx), "arranging picks it up");
+            shell.garden_carry(second, rem, cx);
+        });
+    })
+    .expect("carry onto the neighbour");
+    let (cells, refused, ..) = view_of(&shell, cx);
+    assert_eq!(cells, start, "a bed never enters a taken cell");
+    assert!(refused.is_some(), "the refused cell is marked");
+
+    let far = point(first.x + px(20. * dx), first.y + px(20. * dy));
+    cx.update_window(handle, |_, _, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.garden_carry(far, rem, cx);
+            assert!(shell.garden_drop(rem, cx));
+        });
+    })
+    .expect("carry clear and drop");
+    cx.run_until_parked();
+    let (cells, refused, crowded, ..) = view_of(&shell, cx);
+    assert_ne!(cells[0], start[0], "the bed moved");
+    assert_eq!(cells[1], start[1], "the other bed stayed");
+    assert!(refused.is_none() && !crowded);
+
+    // What is on disk is what is on screen, so a reload keeps the arrangement.
+    let saved = app_runtime::garden::load(temp.path());
+    assert_eq!(saved.get("").copied(), Some(cells[0]));
+    assert_eq!(saved.get("folder").copied(), Some(cells[1]));
+
+    // Escape steps back: first out of arranging, only then closes the garden.
+    cx.update_window(handle, |_, window, cx| {
+        window.press("escape", cx);
+        assert!(
+            shell.read(cx).garden_selected(),
+            "Escape ends arranging first"
+        );
+        assert!(
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| !view.arranging)
+        );
+        window.press("escape", cx);
+        assert!(!shell.read(cx).garden_selected());
+    })
+    .expect("escape");
+}
+
+#[gpui_kit::test]
+fn escape_puts_a_carried_bed_back(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let rem = f32::from(window.rem_size());
+        let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
+        window.press("m", cx);
+        let (before, grab) = {
+            let shell = shell.read(cx);
+            let view = shell.garden_view().expect("garden tab");
+            (view.cells(), view.bed_point(0, rem).expect("bed 0"))
+        };
+        shell.update(cx, |shell, cx| {
+            assert!(shell.garden_grab(grab, rem, cx));
+            let far = point(grab.x + px(20. * dx), grab.y + px(20. * dy));
+            shell.garden_carry(far, rem, cx);
+        });
+        let moved = shell.read(cx).garden_view().expect("garden tab").cells();
+        assert_ne!(moved, before, "the bed followed the pointer");
+        window.press("escape", cx);
+        let shell = shell.read(cx);
+        let view = shell.garden_view().expect("garden tab");
+        assert_eq!(view.cells(), before, "Escape drops it where it started");
+        assert!(view.arranging, "and stays arranging");
+    })
+    .expect("escape carry");
+    assert!(
+        app_runtime::garden::load(temp.path()).is_empty(),
+        "a cancelled move saves nothing"
+    );
 }
