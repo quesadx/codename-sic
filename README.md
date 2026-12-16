@@ -57,6 +57,14 @@ Prebuilt binaries come from the `ksic` Cachix cache. Accept the flake's cache wh
 the cache unless you are a trusted user (`trusted-users` in `nix.conf`), or you list
 `https://ksic.cachix.org` and its key from `flake.nix` under `substituters` yourself.
 
+Not on NixOS (Arch, CachyOS, Ubuntu...)? If the window fails with `Failed to create
+surface`, Nix cannot see your GPU driver. Wrap it with
+[nixGL](https://github.com/nix-community/nixGL) (`nixGLNvidia` for the proprietary NVIDIA driver):
+
+```sh
+nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic
+```
+
 From a clone:
 
 ```sh
