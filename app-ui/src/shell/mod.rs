@@ -536,6 +536,8 @@ pub struct Shell {
     menu_actions: std::cell::RefCell<Vec<MenuAction>>,
     /// The top-bar menu strip is revealed; false leaves only its trigger.
     menu_bar_open: bool,
+    /// A press on the client-decorated top bar is waiting to turn into a window move.
+    window_drag: bool,
     /// Every open tab in strip order: notes, views and project pages (D-0045).
     tabs: Vec<Tab>,
     /// The tab on the content surface; any kind.
@@ -1360,6 +1362,7 @@ impl Shell {
             menu_cursor: None,
             menu_actions: Default::default(),
             menu_bar_open: false,
+            window_drag: false,
             tabs,
             selected,
             active,

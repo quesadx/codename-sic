@@ -2,7 +2,8 @@
 
 use super::motion::{SETTLE_REMS, enter, overlay_enter};
 use super::*;
-use gpui_kit::MouseDownEvent;
+use crate::window_chrome;
+use gpui_kit::{MouseButton, MouseDownEvent, MouseMoveEvent};
 
 /// The top bar is one chrome bar high.
 const TOP_BAR_REMS: f32 = scale::BAR;
@@ -17,10 +18,11 @@ const MENU_HELP_REMS: f32 = scale::MENU_HELP;
 pub(super) const MENU_STRIP_REMS: f32 = scale::MENU_STRIP;
 
 impl Shell {
-    pub(super) fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn top_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = cx.theme().sidebar;
         let border = cx.theme().sidebar_border;
         let muted = cx.theme().muted_foreground;
+        let close = cx.listener(|this, _: &ClickEvent, window, cx| this.quit(window, cx));
         div()
             .id("top-bar")
             .test_support()
@@ -31,6 +33,20 @@ impl Shell {
             .bg(sidebar)
             .border_b_1()
             .border_color(border)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    window_chrome::drag_mouse_down(&mut this.window_drag, event, window, cx);
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.window_drag = false),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                window_chrome::drag_mouse_move(&mut this.window_drag, event, window, cx);
+            }))
+            .on_mouse_down_out(cx.listener(|this, _, _, _| this.window_drag = false))
             // Equal side regions keep the vault jump control at the window centre.
             .child(
                 div()
@@ -137,6 +153,7 @@ impl Shell {
                     .flex()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .items_center()
                     .justify_end()
                     .when_some(self.vault.as_ref(), |right, vault| {
@@ -152,7 +169,11 @@ impl Shell {
                                 .text_color(muted)
                                 .child(vault.name.clone()),
                         )
-                    }),
+                    })
+                    .when_some(
+                        window_chrome::window_controls(window, cx, close),
+                        |right, controls| right.child(controls),
+                    ),
             )
     }
 
@@ -712,6 +733,7 @@ fn top_menu_trigger(open: bool, cx: &mut Context<Shell>) -> AnyElement {
         .text_color(foreground)
         .when(open, move |cell| cell.bg(active))
         .when(!open, move |cell| cell.hover(move |cell| cell.bg(hover)))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(cx.listener(|this, _, _, cx| this.toggle_menu_bar(cx)))
         .child(if open {
             Icon::new(IconName::Close)
@@ -756,6 +778,7 @@ fn top_menu_button(
         .text_color(foreground)
         .when(open, move |cell| cell.bg(active))
         .when(!open, move |cell| cell.hover(move |cell| cell.bg(hover)))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
         .on_click(cx.listener(move |this, _, window, cx| {
             on_click(this, window, cx);
         }))

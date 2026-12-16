@@ -12,7 +12,9 @@ after a vault opens, replayable from Help); its polish pass (M36-002) is done, a
 fuller wood, a Legend, names under the beds). M35-010 finished the drawing inspector
 redesign, its animated hide/show and the right panel's width motion; M35-011 snapped the
 drawing inspector to the middle-left edge and flattened the toolbar and zoom/export bar
-into flush sectioned bars.
+into flush sectioned bars. M37-001 gives Linux windows app-drawn chrome: under
+client-side decorations the existing top bar and a matching setup bar carry drag and
+window controls (D-0063).
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
@@ -89,5 +91,6 @@ Every phase below is done. The task files are the evidence.
 | M33 | Math: formulas typeset in Live mode; one form to insert and edit them, as LaTeX or Word-style boxes with a gallery (D-0060) | 2026-12-15 |
 | M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export; M35-009 heavy-board spatial index/raster tiles and Excalidraw-level features (styles, text, arrow types, rotation, clipboard, export, properties panel) | 2026-12-15 |
 | M36 | First-run welcome guide: notes, capture, calendar and real garden stages, `welcome-seen` marker, Help replay | 2026-12-15 |
+| M37 | In-app window bar on client-side decorations for the workspace and setup windows (D-0063) | 2026-12-15 |
 
 Finished plans and spikes are in [archive/](archive/).

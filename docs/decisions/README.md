@@ -16,7 +16,7 @@ names the newer one.
 | [D-0007](0007-markdown-parsing.md) | Markdown and frontmatter parsing | accepted |
 | [D-0008](0008-sqlite-index.md) | SQLite index, migrations and FTS5 | accepted |
 | [D-0009](0009-cli.md) | CLI surface and dependencies | accepted |
-| [D-0010](0010-ui-shell-theme.md) | UI shell layout and theme baseline | accepted |
+| [D-0010](0010-ui-shell-theme.md) | UI shell layout and theme baseline | accepted; native title bar clause superseded by D-0063 |
 | [D-0011](0011-palette-matcher-keymap.md) | Palette matcher, licence exception and default keymap | accepted |
 | [D-0012](0012-live-preview.md) | Live-preview editing path | accepted; editor replaced by D-0035 |
 | [D-0013](0013-settings-keymap.md) | Minimal JSONC settings and keymap | accepted; amended by D-0048 |
@@ -69,3 +69,4 @@ names the newer one.
 | [D-0060](0060-math-rendering.md) | Math typeset with ratex-svg, edited in a pane-scoped form | accepted |
 | [D-0061](0061-png-export-image-dependency.md) | `image` as a direct `app-ui` dependency, for PNG export | accepted |
 | [D-0062](0062-drawing-format-additions.md) | Drawing format additions: styles, arrow types, text and rotation | accepted |
+| [D-0063](0063-in-app-window-bar.md) | In-app window bar on client-side decorations | accepted |

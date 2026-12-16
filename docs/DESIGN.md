@@ -84,7 +84,12 @@ so zoom scales the whole app.
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
-  the seam runs unbroken from edge to edge. There is no `ksic` wordmark in the
+  the seam runs unbroken from edge to edge. On Linux with client-side decorations the top
+  bar is also the window bar: empty bar drags and double-click zooms, and a trailing group
+  cut by a full-height hairline holds 32px square minimize, maximize/restore and close
+  cells (14px Lucide icons, muted to foreground on neutral hover/active fills), showing
+  only controls the compositor supports. Under server-side decorations the native title
+  bar stays and the app shows no window controls. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14.5rem
   live stage inside a hairline border. Four steps (notes, capture, calendar, garden)
@@ -295,7 +300,9 @@ so zoom scales the whole app.
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no
   vault and no vault-open error opens a separate 720×600 setup window instead of the
-  shell. A 248px brand panel in the popover fill holds the original ksic logo at
+  shell. With client-side decorations a 32px bar in the sidebar fill with a bottom hairline
+  sits above the panel and form, carrying drag and the same trailing controls; under
+  server-side decorations it is absent. A 248px brand panel in the popover fill holds the original ksic logo at
   128px at its top, the lowercase `ksic` wordmark and *A local-first workspace*, and
   one muted line at its foot: no account, no telemetry. The content pane starts on
   the brand panel's top line with one 14px title, one 14px sentence on what a vault

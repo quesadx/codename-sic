@@ -177,7 +177,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
-            .child(self.top_bar(cx))
+            .child(self.top_bar(window, cx))
             .child({
                 let body = div().flex_1().min_h_0().flex();
                 // Without a vault the window is the empty state alone; a

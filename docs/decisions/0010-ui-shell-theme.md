@@ -1,6 +1,6 @@
 # D-0010: UI shell layout and theme baseline
 
-- Status: accepted
+- Status: accepted; native title bar clause superseded by D-0063
 - Date: 2026-11-25
 - Task: M2-001
 

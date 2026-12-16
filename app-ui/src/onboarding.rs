@@ -6,6 +6,7 @@
 use std::path::PathBuf;
 
 use crate::shell::format::file_url;
+use crate::window_chrome;
 use app_runtime::AppPaths;
 use gpui_kit::PathPromptOptions;
 use gpui_kit::base::Disableable;
@@ -14,8 +15,8 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Sizable};
 use gpui_kit::{
     AnyElement, AppContext, ClickEvent, Context, Entity, HighlightStyle, Hsla, IntoElement,
-    ParentElement, Render, Role, Styled, StyledText, Subscription, TestSupportExt, Window, div,
-    img, prelude::*, px, relative, rems,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Render, Role, Styled, StyledText,
+    Subscription, TestSupportExt, Window, div, img, prelude::*, px, relative, rems,
 };
 
 /// Called with the canonical vault root once the user has chosen one.
@@ -42,6 +43,8 @@ pub struct Onboarding {
     paths: AppPaths,
     /// None once the vault is chosen; the caller owns what happens next.
     on_open: Option<OnOpen>,
+    /// A press on the client-decorated window bar is waiting to move the window.
+    window_drag: bool,
     /// Kept so replacing the input removes its observers.
     _events: Vec<Subscription>,
 }
@@ -82,6 +85,7 @@ impl Onboarding {
             config_message,
             paths,
             on_open: Some(Box::new(on_open)),
+            window_drag: false,
             _events: events,
         }
     }
@@ -210,7 +214,45 @@ impl Onboarding {
         }
     }
 
-    fn surface(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn window_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !window_chrome::client_decorated(window) {
+            return None;
+        }
+        let theme = cx.theme();
+        let close = cx.listener(|_, _: &ClickEvent, _, cx| cx.quit());
+        Some(
+            div()
+                .id("onboarding-window-bar")
+                .test_support()
+                .flex()
+                .items_center()
+                .justify_end()
+                .h(rems(crate::scale::BAR))
+                .flex_shrink_0()
+                .bg(theme.sidebar)
+                .border_b_1()
+                .border_color(theme.sidebar_border)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                        window_chrome::drag_mouse_down(&mut this.window_drag, event, window, cx);
+                    }),
+                )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.window_drag = false),
+                )
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                    window_chrome::drag_mouse_move(&mut this.window_drag, event, window, cx);
+                }))
+                .on_mouse_down_out(cx.listener(|this, _, _, _| this.window_drag = false))
+                .children(window_chrome::window_controls(window, cx, close))
+                .into_any_element(),
+        )
+    }
+
+    fn surface(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bar = self.window_bar(window, cx);
         let theme = cx.theme();
         let foreground = theme.foreground;
         let muted = theme.muted_foreground;
@@ -424,61 +466,77 @@ impl Onboarding {
             .aria_label("Set up a vault")
             .size_full()
             .flex()
+            .flex_col()
             .overflow_hidden()
             .bg(theme.background)
             .text_sm()
             .text_color(foreground)
+            .when_some(bar, |root, bar| root.child(bar))
             .child(
                 div()
-                    .id("onboarding-mark")
-                    .test_support()
-                    .flex_shrink_0()
-                    .w(px(crate::scale::SIDEBAR_PX))
-                    .h_full()
                     .flex()
-                    .flex_col()
-                    .justify_between()
-                    .p_7()
-                    .bg(theme.popover)
-                    .border_r_1()
-                    .border_color(theme.border)
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(
                         div()
+                            .id("onboarding-mark")
+                            .test_support()
+                            .flex_shrink_0()
+                            .w(px(crate::scale::SIDEBAR_PX))
+                            .h_full()
                             .flex()
                             .flex_col()
-                            .gap_4()
-                            .child(
-                                img("branding/ksic-original.png").size(px(crate::scale::LOGO_PX)),
-                            )
+                            .justify_between()
+                            .p_7()
+                            .bg(theme.popover)
+                            .border_r_1()
+                            .border_color(theme.border)
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap_1()
-                                    .child(div().text_sm().text_color(foreground).child("ksic"))
+                                    .gap_4()
+                                    .child(
+                                        img("branding/ksic-original.png")
+                                            .size(px(crate::scale::LOGO_PX)),
+                                    )
                                     .child(
                                         div()
-                                            .text_xs()
-                                            .text_color(muted)
-                                            .child("A local-first workspace"),
+                                            .flex()
+                                            .flex_col()
+                                            .gap_1()
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .text_color(foreground)
+                                                    .child("ksic"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(muted)
+                                                    .child("A local-first workspace"),
+                                            ),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .line_height(relative(1.5))
+                                    .text_color(muted)
+                                    .child("No account, no telemetry."),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .line_height(relative(1.5))
-                            .text_color(muted)
-                            .child("No account, no telemetry."),
-                    ),
+                    .child(pane),
             )
-            .child(pane)
     }
 }
 
 impl Render for Onboarding {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.surface(cx)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.surface(window, cx)
     }
 }
 
@@ -659,6 +717,40 @@ mod tests {
         );
         assert!(!parent.path().join("a").exists());
         assert!(chosen.borrow().is_none());
+    }
+
+    #[gpui_kit::test]
+    fn client_decorated_setup_window_draws_its_own_bar(cx: &mut TestAppContext) {
+        let (handle, _, _, _, _app) = open(cx);
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("onboarding-window-bar").is_none());
+        })
+        .expect("render server-decorated setup window");
+        cx.simulate_window_decorations_change(
+            handle,
+            gpui_kit::Decorations::Client {
+                tiling: gpui_kit::Tiling::default(),
+            },
+        );
+
+        cx.update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let bar = window.find("onboarding-window-bar").bounds();
+            let root = window.find("onboarding-root").bounds();
+            let close = window.find("window-close").bounds();
+            assert_eq!(bar.top(), root.top());
+            assert_eq!(bar.size.height, px(crate::scale::BAR_PX));
+            assert_eq!(close.right(), bar.right(), "close is flush with the edge");
+            assert_eq!(close.size.height, bar.size.height - px(1.));
+            assert_eq!(
+                window.find("onboarding-mark").bounds().top(),
+                bar.bottom(),
+                "the setup content starts under its bar"
+            );
+        })
+        .expect("render client-decorated setup window");
     }
 
     #[gpui_kit::test]

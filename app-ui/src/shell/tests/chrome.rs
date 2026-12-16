@@ -180,6 +180,115 @@ fn the_top_menu_cells_snap_to_the_bar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn linux_windows_request_an_app_drawn_window_bar(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        #[cfg(target_os = "linux")]
+        {
+            assert!(matches!(
+                crate::workspace_options(None, cx).window_decorations,
+                Some(gpui_kit::WindowDecorations::Client)
+            ));
+            assert!(matches!(
+                crate::onboarding_options(cx).window_decorations,
+                Some(gpui_kit::WindowDecorations::Client)
+            ));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn server_decorations_leave_the_native_window_controls_alone(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("window-controls").is_none());
+    })
+    .expect("render server-decorated top bar");
+}
+
+#[gpui_kit::test]
+fn client_decorated_top_bar_owns_the_window_controls(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let jump_before = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("top-bar-jump").bounds().center().x
+        })
+        .expect("measure the jump control");
+    cx.simulate_window_decorations_change(
+        handle,
+        gpui_kit::Decorations::Client {
+            tiling: gpui_kit::Tiling::default(),
+        },
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let bar = window.find("top-bar").bounds();
+        let controls = window.find("window-controls").bounds();
+        let minimize = window.find("window-minimize").bounds();
+        let maximize = window.find("window-maximize").bounds();
+        let close = window.find("window-close").bounds();
+        let cell = px(scale::BAR * f32::from(window.rem_size()));
+        for (name, cell_bounds) in [
+            ("minimize", minimize),
+            ("maximize", maximize),
+            ("close", close),
+        ] {
+            assert_eq!(cell_bounds.size.width, cell, "{name} cell width");
+            assert_eq!(cell_bounds.top(), bar.top(), "{name} fills the bar top");
+            assert_eq!(
+                cell_bounds.size.height,
+                bar.size.height - px(1.),
+                "{name} fills the bar down to the hairline"
+            );
+        }
+        assert_eq!(
+            minimize.left(),
+            controls.left() + px(1.),
+            "minimize leads the group after its hairline"
+        );
+        assert_eq!(maximize.left(), minimize.right());
+        assert_eq!(close.left(), maximize.right());
+        assert_eq!(close.right(), bar.right(), "close is flush with the edge");
+        assert_eq!(
+            window.find("top-bar-jump").bounds().center().x,
+            jump_before,
+            "the trailing controls keep the jump control centred"
+        );
+    })
+    .expect("render client-decorated top bar");
+}
+
+#[gpui_kit::test]
+fn window_close_with_unsaved_changes_opens_the_quit_prompt(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+    cx.simulate_window_decorations_change(
+        handle,
+        gpui_kit::Decorations::Client {
+            tiling: gpui_kit::Tiling::default(),
+        },
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("window-close", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).quit_prompt_open);
+        assert!(window.try_find("quit-prompt").is_some());
+    })
+    .expect("close a dirty workspace");
+}
+
+#[gpui_kit::test]
 fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

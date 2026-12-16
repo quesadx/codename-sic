@@ -12,6 +12,7 @@ mod shell;
 mod theme;
 #[cfg(target_family = "wasm")]
 pub mod web;
+mod window_chrome;
 
 use std::path::PathBuf;
 
@@ -399,6 +400,8 @@ fn workspace_options(saved: Option<WindowBounds>, cx: &mut App) -> WindowOptions
             ..Default::default()
         }),
         app_id: Some("ksic".into()),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui_kit::WindowDecorations::Client),
         ..Default::default()
     }
 }
@@ -472,6 +475,8 @@ fn onboarding_options(cx: &mut App) -> WindowOptions {
             ..Default::default()
         }),
         app_id: Some("ksic".into()),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui_kit::WindowDecorations::Client),
         ..Default::default()
     }
 }
