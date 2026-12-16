@@ -2,8 +2,7 @@
 //!
 //! One component serves every date input. The model is plain data so its keys and
 //! choices are unit-tested without a window; the shell owns the one open picker and a
-//! `DateTarget` says what a choice writes. The event form is the second target; M15-010 adds
-//! the capture prompt.
+//! `DateTarget` says what a choice writes: today only the event form's date.
 
 use jiff::ToSpan;
 use jiff::civil::Date;
@@ -14,8 +13,6 @@ use super::*;
 /// What a chosen date is written to.
 #[derive(Clone)]
 pub(super) enum DateTarget {
-    /// One task's `📅` due date.
-    TaskDue(DuePrompt),
     /// The date field of the open event form.
     EventDate,
 }
@@ -288,7 +285,6 @@ impl Shell {
                     return;
                 };
                 match target {
-                    DateTarget::TaskDue(prompt) => self.write_task_due(&prompt, date, window, cx),
                     DateTarget::EventDate => self.apply_event_date(date, window, cx),
                 }
             }
@@ -522,16 +518,7 @@ mod tests {
     const TODAY: Date = Date::constant(2026, 12, 11);
 
     fn picker(current: Option<Date>) -> DatePicker {
-        DatePicker::new(
-            DateTarget::TaskDue(DuePrompt {
-                path: "a.md".to_owned(),
-                start: 0,
-                title: "task".to_owned(),
-            }),
-            "Due date",
-            current,
-            TODAY,
-        )
+        DatePicker::new(DateTarget::EventDate, "Date", current, TODAY)
     }
 
     #[test]

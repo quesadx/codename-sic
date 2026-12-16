@@ -11,7 +11,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     ];
     let mut collapsed = BTreeSet::new();
 
-    let rows = tree_rows(&folders, &notes, &[], &collapsed, &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &collapsed);
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
@@ -36,7 +36,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     );
 
     collapsed.insert("a".to_owned());
-    let rows = tree_rows(&folders, &notes, &[], &collapsed, &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &collapsed);
     let visible: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
@@ -53,7 +53,7 @@ fn tree_rows_list_a_marker_named_note_like_any_other() {
     let folders = vec!["p".to_owned()];
     let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
 
-    let rows = tree_rows(&folders, &notes, &[], &BTreeSet::new(), &BTreeMap::new());
+    let rows = tree_rows(&folders, &notes, &[], &BTreeSet::new());
     let paths: Vec<&str> = rows
         .iter()
         .filter_map(|row| match row {
@@ -646,10 +646,8 @@ fn top_bar_file_menu_creates_a_note(cx: &mut TestAppContext) {
                 "New note…",
                 "New drawing…",
                 "New folder…",
-                "New project…",
                 "New note from template…",
                 "Open daily note",
-                "Capture task or event…",
                 "Save",
                 "Rename note…",
                 "Move note to trash",
@@ -1125,7 +1123,7 @@ fn a_stale_index_row_for_plumbing_is_dropped_on_rescan() {
 fn an_unreadable_vault_file_warns_and_is_left_alone(cx: &mut TestAppContext) {
     let vault = tempfile::tempdir().expect("temp vault");
     let config = tempfile::tempdir().expect("temp config");
-    let broken = r#"{"inbox": "Todo.md", "#;
+    let broken = r#"{"daily_folder": "Journal", "#;
     write(&vault.path().join(".ksic/settings.json"), broken);
     write(&vault.path().join("note.md"), "# Note\n");
     let (_, shell) = open_shell_with_app_paths(vault.path(), config.path(), cx);
@@ -1140,7 +1138,7 @@ fn an_unreadable_vault_file_warns_and_is_left_alone(cx: &mut TestAppContext) {
         "{}",
         notice.message
     );
-    assert_eq!(cx.update(|cx| shell.read(cx).inbox.clone()), "Inbox.md");
+    assert_eq!(cx.update(|cx| shell.read(cx).daily_folder.clone()), "Daily");
     assert_eq!(
         fs::read_to_string(vault.path().join(".ksic/settings.json")).expect("settings"),
         broken

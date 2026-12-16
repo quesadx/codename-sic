@@ -11,7 +11,6 @@ pub(crate) const X3: f32 = 0.75;
 pub(crate) const X4: f32 = 1.0;
 pub(crate) const X5: f32 = 1.25;
 pub(crate) const X6: f32 = 1.5;
-pub(crate) const X7: f32 = 1.75;
 pub(crate) const X8: f32 = 2.0;
 pub(crate) const X10: f32 = 2.5;
 pub(crate) const X12: f32 = 3.0;
@@ -118,7 +117,6 @@ mod tests {
             X4,
             X5,
             X6,
-            X7,
             X8,
             X10,
             X12,

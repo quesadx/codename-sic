@@ -1,12 +1,10 @@
-//! The Home tab (D-0045): what now? Today, the Inbox triage card, recent projects,
-//! recent notes and a quiet link to the Garden. No pinning: recency is enough.
+//! The Home tab (D-0045): what now? Today's events, recent notes and a quiet link to
+//! the Garden. No pinning: recency is enough.
 
 use super::*;
 
 /// Rows each Home section lists before pointing at the full view.
 const HOME_ROWS: usize = 8;
-/// Recent projects Home lists.
-const HOME_PROJECTS: usize = 4;
 
 /// The `limit` most recently edited notes, newest first.
 // shortcut: one stat per note on each Home entry, off the UI thread; upgrade to the
@@ -41,11 +39,7 @@ impl Shell {
             return;
         }
         self.open_home_tab();
-        self.task_message = None;
         window.focus(&self.focus, cx);
-        // Tasks and projects come from one pass; the calendar and the recent notes
-        // have their own reads.
-        self.load_projects(window, cx);
         self.load_calendar(window, cx);
         self.load_recent_notes(window, cx);
         cx.notify();
@@ -73,39 +67,6 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    /// Open undated tasks from the vault inbox: the triage queue.
-    fn inbox_tasks(&self) -> Vec<usize> {
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return Vec::new();
-        };
-        tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, task)| {
-                task.status == TaskStatus::Todo.as_str()
-                    && task_day(task).is_none()
-                    && task.path == self.inbox
-            })
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    /// Open tasks due today or earlier.
-    fn today_tasks(&self, today: &str) -> Vec<usize> {
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return Vec::new();
-        };
-        tasks
-            .iter()
-            .enumerate()
-            .filter(|(_, task)| {
-                task.status == TaskStatus::Todo.as_str()
-                    && task_day(task).is_some_and(|due| due <= today)
-            })
-            .map(|(index, _)| index)
-            .collect()
     }
 
     /// A section: a muted heading with its count, then its rows.
@@ -139,7 +100,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// "n more in Tasks": the quiet end of a capped list.
+    /// "n more events": the quiet end of a capped list.
     fn home_more(
         id: &'static str,
         text: String,
@@ -270,10 +231,8 @@ impl Shell {
     pub(super) fn home_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let danger = theme.danger_foreground;
         let hover = theme.list_hover;
         let today_date = jiff::ZonedDateTime::now().date();
-        let today = today_date.to_string();
         let width = self.main_measure(window).min(scale::NOTE_MEASURE);
         let mut column = div()
             .id("home-column")
@@ -297,37 +256,16 @@ impl Shell {
                     .child(today_date.strftime("%A %-d %B").to_string()),
             );
 
-        // Today: events first, then tasks due today or overdue.
+        // Today: the day's events.
         let events: Vec<&crate::calendar_view::CalendarItem> = match &self.calendar_data {
             CalendarLoad::Loaded(data) => data.events_on(today_date).collect(),
             _ => Vec::new(),
         };
-        let due = self.today_tasks(&today);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (position, item) in events.iter().take(HOME_ROWS).enumerate() {
             rows.push(self.home_event_row(position, item, today_date, width, cx));
         }
-        let room = HOME_ROWS.saturating_sub(rows.len());
-        let shown_tasks = due.len().min(room);
-        for &index in due.iter().take(shown_tasks) {
-            let stacked = self.task_row_stacked(index, width);
-            rows.push(self.task_item_row(index, stacked, cx));
-        }
-        let total = events.len() + due.len();
-        // Each "more" link counts its own kind and opens the surface that lists it.
-        if due.len() > shown_tasks {
-            rows.push(Self::home_more(
-                "home-today-more",
-                format!("{} more in Tasks", due.len() - shown_tasks),
-                muted,
-                hover,
-                cx,
-                |this, window, cx| {
-                    this.show_tasks(window, cx);
-                    this.set_task_filter(TaskFilter::Today, cx);
-                },
-            ));
-        }
+        let total = events.len();
         if events.len() > HOME_ROWS {
             rows.push(Self::home_more(
                 "home-events-more",
@@ -341,17 +279,17 @@ impl Shell {
                 },
             ));
         }
-        if let (true, TaskList::Error(error)) = (rows.is_empty(), &self.tasks) {
+        if let (true, CalendarLoad::Error(error)) = (rows.is_empty(), &self.calendar_data) {
             rows.push(sidebar_error(
                 "home-today-error",
                 error.clone(),
                 cx,
-                |this, window, cx| this.load_tasks(window, cx),
+                |this, window, cx| this.load_calendar(window, cx),
             ));
         } else if rows.is_empty() {
-            let label = match &self.tasks {
-                TaskList::Loading => "Loading tasks…".to_owned(),
-                _ => "Nothing due today".to_owned(),
+            let label = match &self.calendar_data {
+                CalendarLoad::Loading => "Loading calendar…".to_owned(),
+                _ => "Nothing today".to_owned(),
             };
             rows.push(
                 div()
@@ -369,7 +307,7 @@ impl Shell {
         let count = if total == 0 {
             String::new()
         } else {
-            count_label(total, "item")
+            count_label(total, "event")
         };
         column = column.child(Self::home_section(
             "home-today",
@@ -378,82 +316,6 @@ impl Shell {
             rows,
             muted,
         ));
-
-        // Inbox: the triage queue, with a date button on each row.
-        let inbox = self.inbox_tasks();
-        if !inbox.is_empty() {
-            let mut rows: Vec<AnyElement> = Vec::new();
-            for &index in inbox.iter().take(HOME_ROWS) {
-                let date = Button::new(format!("inbox-date-{index}"))
-                    .flex_none()
-                    .small()
-                    .ghost()
-                    .icon(Icon::default().path("icons/calendar.svg"))
-                    .accessibility_label("Set due date")
-                    .tooltip("Set due date")
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        this.open_due_prompt(index, window, cx);
-                    }))
-                    .into_any_element();
-                let stacked = self.task_row_stacked(index, width - scale::X8);
-                rows.push(self.task_item_row_with(index, stacked, Some(date), cx));
-            }
-            if inbox.len() > HOME_ROWS {
-                rows.push(Self::home_more(
-                    "home-inbox-more",
-                    format!("{} more in Inbox", inbox.len() - HOME_ROWS),
-                    muted,
-                    hover,
-                    cx,
-                    |this, window, cx| {
-                        let inbox = this.inbox.clone();
-                        this.open_vault_note(&inbox, window, cx);
-                    },
-                ));
-            }
-            column = column.child(Self::home_section(
-                "home-inbox",
-                "Inbox",
-                count_label(inbox.len(), "task"),
-                rows,
-                muted,
-            ));
-        }
-
-        // Recent projects, most recently touched first.
-        if let ProjectState::Loaded(projects) = &self.projects {
-            let mut rows = Vec::new();
-            for &slot in self
-                .visible_projects(None)
-                .iter()
-                .filter(|&&slot| projects.get(slot).is_some_and(|project| !project.missing))
-                .take(HOME_PROJECTS)
-            {
-                let Some(project) = projects.get(slot) else {
-                    continue;
-                };
-                let folder = project.folder.clone();
-                rows.push(Self::home_link_row(
-                    format!("home-project-{}", rows.len()),
-                    project.title.clone(),
-                    project.folder.clone(),
-                    hover,
-                    muted,
-                    move |this, window, cx| this.open_project_folder(&folder, window, cx),
-                    cx,
-                ));
-            }
-            if !rows.is_empty() {
-                column = column.child(Self::home_section(
-                    "home-projects",
-                    "Recent projects",
-                    String::new(),
-                    rows,
-                    muted,
-                ));
-            }
-        }
 
         // Recent notes.
         if !self.home_recent.is_empty() {
@@ -515,19 +377,6 @@ impl Shell {
             );
         }
 
-        if let Some(message) = self.task_message.clone() {
-            column = column.child(
-                div()
-                    .id("home-message")
-                    .test_support()
-                    .aria_label(message.clone())
-                    .px_3()
-                    .text_xs()
-                    .text_color(danger)
-                    .child(message),
-            );
-        }
-
         // The Garden's one entry besides the palette.
         column = column.child(
             div()
@@ -557,22 +406,6 @@ impl Shell {
             .map(|area| self.scroll_area(area, "home"))
             .child(column)
             .into_any_element()
-    }
-
-    /// Whether a task row's metadata no longer fits beside its title on `width` rems.
-    fn task_row_stacked(&self, index: usize, width: f32) -> bool {
-        let TaskList::Loaded(tasks) = &self.tasks else {
-            return false;
-        };
-        let Some(task) = tasks.get(index) else {
-            return false;
-        };
-        let date = task_date_text(task, &today());
-        let meta = item_row_meta(
-            &task_context_text(task, self.task_project_title(index), &self.inbox),
-            &date,
-        );
-        item_row_stacked(&task.title, &meta, width)
     }
 }
 

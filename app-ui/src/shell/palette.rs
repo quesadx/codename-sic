@@ -1,10 +1,31 @@
-//! Quick switcher, search, capture and command palettes.
+//! Quick switcher, search and command palettes.
 
 use super::motion::{SETTLE_REMS, overlay_enter};
 use super::*;
 use gpui_kit::component::kbd::Kbd;
 
 impl Shell {
+    /// Every command, plus the ones the note or drawing in front adds.
+    pub(super) fn command_list(&self) -> Vec<(&'static str, CommandId)> {
+        let mut commands = COMMANDS.to_vec();
+        if self.active_tab().is_some() && !self.view_selected() {
+            commands.extend(NOTE_COMMANDS);
+            if self.active_tab().is_some_and(|tab| !tab.preview) {
+                commands.push(("Insert math block", CommandId::InsertMath));
+            }
+            // The "changed on disk" bar's two buttons, so a conflict needs no pointer.
+            if self.active_tab().is_some_and(|tab| tab.conflict) {
+                commands.push(("Reload note from disk", CommandId::ReloadFromDisk));
+                commands.push(("Overwrite file on disk", CommandId::OverwriteDisk));
+            }
+        }
+        if self.drawing_selected() {
+            commands.push(("Toggle drawing properties", CommandId::ToggleDrawingProps));
+            commands.push(("Export drawing as PNG", CommandId::ExportDrawingPng));
+        }
+        commands
+    }
+
     pub(super) fn open_palette(
         &mut self,
         mode: PaletteMode,
@@ -16,13 +37,9 @@ impl Shell {
         // A search still in flight for the palette this replaces must not land here.
         self.search_load_id = self.search_load_id.wrapping_add(1);
         match mode {
-            PaletteMode::Capture => self.capture_message = None,
             PaletteMode::NewNote
             | PaletteMode::NewDrawing
             | PaletteMode::NewFolder
-            | PaletteMode::NewProject
-            | PaletteMode::UseFolder
-            | PaletteMode::ProjectDescription
             | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self.entry_message = None,
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self.ics_message = None,
@@ -31,12 +48,6 @@ impl Shell {
         let ranked = match (mode, &self.vault) {
             (PaletteMode::Notes, Some(vault)) => {
                 vault.notes.iter().take(PALETTE_ROWS).cloned().collect()
-            }
-            (PaletteMode::Repos, _) => {
-                // The native picker stays reachable for a repository elsewhere.
-                let mut repos = self.repo_choices();
-                repos.push(OTHER_REPOSITORY.to_owned());
-                repos
             }
             (PaletteMode::Templates, _) => self.template_choices(),
             _ => Vec::new(),
@@ -57,7 +68,6 @@ impl Shell {
             status: None,
             return_to_editor,
             target: None,
-            hint: None,
             template: None,
         });
         cx.notify();
@@ -306,45 +316,12 @@ impl Shell {
                 self.focus_shell_while_note_loads(window, cx);
             }
             PaletteMode::Commands => {
-                let commands: Vec<(&str, CommandId)> = self
-                    .command_list()
-                    .into_iter()
-                    .chain(self.task_commands())
-                    .collect();
+                let commands = self.command_list();
                 let Some((_, command)) = commands.get(index.row).copied() else {
                     return;
                 };
                 match command {
                     CommandId::Notes => self.open_palette(PaletteMode::Notes, window, cx),
-                    CommandId::Tasks => {
-                        self.close_palette(window, cx);
-                        self.show_tasks(window, cx);
-                    }
-                    CommandId::TaskToday
-                    | CommandId::TaskUpcoming
-                    | CommandId::TaskOverdue
-                    | CommandId::TaskNoDate
-                    | CommandId::TaskDone => {
-                        let filter = match command {
-                            CommandId::TaskUpcoming => TaskFilter::Upcoming,
-                            CommandId::TaskOverdue => TaskFilter::Overdue,
-                            CommandId::TaskNoDate => TaskFilter::NoDate,
-                            CommandId::TaskDone => TaskFilter::Done,
-                            _ => TaskFilter::Today,
-                        };
-                        self.close_palette(window, cx);
-                        self.show_tasks(window, cx);
-                        self.set_task_filter(filter, cx);
-                    }
-                    CommandId::GroupByProject => {
-                        self.close_palette(window, cx);
-                        self.show_tasks(window, cx);
-                        self.set_task_grouping(TaskGrouping::Project, cx);
-                    }
-                    CommandId::Ungroup => {
-                        self.close_palette(window, cx);
-                        self.show_tasks_flat(window, cx);
-                    }
                     CommandId::Home => {
                         self.close_palette(window, cx);
                         self.show_home(window, cx);
@@ -361,10 +338,6 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.show_calendar(window, cx);
                     }
-                    CommandId::Projects => {
-                        self.close_palette(window, cx);
-                        self.show_projects(window, cx);
-                    }
                     CommandId::Garden => {
                         self.close_palette(window, cx);
                         self.show_garden(window, cx);
@@ -380,78 +353,6 @@ impl Shell {
                         self.export_drawing_png(cx);
                     }
                     CommandId::NewFolder => self.open_palette(PaletteMode::NewFolder, window, cx),
-                    CommandId::NewProject => self.open_palette(PaletteMode::NewProject, window, cx),
-                    CommandId::UseFolder => self.open_palette(PaletteMode::UseFolder, window, cx),
-                    CommandId::ProjectNewNote => {
-                        let folder = self
-                            .open_project_ref()
-                            .map(|project| project.folder.clone());
-                        if let Some(folder) = folder {
-                            self.open_palette(PaletteMode::NewNote, window, cx);
-                            if let Some(palette) = &mut self.palette {
-                                palette.target = Some(folder);
-                            }
-                        }
-                    }
-                    CommandId::ProjectNewTask => self.open_capture_prompt(window, cx),
-                    CommandId::ProjectNewEvent => {
-                        self.close_palette(window, cx);
-                        if let Some(folder) = self.project_folder().map(str::to_owned) {
-                            self.new_project_event(folder, window, cx);
-                        }
-                    }
-                    CommandId::ProjectDescription => {
-                        // The prompt is a palette too, so this one has to close first
-                        // or the open check refuses the switch.
-                        self.close_palette(window, cx);
-                        let folder = self
-                            .open_project_ref()
-                            .map(|project| (project.folder.clone(), project.description.clone()));
-                        if let Some((folder, description)) = folder {
-                            self.open_entry_prompt(
-                                PaletteMode::ProjectDescription,
-                                Some(folder),
-                                description,
-                                window,
-                                cx,
-                            );
-                        }
-                    }
-                    CommandId::RemoveProject => {
-                        self.close_palette(window, cx);
-                        if let Some(folder) = self
-                            .open_project_ref()
-                            .map(|project| project.folder.clone())
-                        {
-                            self.open_remove_project_prompt(&folder, window, cx);
-                        }
-                    }
-                    CommandId::LinkRepository | CommandId::ChangeRepository => {
-                        self.close_palette(window, cx);
-                        self.link_repository(window, cx);
-                    }
-                    CommandId::SetReposRoot => {
-                        self.close_palette(window, cx);
-                        self.pick_repos_root(window, cx);
-                    }
-                    CommandId::RemoveRepository => {
-                        self.close_palette(window, cx);
-                        self.remove_repository(window, cx);
-                    }
-                    CommandId::SetDueDate => {
-                        self.close_palette(window, cx);
-                        if let Some(index) = self.task_action_index() {
-                            self.open_due_prompt(index, window, cx);
-                        }
-                    }
-                    CommandId::ClearDueDate => {
-                        self.close_palette(window, cx);
-                        if let Some(index) = self.task_action_index() {
-                            self.clear_task_due(index, window, cx);
-                        }
-                    }
-                    CommandId::CaptureTask => self.open_capture_prompt(window, cx),
-                    CommandId::OpenInbox => self.open_inbox(window, cx),
                     CommandId::OpenDailyNote => self.open_daily_note(window, cx),
                     CommandId::NewFromTemplate => self.new_from_template(window, cx),
                     CommandId::NewEvent => {
@@ -573,17 +474,6 @@ impl Shell {
                     palette.template = Some(path);
                 }
             }
-            PaletteMode::Repos => {
-                let Some(path) = path else {
-                    return;
-                };
-                self.close_palette(window, cx);
-                if path == OTHER_REPOSITORY {
-                    self.pick_repository(window, cx);
-                } else {
-                    self.set_project_repo(Some(path.into()), window, cx);
-                }
-            }
             PaletteMode::Search => {
                 // Enter while the new query has no rows yet must not close the palette.
                 let Some(hit) = hit else {
@@ -612,22 +502,6 @@ impl Shell {
                 let name = state.read(cx).query(cx).to_string();
                 self.create_folder(&name, target.as_deref(), window, cx);
             }
-            PaletteMode::NewProject => {
-                let name = state.read(cx).query(cx).to_string();
-                self.create_project(&name, window, cx);
-            }
-            PaletteMode::UseFolder => {
-                let folder = state.read(cx).query(cx).to_string();
-                self.use_folder_as_project(&folder, window, cx);
-            }
-            PaletteMode::ProjectDescription => {
-                let text = state.read(cx).query(cx).to_string();
-                let Some(folder) = target else {
-                    self.close_palette(window, cx);
-                    return;
-                };
-                self.set_project_description(&folder, &text, window, cx);
-            }
             PaletteMode::MoveEntry => {
                 let dest = state.read(cx).query(cx).to_string();
                 let Some(from) = target else {
@@ -643,10 +517,6 @@ impl Shell {
                     return;
                 };
                 self.rename_entry(&from, &name, window, cx);
-            }
-            PaletteMode::Capture => {
-                let title = state.read(cx).query(cx).to_string();
-                self.capture_task(&title, target.as_deref(), window, cx);
             }
             PaletteMode::ImportIcs => {
                 let path = state.read(cx).query(cx).to_string();
@@ -784,7 +654,6 @@ impl Shell {
                 .items(
                     self.command_list()
                         .into_iter()
-                        .chain(self.task_commands())
                         .map(|(label, id)| command_item(label, id)),
                 ),
             PaletteMode::Templates => Command::new(&palette.state)
@@ -793,16 +662,6 @@ impl Shell {
                     CommandItem::new().label(super::tree::display_name(
                         path.rsplit('/').next().unwrap_or(path),
                     ))
-                })),
-            PaletteMode::Repos => Command::new(&palette.state)
-                .placeholder("Link a repository")
-                .items(palette.ranked.iter().map(|path| {
-                    let name = if path == OTHER_REPOSITORY {
-                        "Choose another folder…".to_owned()
-                    } else {
-                        path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
-                    };
-                    CommandItem::new().label(name)
                 })),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {
@@ -825,21 +684,6 @@ impl Shell {
                 };
                 prompt_command(&palette.state, placeholder, "Create folder")
             }
-            PaletteMode::NewProject => prompt_command(
-                &palette.state,
-                "Project name - optionally mon,wed 10:00-11:30 until 2027-05-30",
-                "Create project",
-            ),
-            PaletteMode::UseFolder => prompt_command(
-                &palette.state,
-                "Folder path - inside this vault",
-                "Use folder as project",
-            ),
-            PaletteMode::ProjectDescription => prompt_command(
-                &palette.state,
-                "Description - empty clears it",
-                "Save description",
-            ),
             PaletteMode::MoveEntry => {
                 let placeholder = match &palette.target {
                     Some(path) => format!("Folder path - empty moves {path} to the vault root"),
@@ -853,28 +697,6 @@ impl Shell {
                     None => "New name".to_owned(),
                 };
                 prompt_command(&palette.state, placeholder, "Rename")
-            }
-            PaletteMode::Capture => {
-                let name = note_name(palette.target.as_deref().unwrap_or(&self.inbox));
-                // The preview under the prompt follows every keystroke. A timed line is an
-                // event and goes to the calendar, not to the note.
-                let input = palette.state.read(cx).query(cx).to_string();
-                let timed = app_core::capture::parse(&input, jiff::ZonedDateTime::now().date())
-                    .time
-                    .is_some();
-                let action = if timed {
-                    "Add event".to_owned()
-                } else {
-                    format!("Add to {name}")
-                };
-                prompt_command(
-                    &palette.state,
-                    format!("Task or event - added to {name}"),
-                    action,
-                )
-                .on_query(move |_, _, cx| {
-                    let _ = on_query.update(cx, |_, cx| cx.notify());
-                })
             }
             PaletteMode::ImportIcs => prompt_command(
                 &palette.state,
@@ -899,27 +721,11 @@ impl Shell {
             PaletteMode::NewNote
             | PaletteMode::NewDrawing
             | PaletteMode::NewFolder
-            | PaletteMode::NewProject
-            | PaletteMode::UseFolder
-            | PaletteMode::ProjectDescription
             | PaletteMode::MoveEntry
             | PaletteMode::RenameNote => self
                 .entry_message
                 .clone()
                 .map(|message| ("new-note-message", message, NoticeTone::Danger)),
-            PaletteMode::Capture => match self.capture_message.clone() {
-                Some(message) => Some(("capture-message", message, NoticeTone::Danger)),
-                None => {
-                    let input = palette.state.read(cx).query(cx).to_string();
-                    let preview = capture_preview(&input, jiff::ZonedDateTime::now().date());
-                    let line = [preview, palette.hint.clone()]
-                        .into_iter()
-                        .flatten()
-                        .collect::<Vec<_>>()
-                        .join(" - ");
-                    (!line.is_empty()).then_some(("capture-preview", line, NoticeTone::Info))
-                }
-            },
             PaletteMode::ImportIcs | PaletteMode::ExportIcs => self
                 .ics_message
                 .clone()
@@ -980,7 +786,7 @@ impl Shell {
     }
 }
 
-/// A palette that confirms one typed value: new note, capture or an ICS path.
+/// A palette that confirms one typed value: new note or an ICS path.
 fn prompt_command(
     state: &Entity<CommandState>,
     placeholder: impl Into<SharedString>,
@@ -998,12 +804,7 @@ fn command_action(id: CommandId) -> Option<Box<dyn Action>> {
         CommandId::Notes => Box::new(OpenNotes),
         CommandId::SearchNotes => Box::new(OpenSearch),
         CommandId::NewNote => Box::new(NewNote),
-        CommandId::CaptureTask => Box::new(QuickCapture),
         CommandId::Calendar => Box::new(ToggleCalendar),
-        CommandId::Tasks => Box::new(ToggleTasks),
-        // ctrl-g flips the grouping inside Tasks; the id predates the name.
-        CommandId::GroupByProject | CommandId::Ungroup => Box::new(ToggleAgenda),
-        CommandId::Projects => Box::new(ToggleProjects),
         CommandId::OpenInNewTab => Box::new(OpenInNewTab),
         CommandId::ToggleSource => Box::new(ToggleSource),
         CommandId::OpenDailyNote => Box::new(OpenDailyNote),

@@ -4,6 +4,16 @@ use super::motion::ENTER;
 use super::*;
 
 impl Shell {
+    /// The width in rems the main area has: the window less the rail and any sidebar.
+    pub(super) fn main_measure(&self, window: &Window) -> f32 {
+        let rem = f32::from(window.rem_size());
+        let mut width = f32::from(window.viewport_size().width) / rem - scale::BAR;
+        if self.layout.sidebar {
+            width -= self.sidebar_width;
+        }
+        width
+    }
+
     pub(super) fn editor_font_in(
         &mut self,
         _: &EditorFontIn,

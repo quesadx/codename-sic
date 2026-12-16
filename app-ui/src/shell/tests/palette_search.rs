@@ -264,12 +264,12 @@ fn command_palette_reloads_notes(cx: &mut TestAppContext) {
                 "New note",
                 "New drawing",
                 "New folder",
-                "New project",
-                "Use folder as project",
-                "Capture task or event",
-                "Open inbox",
+                "New calendar event",
+                "Go to calendar",
+                "Go to garden",
+                "Toggle backlinks, outline and events",
                 // The palette shows the rows that fit; later commands follow.
-                "New calendar event"
+                "Open in new tab"
             ]
         );
         shell.update(cx, |shell, cx| {
@@ -311,17 +311,17 @@ fn command_palette_switches_mode_and_quits(cx: &mut TestAppContext) {
             if let Some(palette) = &shell.palette {
                 palette
                     .state
-                    .update(cx, |state, cx| state.set_query("capture", window, cx));
+                    .update(cx, |state, cx| state.set_query("new note", window, cx));
             }
         });
         window.render_frame(cx);
         window.press("enter", cx);
     })
-    .expect("open capture");
+    .expect("open new note");
     cx.run_until_parked();
 
     let mode = cx.update(|cx| shell.read(cx).palette.as_ref().map(|palette| palette.mode));
-    assert_eq!(mode, Some(PaletteMode::Capture));
+    assert_eq!(mode, Some(PaletteMode::NewNote));
 
     cx.update_window(handle, |_, window, cx| {
         window.press("escape", cx);

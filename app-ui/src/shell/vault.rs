@@ -59,12 +59,10 @@ impl Shell {
         };
         let root = opened.vault.root().to_path_buf();
         let saved = self.app_paths.as_ref().map(|paths| paths.save_vault(&root));
-        // shortcut: only the inbox follows a vault switch; its keymap and theme apply
-        // from the next launch, upgrade when bindings can be rebound at runtime.
+        // shortcut: the vault's keymap and theme apply from the next launch, upgrade
+        // when bindings can be rebound at runtime.
         let config = vault_config(self.app_paths.as_ref(), Some(&root));
-        self.inbox = config.settings.inbox;
         self.daily_folder = config.settings.daily_folder;
-        self.repos_root = config.settings.repos_root;
         self.apply_editor_font_size(config.settings.editor_font_size, window, cx);
         self.garden_time = config.settings.garden_time;
         self.garden_daylight = config.settings.garden_daylight;
@@ -78,7 +76,6 @@ impl Shell {
             notes: opened.notes,
             drawings: opened.drawings,
             folders: opened.folders,
-            repos: opened.repos,
             selected: None,
         });
         self.index_path = self.app_paths.as_ref().map(|paths| paths.index_path(&root));
@@ -88,8 +85,6 @@ impl Shell {
         self.pending_replace = None;
         self.load_seq = self.load_seq.wrapping_add(1);
         let workspace = Workspace::load(&root);
-        self.task_filter = workspace.task_filter;
-        self.task_grouping = workspace.task_grouping;
         self.collapsed = workspace
             .collapsed
             .iter()
@@ -112,20 +107,10 @@ impl Shell {
         self.selected = restored.selected;
         self.active = restored.active;
         self.sync_selection();
-        // Drop the old vault's rows; the bumped ids invalidate project, task and
-        // calendar loads still in flight for the previous vault.
-        self.task_load_id = self.task_load_id.wrapping_add(1);
-        self.tasks = TaskList::Loading;
-        self.task_message = None;
-        self.task_visible.clear();
-        self.task_groups.clear();
-        self.task_owners.clear();
-        self.project_message = None;
-        self.project_load_id = self.project_load_id.wrapping_add(1);
-        self.projects = ProjectState::Loading;
+        // Drop the old vault's rows; the bumped ids invalidate calendar and Garden
+        // loads still in flight for the previous vault.
         self.calendar_load_id = self.calendar_load_id.wrapping_add(1);
         self.calendar_data = CalendarLoad::Loading;
-        self.repo_message = None;
         self.garden_load_id = self.garden_load_id.wrapping_add(1);
         self.calendar_editor = None;
         self.home_recent.clear();

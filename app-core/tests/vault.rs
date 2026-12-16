@@ -113,7 +113,7 @@ fn only_the_root_calendar_folder_is_plumbing() {
 }
 
 #[test]
-fn repos_are_listed_but_the_walk_still_descends_into_them() {
+fn the_walk_descends_into_repositories() {
     let (_temp, vault) = fixture();
     let root = vault.root().to_path_buf();
     // A `.git` file (worktree or submodule) counts like a directory; the root never does.
@@ -123,7 +123,6 @@ fn repos_are_listed_but_the_walk_still_descends_into_them() {
     write_file(&root.join("wt/.git"), "gitdir: ../elsewhere");
 
     let entries = vault.list_entries().unwrap();
-    assert_eq!(entries.repos, ["code/app", "wt"]);
     assert!(
         entries
             .notes

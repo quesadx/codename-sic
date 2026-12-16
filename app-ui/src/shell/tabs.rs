@@ -11,13 +11,8 @@ impl Tab {
             Self::Home => TabEntry::View(ViewEntry::Home),
             Self::Calendar(_) => TabEntry::View(ViewEntry::Calendar),
             Self::Garden(_) => TabEntry::View(ViewEntry::Garden),
-            Self::Tasks(_) => TabEntry::View(ViewEntry::Tasks),
             Self::Drawing(drawing) => TabEntry::View(ViewEntry::Drawing {
                 path: drawing.path.clone(),
-            }),
-            Self::Projects => TabEntry::View(ViewEntry::Projects),
-            Self::Project(page) => TabEntry::View(ViewEntry::Project {
-                folder: page.folder.clone(),
             }),
         })
     }
@@ -37,8 +32,7 @@ impl Tab {
     }
 }
 
-/// Which tabs a lookup may name: a view kind is a singleton, a project page is one
-/// per marker, a note one per path.
+/// Which tabs a lookup may name: a view kind is a singleton, a note one per path.
 impl Shell {
     pub(super) fn note(&self, index: usize) -> Option<&NoteView> {
         self.tabs.get(index)?.as_note()
@@ -71,7 +65,7 @@ impl Shell {
             .map(|(index, _)| index)
     }
 
-    /// A view or project page, not a note, is on the content surface.
+    /// A view, not a note, is on the content surface.
     pub(super) fn view_selected(&self) -> bool {
         self.selected
             .and_then(|index| self.tabs.get(index))
@@ -154,90 +148,6 @@ impl Shell {
             .is_some_and(|index| self.garden_index() == Some(index))
     }
 
-    pub(super) fn tasks_index(&self) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|tab| matches!(tab, Tab::Tasks(_)))
-    }
-
-    /// The Tasks tab's state, selected or not.
-    pub(super) fn tasks_view(&self) -> Option<&TasksView> {
-        self.tabs.iter().find_map(|tab| match tab {
-            Tab::Tasks(view) => Some(view),
-            _ => None,
-        })
-    }
-
-    pub(super) fn tasks_view_mut(&mut self) -> Option<&mut TasksView> {
-        self.tabs.iter_mut().find_map(|tab| match tab {
-            Tab::Tasks(view) => Some(view),
-            _ => None,
-        })
-    }
-
-    /// The Tasks tab is on the content surface.
-    pub(super) fn tasks_selected(&self) -> bool {
-        self.selected
-            .is_some_and(|index| self.tasks_index() == Some(index))
-    }
-
-    /// The Tasks tab is on the content surface and the sidebar is not asking for a
-    /// lens of its own, so the Tasks keys, status and rail cell apply. Like the
-    /// calendar, a lens picked while a view is open takes the keys and the status.
-    pub(super) fn tasks_surface(&self) -> bool {
-        self.tasks_selected()
-    }
-
-    pub(super) fn project_index(&self, folder: &str) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|tab| matches!(tab, Tab::Project(page) if page.folder == folder))
-    }
-
-    pub(super) fn projects_index(&self) -> Option<usize> {
-        self.tabs
-            .iter()
-            .position(|tab| matches!(tab, Tab::Projects))
-    }
-
-    pub(super) fn projects_selected(&self) -> bool {
-        self.selected
-            .and_then(|index| self.tabs.get(index))
-            .is_some_and(|tab| matches!(tab, Tab::Projects))
-    }
-
-    /// The Projects list is on the content surface and no lens is asking for the
-    /// keys, like the Tasks view.
-    pub(super) fn projects_surface(&self) -> bool {
-        self.projects_selected()
-    }
-
-    /// A project hub is on the content surface and owns the keys.
-    pub(super) fn hub_surface(&self) -> bool {
-        self.selected_project().is_some()
-    }
-
-    /// The folder of the project hub on the content surface.
-    pub(super) fn selected_project(&self) -> Option<&str> {
-        match self.tabs.get(self.selected?)? {
-            Tab::Project(page) => Some(&page.folder),
-            _ => None,
-        }
-    }
-
-    /// The folder of the project the hub code acts on: the selected page, else the
-    /// last page opened. Pane keys, capture and the sidebar keep reading a page that
-    /// a note tab is hiding.
-    pub(super) fn project_folder(&self) -> Option<&str> {
-        self.selected_project().or_else(|| {
-            self.tabs.iter().rev().find_map(|tab| match tab {
-                Tab::Project(page) => Some(page.folder.as_str()),
-                _ => None,
-            })
-        })
-    }
-
-    /// Select a tab without loading anything; the caller owns pane, loads and focus.
     pub(super) fn select_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
@@ -271,44 +181,6 @@ impl Shell {
             Some(index) => index,
             None => {
                 self.tabs.push(Tab::Garden(GardenView::default()));
-                self.tabs.len() - 1
-            }
-        };
-        self.select_tab(index);
-    }
-
-    /// Find or open the Tasks tab and select it.
-    pub(super) fn open_tasks_tab(&mut self) {
-        let index = match self.tasks_index() {
-            Some(index) => index,
-            None => {
-                self.tabs.push(Tab::Tasks(TasksView::default()));
-                self.tabs.len() - 1
-            }
-        };
-        self.select_tab(index);
-    }
-
-    /// Find or open the hub tab for a project folder and select it.
-    pub(super) fn open_project_tab(&mut self, folder: &str) {
-        let index = match self.project_index(folder) {
-            Some(index) => index,
-            None => {
-                self.tabs.push(Tab::Project(ProjectTab {
-                    folder: folder.to_owned(),
-                }));
-                self.tabs.len() - 1
-            }
-        };
-        self.select_tab(index);
-    }
-
-    /// Find or open the Projects list tab and select it.
-    pub(super) fn open_projects_tab(&mut self) {
-        let index = match self.projects_index() {
-            Some(index) => index,
-            None => {
-                self.tabs.push(Tab::Projects);
                 self.tabs.len() - 1
             }
         };
@@ -427,14 +299,7 @@ impl Shell {
             match &tab.body {
                 // Match the visible buffer, not `saved`: a dirty tab may have
                 // moved the hit, and a saved offset can be past its end.
-                NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query)
-                    .map(|offset| {
-                        // A task needle's anchor is not part of the text the caret marks.
-                        offset
-                            + query
-                                .strip_prefix(TASK_CARET_ANCHOR)
-                                .map_or(0, |_| TASK_CARET_ANCHOR.len())
-                    }),
+                NoteBody::Loaded { editor, .. } => match_offset(editor.read(cx).text(), &query),
                 // The caret waits for this note's background read to finish.
                 NoteBody::Loading => return false,
                 NoteBody::Error(_) => None,
@@ -475,13 +340,7 @@ impl Shell {
             Some(Tab::Home) => self.show_home(window, cx),
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
-            Some(Tab::Tasks(_)) => self.show_tasks(window, cx),
             Some(Tab::Drawing(_)) => self.show_drawing(index, window, cx),
-            Some(Tab::Projects) => self.show_projects(window, cx),
-            Some(Tab::Project(page)) => {
-                let folder = page.folder.clone();
-                self.show_project_view(&folder, window, cx);
-            }
         }
     }
 
@@ -762,7 +621,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// Close a view or project page tab. When it was selected the surface returns
+    /// Close a view tab. When it was selected the surface returns
     /// to the note you are in, else to the nearest tab.
     pub(super) fn close_view_tab(
         &mut self,
@@ -872,7 +731,6 @@ impl Shell {
         self.sync_selection();
         self.save_workspace();
         self.load_replace(pending.tab, window, cx);
-        self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
     }
 
@@ -904,15 +762,9 @@ impl Shell {
             Tab::Home => Some(("Home".to_owned(), "view:home".to_owned())),
             Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
-            Tab::Tasks(_) => Some(("Tasks".to_owned(), "view:tasks".to_owned())),
-            Tab::Projects => Some(("Projects".to_owned(), "view:projects".to_owned())),
             Tab::Drawing(drawing) => Some((
                 display_name(drawing.path.rsplit('/').next().unwrap_or(&drawing.path)).to_owned(),
                 format!("drawing:{}", drawing.path),
-            )),
-            Tab::Project(page) => Some((
-                self.project_title(&page.folder),
-                format!("view:project:{}", page.folder),
             )),
         }
     }
@@ -931,35 +783,6 @@ impl Shell {
         let mut parts: Vec<String> = open.into_iter().chain(vault).collect();
         parts.push("ksic".to_owned());
         parts.join(" - ")
-    }
-
-    /// A project page's title: the loaded project's, else its folder name.
-    pub(super) fn project_title(&self, folder: &str) -> String {
-        if let ProjectState::Loaded(projects) = &self.projects
-            && let Some(project) = projects.by_folder(folder)
-        {
-            return project.title.clone();
-        }
-        folder.rsplit('/').next().unwrap_or(folder).to_owned()
-    }
-
-    /// Bring a project page back to the content surface.
-    pub(super) fn show_project_view(
-        &mut self,
-        folder: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.project_index(folder).is_none() || self.calendar_editor.is_some() {
-            return;
-        }
-        self.open_project_tab(folder);
-        // The page may have been hidden while a note changed its tasks; refresh the
-        // combined project/task pass like any pane entry.
-        self.load_projects(window, cx);
-        self.load_calendar(window, cx);
-        window.focus(&self.focus, cx);
-        cx.notify();
     }
 
     pub(super) fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

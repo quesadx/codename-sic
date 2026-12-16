@@ -9,16 +9,10 @@ impl Render for Shell {
         self.refresh_word_counts(cx);
         self.reveal_caret(window, cx);
         self.settle_drawing(window, cx);
-        // Today, Upcoming and Overdue follow the clock: the first frame after midnight
-        // lists the new day, while Home's own lists already recompute per render.
         let title = self.title_text();
         if self.window_title != title {
             window.set_window_title(&title);
             self.window_title = title;
-        }
-        let day = today();
-        if self.tasks_day.as_deref() != Some(day.as_str()) {
-            self.rebuild_task_view();
         }
         let background = cx.theme().background;
         let foreground = cx.theme().foreground;
@@ -62,11 +56,6 @@ impl Render for Shell {
                     }
                     return;
                 }
-                if this.tasks_surface() {
-                    let shift = event.keystroke.modifiers.shift;
-                    this.tasks_key(&event.keystroke.key, shift, window, cx);
-                    return;
-                }
                 // Home has no keys of its own; they must not move the hidden tree.
                 if this.home_selected() {
                     return;
@@ -97,34 +86,6 @@ impl Render for Shell {
                     // not also type into that title.
                     if event.keystroke.key == "n" {
                         cx.stop_propagation();
-                    }
-                    return;
-                }
-                if this.projects_surface() {
-                    this.projects_key(&event.keystroke.key, window, cx);
-                    return;
-                }
-                if this.hub_surface() {
-                    match event.keystroke.key.as_str() {
-                        "escape" => this.close_project(window, cx),
-                        "enter" => this.open_project_task(window, cx),
-                        "space" => {
-                            if this.project_task_indices().contains(&this.task_selected) {
-                                let index = this.task_selected;
-                                this.toggle_task(index, window, cx);
-                            }
-                        }
-                        key if key.eq_ignore_ascii_case("d") => {
-                            if this.project_task_indices().contains(&this.task_selected) {
-                                let index = this.task_selected;
-                                if event.keystroke.modifiers.shift {
-                                    this.clear_task_due(index, window, cx);
-                                } else {
-                                    this.open_due_prompt(index, window, cx);
-                                }
-                            }
-                        }
-                        key => this.move_project_task_selection(key, cx),
                     }
                     return;
                 }
@@ -173,11 +134,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::previous_tab))
             .on_action(cx.listener(Self::toggle_preview))
             .on_action(cx.listener(Self::toggle_source))
-            .on_action(cx.listener(Self::toggle_tasks))
-            .on_action(cx.listener(Self::toggle_agenda))
-            .on_action(cx.listener(Self::toggle_projects))
             .on_action(cx.listener(Self::toggle_calendar))
-            .on_action(cx.listener(Self::quick_capture))
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             .on_action(|_: &ToggleFullScreen, window, _| window.toggle_fullscreen())
             .child(self.top_bar(window, cx))

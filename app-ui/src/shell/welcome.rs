@@ -1,4 +1,4 @@
-//! The first-run welcome guide: four short steps with live, clickable stages
+//! The first-run welcome guide: three short steps with live, clickable stages
 //! built from the app's own primitives. Nothing here writes to the vault.
 // shortcut: the stages mirror the panes with shared tokens and primitives instead
 // of extracting production pane widgets; upgrade if those become shared components.
@@ -9,9 +9,7 @@ use garden::{GardenPreview, PlantColors};
 use gpui_kit::{HighlightStyle, StyledText};
 use std::cell::Cell;
 
-const STEP_COUNT: usize = 4;
-const WELCOME_TASK: &str = "Call mom fri !high";
-const WELCOME_EVENT: &str = "Exam fri 14:00-16:00";
+const STEP_COUNT: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NoteMode {
@@ -43,39 +41,19 @@ struct WelcomeGuide {
     shell: WeakEntity<Shell>,
     step: usize,
     note_mode: NoteMode,
-    capture: Entity<InputState>,
-    capture_done: bool,
     calendar_day: jiff::civil::Date,
     garden: GardenPreview,
-    _events: Vec<Subscription>,
 }
 
 impl WelcomeGuide {
-    fn new(shell: WeakEntity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let capture = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Task or event - added to Week 3")
-                .default_value(WELCOME_TASK)
-        });
-        let events =
-            vec![
-                cx.subscribe_in(&capture, window, |guide, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        guide.capture_done = false;
-                        cx.notify();
-                    }
-                }),
-            ];
+    fn new(shell: WeakEntity<Shell>, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle(),
             shell,
             step: 0,
             note_mode: NoteMode::Live,
-            capture,
-            capture_done: false,
             calendar_day: jiff::ZonedDateTime::now().date(),
             garden: GardenPreview::demo(),
-            _events: events,
         }
     }
 
@@ -110,12 +88,8 @@ impl WelcomeGuide {
         }
     }
 
-    /// Enter from the dialog: advance unless the capture demo has focus, and
-    /// return whether the dialog should close.
-    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.capture.focus_handle(cx).is_focused(window) {
-            return false;
-        }
+    /// Enter from the dialog: advance, and return whether the dialog should close.
+    fn enter(&mut self, cx: &mut Context<Self>) -> bool {
         if self.last() {
             self.mark_seen(cx);
             true
@@ -126,13 +100,6 @@ impl WelcomeGuide {
         }
     }
 
-    fn set_capture(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.capture
-            .update(cx, |input, cx| input.set_value(text, window, cx));
-        self.capture_done = false;
-        cx.notify();
-    }
-
     fn copy(&self) -> (&'static str, &'static str) {
         match self.step {
             0 => (
@@ -140,12 +107,8 @@ impl WelcomeGuide {
                 "Plain Markdown notes in this vault, with Live, Source and Reading.",
             ),
             1 => (
-                "Capture",
-                "Capture a task or event in one line. A time makes it an event.",
-            ),
-            2 => (
                 "Calendar",
-                "Events are plain .ics files in calendar/, with due tasks by day.",
+                "Events are plain .ics files in calendar/, and each can link to a note.",
             ),
             _ => (
                 "Garden",
@@ -201,8 +164,7 @@ impl WelcomeGuide {
         let foreground = cx.theme().foreground;
         let stage = match self.step {
             0 => self.notes_stage(cx),
-            1 => self.capture_stage(cx),
-            2 => self.calendar_stage(cx),
+            1 => self.calendar_stage(cx),
             _ => self.garden_stage(window, cx),
         };
         div()
@@ -388,200 +350,6 @@ impl WelcomeGuide {
             .size_full()
             .child(tab_strip)
             .child(body)
-            .into_any_element()
-    }
-
-    fn capture_stage(&self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme();
-        let muted = theme.muted_foreground;
-        let border = theme.border;
-        let active = theme.accent;
-        let active_foreground = theme.accent_foreground;
-        let today = jiff::ZonedDateTime::now().date();
-        let text = self.capture.read(cx).value().to_string();
-        let preview = super::tasks::capture_preview(&text, today)
-            .unwrap_or_else(|| "Type a task or event".to_owned());
-        let capture = app_core::capture::parse(&text, today);
-        let empty = capture.title.trim().is_empty();
-        let is_event = capture.time.is_some();
-        let action = if is_event {
-            "Add event".to_owned()
-        } else {
-            "Add to Week 3".to_owned()
-        };
-
-        let example_button = |id: &'static str, label: &'static str, text: &'static str| {
-            Button::new(id)
-                .label(label)
-                .ghost()
-                .small()
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_capture(text, window, cx);
-                }))
-        };
-
-        let prompt = div()
-            .flex_none()
-            .px_3()
-            .border_b_1()
-            .border_color(border)
-            .child(
-                Input::new(&self.capture)
-                    .id("welcome-capture-input")
-                    .aria_label("Capture task or event")
-                    .appearance(false)
-                    .p_0()
-                    .text_sm()
-                    .prefix(Icon::new(IconName::Search).text_color(muted)),
-            );
-
-        let panel = div()
-            .w_full()
-            .bg(theme.popover)
-            .text_color(theme.popover_foreground)
-            .border_1()
-            .border_color(border)
-            .child(prompt)
-            .child(
-                div().p_1().child(
-                    div()
-                        .id("welcome-capture-action")
-                        .test_support()
-                        .aria_label(action.clone())
-                        .flex()
-                        .items_center()
-                        .w_full()
-                        .min_h(rems(scale::BAR))
-                        .px_2()
-                        .py_1()
-                        .bg(active)
-                        .text_color(active_foreground)
-                        .text_sm()
-                        .child(action),
-                ),
-            )
-            .child(
-                div().border_t_1().border_color(border).px_3().py_2().child(
-                    div()
-                        .id("welcome-capture-preview")
-                        .test_support()
-                        .aria_label(preview.clone())
-                        .text_xs()
-                        .text_color(muted)
-                        .child(preview),
-                ),
-            );
-
-        let marker: AnyElement = if is_event {
-            let time = capture
-                .time
-                .as_ref()
-                .map(|time| time.start.strftime("%H:%M").to_string())
-                .unwrap_or_default();
-            div()
-                .flex_none()
-                .text_xs()
-                .text_color(muted)
-                .child(time)
-                .into_any_element()
-        } else {
-            div()
-                .id("welcome-capture-toggle")
-                .role(Role::Button)
-                .test_support()
-                .aria_label(if self.capture_done {
-                    "Mark demo task open"
-                } else {
-                    "Mark demo task done"
-                })
-                .flex_none()
-                .text_xs()
-                .text_color(muted)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.capture_done = !this.capture_done;
-                    cx.notify();
-                }))
-                .child(if self.capture_done { "[x]" } else { "[ ]" })
-                .into_any_element()
-        };
-        let due = capture
-            .due
-            .map(|due| rows::dated_short_date(&due.to_string(), &today.to_string()))
-            .unwrap_or_default();
-        let meta = [
-            Some(due).filter(|due| !due.is_empty()),
-            capture
-                .priority
-                .filter(|_| !is_event)
-                .map(|priority| priority.as_str().to_owned()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" - ");
-
-        let result = if empty {
-            div()
-                .flex()
-                .items_center()
-                .h(rems(scale::ROW))
-                .px_3()
-                .text_xs()
-                .text_color(muted)
-                .child("The captured item appears here")
-                .into_any_element()
-        } else {
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .h(rems(scale::ROW))
-                .px_3()
-                .text_sm()
-                .child(marker)
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_1()
-                        .truncate()
-                        .when(self.capture_done && !is_event, move |title| {
-                            title.text_color(muted)
-                        })
-                        .child(capture.title.clone()),
-                )
-                .when(!meta.is_empty(), |row| {
-                    row.child(div().flex_none().text_xs().text_color(muted).child(meta))
-                })
-                .into_any_element()
-        };
-
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .gap_2()
-            .p_3()
-            .child(panel)
-            .child(
-                div()
-                    .id("welcome-capture-examples")
-                    .test_support()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child(example_button(
-                        "welcome-example-task",
-                        "Try a task",
-                        WELCOME_TASK,
-                    ))
-                    .child(example_button(
-                        "welcome-example-event",
-                        "Try an event",
-                        WELCOME_EVENT,
-                    )),
-            )
-            .child(result)
             .into_any_element()
     }
 
@@ -883,7 +651,7 @@ impl Shell {
 
     pub(super) fn open_welcome(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
-        let guide = cx.new(|cx| WelcomeGuide::new(weak, window, cx));
+        let guide = cx.new(|cx| WelcomeGuide::new(weak, cx));
         let guide_weak = guide.downgrade();
         let guide_clone = guide.clone();
         let shell_close = cx.entity().downgrade();
@@ -906,9 +674,9 @@ impl Shell {
                 .title("Welcome to ksic")
                 .close_button(false)
                 .child(guide_clone.clone())
-                .on_ok(move |_, window, cx| {
+                .on_ok(move |_, _, cx| {
                     guide_weak
-                        .update(cx, |guide, cx| guide.enter(window, cx))
+                        .update(cx, |guide, cx| guide.enter(cx))
                         .unwrap_or(true)
                 })
                 .on_close(move |_, _, cx| {

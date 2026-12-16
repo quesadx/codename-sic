@@ -342,208 +342,6 @@ fn calendar_pane_is_reachable_from_the_toolbar(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn calendar_week_columns_list_due_tasks_beside_events(cx: &mut TestAppContext) {
-    let (temp, today) = calendar_task_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.click("calendar-week", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("calendar-week-grid").is_some());
-        assert_eq!(
-            window.find(format!("calendar-task-{today}-0")).label(),
-            Some("[ ] today task")
-        );
-    })
-    .expect("week view lists due tasks");
-}
-
-#[gpui_kit::test]
-fn calendar_day_list_orders_tasks_events_and_toggles(cx: &mut TestAppContext) {
-    let (temp, today) = calendar_task_fixture();
-    let tasks = temp.path().join("tasks.md");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let task = window.find("calendar-day-task-0").bounds().origin.y;
-        let all_day = window.find("calendar-day-event-0").bounds().origin.y;
-        let timed = window.find("calendar-day-event-1").bounds().origin.y;
-        assert!(
-            task < all_day && all_day < timed,
-            "open tasks, all-day, then timed: {task:?} {all_day:?} {timed:?}"
-        );
-        assert_eq!(
-            window.find("calendar-day-task-0").label(),
-            Some("[ ] today task - tasks")
-        );
-        assert_eq!(
-            window.find("calendar-day-event-0").label(),
-            Some("Release day")
-        );
-        assert_eq!(
-            window.find("calendar-day-event-1").label(),
-            Some("09:00 Standup")
-        );
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("2 open tasks"), "{header:?}");
-        assert!(header.contains("2 events"), "{header:?}");
-        // The month cell lists the events first, then a due task, and counts the rest.
-        assert_eq!(
-            window.find(format!("calendar-task-{today}-0")).label(),
-            Some("[ ] today task")
-        );
-        assert!(
-            window
-                .try_find(format!("calendar-task-{today}-1"))
-                .is_none(),
-            "a cell lists three items, not four"
-        );
-        assert_eq!(
-            window.find(format!("calendar-more-{today}")).label(),
-            Some("+1 more")
-        );
-        window.click("calendar-day-task-toggle-0", cx);
-    })
-    .expect("day list and marker");
-    cx.run_until_parked();
-
-    assert!(
-        fs::read_to_string(&tasks)
-            .expect("tasks")
-            .contains("- [x] today task"),
-        "the marker toggled the source note"
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(
-            window.try_find("calendar").is_some(),
-            "the marker must not open the note"
-        );
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("1 open task"), "{header:?}");
-        // The refresh re-sorted the open task to the first slot.
-        assert_eq!(
-            window.find("calendar-day-task-0").label(),
-            Some("[ ] second task - tasks")
-        );
-        window.click("calendar-day-task-0", cx);
-    })
-    .expect("row opens the source note");
-    cx.run_until_parked();
-
-    assert_eq!(
-        cx.update(|cx| active_path(shell.read(cx))),
-        Some("tasks.md".to_owned())
-    );
-    assert!(!cx.update(|cx| shell.read(cx).view_active()));
-}
-
-#[gpui_kit::test]
-fn calendar_day_task_menu_toggles_without_leaving_the_calendar(cx: &mut TestAppContext) {
-    let (temp, _) = calendar_task_fixture();
-    let tasks = temp.path().join("tasks.md");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.right_click("calendar-day-task-0", cx);
-    })
-    .expect("day task menu");
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        // The same task offers the same actions in the Day list as in Tasks.
-        assert_eq!(
-            menu_rows(window),
-            [
-                "Open note",
-                "Toggle task",
-                "Set due date…",
-                "Clear due date"
-            ]
-        );
-        let mut menu = window.within("calendar-day-task-0");
-        let toggle = menu
-            .find_all_by_role(Role::MenuItem)
-            .into_iter()
-            .find(|row| row.label() == Some("Toggle task"))
-            .and_then(|row| row.path().last().cloned())
-            .expect("Toggle task item");
-        menu.click(toggle, cx);
-    })
-    .expect("toggle from the row menu");
-    cx.run_until_parked();
-
-    assert!(
-        fs::read_to_string(&tasks)
-            .expect("tasks")
-            .contains("- [x] today task"),
-        "the row menu toggles the source note"
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("calendar").is_some());
-    })
-    .expect("stay on the calendar");
-    assert!(cx.update(|cx| shell.read(cx).calendar_surface()));
-}
-
-#[gpui_kit::test]
-fn a_long_task_title_keeps_its_row_in_the_day_panel(cx: &mut TestAppContext) {
-    let today = jiff::ZonedDateTime::now().date();
-    let temp = tempfile::tempdir().expect("temp vault");
-    let long = "Write the tokenizer and the parser for the compiler course project \
-                before the review with the whole team on Friday";
-    write(
-        &temp.path().join("tasks.md"),
-        &format!("- [ ] {long} 📅 {today}\n- [ ] short 📅 {today}\n"),
-    );
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let rem = window.rem_size();
-        // The title keeps the line; the metadata drops under it instead of cutting it.
-        let long_row = window.find("calendar-day-task-0");
-        assert_eq!(
-            long_row.bounds().size.height,
-            rem * item_row::item_row_height(true)
-        );
-        assert!(
-            long_row.label().is_some_and(|label| label.contains(long)),
-            "the row names the whole title"
-        );
-        assert_eq!(
-            window.find("calendar-day-task-1").bounds().size.height,
-            rem * item_row::item_row_height(false)
-        );
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("2 open tasks"), "{header:?}");
-    })
-    .expect("long title in the Day panel");
-}
-
-#[gpui_kit::test]
 fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
     let today = jiff::ZonedDateTime::now().date();
     let next = today.tomorrow().expect("tomorrow");
@@ -613,8 +411,8 @@ fn a_multi_day_event_renders_on_every_covered_day(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn calendar_day_empty_state_covers_tasks_and_events(cx: &mut TestAppContext) {
-    let (temp, today) = calendar_task_fixture();
+fn calendar_day_empty_state_names_only_the_day(cx: &mut TestAppContext) {
+    let (temp, today) = calendar_day_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
@@ -637,126 +435,6 @@ fn calendar_day_empty_state_covers_tasks_and_events(cx: &mut TestAppContext) {
         );
     })
     .expect("empty day");
-}
-
-#[gpui_kit::test]
-fn calendar_reentry_reloads_tasks_from_disk(cx: &mut TestAppContext) {
-    let (temp, today) = calendar_task_fixture();
-    let tasks = temp.path().join("tasks.md");
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    // Write behind the pane's back, as an editor save in the Notes pane would.
-    write(
-        &tasks,
-        &format!(
-            "- [ ] added later 📅 {today}\n\
-             - [ ] today task 📅 {today}\n\
-             - [ ] second task 📅 {today}\n\
-             - [x] done task 📅 {today}\n\
-             - [ ] tomorrow task 📅 {}\n",
-            today.tomorrow().expect("tomorrow")
-        ),
-    );
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("tab-notes", cx);
-        window.render_frame(cx);
-        window.click("tab-calendar", cx);
-    })
-    .expect("leave and re-enter the calendar");
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("3 open tasks"), "{header:?}");
-        assert!(
-            window
-                .find("calendar-day-task-0")
-                .label()
-                .is_some_and(|row| row.contains("added later")),
-            "the newly written task is the first row"
-        );
-    })
-    .expect("refreshed day list");
-}
-
-#[gpui_kit::test]
-fn calendar_events_render_when_tasks_fail(cx: &mut TestAppContext) {
-    let (temp, _today) = calendar_task_fixture();
-    // An index path that is a directory cannot be opened, so the task load fails.
-    let index = tempfile::tempdir().expect("index dir");
-    let (handle, _) = open_shell_with_index(
-        Some(temp.path().to_path_buf()),
-        index.path().to_path_buf(),
-        cx,
-    );
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        let error = window.find("calendar-task-error");
-        assert!(
-            error
-                .label()
-                .is_some_and(|error| error.contains("unable to open")),
-            "the task error is inline"
-        );
-        assert!(
-            window.try_find("calendar-task-error-retry").is_some(),
-            "the task error offers its retry like the calendar's own failure"
-        );
-        assert_eq!(
-            window.find("calendar-day-event-0").label(),
-            Some("Release day")
-        );
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("2 events"), "{header:?}");
-        assert!(!header.contains("open task"), "{header:?}");
-    })
-    .expect("events survive a task failure");
-}
-
-#[gpui_kit::test]
-fn calendar_tasks_render_when_events_fail(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().expect("temp vault");
-    let today = jiff::ZonedDateTime::now().date();
-    write(
-        &temp.path().join("tasks.md"),
-        &format!("- [ ] today task 📅 {today}\n"),
-    );
-    write(&temp.path().join("calendar"), "not a directory");
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("calendar-day-error").is_some());
-        assert_eq!(
-            window.find("calendar-day-task-0").label(),
-            Some("[ ] today task - tasks")
-        );
-        let header = window
-            .find("calendar-day-header")
-            .label()
-            .expect("day header")
-            .to_owned();
-        assert!(header.contains("1 open task"), "{header:?}");
-    })
-    .expect("tasks survive an event failure");
 }
 
 #[gpui_kit::test]
@@ -1309,12 +987,11 @@ fn event_links_validate_against_vault_paths(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppContext) {
+fn event_link_picker_groups_open_notes_then_the_vault(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");
     write(&temp.path().join("beta.md"), "# Beta\n");
     write(&temp.path().join("Sic/a.md"), "# A\n");
-    write_registry(temp.path(), r#"{ "projects": [ { "path": "Sic" } ] }"#);
     let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
@@ -1322,22 +999,29 @@ fn event_link_picker_groups_projects_open_notes_then_the_vault(cx: &mut TestAppC
         let shell = shell.read(cx);
         let groups = shell.link_choices(None);
         let titles: Vec<_> = groups.iter().map(|group| group.title.to_string()).collect();
-        assert_eq!(titles, ["Projects", "Open notes", "All notes"]);
-        assert_eq!(groups[0].items, ["Sic"]);
-        let active = shell.active_note_path().expect("an active tab");
-        assert_eq!(groups[1].items.len(), 1);
-        assert_eq!(groups[1].items[0], active);
-        assert!(
-            groups[2].items.contains(&"beta.md".to_owned()),
-            "{:?}",
-            groups[2].items
+        assert_eq!(
+            titles,
+            ["Open notes", "All notes"],
+            "notes only, no folders"
         );
-        assert!(!groups[2].items.contains(&active));
+        let active = shell.active_note_path().expect("an active tab");
+        assert_eq!(groups[0].items.len(), 1);
+        assert_eq!(groups[0].items[0], active);
+        assert!(
+            groups[1].items.contains(&"beta.md".to_owned()),
+            "{:?}",
+            groups[1].items
+        );
+        assert!(!groups[1].items.contains(&active));
 
         // A link whose note is gone stays selectable instead of being dropped.
         let stale = shell.link_choices(Some("Missing.md"));
         assert_eq!(stale[0].title.to_string(), "Current link");
         assert_eq!(stale[0].items, ["Missing.md"]);
+        // So does an older folder link: the picker no longer offers folders.
+        let folder = shell.link_choices(Some("Sic"));
+        assert_eq!(folder[0].title.to_string(), "Current link");
+        assert_eq!(folder[0].items, ["Sic"]);
     });
 }
 
@@ -1412,39 +1096,6 @@ fn calendar_form_creates_categories_and_filters_events(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
-fn event_links_open_the_project_that_owns_the_path(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("Uni/CS101/a.md"), "# A\n");
-    write_registry(
-        temp.path(),
-        r#"{ "projects": [ { "path": "Uni" }, { "path": "Uni/CS101" } ] }"#,
-    );
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-
-    // Before the project list loads, the registry read directly gives the same answer.
-    cx.update(|cx| {
-        assert_eq!(
-            shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
-            Some("Uni/CS101".to_owned()),
-            "the longest project folder owns the path"
-        );
-    });
-    cx.update_window(handle, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.load_projects(window, cx));
-    })
-    .expect("load projects");
-    cx.run_until_parked();
-    cx.update(|cx| {
-        assert_eq!(
-            shell.read(cx).nearest_project_folder("Uni/CS101/notes"),
-            Some("Uni/CS101".to_owned()),
-            "the loaded list agrees"
-        );
-    });
-}
-
-#[gpui_kit::test]
 fn event_editor_picks_and_clears_a_link(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("note.md"), "# Note\n");
@@ -1510,14 +1161,10 @@ fn event_editor_picks_and_clears_a_link(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
+fn day_list_link_chip_opens_the_note_and_a_folder_link_is_stale(cx: &mut TestAppContext) {
     let today = jiff::ZonedDateTime::now().date();
     let tomorrow = today.tomorrow().expect("tomorrow");
     let temp = tempfile::tempdir().expect("temp vault");
-    write_registry(
-        temp.path(),
-        r#"{ "projects": [ { "path": "Uni/2026-fall/CS101" } ] }"#,
-    );
     write(
         &temp.path().join("Uni/2026-fall/CS101/lecture.md"),
         "# Lecture\n",
@@ -1567,17 +1214,22 @@ fn day_list_link_chip_opens_the_note_or_project(cx: &mut TestAppContext) {
             Some("Open Uni/2026-fall/CS101")
         );
         window.click("calendar-day-event-link-0", cx);
+        window.render_frame(cx);
+        // An older folder link is left in the file and reads as stale.
+        let notice = window
+            .find("calendar-notice")
+            .label()
+            .expect("link notice")
+            .to_owned();
+        assert!(notice.contains("Link target not found"), "{notice}");
     })
-    .expect("open the linked project");
-    cx.run_until_parked();
-    assert_eq!(
-        cx.update(|cx| shell.read(cx).project_tab()),
-        Some("Uni/2026-fall/CS101".to_owned())
+    .expect("a folder link is stale");
+    assert!(cx.update(|cx| shell.read(cx).calendar_selected()));
+    let ics = fs::read_to_string(temp.path().join("calendar/one.ics")).expect("ics");
+    assert!(
+        ics.contains("X-SIC-LINK:Uni/2026-fall/CS101\r\n"),
+        "never rewritten"
     );
-    // The page opens as its own tab; the calendar it was opened from stays in the
-    // strip instead of being replaced (D-0045: one tab per view, no shared slot).
-    assert!(cx.update(|cx| shell.read(cx).view_active()));
-    assert!(cx.update(|cx| shell.read(cx).calendar_tab().is_some()));
 }
 
 #[gpui_kit::test]
@@ -1601,35 +1253,6 @@ fn a_missing_event_link_shows_a_notice(cx: &mut TestAppContext) {
         assert!(notice.contains("Link target not found"), "{notice}");
     })
     .expect("missing link notice");
-}
-
-#[gpui_kit::test]
-fn event_link_open_reveals_a_plain_folder(cx: &mut TestAppContext) {
-    let temp = tempfile::tempdir().expect("temp vault");
-    write(&temp.path().join("Uni/notes/readme.txt"), "text\n");
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_calendar(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.open_event_link("Uni/notes", window, cx);
-        });
-    })
-    .expect("reveal the folder");
-
-    assert_eq!(
-        cx.opened_url(),
-        Some(file_url(&temp.path().join("Uni/notes")))
-    );
-    assert!(cx.update(|cx| {
-        shell
-            .read(cx)
-            .calendar_tab()
-            .expect("calendar")
-            .notice
-            .is_none()
-    }));
 }
 
 #[gpui_kit::test]
@@ -2073,7 +1696,7 @@ fn switching_panes_does_not_discard_an_event_draft(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.press("n", cx);
         window.input("Draft", cx);
-        window.press("ctrl-shift-b", cx);
+        shell.update(cx, |shell, cx| shell.show_home(window, cx));
         window.render_frame(cx);
         assert!(window.try_find("calendar-editor").is_some());
         assert!(shell.read(cx).calendar_editor.is_some());
@@ -2284,7 +1907,11 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
-    open_tasks_tab(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_home(window, cx));
+    })
+    .expect("open home");
+    cx.run_until_parked();
     assert!(
         cx.update(|cx| shell.read(cx).calendar_tab().is_some()),
         "the calendar tab stays open"
@@ -2295,25 +1922,25 @@ fn view_menu_checks_the_showing_pane_while_the_calendar_tab_stays_open(cx: &mut 
         window.render_frame(cx);
         window.click("menu-view", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("menu-view-tasks").selected(), Some(true));
+        assert_eq!(window.find("menu-view-home").selected(), Some(true));
         assert_eq!(window.find("menu-view-calendar").selected(), Some(false));
 
-        // Picking another lens takes the check from the Tasks tab, which stays open.
-        window.click("menu-view-projects", cx);
+        // Picking another lens takes the check from the Home tab, which stays open.
+        window.click("menu-view-calendar", cx);
         window.render_frame(cx);
         assert!(
             window.try_find("menu-view").is_none(),
             "running a row folds the strip"
         );
     })
-    .expect("pick projects");
+    .expect("pick calendar");
     reveal_menu_bar(handle, cx);
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("menu-view", cx);
         window.render_frame(cx);
-        assert_eq!(window.find("menu-view-projects").selected(), Some(true));
-        assert_eq!(window.find("menu-view-tasks").selected(), Some(false));
+        assert_eq!(window.find("menu-view-calendar").selected(), Some(true));
+        assert_eq!(window.find("menu-view-home").selected(), Some(false));
     })
     .expect("view menu checks");
 }
@@ -2480,14 +2107,13 @@ fn the_event_form_takes_its_date_from_the_shared_picker(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_calendar_day_panel_works_by_keyboard(cx: &mut TestAppContext) {
-    let (temp, _) = calendar_task_fixture();
-    let tasks = temp.path().join("tasks.md");
+    let (temp, _) = calendar_day_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     open_calendar(handle, cx);
     let row = |cx: &mut TestAppContext| shell.read_with(cx, |shell, _| shell.day_cursor());
 
-    // L enters the list on its first row; Down walks tasks, then events; Up stops at 0.
+    // L enters the list on its first row; Down walks the events; Up stops at 0.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.press("l", cx);
@@ -2503,23 +2129,8 @@ fn the_calendar_day_panel_works_by_keyboard(cx: &mut TestAppContext) {
         window.press("up", cx);
     })
     .expect("walk the rows");
-    // Two tasks, two events: rows 0..=3, clamped at the last.
-    assert_eq!(row(cx), Some(2));
-
-    // Back to the first row, Space toggles the task there without leaving the calendar.
-    cx.update_window(handle, |_, window, cx| {
-        window.press("up", cx);
-        window.press("up", cx);
-        window.press("space", cx);
-    })
-    .expect("toggle the first task");
-    cx.run_until_parked();
-    assert!(
-        fs::read_to_string(&tasks)
-            .expect("tasks")
-            .contains("- [x] today task"),
-        "Space toggled the source note"
-    );
+    // Two events: rows 0..=1, clamped at the last.
+    assert_eq!(row(cx), Some(0));
 
     // Escape from the list returns to the grid first instead of closing the calendar.
     cx.update_window(handle, |_, window, cx| {

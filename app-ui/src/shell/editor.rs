@@ -400,7 +400,6 @@ impl Shell {
                     }
                 }
                 cx.notify();
-                shell.refresh_tasks_if_visible(window, cx);
                 shell.reindex_links_if_visible(window, cx);
             },
         );
@@ -488,7 +487,6 @@ impl Shell {
             }
         }
         cx.notify();
-        self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
     }
 
@@ -542,7 +540,6 @@ impl Shell {
             Err(error) => note.message = Some(error.to_string()),
         }
         cx.notify();
-        self.refresh_tasks_if_visible(window, cx);
         self.reindex_links_if_visible(window, cx);
     }
 
@@ -575,8 +572,6 @@ impl Shell {
         });
         if moved {
             self.reload_view(window, cx);
-        } else {
-            self.refresh_tasks_if_visible(window, cx);
         }
     }
 
@@ -619,7 +614,6 @@ impl Shell {
                     notes: opened.notes,
                     drawings: opened.drawings,
                     folders: opened.folders,
-                    repos: opened.repos,
                     selected: None,
                 });
                 self.error = None;
@@ -633,7 +627,6 @@ impl Shell {
             Err(error) => self.error = Some(error),
         }
         cx.notify();
-        self.refresh_tasks_if_visible(window, cx);
     }
 
     pub(super) fn reload_notes(

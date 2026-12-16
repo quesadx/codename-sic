@@ -10,7 +10,6 @@ use serde_json_lenient::{Map, Value};
 use crate::AppPaths;
 
 /// The vault note capture appends to when no other target applies.
-pub const DEFAULT_INBOX: &str = "Inbox.md";
 pub const DEFAULT_DAILY_FOLDER: &str = "Daily";
 
 /// Startup settings: `<vault>/.ksic/settings.json`, else the config directory's file.
@@ -19,12 +18,8 @@ pub struct Settings {
     /// Always read from the config directory: it is needed before any vault is open.
     pub vault: Option<PathBuf>,
     pub theme: Theme,
-    /// Vault-relative path of the capture inbox note.
-    pub inbox: String,
     /// Vault-relative folder of daily notes, one `YYYY-MM-DD.md` per day.
     pub daily_folder: String,
-    /// Folder whose direct children that hold `.git` are offered as course repositories.
-    pub repos_root: Option<PathBuf>,
     /// Editor text size in px at 100% UI zoom.
     pub editor_font_size: u16,
     /// The Garden's time of day: the local clock, or one pinned moment.
@@ -45,9 +40,7 @@ impl Default for Settings {
         Self {
             vault: None,
             theme: Theme::default(),
-            inbox: DEFAULT_INBOX.to_owned(),
             daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
-            repos_root: None,
             editor_font_size: Self::EDITOR_FONT_SIZE_DEFAULT,
             garden_time: GardenTime::Auto,
             garden_daylight: 100,
@@ -193,18 +186,6 @@ impl AppPaths {
     ) -> Result<(), SaveSettingsError> {
         let path = self.vault_file(vault, "settings.json");
         save_setting(&path, "garden_time", Value::String(time.as_string()))
-    }
-
-    /// Write the repositories folder into the settings file in effect for `vault`, as
-    /// [`save_theme`](Self::save_theme) does.
-    pub fn save_repos_root(
-        &self,
-        vault: Option<&Path>,
-        root: &Path,
-    ) -> Result<(), SaveSettingsError> {
-        let root = root.to_str().ok_or(SaveSettingsError::PathNotUtf8)?;
-        let path = self.vault_file(vault, "settings.json");
-        save_setting(&path, "repos_root", Value::String(root.to_owned()))
     }
 
     /// Write the editor font size into the settings file in effect for `vault`, as
@@ -386,6 +367,7 @@ impl Config {
                     key.as_str(),
                     "vault"
                         | "theme"
+                        // Retired with capture and projects (M39-001); older files keep them.
                         | "inbox"
                         | "daily_folder"
                         | "repos_root"
@@ -400,19 +382,6 @@ impl Config {
             let message = format!("ignoring unknown settings: {}", unknown.join(", "));
             warn(&mut warnings, &settings_path, message);
         }
-        let inbox = optional_field::<String>(&settings, "inbox", &settings_path, &mut warnings)
-            .and_then(|value| {
-                let valid = valid_inbox(&value);
-                if !valid {
-                    warn(
-                        &mut warnings,
-                        &settings_path,
-                        format!("ignoring inbox {value:?}: use a vault-relative .md path"),
-                    );
-                }
-                valid.then_some(value)
-            })
-            .unwrap_or_else(|| DEFAULT_INBOX.to_owned());
         let daily_folder =
             optional_field::<String>(&settings, "daily_folder", &settings_path, &mut warnings)
                 .and_then(|value| {
@@ -427,20 +396,6 @@ impl Config {
                     valid.then_some(value)
                 })
                 .unwrap_or_else(|| DEFAULT_DAILY_FOLDER.to_owned());
-        let repos_root =
-            optional_field::<String>(&settings, "repos_root", &settings_path, &mut warnings)
-                .and_then(|value| {
-                    let path = expand_home(&value);
-                    if path.is_none() {
-                        warn(
-                            &mut warnings,
-                            &settings_path,
-                            format!("ignoring repos_root {value:?}: use an absolute path or ~/…"),
-                        );
-                    }
-                    path
-                });
-
         let theme = optional_field::<Theme>(&settings, "theme", &settings_path, &mut warnings)
             .unwrap_or_default();
         let editor_font_size =
@@ -500,9 +455,7 @@ impl Config {
             settings: Settings {
                 vault: configured,
                 theme,
-                inbox,
                 daily_folder,
-                repos_root,
                 editor_font_size,
                 garden_time,
                 garden_daylight,
@@ -517,22 +470,6 @@ impl Config {
             warnings,
         }
     }
-}
-
-/// An absolute path, with a leading `~/` taken from `HOME`; anything else is None.
-// shortcut: `~` needs `HOME` (Windows users write the full path), upgrade with a
-// platform home lookup when a Windows user asks.
-fn expand_home(value: &str) -> Option<PathBuf> {
-    let path = match value.strip_prefix("~/") {
-        Some(rest) => PathBuf::from(std::env::var_os("HOME")?).join(rest),
-        None => PathBuf::from(value),
-    };
-    path.is_absolute().then_some(path)
-}
-
-/// An inbox is one visible vault note: relative, no `..`, no dot or plumbing folder.
-fn valid_inbox(value: &str) -> bool {
-    Path::new(value).extension().is_some_and(|ext| ext == "md") && valid_folder(value)
 }
 
 /// A visible vault path: relative, no `..`, no dot segments, not the calendar folder.
@@ -718,9 +655,7 @@ mod tests {
             Settings {
                 vault: Some(temp.path().join("vault")),
                 theme: Theme::Light,
-                inbox: DEFAULT_INBOX.to_owned(),
                 daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
-                repos_root: None,
                 editor_font_size: Settings::EDITOR_FONT_SIZE_DEFAULT,
                 garden_time: GardenTime::Auto,
                 garden_daylight: 100,
@@ -834,14 +769,14 @@ mod tests {
         let temp = fixture();
         fs::write(
             temp.path().join("settings.json"),
-            r#"{"theme":"Light","inbox":7}"#,
+            r#"{"theme":"Light","daily_folder":7}"#,
         )
         .expect("settings fixture");
 
         let config = Config::load(&paths(temp.path()));
 
         assert_eq!(config.settings.theme, Theme::Dark);
-        assert_eq!(config.settings.inbox, DEFAULT_INBOX);
+        assert_eq!(config.settings.daily_folder, DEFAULT_DAILY_FOLDER);
         assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
         assert!(
             config
@@ -1015,7 +950,7 @@ mod tests {
         let vault = vault_with(&[
             (
                 "settings.json",
-                r#"{"theme":"dark","inbox":"Notes/Inbox.md"}"#,
+                r#"{"theme":"dark","daily_folder":"Notes/Daily"}"#,
             ),
             ("keymap.json", r#"{"palette::OpenNotes":"ctrl-p"}"#),
         ]);
@@ -1023,7 +958,7 @@ mod tests {
         let loaded = Config::load_for(&paths(config.path()), Some(vault.path()));
 
         assert_eq!(loaded.settings.theme, Theme::Dark);
-        assert_eq!(loaded.settings.inbox, "Notes/Inbox.md");
+        assert_eq!(loaded.settings.daily_folder, "Notes/Daily");
         // `vault` is only read where it can be found before a vault is open.
         assert_eq!(loaded.settings.vault, Some(PathBuf::from("/elsewhere")));
         assert_eq!(loaded.keymap.bindings["palette::OpenNotes"], ["ctrl-p"]);
@@ -1031,7 +966,7 @@ mod tests {
 
     #[test]
     fn the_configured_vault_supplies_its_own_ksic_files() {
-        let vault = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        let vault = vault_with(&[("settings.json", r#"{"daily_folder":"Journal"}"#)]);
         let config = fixture();
         fs::write(
             config.path().join("settings.json"),
@@ -1041,7 +976,7 @@ mod tests {
 
         let loaded = Config::load(&paths(config.path()));
 
-        assert_eq!(loaded.settings.inbox, "Capture.md");
+        assert_eq!(loaded.settings.daily_folder, "Journal");
     }
 
     #[test]
@@ -1064,7 +999,7 @@ mod tests {
 
         // Defaults, not the config directory's files behind the broken ones.
         assert_eq!(loaded.settings.theme, Theme::Dark);
-        assert_eq!(loaded.settings.inbox, DEFAULT_INBOX);
+        assert_eq!(loaded.settings.daily_folder, DEFAULT_DAILY_FOLDER);
         assert!(loaded.keymap.bindings.is_empty());
         assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
         assert!(loaded.warnings.iter().all(|w| w.contains(".ksic")));
@@ -1090,7 +1025,7 @@ mod tests {
         let config = fixture();
         fs::write(config.path().join("settings.json"), r#"{"theme":"dark"}"#).expect("settings");
         let plain = tempfile::tempdir().expect("plain vault");
-        let owned = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        let owned = vault_with(&[("settings.json", r#"{"daily_folder":"Journal"}"#)]);
         let paths = paths(config.path());
 
         // Without a vault file the old one is written, and no `.ksic/` appears.
@@ -1109,7 +1044,7 @@ mod tests {
             .expect("save to vault file");
         let loaded = Config::load_for(&paths, Some(owned.path()));
         assert_eq!(loaded.settings.theme, Theme::Light);
-        assert_eq!(loaded.settings.inbox, "Capture.md");
+        assert_eq!(loaded.settings.daily_folder, "Journal");
         let global: Value = serde_json_lenient::from_str(
             &fs::read_to_string(config.path().join("settings.json")).expect("settings"),
         )
@@ -1144,30 +1079,6 @@ mod tests {
     }
 
     #[test]
-    fn repos_root_must_be_absolute_and_expands_a_home_prefix() {
-        let config = fixture();
-        let paths = paths(config.path());
-        let load = |text: &str| {
-            let vault = vault_with(&[("settings.json", text)]);
-            Config::load_for(&paths, Some(vault.path()))
-        };
-
-        let loaded = load(r#"{"repos_root":"/home/me/code"}"#);
-        assert_eq!(loaded.settings.repos_root, Some("/home/me/code".into()));
-        assert!(loaded.warnings.is_empty());
-        assert_eq!(load("{}").settings.repos_root, None);
-        let relative = load(r#"{"repos_root":"code"}"#);
-        assert_eq!(relative.settings.repos_root, None);
-        assert_eq!(relative.warnings.len(), 1);
-        if let Some(home) = std::env::var_os("HOME") {
-            assert_eq!(
-                expand_home("~/code"),
-                Some(PathBuf::from(home).join("code"))
-            );
-        }
-    }
-
-    #[test]
     fn editor_font_size_defaults_validates_and_saves_to_the_file_in_effect() {
         let config = fixture();
         let paths = paths(config.path());
@@ -1193,48 +1104,13 @@ mod tests {
             assert_eq!(loaded.warnings.len(), 1, "{bad}");
         }
 
-        let owned = vault_with(&[("settings.json", r#"{"inbox":"Capture.md"}"#)]);
+        let owned = vault_with(&[("settings.json", r#"{"daily_folder":"Journal"}"#)]);
         paths
             .save_editor_font_size(Some(owned.path()), 18)
             .expect("save editor font size");
         let loaded = Config::load_for(&paths, Some(owned.path()));
         assert_eq!(loaded.settings.editor_font_size, 18);
-        assert_eq!(loaded.settings.inbox, "Capture.md");
-    }
-
-    #[test]
-    fn inbox_defaults_and_overrides_but_only_to_a_visible_vault_note() {
-        let config = fixture();
-        let paths = paths(config.path());
-        let inbox_of = |text: &str| {
-            let vault = vault_with(&[("settings.json", text)]);
-            Config::load_for(&paths, Some(vault.path()))
-        };
-
-        assert_eq!(
-            Config::load_for(&paths, None).settings.inbox,
-            DEFAULT_INBOX,
-            "no file"
-        );
-        assert_eq!(inbox_of("{}").settings.inbox, DEFAULT_INBOX);
-        assert_eq!(inbox_of(r#"{"inbox":"Todo.md"}"#).settings.inbox, "Todo.md");
-        for bad in [
-            "",
-            "/etc/inbox.md",
-            "../inbox.md",
-            "notes/inbox.txt",
-            ".ksic/inbox.md",
-            "calendar/inbox.md",
-            "Inbox",
-        ] {
-            let loaded = inbox_of(&format!(r#"{{"inbox":{bad:?}}}"#));
-            assert_eq!(loaded.settings.inbox, DEFAULT_INBOX, "{bad:?}");
-            assert_eq!(loaded.warnings.len(), 1, "{bad:?}");
-        }
-        assert_eq!(
-            inbox_of(r#"{"inbox":"calendar.md"}"#).settings.inbox,
-            "calendar.md"
-        );
+        assert_eq!(loaded.settings.daily_folder, "Journal");
     }
 
     #[test]

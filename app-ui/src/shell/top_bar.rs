@@ -285,16 +285,6 @@ impl Shell {
             },
         ));
         rows.push(self.menu_item(
-            "menu-file-new-project",
-            "New project…",
-            has_vault,
-            false,
-            cx,
-            |this, window, cx| {
-                this.open_entry_prompt(PaletteMode::NewProject, None, None, window, cx);
-            },
-        ));
-        rows.push(self.menu_item(
             "menu-file-template",
             "New note from template…",
             has_vault,
@@ -309,14 +299,6 @@ impl Shell {
             false,
             cx,
             |this, window, cx| this.open_daily_note(window, cx),
-        ));
-        rows.push(self.menu_item(
-            "menu-file-capture",
-            "Capture task or event…",
-            has_vault,
-            false,
-            cx,
-            |this, window, cx| this.open_capture_prompt(window, cx),
         ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
@@ -408,9 +390,7 @@ impl Shell {
     fn view_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // Views are tabs; the selected tab alone decides which item is checked.
         let has_note = self.active_tab().is_some() && !self.view_selected();
-        let tasks = self.tasks_surface();
         let calendar = self.calendar_surface();
-        let projects = self.projects_surface();
         let notes = !self.view_selected();
         let preview = self.active_tab().is_some_and(|tab| tab.preview);
         let can_zoom_in = self.zoom < 2.0;
@@ -439,28 +419,12 @@ impl Shell {
             |this, window, cx| this.show_home(window, cx),
         ));
         rows.push(self.menu_item(
-            "menu-view-tasks",
-            "Tasks",
-            self.vault.is_some(),
-            tasks,
-            cx,
-            |this, window, cx| this.show_tasks(window, cx),
-        ));
-        rows.push(self.menu_item(
             "menu-view-calendar",
             "Calendar",
             self.vault.is_some(),
             calendar,
             cx,
             |this, window, cx| this.show_calendar(window, cx),
-        ));
-        rows.push(self.menu_item(
-            "menu-view-projects",
-            "Projects",
-            self.vault.is_some(),
-            projects,
-            cx,
-            |this, window, cx| this.show_projects(window, cx),
         ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
@@ -730,7 +694,7 @@ impl Shell {
 }
 
 /// A new `settings.json`: every setting commented out, so opening it never changes behaviour.
-pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",            // or \"light\"\n  // \"inbox\": \"Inbox.md\",         // where Capture puts tasks\n  // \"daily_folder\": \"Daily\",    // daily notes\n  // \"repos_root\": \"~/code\",      // repositories offered when linking a project\n  // \"editor_font_size\": 14,      // editor text size in px (8-32)\n}\n";
+pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",            // or \"light\"\n  // \"daily_folder\": \"Daily\",    // daily notes\n  // \"editor_font_size\": 14,      // editor text size in px (8-32)\n}\n";
 
 /// A new `keymap.json`: the rebindable actions with their built-in keys left to the app.
 pub(super) fn keymap_starter() -> String {

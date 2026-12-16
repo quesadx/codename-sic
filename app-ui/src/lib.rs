@@ -38,24 +38,9 @@ impl AppAssets {
 
 impl gpui_kit::AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        if path == "icons/list-todo.svg" {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icons/list-todo.svg"
-            ))));
-        }
         if path == "icons/folder-plus.svg" {
             return Ok(Some(Cow::Borrowed(include_bytes!(
                 "../assets/icons/folder-plus.svg"
-            ))));
-        }
-        if path == "icons/git-branch.svg" {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icons/git-branch.svg"
-            ))));
-        }
-        if path == "icons/gitlab.svg" {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icons/gitlab.svg"
             ))));
         }
         if path == "icons/sprout.svg" {

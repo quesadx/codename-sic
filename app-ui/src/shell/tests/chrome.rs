@@ -438,7 +438,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
         // The rail keeps its 32px; only the pane body clamps with the drag.
         let sidebar = window.find("sidebar").bounds();
         let rail = window.find("sidebar-rail").bounds();
-        let last = window.find("tab-projects").bounds();
+        let last = window.find("tab-garden").bounds();
         assert_eq!(sidebar.size.width, px(160.));
         assert_eq!(rail.size.width, px(32.));
         assert!(last.right() <= rail.right());
@@ -468,7 +468,7 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn the_rail_is_six_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
+fn the_rail_is_four_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -480,9 +480,7 @@ fn the_rail_is_six_views_then_the_sidebar_toggle_and_create_actions(cx: &mut Tes
         let ids = [
             "tab-home",
             "tab-notes",
-            "tab-tasks",
             "tab-calendar",
-            "tab-projects",
             "tab-garden",
             "rail-sidebar",
             "rail-new-note",
@@ -750,9 +748,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
             [
                 "Notes",
                 "Home",
-                "Tasks",
                 "Calendar",
-                "Projects",
                 "Reading view",
                 "Readable line width",
                 "Smooth scrolling",
@@ -938,24 +934,6 @@ fn status_bar_reports_the_caret_line_and_column(cx: &mut TestAppContext) {
         );
     })
     .expect("caret status");
-}
-
-#[gpui_kit::test]
-fn sidebar_escape_returns_to_notes_and_hints_are_gone(cx: &mut TestAppContext) {
-    let temp = task_fixture();
-    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    open_tasks_tab(handle, cx);
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(window.try_find("pane-hint").is_none());
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(window.try_find("note-editor").is_some());
-        assert!(window.try_find("pane-hint").is_none());
-    })
-    .expect("escape from tasks");
 }
 
 #[gpui_kit::test]

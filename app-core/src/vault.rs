@@ -26,9 +26,6 @@ pub struct VaultEntries {
     /// `.svg` files ksic wrote (D-0059), sorted. Any other `.svg` is a plain image.
     pub drawings: Vec<String>,
     pub folders: Vec<String>,
-    /// Folders that hold a `.git`, sorted. The vault root is never listed, and the
-    /// walk still descends into them: a repository's notes belong to the vault.
-    pub repos: Vec<String>,
 }
 
 /// The root folder that holds calendar events as `.ics` files.
@@ -110,12 +107,10 @@ impl Vault {
         entries.notes.sort();
         entries.drawings.sort();
         entries.folders.sort();
-        entries.repos.sort();
         // The lists live as long as the vault is open; drop the growth slack.
         entries.notes.shrink_to_fit();
         entries.drawings.shrink_to_fit();
         entries.folders.shrink_to_fit();
-        entries.repos.shrink_to_fit();
         Ok(entries)
     }
 
@@ -190,9 +185,6 @@ impl Vault {
                 format!("{relative}/{name}")
             };
             if kind.is_dir() {
-                if fs::path_exists(path.join(".git")) {
-                    out.repos.push(child.clone());
-                }
                 out.folders.push(child.clone());
                 self.walk(&path, &child, &rules, out)?;
             } else if kind.is_file() {

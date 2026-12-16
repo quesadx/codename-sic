@@ -2,8 +2,7 @@
 
 use super::*;
 
-/// What each tab in the strip is, in order: `note:<path>`, `calendar`, `garden` or
-/// `project:<marker>`.
+/// What each tab in the strip is, in order: `note:<path>`, `calendar`, `garden`, ….
 fn strip(shell: &Shell) -> Vec<String> {
     shell
         .tabs
@@ -14,9 +13,6 @@ fn strip(shell: &Shell) -> Vec<String> {
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
             Tab::Drawing(drawing) => format!("drawing:{}", drawing.path),
-            Tab::Tasks(_) => "tasks".to_owned(),
-            Tab::Projects => "projects".to_owned(),
-            Tab::Project(page) => format!("project:{}", page.folder),
         })
         .collect()
 }
@@ -24,17 +20,6 @@ fn strip(shell: &Shell) -> Vec<String> {
 /// The strip entry of the selected tab.
 fn selected(shell: &Shell) -> Option<String> {
     shell.selected.map(|index| strip(shell)[index].clone())
-}
-
-fn two_project_vault() -> TempDir {
-    let temp = fixture_vault();
-    write(&temp.path().join("Uni/A/notes.md"), "- [ ] a task\n");
-    write(&temp.path().join("Uni/B/b.md"), "# B\n");
-    write_registry(
-        temp.path(),
-        r#"{ "projects": [ { "path": "Uni/A" }, { "path": "Uni/B" } ] }"#,
-    );
-    temp
 }
 
 #[gpui_kit::test]
@@ -65,34 +50,6 @@ fn opening_a_view_again_selects_its_tab_instead_of_adding_one(cx: &mut TestAppCo
             "one tab per view, in the order they first opened"
         );
         assert_eq!(selected(shell).as_deref(), Some("calendar"));
-    });
-}
-
-#[gpui_kit::test]
-fn a_project_page_is_one_tab_per_folder(cx: &mut TestAppContext) {
-    let temp = two_project_vault();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.open_project_folder("Uni/A", window, cx);
-            shell.open_project_folder("Uni/B", window, cx);
-            shell.open_project_folder("Uni/A", window, cx);
-        });
-    })
-    .expect("open the project pages");
-    cx.run_until_parked();
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let pages: Vec<_> = strip(shell)
-            .into_iter()
-            .filter(|tab| tab.starts_with("project:"))
-            .collect();
-        assert_eq!(pages, ["project:Uni/A", "project:Uni/B"]);
-        assert_eq!(selected(shell).as_deref(), Some("project:Uni/A"));
-        assert_eq!(shell.project_tab().as_deref(), Some("Uni/A"));
     });
 }
 
@@ -181,15 +138,14 @@ fn ctrl_tab_walks_notes_and_views_in_strip_order(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn views_and_project_pages_are_saved_in_strip_order(cx: &mut TestAppContext) {
-    let temp = two_project_vault();
+fn views_are_saved_in_strip_order(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.show_calendar(window, cx);
-            shell.open_project_folder("Uni/A", window, cx);
             shell.open_note("zeta.md".to_owned(), OpenMode::NewTab, window, cx);
             shell.show_garden(window, cx);
         });
@@ -201,12 +157,8 @@ fn views_and_project_pages_are_saved_in_strip_order(cx: &mut TestAppContext) {
     assert_eq!(
         workspace.tabs,
         [
-            // The vault's first note (uppercase sorts before lowercase) opens by default.
-            TabEntry::note("Uni/A/notes.md"),
+            TabEntry::note("alpha.md"),
             TabEntry::View(ViewEntry::Calendar),
-            TabEntry::View(ViewEntry::Project {
-                folder: "Uni/A".to_owned()
-            }),
             TabEntry::note("zeta.md"),
             TabEntry::View(ViewEntry::Garden),
         ]
@@ -216,13 +168,14 @@ fn views_and_project_pages_are_saved_in_strip_order(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_saved_strip_restores_views_order_and_selection(cx: &mut TestAppContext) {
-    let temp = two_project_vault();
+    let temp = fixture_vault();
+    // `tasks` and `project` are retired views (M39-001); they drop like unknown ones.
     write(
         &temp.path().join(".ksic/workspace.json"),
         r#"{"tabs":["zeta.md",{"view":"calendar"},{"view":"holograms"},
-            {"view":"project","folder":"Uni/A"},"gone.md",{"view":"calendar"},
-            {"view":"garden"}],
-            "active":{"view":"project","folder":"Uni/A"}}"#,
+            {"view":"project","folder":"Uni/A"},{"view":"tasks"},"gone.md",
+            {"view":"calendar"},{"view":"garden"}],
+            "active":{"view":"garden"}}"#,
     );
     let (_handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -231,19 +184,15 @@ fn a_saved_strip_restores_views_order_and_selection(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         assert_eq!(
             strip(shell),
-            ["note:zeta.md", "calendar", "project:Uni/A", "garden"],
+            ["note:zeta.md", "calendar", "garden"],
             "unknown views, missing notes and repeats are dropped; order kept"
         );
-        assert_eq!(selected(shell).as_deref(), Some("project:Uni/A"));
+        assert_eq!(selected(shell).as_deref(), Some("garden"));
         assert!(shell.view_active());
         assert_eq!(
             shell.active_note_path().as_deref(),
             Some("zeta.md"),
             "the note you are in is the last note before the selected view"
-        );
-        assert!(
-            matches!(shell.projects, ProjectState::Loaded(_)),
-            "the restored page loaded its project"
         );
     });
 }
@@ -296,114 +245,5 @@ fn without_a_saved_strip_the_first_note_opens(cx: &mut TestAppContext) {
         let shell = shell.read(cx);
         assert_eq!(strip(shell), ["note:alpha.md"]);
         assert_eq!(selected(shell).as_deref(), Some("note:alpha.md"));
-    });
-}
-
-#[gpui_kit::test]
-fn renaming_a_project_folder_moves_its_page_tab(cx: &mut TestAppContext) {
-    let temp = two_project_vault();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        shell.update(cx, |shell, cx| {
-            shell.open_project_folder("Uni/A", window, cx);
-            shell.open_project_folder("Uni/B", window, cx);
-        });
-    })
-    .expect("open pages");
-    cx.run_until_parked();
-
-    cx.update(|cx| {
-        shell.update(cx, |shell, _| shell.remap_entry_paths("Uni/A", "Uni/Alpha"));
-    });
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let pages: Vec<_> = strip(shell)
-            .into_iter()
-            .filter(|tab| tab.starts_with("project:"))
-            .collect();
-        assert_eq!(pages, ["project:Uni/Alpha", "project:Uni/B"]);
-    });
-}
-
-#[gpui_kit::test]
-fn tasks_is_one_tab_from_the_rail_the_palette_and_the_keys(cx: &mut TestAppContext) {
-    let temp = fixture_vault();
-    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        // The sidebar lists notes only; Tasks has no pane of its own.
-        assert!(window.try_find("task-pane").is_none());
-        window.click("tab-tasks", cx);
-        window.render_frame(cx);
-        assert_eq!(selected(shell.read(cx)).as_deref(), Some("tasks"));
-        assert!(window.try_find("tasks-view").is_some());
-        assert!(
-            window.try_find("note-0").is_some(),
-            "the sidebar keeps the tree"
-        );
-        assert_eq!(window.find("tab-tasks").selected(), Some(true));
-
-        // ctrl-t leaves for the note you are in; the tab stays in the strip.
-        window.press("ctrl-t", cx);
-        window.render_frame(cx);
-        assert!(shell.read(cx).tasks_index().is_some());
-        assert!(window.try_find("tasks-view").is_none());
-        assert_eq!(window.find("tab-tasks").selected(), Some(false));
-
-        // Every way in focuses the one tab instead of adding another.
-        window.press("ctrl-t", cx);
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(
-            window.try_find("tasks-view").is_none(),
-            "Escape leaves Tasks"
-        );
-        window.press("ctrl-g", cx);
-        window.render_frame(cx);
-        window.press("ctrl-shift-p", cx);
-        shell.update(cx, |shell, cx| {
-            if let Some(palette) = &shell.palette {
-                palette
-                    .state
-                    .update(cx, |state, cx| state.set_query("go to tasks", window, cx));
-            }
-        });
-        window.render_frame(cx);
-        window.press("enter", cx);
-    })
-    .expect("open tasks every way");
-    cx.run_until_parked();
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        let tabs = strip(shell);
-        assert_eq!(
-            tabs.iter().filter(|tab| *tab == "tasks").count(),
-            1,
-            "{tabs:?}"
-        );
-        assert_eq!(selected(shell).as_deref(), Some("tasks"));
-    });
-}
-
-#[gpui_kit::test]
-fn the_tasks_tab_restores_in_its_strip_position(cx: &mut TestAppContext) {
-    let temp = fixture_vault();
-    write(
-        &temp.path().join(".ksic/workspace.json"),
-        r#"{"tabs":["alpha.md",{"view":"tasks"},"zeta.md"],"active":{"view":"tasks"},"task_filter":"upcoming"}"#,
-    );
-    let (_, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
-    cx.run_until_parked();
-
-    cx.update(|cx| {
-        let shell = shell.read(cx);
-        assert_eq!(strip(shell), ["note:alpha.md", "tasks", "note:zeta.md"]);
-        assert_eq!(selected(shell).as_deref(), Some("tasks"));
-        assert_eq!(shell.task_filter, TaskFilter::Upcoming);
     });
 }

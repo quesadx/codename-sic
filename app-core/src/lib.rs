@@ -5,13 +5,12 @@
 // Tests run on the desktop only; D-0058 limits apply to code the web build runs.
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
-pub mod capture;
+pub mod clock;
 pub mod frontmatter;
 pub mod fs;
 pub mod index;
 pub mod markdown;
 pub mod note;
-pub mod task;
 pub mod vault;
 
 /// The workspace version, for diagnostics.

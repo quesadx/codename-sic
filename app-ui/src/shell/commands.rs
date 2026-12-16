@@ -3,36 +3,6 @@
 use super::*;
 
 impl Shell {
-    /// ctrl-n: open the one-line capture prompt.
-    pub(super) fn quick_capture(
-        &mut self,
-        _: &QuickCapture,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.palette.is_some() || self.vault.is_none() || self.calendar_editor.is_some() {
-            return;
-        }
-        self.open_capture_prompt(window, cx);
-    }
-
-    /// Open capture with the same target rule as ctrl-n: the note you are in, else
-    /// the vault inbox.
-    pub(super) fn open_capture_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let route = self.capture_route();
-        self.open_palette(PaletteMode::Capture, window, cx);
-        if let Some(palette) = &mut self.palette {
-            palette.target = Some(route.target);
-            palette.hint = route.hint;
-        }
-    }
-
-    /// Open the vault's inbox note, creating it and its folders on first use.
-    pub(super) fn open_inbox(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let inbox = self.inbox.clone();
-        self.open_or_create_note(inbox, "", window, cx);
-    }
-
     /// Today's note in the daily folder: created with a heading the first time, then only
     /// opened, so a second press never touches what was written.
     pub(super) fn open_daily_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {

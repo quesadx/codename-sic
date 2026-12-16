@@ -76,7 +76,7 @@
               cmake
               wayland-scanner
             ];
-            buildInputs = runtimeLibs pkgs ++ (with pkgs; [ libgit2 sqlite zlib ]);
+            buildInputs = runtimeLibs pkgs ++ (with pkgs; [ sqlite zlib ]);
 
             postInstall = ''
               mv $out/bin/app-ui $out/bin/ksic

@@ -17,11 +17,9 @@ use app_calendar::{
     CalendarFile, CalendarStore, EventEnd, EventFields, EventTime, Frequency, StoreError,
     StoredCalendar, export_file, import_file,
 };
-use app_core::index::{Index, Resolver, SearchHit, TaskQuery, TaskRecord};
-use app_core::task::TaskStatus;
+use app_core::index::{Index, Resolver, SearchHit};
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_projects::{self, FolderProject, ProjectList};
-use app_runtime::workspace::{TabEntry, TaskFilter, TaskGrouping, ViewEntry, Workspace};
+use app_runtime::workspace::{TabEntry, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{
     HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
@@ -83,29 +81,11 @@ gpui_kit::actions!(
         PreviousTab
     ]
 );
-gpui_kit::actions!(tasks, [ToggleTasks, ToggleAgenda, QuickCapture]);
-gpui_kit::actions!(projects, [ToggleProjects]);
 gpui_kit::actions!(calendar, [ToggleCalendar]);
 gpui_kit::actions!(math, [MathNextBox, MathPreviousBox]);
 
-/// Shown when a task toggle would race an unsaved buffer in its note.
-/// The current local date as `YYYY-MM-DD`, the form the index stores.
-pub(super) fn today() -> String {
-    jiff::ZonedDateTime::now().date().to_string()
-}
-
-/// Why a toggle was refused, with the note that holds the unsaved edit.
-fn unsaved_task_toggle(path: &str) -> String {
-    format!("Unsaved changes in {path}: save before toggling its tasks.")
-}
-/// Shown when capture would race an unsaved buffer in the capture note.
-const UNSAVED_CAPTURE: &str = "Unsaved changes: save before capturing.";
 /// Shown when changing the vault would leave an unsaved buffer behind.
 const UNSAVED_VAULT: &str = "Unsaved changes: save before changing the vault.";
-const STALE_TASK: &str = "Task changed on disk; tasks refreshed.";
-const STALE_CAPTURE: &str = "That note changed on disk; try again.";
-/// Shown when a due-date write would race an unsaved buffer.
-const UNSAVED_DUE: &str = "Unsaved changes: save before changing a due date.";
 const LIVE_MODE: &str = "Live";
 const SOURCE_MODE: &str = "Source";
 const PREVIEW_MODE: &str = "Reading";
@@ -124,30 +104,15 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 40] = [
+const COMMANDS: [(&str, CommandId); 26] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
     ("New note", CommandId::NewNote),
     ("New drawing", CommandId::NewDrawing),
     ("New folder", CommandId::NewFolder),
-    ("New project", CommandId::NewProject),
-    ("Use folder as project", CommandId::UseFolder),
-    // The one capture prompt takes tasks and events; the Tasks header says
-    // `Capture`, so the palette must not claim tasks only.
-    ("Capture task or event", CommandId::CaptureTask),
-    ("Open inbox", CommandId::OpenInbox),
     ("New calendar event", CommandId::NewEvent),
     ("Go to calendar", CommandId::Calendar),
-    ("Go to tasks", CommandId::Tasks),
-    ("Show today's tasks", CommandId::TaskToday),
-    ("Show upcoming tasks", CommandId::TaskUpcoming),
-    ("Show overdue tasks", CommandId::TaskOverdue),
-    ("Show tasks with no date", CommandId::TaskNoDate),
-    ("Show done tasks", CommandId::TaskDone),
-    ("Group tasks by project", CommandId::GroupByProject),
-    ("Ungroup tasks", CommandId::Ungroup),
-    ("Go to projects", CommandId::Projects),
     ("Go to garden", CommandId::Garden),
     (
         "Toggle backlinks, outline and events",
@@ -160,7 +125,6 @@ const COMMANDS: [(&str, CommandId); 40] = [
     ("Export ICS", CommandId::ExportIcs),
     ("Open daily note", CommandId::OpenDailyNote),
     ("New note from template", CommandId::NewFromTemplate),
-    ("Set repositories folder", CommandId::SetReposRoot),
     // The View menu's toggles, so no layout choice needs the pointer.
     ("Toggle sidebar", CommandId::ToggleSidebar),
     ("Toggle status bar", CommandId::ToggleStatusBar),
@@ -192,39 +156,15 @@ enum CommandId {
     Home,
     ToggleRightPanel,
     ToggleDrawingProps,
-    Tasks,
-    TaskToday,
-    TaskUpcoming,
-    TaskOverdue,
-    TaskNoDate,
-    TaskDone,
-    GroupByProject,
-    Ungroup,
     Calendar,
-    Projects,
     Garden,
     SearchNotes,
     NewNote,
     NewDrawing,
     ExportDrawingPng,
     NewFolder,
-    NewProject,
-    UseFolder,
-    ProjectNewNote,
-    ProjectNewTask,
-    ProjectNewEvent,
-    ProjectDescription,
-    RemoveProject,
-    LinkRepository,
-    ChangeRepository,
-    SetReposRoot,
-    RemoveRepository,
-    CaptureTask,
-    OpenInbox,
     OpenDailyNote,
     NewFromTemplate,
-    SetDueDate,
-    ClearDueDate,
     NewEvent,
     OpenInNewTab,
     ToggleSource,
@@ -248,7 +188,7 @@ enum CommandId {
     Quit,
 }
 
-pub(super) const CONFIGURABLE_ACTIONS: [&str; 15] = [
+pub(super) const CONFIGURABLE_ACTIONS: [&str; 11] = [
     "palette::OpenNotes",
     "palette::OpenCommands",
     "search::OpenSearch",
@@ -258,10 +198,6 @@ pub(super) const CONFIGURABLE_ACTIONS: [&str; 15] = [
     "note::ToggleSource",
     "note::OpenDailyNote",
     "note::FindInNote",
-    "tasks::ToggleTasks",
-    "tasks::ToggleAgenda",
-    "tasks::QuickCapture",
-    "projects::ToggleProjects",
     "calendar::ToggleCalendar",
     "palette::Quit",
 ];
@@ -379,34 +315,6 @@ pub fn init(cx: &mut App, keymap: &Keymap) {
         "note::OpenDailyNote",
         "ctrl-alt-d",
         OpenDailyNote,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "tasks::ToggleTasks",
-        "ctrl-t",
-        ToggleTasks,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "tasks::ToggleAgenda",
-        "ctrl-g",
-        ToggleAgenda,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "tasks::QuickCapture",
-        "ctrl-n",
-        QuickCapture,
-    ));
-    bindings.extend(bind_action(
-        cx,
-        keymap,
-        "projects::ToggleProjects",
-        "ctrl-shift-b",
-        ToggleProjects,
     ));
     bindings.extend(bind_action(
         cx,
@@ -550,14 +458,13 @@ pub struct Shell {
     menu_bar_open: bool,
     /// A press on the client-decorated top bar is waiting to turn into a window move.
     window_drag: bool,
-    /// Every open tab in strip order: notes, views and project pages (D-0045).
+    /// Every open tab in strip order: notes and views (D-0045).
     tabs: Vec<Tab>,
     /// The tab on the content surface; any kind.
     selected: Option<usize>,
     /// The note tab you are in. It stays put while a view is selected, because
-    /// capture, links and the File menu keep acting on it; when a note is selected
-    /// it is that note. D-0045 narrows this to the selected tab with the Tasks and
-    /// Home views (M15-005, M15-009).
+    /// links and the File menu keep acting on it; when a note is selected it is
+    /// that note.
     active: Option<usize>,
     /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
     pending_replace: Option<PendingReplace>,
@@ -571,36 +478,12 @@ pub struct Shell {
     palette: Option<Palette>,
     /// The right panel's tab; whether it is open is `layout.right_panel`.
     panel: PanelTab,
-    tasks: TaskList,
-    /// The day the Tasks filters were last rebuilt for; a new day rebuilds them.
-    tasks_day: Option<String>,
     /// The window title last handed to the platform, so it is set only on a change.
     window_title: String,
-    task_selected: usize,
-    /// The rendered row of a selected task that a reload dropped; the clamp's pick.
-    task_row_hint: Option<usize>,
-    /// Inline task-pane error or refusal, cleared on the next successful toggle.
-    task_message: Option<String>,
-    /// Like `load_id`, but for the task query.
-    task_load_id: u64,
-    /// Task indices the Tasks view lists, in rendered order; rebuilt on a load and
-    /// on every filter, project or grouping change.
-    task_visible: Vec<usize>,
-    /// The visible tasks grouped by project; empty when the list is flat.
-    task_groups: Vec<TaskGroup>,
-    /// The owning project of each task (an index into the loaded projects), parallel
-    /// to `tasks`; empty until the projects have loaded.
-    task_owners: Vec<Option<usize>>,
     /// The one open date picker, over the window; None when closed.
     date_picker: Option<DatePicker>,
-    /// Capture error or refusal, shown under the prompt until the next attempt.
-    capture_message: Option<String>,
-    /// The vault's capture note, the `inbox` setting; vault-relative.
-    inbox: String,
     /// The `daily_folder` setting; vault-relative.
     daily_folder: String,
-    /// The `repos_root` setting: where the repository picker looks first.
-    repos_root: Option<PathBuf>,
     /// The `garden_time` and `garden_daylight` settings: the Garden's light.
     garden_time: app_runtime::GardenTime,
     garden_daylight: u8,
@@ -613,7 +496,7 @@ pub struct Shell {
     /// Import/export prompt error, shown under the prompt until the next attempt.
     ics_message: Option<String>,
     garden_load_id: u64,
-    /// One calendar read shared by the Calendar and the open project page.
+    /// One calendar read shared by the Calendar, Home and the right panel.
     calendar_data: CalendarLoad,
     /// Like `load_id`, but for the calendar reload.
     calendar_load_id: u64,
@@ -674,36 +557,10 @@ pub struct Shell {
     /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
     tree: TreeRows,
     tree_scroll: VirtualListScrollHandle,
-    /// The Tasks view renders only the rows in view, like the tree.
-    task_scroll: VirtualListScrollHandle,
     /// Scroll areas without a handle of their own, by element id; see `scroll_area`.
     scrolls: std::cell::RefCell<BTreeMap<String, ScrollHandle>>,
-    /// The Tasks view's filter and group-by; the last choices are saved with the
-    /// workspace.
-    task_filter: TaskFilter,
-    task_grouping: TaskGrouping,
-    /// Project notes and load state for the Projects pane.
-    projects: ProjectState,
-    project_selected: usize,
-    /// The Projects tab's search box.
-    project_search: Entity<InputState>,
-    /// Muted line in the project list after the open project vanished.
-    project_message: Option<String>,
-    /// Like `load_id`, but for the project query.
-    project_load_id: u64,
-    /// Inline repository refusal or write error on the open page.
-    repo_message: Option<String>,
-    /// Git state of the project folder it is keyed by; one hub's worth, not a cache.
-    repo_status: Option<(String, RepoLoad)>,
-    repo_load_id: u64,
-    /// The open hub's README, rendered read-only in its Overview.
-    hub_readme: Option<(String, Entity<TextViewState>)>,
-    /// Generation of the hub README read; a newer one drops older results.
-    hub_readme_id: u64,
     /// A rename or move is running in the background; a second one waits.
     retarget_busy: bool,
-    /// A task toggle is reading or writing its note; a second one is ignored.
-    task_toggle_busy: bool,
     /// The notes Home lists, newest edit first; read in the background on entry.
     home_recent: Vec<String>,
     home_load_id: u64,
@@ -730,19 +587,6 @@ pub struct ShellPaths {
     pub welcome: bool,
 }
 
-/// The Repos palette's last row: not a path, the native folder picker.
-const OTHER_REPOSITORY: &str = "\0other";
-
-/// Prefix of a task's caret needle: the end of its checkbox, `- [ ] `.
-const TASK_CARET_ANCHOR: &str = "] ";
-
-#[derive(Clone)]
-struct DuePrompt {
-    path: String,
-    start: usize,
-    title: String,
-}
-
 struct CalendarView {
     span: CalendarSpan,
     anchor: jiff::civil::Date,
@@ -757,7 +601,7 @@ struct CalendarView {
     day_row: Option<(jiff::civil::Date, usize)>,
 }
 
-/// Projects, open notes and the rest of the vault, grouped for the event Link picker.
+/// Open notes and the rest of the vault, grouped for the event Link picker.
 type LinkSelect = SelectState<SearchableVec<SearchableGroup<String>>>;
 
 struct CalendarEditor {
@@ -818,14 +662,6 @@ enum CalendarLoad {
     Error(String),
 }
 
-/// The open hub's read-only git state (D-0046), loaded off the UI thread.
-#[derive(Debug)]
-enum RepoLoad {
-    Loading,
-    Loaded(app_git::RepoSnapshot),
-    Error(String),
-}
-
 type MenuAction = Rc<dyn Fn(&mut Shell, &mut Window, &mut Context<Shell>)>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -861,30 +697,6 @@ enum BacklinkLoad {
     Error(String),
 }
 
-#[derive(Debug)]
-enum ProjectState {
-    Loading,
-    Loaded(Projects),
-    Error(String),
-}
-
-/// The loaded projects in title order.
-#[derive(Debug, Default)]
-struct Projects {
-    folders: Vec<FolderProject>,
-    /// Lowercased title to count, to show the path when a title is ambiguous.
-    titles: BTreeMap<String, usize>,
-    /// The registry could not be read; repositories still list.
-    warning: Option<String>,
-}
-
-#[derive(Debug)]
-enum TaskList {
-    Loading,
-    Loaded(Vec<TaskRecord>),
-    Error(String),
-}
-
 struct VaultView {
     vault: Vault,
     name: String,
@@ -893,8 +705,6 @@ struct VaultView {
     drawings: Vec<String>,
     /// Folders listed even while empty, so a new one shows before its first note.
     folders: Vec<String>,
-    /// Folders holding a `.git`: the part of project discovery the walk provides.
-    repos: Vec<String>,
     selected: Option<usize>,
 }
 
@@ -978,35 +788,17 @@ enum OpenMode {
     NewTab,
 }
 
-/// One tab in the strip (D-0045). A view kind is a singleton, a project page is one
-/// tab per project folder and a note is one tab per file; opening what is already
+/// One tab in the strip (D-0045). A view kind is a singleton and a note is one tab
+/// per file; opening what is already
 /// open selects its tab.
 enum Tab {
     Note(NoteView),
-    /// What now: today, the inbox, recent projects and notes. A singleton.
+    /// What now: today's events and recent notes. A singleton.
     Home,
     Calendar(CalendarView),
-    Project(ProjectTab),
-    /// The project list; a singleton like Tasks.
-    Projects,
     Garden(GardenView),
-    Tasks(TasksView),
     /// A drawing, one tab per file.
     Drawing(DrawingTab),
-}
-
-/// The Tasks tab's own state. The filter and the grouping are saved with the
-/// workspace; the project chip is a narrowing for this sitting.
-#[derive(Default)]
-struct TasksView {
-    /// Folder of the project the chip narrows to; None lists every project.
-    project: Option<String>,
-}
-
-/// A project hub tab; the project folder is its identity (D-0046).
-struct ProjectTab {
-    /// Vault-relative project folder.
-    folder: String,
 }
 
 impl NoteView {
@@ -1233,8 +1025,6 @@ struct Palette {
     return_to_editor: bool,
     /// Folder a new entry goes in, or the note a rename starts from.
     target: Option<String>,
-    /// Capture only: why the target is the inbox instead of the note you are in.
-    hint: Option<String>,
     /// New note only: the template whose text the note starts from.
     template: Option<String>,
 }
@@ -1247,16 +1037,10 @@ enum PaletteMode {
     NewNote,
     NewDrawing,
     NewFolder,
-    NewProject,
-    UseFolder,
-    ProjectDescription,
     MoveEntry,
     RenameNote,
-    Capture,
     ImportIcs,
     ExportIcs,
-    /// Pick one repository under `repos_root` for the open project.
-    Repos,
     /// Pick a note from `Templates/` before the new-note prompt.
     Templates,
 }
@@ -1315,7 +1099,6 @@ impl Shell {
                         notes: opened.notes,
                         drawings: opened.drawings,
                         folders: opened.folders,
-                        repos: opened.repos,
                         selected: None,
                     }),
                     None,
@@ -1342,8 +1125,6 @@ impl Shell {
                 .cloned()
                 .collect()
         });
-        let task_filter = workspace.task_filter;
-        let task_grouping = workspace.task_grouping;
         let mut restored = vault.as_ref().map_or_else(Restored::default, |view| {
             restore_tabs(view, &workspace, window, cx)
         });
@@ -1391,21 +1172,9 @@ impl Shell {
             load_seq: 0,
             palette: None,
             panel: PanelTab::Backlinks,
-            tasks: TaskList::Loading,
-            tasks_day: None,
             window_title: String::new(),
-            task_selected: 0,
-            task_row_hint: None,
-            task_message: None,
-            task_load_id: 0,
-            task_visible: Vec::new(),
-            task_groups: Vec::new(),
-            task_owners: Vec::new(),
             date_picker: None,
-            capture_message: None,
-            inbox: config.settings.inbox,
             daily_folder: config.settings.daily_folder,
-            repos_root: config.settings.repos_root,
             garden_time: config.settings.garden_time,
             garden_daylight: config.settings.garden_daylight,
             notes_notice: None,
@@ -1445,32 +1214,8 @@ impl Shell {
             collapsed,
             tree,
             tree_scroll: VirtualListScrollHandle::new(),
-            task_scroll: VirtualListScrollHandle::new(),
             scrolls: Default::default(),
-            task_filter,
-            task_grouping,
-            projects: ProjectState::Loading,
-            project_selected: 0,
-            project_search: {
-                let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
-                cx.subscribe_in(&input, window, |shell, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        shell.project_selected = 0;
-                        cx.notify();
-                    }
-                })
-                .detach();
-                input
-            },
-            project_message: None,
-            project_load_id: 0,
-            repo_message: None,
-            repo_status: None,
-            repo_load_id: 0,
-            hub_readme: None,
-            hub_readme_id: 0,
             retarget_busy: false,
-            task_toggle_busy: false,
             home_recent: Vec::new(),
             home_load_id: 0,
             find: None,
@@ -1622,8 +1367,6 @@ impl Shell {
                 .and_then(|index| self.tabs.get(index))
                 .and_then(Tab::entry),
             collapsed: self.collapsed.clone(),
-            task_grouping: self.task_grouping,
-            task_filter: self.task_filter,
         };
         if let Err(error) = workspace.save(view.vault.root()) {
             tracing::warn!(%error, "could not save workspace state");
@@ -1710,7 +1453,6 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         notes: entries.notes,
         drawings: entries.drawings,
         folders: entries.folders,
-        repos: entries.repos,
     })
 }
 
@@ -1766,11 +1508,6 @@ fn restore_tabs(
             ))),
             TabEntry::View(ViewEntry::Home) => Some(Tab::Home),
             TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
-            TabEntry::View(ViewEntry::Tasks) => Some(Tab::Tasks(TasksView::default())),
-            TabEntry::View(ViewEntry::Projects) => Some(Tab::Projects),
-            TabEntry::View(ViewEntry::Project { folder }) => Some(Tab::Project(ProjectTab {
-                folder: folder.clone(),
-            })),
             TabEntry::View(ViewEntry::Drawing { path }) => {
                 Some(Tab::Drawing(DrawingTab::read(path.clone(), &view.vault)))
             }
@@ -1843,7 +1580,6 @@ pub(super) struct OpenedVault {
     notes: Vec<String>,
     drawings: Vec<String>,
     folders: Vec<String>,
-    repos: Vec<String>,
 }
 
 mod background;
@@ -1872,14 +1608,11 @@ mod motion;
 mod palette;
 mod panel;
 mod panes;
-mod projects;
 mod render;
 mod rows;
 mod sidebar;
 mod status_bar;
 mod tabs;
-mod tasks;
-mod tasks_view;
 #[cfg(test)]
 mod tests;
 mod top_bar;
@@ -1894,7 +1627,5 @@ use format::*;
 use garden::GardenView;
 use item_row::*;
 use layout::*;
-use projects::PROJECT_TASKS;
 use rows::*;
-use tasks::{capture_preview, note_name};
 use tree::*;

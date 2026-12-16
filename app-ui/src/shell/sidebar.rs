@@ -281,32 +281,6 @@ impl Shell {
             self.follow_link(OpenMode::NewTab, window, cx);
             return;
         }
-        if self.tasks_surface() {
-            let path = match &self.tasks {
-                TaskList::Loaded(tasks) => {
-                    tasks.get(self.task_selected).map(|task| task.path.clone())
-                }
-                _ => None,
-            };
-            if let Some(path) = path {
-                self.open_note(path, OpenMode::NewTab, window, cx);
-            }
-            return;
-        }
-        if self.hub_surface() {
-            let path = match &self.tasks {
-                TaskList::Loaded(tasks)
-                    if self.project_task_indices().contains(&self.task_selected) =>
-                {
-                    tasks.get(self.task_selected).map(|task| task.path.clone())
-                }
-                _ => None,
-            };
-            if let Some(path) = path {
-                self.open_note(path, OpenMode::NewTab, window, cx);
-            }
-            return;
-        }
         let path = self
             .vault
             .as_ref()
@@ -399,7 +373,7 @@ impl Shell {
             )
     }
 
-    /// The vertical rail down the window edge: the six view cells, then,
+    /// The vertical rail down the window edge: the four view cells, then,
     /// pinned to the bottom behind hairlines, the sidebar toggle and the
     /// create actions. It sits
     /// outside the sidebar, so the sidebar's outer edge stays the one the
@@ -437,7 +411,7 @@ impl Shell {
             ),
         };
 
-        // Six navigation cells (D-0045): Notes reveals the tree, the rest open a view
+        // Four navigation cells (D-0045): Notes reveals the tree, the rest open a view
         // tab. A selected view lights its own cell. The bottom group holds the sidebar
         // toggle and the create actions (D-0049).
         let cells = vec![
@@ -445,7 +419,7 @@ impl Shell {
                 "tab-home",
                 "Home",
                 Icon::default().path("icons/house.svg"),
-                "Home - Today, the inbox and what you were doing".to_owned(),
+                "Home - Today's events and recent notes".to_owned(),
                 Some(self.home_selected()),
                 cx,
                 |this, window, cx| this.show_home(window, cx),
@@ -465,32 +439,13 @@ impl Shell {
                 },
             ),
             rail_cell(
-                "tab-tasks",
-                "Tasks",
-                Icon::default().path("icons/circle-check.svg"),
-                "Tasks - Every task in the vault".to_owned(),
-                Some(self.tasks_selected()),
-                cx,
-                |this, window, cx| this.show_tasks(window, cx),
-            ),
-            rail_cell(
                 "tab-calendar",
                 "Calendar",
                 Icon::default().path("icons/calendar.svg"),
-                "Calendar - Events and due tasks by day".to_owned(),
+                "Calendar - Events by day".to_owned(),
                 Some(self.calendar_selected()),
                 cx,
                 |this, window, cx| this.show_calendar(window, cx),
-            ),
-            rail_cell(
-                "tab-projects",
-                "Projects",
-                Icon::default().path("icons/folder.svg"),
-                "Projects - Folders with a repository or a registry entry".to_owned(),
-                // A project hub is a Projects view too, so it lights the same cell.
-                Some(self.projects_selected() || self.selected_project().is_some()),
-                cx,
-                |this, window, cx| this.show_projects(window, cx),
             ),
             rail_cell(
                 "tab-garden",

@@ -21,16 +21,10 @@ impl Shell {
             self.home_content(window, cx)
         } else if self.calendar_selected() {
             self.calendar_content(window, cx)
-        } else if self.tasks_selected() {
-            self.tasks_content(window, cx)
         } else if self.garden_selected() {
             self.garden_content(window, cx)
         } else if self.drawing_selected() {
             self.drawing_content(window, cx)
-        } else if self.projects_selected() {
-            self.projects_content(cx)
-        } else if self.selected_project().is_some() {
-            self.project_content(window, cx)
         } else {
             match (&self.vault, self.active_tab()) {
                 // The first run lives in its own window; a shell without a vault

@@ -186,7 +186,7 @@ impl Shell {
                     .overflow_hidden()
                     .hover(move |row| row.bg(hover))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_project_event(name.clone(), uid.clone(), date, window, cx);
+                        this.open_calendar_event(name.clone(), uid.clone(), date, window, cx);
                     }))
                     .child(div().min_w_0().truncate().child(label))
             }))

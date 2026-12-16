@@ -1,23 +1,11 @@
 use super::*;
 
-/// A vault for Home: two inbox items (one dated), a task due today, an event today, a
-/// registered project and a few notes.
+/// A vault for Home: an event today and a few notes.
 fn home_fixture() -> (TempDir, String) {
     let today = jiff::ZonedDateTime::now().date();
     let temp = tempfile::tempdir().expect("temp vault");
-    write_registry(
-        temp.path(),
-        r#"{ "projects": [ { "path": "Projects/Sic" } ] }"#,
-    );
     write(&temp.path().join("Projects/Sic/plan.md"), "# Plan\n");
-    write(
-        &temp.path().join("Inbox.md"),
-        &format!("- [ ] Call mom\n- [ ] Pay rent 📅 {today}\n"),
-    );
-    write(
-        &temp.path().join("alpha.md"),
-        &format!("# Alpha\n\n- [ ] Write report 📅 {today}\n"),
-    );
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
     write(
         &temp.path().join("calendar/one.ics"),
         &format!(
@@ -74,12 +62,12 @@ fn home_of_an_empty_vault_offers_a_new_note_until_one_exists(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-fn a_task_load_error_on_home_offers_retry(cx: &mut TestAppContext) {
+fn a_calendar_load_error_on_home_offers_retry(cx: &mut TestAppContext) {
     let empty = tempfile::tempdir().expect("empty vault");
     let (handle, shell) = open_home(empty.path(), cx);
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, _| {
-            shell.tasks = TaskList::Error("index unavailable".to_owned());
+            shell.calendar_data = CalendarLoad::Error("index unavailable".to_owned());
         });
         window.render_frame(cx);
         assert_eq!(
@@ -122,32 +110,25 @@ fn restored_tabs_are_not_overridden_by_home(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn home_shows_today_the_inbox_projects_notes_and_the_garden_link(cx: &mut TestAppContext) {
+fn home_shows_todays_events_recent_notes_and_the_garden_link(cx: &mut TestAppContext) {
     let (temp, _) = home_fixture();
     let (handle, _) = open_home(temp.path(), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        // Today: the event first, then the tasks due today, as shared item rows.
+        // Today: the day's events, as shared item rows.
         let today = window.find("home-today");
         let today = today.label().expect("today");
-        assert!(today.starts_with("Today - 3 items"), "{today:?}");
+        assert!(today.starts_with("Today - 1 event"), "{today:?}");
         assert!(
             window
                 .find("home-event-0")
                 .label()
                 .is_some_and(|label| label.contains("Standup"))
         );
-        // The inbox: only the open, undated, inbox item.
-        assert_eq!(window.find("home-inbox").label(), Some("Inbox - 1 task"));
-        assert!(window.try_find_by_label("[ ] Call mom").is_some());
-        assert!(window.try_find_by_label("[ ] Pay rent").is_none());
-        assert_eq!(
-            window.find("home-projects").label(),
-            Some("Recent projects - ")
-        );
-        assert_eq!(window.find("home-project-0").label(), Some("Sic"));
+        assert!(window.try_find("home-inbox").is_none());
+        assert!(window.try_find("home-projects").is_none());
         assert!(window.try_find("home-notes").is_some());
         assert!(window.try_find("home-note-0").is_some());
         assert_eq!(window.find("home-garden").label(), Some("Open garden"));
@@ -156,93 +137,11 @@ fn home_shows_today_the_inbox_projects_notes_and_the_garden_link(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn the_inbox_card_toggles_dates_and_opens_the_source(cx: &mut TestAppContext) {
-    let (temp, _) = home_fixture();
-    let inbox = temp.path().join("Inbox.md");
-    let (handle, shell) = open_home(temp.path(), cx);
-    cx.run_until_parked();
-
-    // The date button opens the shared picker for that task.
-    let index = cx.update(|cx| {
-        let TaskList::Loaded(tasks) = &shell.read(cx).tasks else {
-            panic!("tasks not loaded");
-        };
-        tasks
-            .iter()
-            .position(|task| task.title == "Call mom")
-            .expect("inbox task")
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click(format!("inbox-date-{index}"), cx);
-        window.render_frame(cx);
-        assert!(shell.read(cx).date_picker.is_some());
-        window.press("escape", cx);
-        window.render_frame(cx);
-        assert!(shell.read(cx).date_picker.is_none());
-        // The marker toggles the task in the inbox note.
-        window.click(format!("task-toggle-{index}"), cx);
-    })
-    .expect("date and toggle");
-    cx.run_until_parked();
-    assert!(
-        fs::read_to_string(&inbox)
-            .expect("inbox")
-            .starts_with("- [x] Call mom"),
-        "the toggle writes the inbox note"
-    );
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert!(
-            window.try_find("home-inbox").is_none(),
-            "a done item leaves the queue"
-        );
-    })
-    .expect("inbox empties");
-
-    // The row opens its source.
-    let dated = cx.update(|cx| {
-        let TaskList::Loaded(tasks) = &shell.read(cx).tasks else {
-            panic!("tasks not loaded");
-        };
-        tasks
-            .iter()
-            .position(|task| task.title == "Pay rent")
-            .expect("dated inbox task")
-    });
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click(format!("task-{dated}"), cx);
-    })
-    .expect("open the source");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(active_path(shell.read(cx)).as_deref(), Some("Inbox.md"));
-        assert!(!shell.read(cx).home_selected());
-    })
-    .expect("source opened");
-}
-
-#[gpui_kit::test]
-fn home_links_open_projects_notes_and_the_garden(cx: &mut TestAppContext) {
+fn home_links_open_notes_and_the_garden(cx: &mut TestAppContext) {
     let (temp, _) = home_fixture();
     let (handle, shell) = open_home(temp.path(), cx);
     cx.run_until_parked();
 
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("home-project-0", cx);
-    })
-    .expect("open the project");
-    cx.run_until_parked();
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        assert_eq!(shell.read(cx).selected_project(), Some("Projects/Sic"));
-        window.click("tab-home", cx);
-    })
-    .expect("back home");
-    cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         window.click("home-garden", cx);
@@ -273,7 +172,7 @@ fn the_right_panel_hides_on_a_view_tab_and_returns_with_its_state(cx: &mut TestA
         window.render_frame(cx);
         assert!(window.try_find("right-panel").is_some());
         // A view tab hides it without closing it.
-        window.click("tab-tasks", cx);
+        window.click("tab-calendar", cx);
         window.render_frame(cx);
         assert!(window.try_find("right-panel").is_none());
         assert!(shell.read(cx).layout.right_panel);
@@ -574,7 +473,7 @@ fn the_right_panel_yields_to_narrow_windows_and_view_tabs_without_motion(cx: &mu
             "it returns settled, without animating"
         );
 
-        window.click("tab-tasks", cx);
+        window.click("tab-calendar", cx);
         window.render_frame(cx);
         assert!(window.try_find("right-panel").is_none());
         assert_eq!(shell.read(cx).right_panel_motion, None);

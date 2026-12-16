@@ -742,9 +742,8 @@ fn unsaved_dialog_enter_saves_the_primary_action(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn quit_dialog_and_background_writes_guard_every_dirty_tab(cx: &mut TestAppContext) {
-    let temp = task_fixture();
-    let original = fs::read_to_string(temp.path().join("alpha.md")).expect("alpha fixture");
+fn quit_dialog_guards_every_dirty_tab(cx: &mut TestAppContext) {
+    let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
     append_to_editor(handle, "!", cx);
@@ -787,18 +786,6 @@ fn quit_dialog_and_background_writes_guard_every_dirty_tab(cx: &mut TestAppConte
     assert_eq!(
         cx.update(|cx| active_path(shell.read(cx))),
         Some("folder/beta.md".to_owned())
-    );
-
-    open_tasks_tab(handle, cx);
-    cx.update_window(handle, |_, window, cx| {
-        window.render_frame(cx);
-        window.press("space", cx);
-    })
-    .expect("background toggle refused");
-    cx.run_until_parked();
-    assert_eq!(
-        fs::read_to_string(temp.path().join("alpha.md")).expect("alpha"),
-        original
     );
 }
 

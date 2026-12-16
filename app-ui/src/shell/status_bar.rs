@@ -10,36 +10,6 @@ impl Shell {
             cells
         } else if self.home_selected() {
             vec!["Home".to_owned()]
-        } else if self.tasks_surface() {
-            vec![match &self.tasks {
-                TaskList::Loaded(tasks) => count_label(
-                    tasks
-                        .iter()
-                        .filter(|task| task.status == TaskStatus::Todo.as_str())
-                        .count(),
-                    "open task",
-                ),
-                _ => "Tasks".to_owned(),
-            }]
-        } else if self.projects_surface() {
-            vec![match &self.projects {
-                ProjectState::Loaded(projects) => count_label(projects.len(), "project"),
-                _ => "Projects".to_owned(),
-            }]
-        } else if self.hub_surface() {
-            match self.open_project_ref() {
-                Some(project) if !project.is_repo => {
-                    let mut facts =
-                        vec![count_label(self.project_task_indices().len(), "open task")];
-                    let closed = self.project_closed_count();
-                    if closed > 0 {
-                        facts.push(count_label(closed, "closed task"));
-                    }
-                    facts
-                }
-                Some(_) => vec!["Repository".to_owned()],
-                None => vec!["Project".to_owned()],
-            }
         } else if self.calendar_surface() {
             let today = jiff::ZonedDateTime::now().date();
             let mut cells = Vec::new();

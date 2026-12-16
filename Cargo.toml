@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["app-draw", "app-core", "app-cli", "app-runtime", "app-ui", "app-calendar", "app-projects", "app-git", "app-sync", "app-web"]
+members = ["app-draw", "app-core", "app-cli", "app-runtime", "app-ui", "app-calendar", "app-sync", "app-web"]
 
 # ksic patch: hide zorite-editor's gutter drag grip. See
 # vendor/zorite-editor/PATCH.md; drop this when upstream exposes a toggle.

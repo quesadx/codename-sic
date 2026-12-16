@@ -5,70 +5,6 @@ use super::motion::{ENTER, row_enter};
 use super::*;
 use gpui_kit::{ClipboardItem, MouseButton, MouseDownEvent};
 
-/// The badge a project folder row carries after its name.
-///
-/// A project folder (registered or holding a `.git`); the mark says whether it also
-/// points at a repository, and which host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ProjectMark {
-    /// A repository whose `origin` (or first remote) is on GitHub.
-    GitHub,
-    /// A repository hosted on GitLab.
-    GitLab,
-    /// A linked repository on another host, or without a remote.
-    Repo,
-    /// A registered folder with no repository linked.
-    Unlinked,
-}
-
-impl ProjectMark {
-    /// The mark for a project that declares `repo` and whose repository reports
-    /// `remote`.
-    pub(super) fn new(linked: bool, remote: Option<&str>) -> Self {
-        if let Some(host) = remote.and_then(remote_host) {
-            let host = host.to_ascii_lowercase();
-            if host == "github.com" || host == "www.github.com" {
-                return Self::GitHub;
-            }
-            if host == "gitlab.com" || host == "www.gitlab.com" {
-                return Self::GitLab;
-            }
-        }
-        if linked { Self::Repo } else { Self::Unlinked }
-    }
-
-    /// The icon drawn at the row's trailing edge.
-    fn icon(self) -> Icon {
-        let path = match self {
-            Self::GitHub => "icons/github.svg",
-            Self::GitLab => "icons/gitlab.svg",
-            Self::Repo => "icons/git-branch.svg",
-            Self::Unlinked => "icons/folder.svg",
-        };
-        Icon::default().path(path)
-    }
-
-    /// The end of the row's accessible label.
-    fn label(self) -> &'static str {
-        match self {
-            Self::GitHub => "GitHub repository",
-            Self::GitLab => "GitLab repository",
-            Self::Repo => "repository",
-            Self::Unlinked => "no repository",
-        }
-    }
-}
-
-/// The host of a git remote URL: `https://host/…`, `ssh://git@host/…` or
-/// `git@host:…`.
-fn remote_host(url: &str) -> Option<&str> {
-    let url = url.trim();
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let host = rest.split(['/', ':']).next()?;
-    let host = host.rsplit('@').next()?;
-    (!host.is_empty()).then_some(host)
-}
-
 /// One visible row of the Notes tree.
 ///
 /// `name` is the label the row shows, precomputed because the virtual list
@@ -80,8 +16,6 @@ pub(super) enum TreeRow {
         name: SharedString,
         depth: usize,
         expanded: bool,
-        /// The row is a project folder when this is set.
-        mark: Option<ProjectMark>,
     },
     Note {
         path: SharedString,
@@ -192,13 +126,6 @@ fn retarget_work(
         outcome.result = Err(error.to_string());
         return outcome;
     }
-    // A project entry follows its folder in the same pass; a registry that cannot
-    // be read is reported and left as it is.
-    if let Err(error) = app_projects::retarget(vault.root(), from, to) {
-        outcome
-            .failures
-            .push(format!(".ksic/projects.json: {error}"));
-    }
     // Event links follow the move too (D-0052); a vault without a calendar has none.
     match CalendarStore::open(vault.root().join(CALENDAR_DIR)) {
         Ok(store) => {
@@ -234,20 +161,13 @@ pub(super) struct TreeRows {
 }
 
 impl TreeRows {
-    /// Flatten `view` into rows, with each project folder's repository mark.
+    /// Flatten `view` into rows.
     pub(super) fn build(
         view: &VaultView,
         collapsed: &BTreeSet<String>,
         row_height: Pixels,
     ) -> Self {
-        let marks = project_marks(&view.vault, &view.repos);
-        let rows = tree_rows(
-            &view.folders,
-            &view.notes,
-            &view.drawings,
-            collapsed,
-            &marks,
-        );
+        let rows = tree_rows(&view.folders, &view.notes, &view.drawings, collapsed);
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
     }
@@ -278,7 +198,6 @@ pub(super) fn tree_rows(
     notes: &[String],
     drawings: &[String],
     collapsed: &BTreeSet<String>,
-    marks: &BTreeMap<String, ProjectMark>,
 ) -> Vec<TreeRow> {
     let mut root = Branch::default();
     for folder in folders {
@@ -314,53 +233,27 @@ pub(super) fn tree_rows(
         branch.drawings.push(path);
     }
     let mut rows = Vec::with_capacity(folders.len() + notes.len() + drawings.len());
-    push_rows(&root, 0, collapsed, marks, &mut rows);
+    push_rows(&root, 0, collapsed, &mut rows);
     rows
-}
-
-/// Every project folder's repository mark, keyed by folder path.
-///
-/// One registry read and one local git lookup per project, so a tree change pays
-/// this, not every frame.
-// shortcut: the reads run on the UI thread; move them to the background when a
-// vault with many repositories folds with a visible hitch.
-fn project_marks(vault: &Vault, repos: &[String]) -> BTreeMap<String, ProjectMark> {
-    app_projects::discover(vault, repos)
-        .into_iter()
-        .map(|project| {
-            let remote = project
-                .repo
-                .as_deref()
-                .and_then(|declared| app_projects::repo_path(vault.root(), declared))
-                .and_then(|path| app_git::remote_url(&path));
-            (
-                project.folder,
-                ProjectMark::new(project.repo.is_some(), remote.as_deref()),
-            )
-        })
-        .collect()
 }
 
 fn push_rows(
     branch: &Branch<'_>,
     depth: usize,
     collapsed: &BTreeSet<String>,
-    marks: &BTreeMap<String, ProjectMark>,
     rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
-        let mark = marks.get(*path).copied();
         let path = SharedString::from(*path);
         let expanded = !collapsed.contains(path.as_str());
         rows.push(TreeRow::Folder {
             name: row_name(&path),
-            mark,
             path,
             depth,
             expanded,
         });
         if expanded {
-            push_rows(child, depth + 1, collapsed, marks, rows);
+            push_rows(child, depth + 1, collapsed, rows);
         }
     }
     for (path, index) in &branch.notes {
@@ -539,17 +432,12 @@ impl Shell {
                 name,
                 depth,
                 expanded,
-                mark,
             } => {
                 let depth = *depth;
                 let expanded = *expanded;
-                let mark = *mark;
                 let target = path.clone();
                 let menu_target = path.clone();
-                let label = match mark {
-                    Some(mark) => format!("{name}, project folder, {}", mark.label()),
-                    None => format!("{name}, folder"),
-                };
+                let label = format!("{name}, folder");
                 let content = div()
                     .id(format!("folder-body-{path}"))
                     .test_support()
@@ -566,10 +454,7 @@ impl Shell {
                         .size(rems(scale::ICON_SM))
                         .text_color(muted),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .when_some(mark, |body, mark| {
-                        body.child(mark.icon().size(rems(scale::ICON)).text_color(muted))
-                    });
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()));
                 let content = match settling {
                     Some(seq) => row_enter(content, format!("tree-reveal-{seq}-{row_path}"))
                         .into_any_element(),
@@ -610,21 +495,7 @@ impl Shell {
                     }))
                     .context_menu({
                         let shell = cx.entity().downgrade();
-                        move |menu, _, cx| {
-                            let can_mark = shell
-                                .update(cx, |this, _| this.can_use_as_project(&menu_target))
-                                .unwrap_or(false);
-                            let is_project = shell
-                                .update(cx, |this, _| this.folder_is_project(&menu_target))
-                                .unwrap_or(false);
-                            folder_menu(
-                                menu,
-                                shell.clone(),
-                                menu_target.clone(),
-                                can_mark,
-                                is_project,
-                            )
-                        }
+                        move |menu, _, _| folder_menu(menu, shell.clone(), menu_target.clone())
                     })
                     .child(content)
                     .into_any_element()
@@ -881,26 +752,15 @@ fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -
     )
 }
 
-/// Commands on a folder row: create inside it, use it as a project, rename, move,
-/// remove or reveal it.
-fn folder_menu(
-    menu: PopupMenu,
-    shell: WeakEntity<Shell>,
-    path: SharedString,
-    can_mark: bool,
-    is_project: bool,
-) -> PopupMenu {
+/// Commands on a folder row: create inside it, rename, move, remove or reveal it.
+fn folder_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
     let new_note = shell.clone();
     let new_drawing = shell.clone();
     let new_folder = shell.clone();
-    let open_project = shell.clone();
-    let mark = shell.clone();
     let rename = shell.clone();
     let move_to = shell.clone();
     let trash = shell.clone();
     let reveal = shell.clone();
-    let open_project_path = path.clone();
-    let mark_path = path.clone();
     let rename_path = path.clone();
     let move_path = path.clone();
     let trash_path = path.clone();
@@ -908,7 +768,7 @@ fn folder_menu(
     let note_folder = path.clone();
     let drawing_folder = path.clone();
     let folder_parent = path.clone();
-    let mut menu = menu
+    let menu = menu
         .item(
             PopupMenuItem::new("New note…").on_click(move |_, window, cx| {
                 let folder = note_folder.clone();
@@ -952,25 +812,6 @@ fn folder_menu(
             }),
         )
         .separator();
-    if is_project {
-        menu = menu.item(
-            PopupMenuItem::new("Open project").on_click(move |_, window, cx| {
-                let folder = open_project_path.to_string();
-                let _ = open_project
-                    .update(cx, |this, cx| this.open_project_folder(&folder, window, cx));
-            }),
-        );
-    }
-    if can_mark {
-        menu = menu.item(PopupMenuItem::new("Use folder as project").on_click(
-            move |_, window, cx| {
-                let folder = mark_path.to_string();
-                let _ = mark.update(cx, |this, cx| {
-                    this.use_folder_as_project(&folder, window, cx)
-                });
-            },
-        ));
-    }
     menu.item(
         PopupMenuItem::new("Rename…").on_click(move |_, window, cx| {
             let _ = rename.update(cx, |this, cx| this.rename_prompt(&rename_path, window, cx));
@@ -1139,7 +980,6 @@ impl Shell {
         view.notes = entries.notes;
         view.drawings = entries.drawings;
         view.folders = entries.folders;
-        view.repos = entries.repos;
         view.selected = selected.and_then(|path| {
             view.notes
                 .binary_search_by(|note| note.as_str().cmp(&path))
@@ -1609,9 +1449,6 @@ impl Shell {
         if self.calendar_selected() {
             self.load_calendar(window, cx);
         }
-        if self.project_folder().is_some() || self.tasks_selected() {
-            self.load_projects(window, cx);
-        }
         self.reindex_links_if_visible(window, cx);
         let notice = if failures.is_empty() {
             Notice::info(format!("{verb} {from} to {to}."))
@@ -1660,17 +1497,12 @@ impl Shell {
         Ok(())
     }
 
-    /// Point tabs, folds and the open project at a renamed or moved path prefix.
+    /// Point tabs and folds at a renamed or moved path prefix.
     pub(super) fn remap_entry_paths(&mut self, from: &str, to: &str) {
         for tab in &mut self.tabs {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
                 Tab::Drawing(drawing) => &mut drawing.path,
-                Tab::Project(page) => &mut page.folder,
-                Tab::Tasks(view) => match &mut view.project {
-                    Some(marker) => marker,
-                    None => continue,
-                },
                 _ => continue,
             };
             if let Some(rest) = path.strip_prefix(from)
@@ -1728,16 +1560,7 @@ impl Shell {
                 for index in drawings {
                     self.close_view_tab(index, window, cx);
                 }
-                // A registered project whose folder was trashed stays listed as missing
-                // until the user removes it; a detected repository just disappears and
-                // its hub closes in the reload.
-                let refresh_projects = self.project_folder().is_some()
-                    || self.tasks_selected()
-                    || self.projects_selected();
                 self.reload_tree();
-                if refresh_projects {
-                    self.load_projects(window, cx);
-                }
                 self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);
             }
             Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),
@@ -1800,46 +1623,4 @@ fn fill_template(text: &str, title: &str, today: jiff::civil::Date) -> String {
     let name = title.rsplit('/').next().unwrap_or(title);
     text.replace("{{title}}", name)
         .replace("{{date}}", &today.to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn remote_urls_pick_the_provider_mark() {
-        for url in [
-            "https://github.com/o/r.git",
-            "git@github.com:o/r.git",
-            "ssh://git@github.com:22/o/r.git",
-            "https://www.github.com/o/r",
-        ] {
-            assert_eq!(
-                ProjectMark::new(true, Some(url)),
-                ProjectMark::GitHub,
-                "{url}"
-            );
-        }
-        for url in [
-            "https://gitlab.com/o/r.git",
-            "git@gitlab.com:group/sub/r.git",
-        ] {
-            assert_eq!(
-                ProjectMark::new(true, Some(url)),
-                ProjectMark::GitLab,
-                "{url}"
-            );
-        }
-        assert_eq!(
-            ProjectMark::new(true, Some("https://gitlab.example.com/o/r")),
-            ProjectMark::Repo,
-            "a self-hosted host stays a plain repository"
-        );
-        assert_eq!(
-            ProjectMark::new(true, Some("file:///srv/git/r.git")),
-            ProjectMark::Repo
-        );
-        assert_eq!(ProjectMark::new(true, None), ProjectMark::Repo);
-        assert_eq!(ProjectMark::new(false, None), ProjectMark::Unlinked);
-    }
 }
