@@ -305,6 +305,13 @@ folder or note, and that project's hub lists it. A project is a folder in
 - [docs/decisions/](docs/decisions/README.md) — why things are the way they are.
 - `./scripts/status.sh` — current task board.
 
+## Contributing
+
+I'm open to collaboration and still learning, so be patient with me. Pull requests,
+issues, ideas and bug reports are all welcome. You can also fork it and do whatever you
+like with it (it's MIT). For anything big, open an issue first so we can talk it through.
+[AGENTS.md](AGENTS.md) has the workflow and `./scripts/check.sh` is the quality gate.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
