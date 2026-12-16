@@ -337,6 +337,28 @@ impl Plot {
             && (-margin..=self.rows as f32 + margin).contains(&v)
     }
 
+    /// The four corners of one plant cell, interpolated across the slab's pushed
+    /// corners so the hover marker sits on the bed's warped surface.
+    fn cell_corners(&self, col: usize, row: usize, dx: f32, dy: f32) -> [(f32, f32); 4] {
+        let [top, right, bottom, left] = self.corners(dx, dy);
+        let (cols, rows) = (self.cols as f32, self.rows as f32);
+        let at = |u: f32, v: f32| {
+            let (s, t) = (u / cols, v / rows);
+            (
+                (1. - s) * (1. - t) * top.0
+                    + s * (1. - t) * right.0
+                    + s * t * bottom.0
+                    + (1. - s) * t * left.0,
+                (1. - s) * (1. - t) * top.1
+                    + s * (1. - t) * right.1
+                    + s * t * bottom.1
+                    + (1. - s) * t * left.1,
+            )
+        };
+        let (u, v) = (col as f32, row as f32);
+        [at(u, v), at(u + 1., v), at(u + 1., v + 1.), at(u, v + 1.)]
+    }
+
     /// Top, right, bottom, left. Each corner is pushed out a little by the bed's
     /// seed, so no bed is a perfect rhombus; the pushes stay inside the gaps.
     fn corners(&self, dx: f32, dy: f32) -> [(f32, f32); 4] {
@@ -1921,17 +1943,12 @@ fn paint(
         && let Some(spot) = layout.spot(selected)
     {
         let mut marker = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-        let diamond = [
-            (spot.x, spot.base - dy),
-            (spot.x + dx, spot.base),
-            (spot.x, spot.base + dy),
-            (spot.x - dx, spot.base),
-            (spot.x, spot.base - dy),
-        ];
-        marker.move_to(p(diamond[0].0, diamond[0].1));
-        for (x, y) in diamond[1..].iter().copied() {
+        let corners = layout.plots[spot.plot].cell_corners(spot.col, spot.row, dx, dy);
+        marker.move_to(p(corners[0].0, corners[0].1));
+        for (x, y) in corners[1..].iter().copied() {
             marker.line_to(p(x, y));
         }
+        marker.line_to(p(corners[0].0, corners[0].1));
         if let Ok(path) = marker.build() {
             window.paint_path(path, colors.accent);
         }
@@ -2481,6 +2498,40 @@ mod tests {
             top != ruled_top,
             "a bed that is a perfect rhombus is not a garden"
         );
+    }
+
+    #[test]
+    fn cell_markers_tile_the_warped_slab() {
+        let garden = Garden::build(
+            (0..6)
+                .map(|index| note(&format!("a/n{index}.md")))
+                .collect(),
+            Vec::new(),
+        );
+        let layout = Layout::compute(&garden, 16.);
+        let plot = &layout.plots[0];
+        let (dx, dy) = (16. * scale::ISO_DX, 16. * scale::ISO_DY);
+        let slab = plot.corners(dx, dy);
+        assert_eq!(plot.cell_corners(0, 0, dx, dy)[0], slab[0]);
+        assert_eq!(
+            plot.cell_corners(plot.cols - 1, plot.rows - 1, dx, dy)[2],
+            slab[2]
+        );
+        for row in 0..plot.rows {
+            for col in 0..plot.cols {
+                let cell = plot.cell_corners(col, row, dx, dy);
+                if col + 1 < plot.cols {
+                    let next = plot.cell_corners(col + 1, row, dx, dy);
+                    assert_eq!(cell[1], next[0]);
+                    assert_eq!(cell[2], next[3]);
+                }
+                if row + 1 < plot.rows {
+                    let next = plot.cell_corners(col, row + 1, dx, dy);
+                    assert_eq!(cell[3], next[0]);
+                    assert_eq!(cell[2], next[1]);
+                }
+            }
+        }
     }
 
     #[test]
