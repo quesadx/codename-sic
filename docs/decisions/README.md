@@ -72,4 +72,4 @@ names the newer one.
 | [D-0063](0063-in-app-window-bar.md) | In-app window bar on client-side decorations | accepted |
 | [D-0064](0064-notes-calendar-garden.md) | Notes, a plain .ics calendar and the Garden; projects and tasks are cut | accepted |
 | [D-0065](0065-event-references.md) | Notes reference events with `event:` links | accepted |
-| [D-0066](0066-faster-gpu-start.md) | Notes reference events with `event:` links | accepted |
+| [D-0066](0066-faster-gpu-start.md) | Pin the Vulkan loader to one GPU vendor, probe adapters once | accepted |
