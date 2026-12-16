@@ -124,7 +124,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 39] = [
+const COMMANDS: [(&str, CommandId); 40] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -167,6 +167,7 @@ const COMMANDS: [(&str, CommandId); 39] = [
     ("Toggle readable line width", CommandId::ToggleReadableWidth),
     ("Toggle smooth scrolling", CommandId::ToggleSmoothScroll),
     ("Toggle dark theme", CommandId::ToggleTheme),
+    ("Cycle time of day", CommandId::CycleGardenTime),
     ("Toggle full screen", CommandId::ToggleFullScreen),
     ("Change vault folder", CommandId::ChangeVault),
     ("Quit", CommandId::Quit),
@@ -241,6 +242,7 @@ enum CommandId {
     ToggleReadableWidth,
     ToggleSmoothScroll,
     ToggleTheme,
+    CycleGardenTime,
     ToggleFullScreen,
     ChangeVault,
     Quit,
@@ -599,6 +601,9 @@ pub struct Shell {
     daily_folder: String,
     /// The `repos_root` setting: where the repository picker looks first.
     repos_root: Option<PathBuf>,
+    /// The `garden_time` and `garden_daylight` settings: the Garden's light.
+    garden_time: app_runtime::GardenTime,
+    garden_daylight: u8,
     /// Notes-pane and vault results or refusals shown as a bottom-right toast.
     notes_notice: Option<Notice>,
     /// Bumped per notice so a stale dismiss timer cannot clear a newer one.
@@ -1401,6 +1406,8 @@ impl Shell {
             inbox: config.settings.inbox,
             daily_folder: config.settings.daily_folder,
             repos_root: config.settings.repos_root,
+            garden_time: config.settings.garden_time,
+            garden_daylight: config.settings.garden_daylight,
             notes_notice: None,
             notice_seq: 0,
             entry_message: None,
@@ -1478,6 +1485,7 @@ impl Shell {
         // A restored view tab loads its data like any other entry into it.
         shell.enter_selected_view(window, cx);
         shell.start_watch(window, cx);
+        shell.start_daylight_tick(cx);
         if welcome {
             // The dialog layer is owned by the window root, which exists only
             // after the builder returns this shell.
@@ -1843,6 +1851,7 @@ mod calendar;
 mod commands;
 mod content;
 mod date_picker;
+mod daylight;
 mod dialogs;
 pub(super) mod drawing;
 mod drawing_tiles;

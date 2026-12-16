@@ -545,6 +545,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_theme(cx);
                     }
+                    CommandId::CycleGardenTime => {
+                        self.close_palette(window, cx);
+                        self.cycle_garden_time(cx);
+                    }
                     CommandId::ToggleFullScreen => {
                         self.close_palette(window, cx);
                         window.toggle_fullscreen();

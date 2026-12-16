@@ -228,6 +228,25 @@ so zoom scales the whole app.
   plant, leaf, bloom, gray and roots and the keys that move; Hide folds it to one
   Legend button, and presses on it never reach the world. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
+- Garden daylight: the world takes the time of day (M37-006). The grade multiplies a
+  colour by the hour's tint, so it works on any theme; chrome (labels, chip, Legend,
+  status bar) keeps theme colours and is never graded. Keys over 24 hours, linear
+  between them, wrapping at midnight: night (blue-violet, 0:00 to 6:00 and 22:00 on),
+  dawn (pink, 6:00), day (no tint, 9:00 to 16:00), golden hour (orange, 18:00), dusk
+  (purple, 20:00). Roles set how much of the tint a mark takes: the ground fill 100%,
+  foliage and stale gray 85%, accent 15%, and soil (slab faces and outlines, which sit
+  translucent over the already-tinted ground and would otherwise tint twice) 55%. Bright
+  colours take up to 65% less, so a light theme lands on pastel (cream, lilac,
+  periwinkle) while a dark one keeps its full mood. The pane gets one graded ground fill under the world. Shadows
+  are tiny soft pools in two layers (a halo at half the core's alpha) in the hour's
+  tint darkened to 30% (55% on a bright ground, and fainter), never flat black: under every tree and plant, and a strip along
+  each bed's two front edges, never under a slab's see-through faces. They lean away
+  from the sun (east at dawn, west at golden hour), short at noon, taller plants
+  throw longer ones. Settings: `garden_time` (`auto`, `dawn`, `day`, `golden`,
+  `dusk`, `night` or `HH:MM`) and `garden_daylight` (0 to 100, 0 off); the command
+  `Cycle time of day` steps the preset. `auto` repaints once a minute while the Garden is
+  in front; a pinned time never ticks. The first-run welcome preview stays in plain
+  daylight.
 - Project hub: a 32px header that wraps when narrow, with the project name, the muted
   folder path when it adds a parent, New note, New task and New event (plus Remove project when the folder is gone); it takes the
   content fill so it joins its tab. One scrolling column follows: Overview (the registry

@@ -102,7 +102,7 @@ as notes.
 `src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
 `tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
-(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`), `math.rs`,
+(`home.rs`, `tasks_view.rs`, `calendar.rs`, `projects.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
 `sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave,

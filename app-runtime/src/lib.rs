@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use app_core::index::{Index, IndexError, SyncStats};
 use app_core::vault::Vault;
 
-pub use config::{Config, DEFAULT_INBOX, Keymap, SaveSettingsError, Settings, Theme};
+pub use config::{Config, DEFAULT_INBOX, GardenTime, Keymap, SaveSettingsError, Settings, Theme};
 pub use paths::{AppPaths, home_dir};
 pub use watch::{VaultWatcher, WatchError};
 

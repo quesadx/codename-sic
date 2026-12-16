@@ -27,6 +27,10 @@ pub struct Settings {
     pub repos_root: Option<PathBuf>,
     /// Editor text size in px at 100% UI zoom.
     pub editor_font_size: u16,
+    /// The Garden's time of day: the local clock, or one pinned moment.
+    pub garden_time: GardenTime,
+    /// How strongly daylight colours the Garden, 0 (off) to 100.
+    pub garden_daylight: u8,
 }
 
 impl Settings {
@@ -45,6 +49,68 @@ impl Default for Settings {
             daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
             repos_root: None,
             editor_font_size: Self::EDITOR_FONT_SIZE_DEFAULT,
+            garden_time: GardenTime::Auto,
+            garden_daylight: 100,
+        }
+    }
+}
+
+/// When the Garden thinks it is: follow the clock, or hold one minute of the day.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GardenTime {
+    #[default]
+    Auto,
+    /// Minutes after local midnight, 0..1440.
+    At(u16),
+}
+
+impl GardenTime {
+    /// The named moments, in the order [`next`](Self::next) walks them.
+    pub const PRESETS: [(&'static str, u16); 5] = [
+        ("dawn", 6 * 60),
+        ("day", 12 * 60),
+        ("golden", 18 * 60),
+        ("dusk", 20 * 60),
+        ("night", 0),
+    ];
+
+    /// `auto`, a preset name, or `HH:MM`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let text = text.trim().to_ascii_lowercase();
+        if text == "auto" {
+            return Some(Self::Auto);
+        }
+        if let Some((_, minutes)) = Self::PRESETS.iter().find(|(name, _)| *name == text) {
+            return Some(Self::At(*minutes));
+        }
+        let (hours, minutes) = text.split_once(':')?;
+        let (hours, minutes) = (hours.parse::<u16>().ok()?, minutes.parse::<u16>().ok()?);
+        (hours < 24 && minutes < 60).then_some(Self::At(hours * 60 + minutes))
+    }
+
+    /// The spelling `settings.json` uses; [`parse`](Self::parse) reads it back.
+    pub fn as_string(self) -> String {
+        match self {
+            Self::Auto => "auto".to_owned(),
+            Self::At(at) => Self::PRESETS
+                .iter()
+                .find(|(_, minutes)| *minutes == at)
+                .map_or_else(
+                    || format!("{:02}:{:02}", at / 60, at % 60),
+                    |(name, _)| (*name).to_owned(),
+                ),
+        }
+    }
+
+    /// The next stop of the cycle auto, dawn, day, golden, dusk, night; a custom
+    /// time goes back to auto.
+    pub fn next(self) -> Self {
+        let Self::At(at) = self else {
+            return Self::At(Self::PRESETS[0].1);
+        };
+        match Self::PRESETS.iter().position(|(_, minutes)| *minutes == at) {
+            Some(index) if index + 1 < Self::PRESETS.len() => Self::At(Self::PRESETS[index + 1].1),
+            _ => Self::Auto,
         }
     }
 }
@@ -116,6 +182,17 @@ impl AppPaths {
     pub fn save_theme(&self, vault: Option<&Path>, theme: Theme) -> Result<(), SaveSettingsError> {
         let path = self.vault_file(vault, "settings.json");
         save_setting(&path, "theme", Value::String(theme.as_str().to_owned()))
+    }
+
+    /// Write the Garden's time into the settings file in effect for `vault`, as
+    /// [`save_theme`](Self::save_theme) does.
+    pub fn save_garden_time(
+        &self,
+        vault: Option<&Path>,
+        time: GardenTime,
+    ) -> Result<(), SaveSettingsError> {
+        let path = self.vault_file(vault, "settings.json");
+        save_setting(&path, "garden_time", Value::String(time.as_string()))
     }
 
     /// Write the repositories folder into the settings file in effect for `vault`, as
@@ -313,6 +390,8 @@ impl Config {
                         | "daily_folder"
                         | "repos_root"
                         | "editor_font_size"
+                        | "garden_time"
+                        | "garden_daylight"
                 )
             })
             .map(String::as_str)
@@ -385,6 +464,35 @@ impl Config {
                     }
                 })
                 .unwrap_or(Settings::EDITOR_FONT_SIZE_DEFAULT);
+        let garden_time =
+            optional_field::<String>(&settings, "garden_time", &settings_path, &mut warnings)
+                .and_then(|value| {
+                    let time = GardenTime::parse(&value);
+                    if time.is_none() {
+                        warn(
+                            &mut warnings,
+                            &settings_path,
+                            format!(
+                                "ignoring garden_time {value:?}: use auto, dawn, day, golden, dusk, night or HH:MM"
+                            ),
+                        );
+                    }
+                    time
+                })
+                .unwrap_or_default();
+        let garden_daylight =
+            optional_field::<u8>(&settings, "garden_daylight", &settings_path, &mut warnings)
+                .and_then(|value| {
+                    if value > 100 {
+                        warn(
+                            &mut warnings,
+                            &settings_path,
+                            format!("ignoring garden_daylight {value}: use 0 to 100"),
+                        );
+                    }
+                    (value <= 100).then_some(value)
+                })
+                .unwrap_or(100);
         let keymap_path = paths.vault_file(root.as_deref(), "keymap.json");
         let raw_keymap: KeymapFile =
             load_json(&keymap_path, "keymap", &mut warnings).unwrap_or_default();
@@ -396,6 +504,8 @@ impl Config {
                 daily_folder,
                 repos_root,
                 editor_font_size,
+                garden_time,
+                garden_daylight,
             },
             keymap: Keymap {
                 bindings: raw_keymap
@@ -612,6 +722,8 @@ mod tests {
                 daily_folder: DEFAULT_DAILY_FOLDER.to_owned(),
                 repos_root: None,
                 editor_font_size: Settings::EDITOR_FONT_SIZE_DEFAULT,
+                garden_time: GardenTime::Auto,
+                garden_daylight: 100,
             }
         );
         assert_eq!(config.keymap.bindings["palette::OpenNotes"], ["ctrl-o"]);
@@ -619,6 +731,53 @@ mod tests {
             config.keymap.bindings["note::SaveNote"],
             ["ctrl-s", "ctrl-shift-s"]
         );
+    }
+
+    #[test]
+    fn garden_time_round_trips_and_cycles() {
+        for text in ["auto", "dawn", "day", "golden", "dusk", "night", "07:45"] {
+            assert_eq!(
+                GardenTime::parse(text)
+                    .map(GardenTime::as_string)
+                    .as_deref(),
+                Some(text)
+            );
+        }
+        for bad in ["", "25:00", "12:60", "noon", "7"] {
+            assert_eq!(GardenTime::parse(bad), None, "{bad}");
+        }
+        let mut time = GardenTime::Auto;
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            time = time.next();
+            seen.push(time.as_string());
+        }
+        assert_eq!(seen, ["dawn", "day", "golden", "dusk", "night", "auto"]);
+        assert_eq!(GardenTime::At(7 * 60).next(), GardenTime::Auto);
+    }
+
+    #[test]
+    fn garden_settings_load_and_bad_values_warn() {
+        let temp = fixture();
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"garden_time": "golden", "garden_daylight": 40}"#,
+        )
+        .expect("settings");
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings.garden_time, GardenTime::At(18 * 60));
+        assert_eq!(config.settings.garden_daylight, 40);
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+
+        fs::write(
+            temp.path().join("settings.json"),
+            r#"{"garden_time": "teatime", "garden_daylight": 400}"#,
+        )
+        .expect("settings");
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings.garden_time, GardenTime::Auto);
+        assert_eq!(config.settings.garden_daylight, 100);
+        assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
     }
 
     #[test]

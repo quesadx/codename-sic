@@ -286,3 +286,25 @@ fn escape_puts_a_carried_bed_back(cx: &mut TestAppContext) {
         "a cancelled move saves nothing"
     );
 }
+
+#[gpui_kit::test]
+fn the_time_of_day_command_cycles_and_pins_the_garden_light(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (_handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update(|cx| {
+        shell.update(cx, |shell, cx| {
+            assert_eq!(shell.garden_time, app_runtime::GardenTime::Auto);
+            shell.cycle_garden_time(cx);
+            assert_eq!(shell.garden_time.as_string(), "dawn");
+            // A pinned time is solid: it never reads the clock.
+            assert_eq!(
+                shell.daylight(),
+                super::super::daylight::Daylight::at(6 * 60, 100)
+            );
+            shell.garden_daylight = 0;
+            assert!(!shell.daylight().is_on());
+        });
+    });
+}

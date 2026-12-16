@@ -195,6 +195,8 @@ never rewrites one it cannot parse.
   "daily_folder": "Daily",        // daily notes: Daily/YYYY-MM-DD.md, ctrl-alt-d
   "repos_root": "~/code",         // Link repository lists the repos directly under it
   "editor_font_size": 14,         // editor text size in px (8-32)
+  "garden_time": "auto",          // Garden light: auto (clock), dawn, day, golden, dusk, night or "18:30"
+  "garden_daylight": 100,         // 0 turns the Garden's time-of-day colour off
 }
 ```
 

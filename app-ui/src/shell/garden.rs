@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
+use super::daylight::{Daylight, Role, local_minutes};
 use super::panes::pane_index;
 use app_runtime::garden::Cell;
 use gpui_kit::{
@@ -876,12 +877,33 @@ fn jitter(seed: u64, lane: u32) -> f32 {
     ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
 }
 
+const DAYLIGHT_TICK: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[derive(Clone, Copy)]
 pub(super) struct PlantColors {
     pub(super) green: Hsla,
     pub(super) gray: Hsla,
     pub(super) border: Hsla,
     pub(super) accent: Hsla,
+    /// The pane's own fill; painted under the world only when the day tints it.
+    pub(super) background: Hsla,
+    pub(super) day: Daylight,
+}
+
+impl PlantColors {
+    /// The same colours as the hour lights them. The ground takes the whole tint,
+    /// what grows takes most of it, the accent a touch.
+    pub(super) fn graded(self) -> Self {
+        let day = self.day;
+        Self {
+            green: day.grade(self.green, Role::Foliage),
+            gray: day.grade(self.gray, Role::Foliage),
+            border: day.grade(self.border, Role::Soil),
+            accent: day.grade(self.accent, Role::Accent),
+            background: day.grade(self.background, Role::Ground),
+            day,
+        }
+    }
 }
 
 impl Shell {
@@ -898,6 +920,63 @@ impl Shell {
         self.load_garden(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// The light the Garden is in: the clock or the pinned time, at the set strength.
+    pub(super) fn daylight(&self) -> Daylight {
+        let minutes = match self.garden_time {
+            app_runtime::GardenTime::At(minutes) => minutes,
+            app_runtime::GardenTime::Auto => local_minutes(),
+        };
+        Daylight::at(minutes, self.garden_daylight)
+    }
+
+    /// Step the Garden's time of day (auto, dawn, day, golden, dusk, night) and
+    /// remember it in settings.json.
+    pub(super) fn cycle_garden_time(&mut self, cx: &mut Context<Self>) {
+        self.garden_time = self.garden_time.next();
+        let time = self.garden_time;
+        if let Some(Err(error)) = self
+            .app_paths
+            .as_ref()
+            .map(|paths| paths.save_garden_time(self.vault_root(), time))
+        {
+            tracing::warn!(%error, "garden time changed, but settings.json was not updated");
+            self.show_notice(
+                Notice::danger(format!(
+                    "Garden time changed for now, but settings.json was not updated: {error}"
+                )),
+                cx,
+            );
+        } else {
+            self.show_notice(
+                Notice::info(format!("Garden time: {}", time.as_string())),
+                cx,
+            );
+        }
+        cx.notify();
+    }
+
+    /// Repaint the Garden once a minute while it is in front and follows the clock.
+    /// The light moves slowly, so a minute is invisible; a pinned time never ticks.
+    pub(super) fn start_daylight_tick(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(DAYLIGHT_TICK).await;
+                let alive = this.update(cx, |shell, cx| {
+                    if shell.garden_selected()
+                        && shell.garden_time == app_runtime::GardenTime::Auto
+                        && shell.garden_daylight > 0
+                    {
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub(super) fn close_garden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -969,7 +1048,10 @@ impl Shell {
             gray: theme.muted_foreground,
             border: theme.border,
             accent: crate::theme::accent(theme),
-        };
+            background: theme.background,
+            day: self.daylight(),
+        }
+        .graded();
         // `ui_rem` sizes the chrome; `rem` the world, which the garden's zoom scales.
         let ui_rem = f32::from(window.rem_size());
         let rem = ui_rem * view.zoom;
@@ -2157,12 +2239,24 @@ fn paint(
         path.add_polygon(&ring, true);
     };
 
+    let day = colors.day;
+    // The ground under everything, so the whole pane takes the hour and not just the
+    // marks on it. Off, the theme's own fill shows and nothing is painted.
+    if day.is_on() {
+        let pane = Bounds::from_corners(p(view[0], view[1]), p(view[2], view[3]));
+        window.paint_quad(gpui_kit::fill(pane, colors.background));
+    }
+    // Soft shadows are two stacked layers: a faint wide halo and a firmer core.
+    let shadow = day.shadow(colors.background);
+    let halo = shadow.opacity(0.5);
+
     if let Some(arrange) = arrange {
         paint_arrange(layout, arrange, colors, rem, &p, &view, window);
     }
 
     // The wood first: it never touches a bed, so the beds need not sort with it.
     let mut shadows = PathBuilder::fill();
+    let mut tree_halos = PathBuilder::fill();
     let mut trunks = PathBuilder::fill();
     let mut canopies = PathBuilder::fill();
     let mut pines = PathBuilder::fill();
@@ -2174,7 +2268,25 @@ fn paint(
         }
         // The index, not the visible count, seeds the lumps: a tree keeps its shape.
         let seed = i as u64;
-        blob(&mut shadows, x + r * 0.2, y, r * 0.9, r * 0.32, seed);
+        let (sx, sy) = day.shadow_offset(r * 2.);
+        blob(
+            &mut shadows,
+            x + r * 0.2 + sx,
+            y + sy,
+            r * 0.9,
+            r * 0.32,
+            seed,
+        );
+        if day.is_on() {
+            blob(
+                &mut tree_halos,
+                x + r * 0.2 + sx,
+                y + sy,
+                r * 1.25,
+                r * 0.5,
+                seed,
+            );
+        }
         let trunk = rem * 0.07;
         trunks.add_polygon(
             &[
@@ -2214,8 +2326,14 @@ fn paint(
             );
         }
     }
+    let tree_shadow = if day.is_on() {
+        shadow
+    } else {
+        colors.border.opacity(0.35)
+    };
     for (path, color) in [
-        (shadows, colors.border.opacity(0.35)),
+        (tree_halos, halo),
+        (shadows, tree_shadow),
         (trunks, colors.border),
         (canopies, colors.green.opacity(0.4)),
         (pines, colors.green.opacity(0.5)),
@@ -2234,6 +2352,9 @@ fn paint(
     let mut outlines = PathBuilder::stroke(px(scale::HAIRLINE_PX));
     // What grows on the soil, batched across every plot: it thickens with the bed.
     let mut tufts = PathBuilder::stroke(px(scale::HAIRLINE_PX));
+    // Shadows on the ground: beds and plants share two paths.
+    let mut ground_halo = PathBuilder::fill();
+    let mut ground_core = PathBuilder::fill();
     for plot in &layout.plots {
         // The slab with its pushed corners, skirt and grass, plus a rem of margin.
         let reach = [
@@ -2266,6 +2387,25 @@ fn paint(
             ],
             true,
         );
+        if day.is_on() {
+            // A strip along the slab's two front edges, so it never lies under the
+            // slab's see-through faces. It leans away from the sun.
+            let (sx, sy) = day.shadow_offset(rem * 2.);
+            for (reach, path) in [(1.8, &mut ground_halo), (1., &mut ground_core)] {
+                let (ox, oy) = (sx * reach, sy * reach + rem * 0.2 * reach);
+                path.add_polygon(
+                    &[
+                        p(left.0, left.1 + skirt),
+                        p(bottom.0, bottom.1 + skirt),
+                        p(right.0, right.1 + skirt),
+                        p(right.0 + ox, right.1 + skirt + oy),
+                        p(bottom.0 + ox, bottom.1 + skirt + oy),
+                        p(left.0 + ox, left.1 + skirt + oy),
+                    ],
+                    true,
+                );
+            }
+        }
         outlines.move_to(p(top.0, top.1));
         for corner in [right, bottom, left, top] {
             outlines.line_to(p(corner.0, corner.1));
@@ -2364,6 +2504,27 @@ fn paint(
         };
         let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
         let height = spot.base - spot.top;
+        if day.is_on() {
+            // A taller plant throws a longer shadow, as a small pool at its foot.
+            let (sx, sy) = day.shadow_offset(height * 0.8);
+            let foot = spot.base;
+            blob(
+                &mut ground_halo,
+                spot.x + sx,
+                foot + sy,
+                rem * 0.5,
+                rem * 0.2,
+                plant.seed,
+            );
+            blob(
+                &mut ground_core,
+                spot.x + sx,
+                foot + sy,
+                rem * 0.3,
+                rem * 0.11,
+                plant.seed,
+            );
+        }
         let top_y = spot.top;
         let top_x = spot.x + lean;
 
@@ -2427,6 +2588,13 @@ fn paint(
             }
         }
         diamond(leaf_path, top_x, top_y, flower);
+    }
+    for (path, color) in [(ground_halo, halo), (ground_core, shadow)] {
+        if day.is_on()
+            && let Ok(path) = path.build()
+        {
+            window.paint_path(path, color);
+        }
     }
     for (bucket, path) in stems {
         if let Ok(path) = path.build() {
@@ -3290,6 +3458,8 @@ mod tests {
             },
             border: Hsla::default(),
             accent: Hsla::default(),
+            background: Hsla::default(),
+            day: Daylight::off(),
         };
         let faded = fade(0.5, colors, 1.);
         assert_eq!(faded.h, colors.green.h);

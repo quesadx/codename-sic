@@ -789,6 +789,10 @@ impl WelcomeGuide {
             gray: theme.muted_foreground,
             border: theme.border,
             accent: crate::theme::accent(theme),
+            // shortcut: the first-run preview stays in plain daylight so the guide
+            // reads the same at any hour; upgrade if the guide should follow the clock.
+            background: theme.background,
+            day: super::daylight::Daylight::off(),
         };
         div()
             .size_full()
