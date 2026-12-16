@@ -280,14 +280,32 @@ impl Index {
     }
 
     fn from_connection(mut connection: Connection) -> Result<Self, IndexError> {
+        // The CLI, the app, the watcher and the sidebar share one index file; wait out a
+        // short writer instead of failing with SQLITE_BUSY. This must come before the
+        // WAL switch and the migrations: both take locks, and on a first open several
+        // connections race to create the file and switch its journal mode.
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         // WAL returns "memory" for in-memory databases; only the journal mode matters.
         connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
-        // The CLI and the app can share one index file; wait out a short writer instead
-        // of failing with SQLITE_BUSY.
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        migrations().to_latest(&mut connection)?;
+        // Two first opens can both read schema version 0; the loser then fails on
+        // "already exists". Threads of this process queue on a mutex; other processes
+        // (the CLI) are covered by re-reading the version the winner committed.
+        // shortcut: bounded retry across processes, upgrade to a BEGIN IMMEDIATE around
+        // the migration if the library ever exposes it.
+        static MIGRATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = MIGRATING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut attempt = 1;
+        while let Err(error) = migrations().to_latest(&mut connection) {
+            if attempt == 5 || error_is_unusable(&error) {
+                return Err(error.into());
+            }
+            attempt += 1;
+            std::thread::sleep(std::time::Duration::from_millis(20 * attempt));
+        }
         Ok(Self { connection })
     }
 
@@ -1334,7 +1352,7 @@ fn normalize(path: &Path) -> Option<PathBuf> {
 pub enum IndexError {
     #[error(transparent)]
     Sql(#[from] rusqlite::Error),
-    #[error(transparent)]
+    #[error("index schema update failed: {}", migration_summary(.0))]
     Migration(#[from] rusqlite_migration::Error),
     #[error(transparent)]
     Vault(#[from] VaultError),
@@ -1346,25 +1364,70 @@ pub enum IndexError {
     },
 }
 
+/// The migration error without the SQL it carries: the full statement is a whole
+/// schema file and floods any message box.
+fn migration_summary(error: &rusqlite_migration::Error) -> String {
+    match error {
+        rusqlite_migration::Error::RusqliteError { err, .. } => err.to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Whether a migration error means the file is bad rather than raced or busy.
+fn error_is_unusable(error: &rusqlite_migration::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match error {
+        rusqlite_migration::Error::RusqliteError { err, .. } => matches!(
+            err.sqlite_error_code(),
+            Some(NotADatabase | DatabaseCorrupt)
+        ),
+        rusqlite_migration::Error::SpecifiedSchemaVersion(_)
+        | rusqlite_migration::Error::InvalidUserVersion => true,
+        _ => false,
+    }
+}
+
 impl IndexError {
     /// Whether the file itself is bad (not a database, corrupt, or from an unsupported
     /// schema), as opposed to busy, locked or unreadable.
     fn is_unusable_file(&self) -> bool {
         use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
-        let bad = |error: &rusqlite::Error| {
-            matches!(
+        match self {
+            Self::Sql(error) => matches!(
                 error.sqlite_error_code(),
                 Some(NotADatabase | DatabaseCorrupt)
+            ),
+            Self::Migration(error) => error_is_unusable(error),
+            _ => false,
+        }
+    }
+
+    fn is_busy(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        let busy = |error: &rusqlite::Error| {
+            matches!(
+                error.sqlite_error_code(),
+                Some(DatabaseBusy | DatabaseLocked)
             )
         };
         match self {
-            Self::Sql(error) => bad(error),
-            Self::Migration(rusqlite_migration::Error::RusqliteError { err, .. }) => bad(err),
-            Self::Migration(
-                rusqlite_migration::Error::SpecifiedSchemaVersion(_)
-                | rusqlite_migration::Error::InvalidUserVersion,
-            ) => true,
+            Self::Sql(error) => busy(error),
+            Self::Migration(rusqlite_migration::Error::RusqliteError { err, .. }) => busy(err),
             _ => false,
+        }
+    }
+
+    /// A message safe to show in the UI: friendly when the index is busy, and never
+    /// longer than a couple of lines whatever the driver put in the error.
+    pub fn user_message(&self) -> String {
+        const MAX: usize = 200;
+        if self.is_busy() {
+            return "The index is busy. Try again in a moment.".to_owned();
+        }
+        let text = self.to_string();
+        match text.char_indices().nth(MAX) {
+            Some((end, _)) => format!("{}…", text[..end].trim_end()),
+            None => text,
         }
     }
 }
@@ -1619,6 +1682,49 @@ mod tests {
             .expect("busy timeout");
 
         assert_eq!(timeout, 5_000);
+    }
+
+    #[test]
+    fn concurrent_first_opens_do_not_report_a_locked_database() {
+        let dir = tempdir().expect("dir");
+        let path = dir.path().join("index.db");
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || Index::open(&path).map(|_| ()))
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("thread").expect("open");
+        }
+    }
+
+    #[test]
+    fn migration_errors_do_not_carry_the_schema_sql() {
+        let error = IndexError::Migration(rusqlite_migration::Error::RusqliteError {
+            query: "CREATE TABLE x (".repeat(500),
+            err: rusqlite::Error::InvalidQuery,
+        });
+        assert!(error.to_string().len() < 200, "{error}");
+    }
+
+    #[test]
+    fn user_message_is_short_and_friendly_when_busy() {
+        let long = IndexError::Vault(VaultError::Io {
+            action: "read",
+            path: "x".repeat(1000).into(),
+            source: std::io::Error::other("y".repeat(1000)),
+        });
+        assert!(long.user_message().chars().count() <= 201);
+
+        let busy = IndexError::Sql(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+            None,
+        ));
+        assert_eq!(
+            busy.user_message(),
+            "The index is busy. Try again in a moment."
+        );
     }
 
     fn dump(index: &Index) -> Vec<String> {

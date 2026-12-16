@@ -13,13 +13,13 @@ use super::*;
 pub(super) fn pane_index(vault: &Vault, index_path: Option<&Path>) -> Result<Index, String> {
     match index_path {
         Some(path) => {
-            let mut index = Index::open(path).map_err(|error| error.to_string())?;
-            index.rescan(vault).map_err(|error| error.to_string())?;
+            let mut index = Index::open(path).map_err(|error| error.user_message())?;
+            index.rescan(vault).map_err(|error| error.user_message())?;
             Ok(index)
         }
         None => {
-            let mut index = Index::open_in_memory().map_err(|error| error.to_string())?;
-            index.rebuild(vault).map_err(|error| error.to_string())?;
+            let mut index = Index::open_in_memory().map_err(|error| error.user_message())?;
+            index.rebuild(vault).map_err(|error| error.user_message())?;
             Ok(index)
         }
     }

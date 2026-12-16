@@ -25,7 +25,7 @@ impl Shell {
                 .background_spawn(async move {
                     Index::open(&index_path)
                         .and_then(|index| index.backlinks(&path))
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| error.user_message())
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {

@@ -193,7 +193,7 @@ impl Shell {
                 .background_spawn(async move {
                     Index::open(&index_path)
                         .and_then(|index| index.search(&query, 50))
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| error.user_message())
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| shell.apply_search(load_id, result, cx));
