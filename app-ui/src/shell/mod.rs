@@ -7,8 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use futures::StreamExt as _;
 use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
@@ -282,8 +281,6 @@ const TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(150);
 /// A confirmation toast leaves after this long; its time bar drains over the
 /// same span. Refusals stay until the next action, so they get no bar.
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
-/// How often the shell checks whether the watcher saw files change outside the app.
-const WATCH_POLL: Duration = Duration::from_millis(250);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
     // The editor's own editing keys, scoped to its key context so the app's
@@ -630,7 +627,7 @@ pub struct Shell {
     /// A rescan is in flight; another request is ignored.
     index_rescanning: bool,
     /// Keeps the vault watcher alive; the flag is set when files changed outside.
-    watch: Option<(app_runtime::VaultWatcher, Arc<AtomicBool>)>,
+    watch: Option<app_runtime::VaultWatcher>,
     /// Incremented per watcher start so a stale background start is dropped.
     watch_id: u64,
     /// Incremented per search query so a stale result cannot win.
@@ -1524,7 +1521,7 @@ impl Shell {
     }
 
     /// Watch the open vault and reload when files change outside the app. Replacing
-    /// `self.watch` drops the old watcher and ends its poll loop.
+    /// `self.watch` drops the old watcher and ends its listener task.
     // shortcut: a 250 ms poll of one flag instead of a channel wake-up, upgrade when
     // the idle wake-ups show in a power profile.
     fn start_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1535,16 +1532,17 @@ impl Shell {
             return;
         };
         let (vault, index_path) = (view.vault.clone(), index_path.clone());
-        let changed = Arc::new(AtomicBool::new(false));
-        let flag = changed.clone();
-        let weak = Arc::downgrade(&changed);
+        // Parks the task until the worker reports a change; no idle wakeups. A
+        // pending signal is one-deep, so a burst of batches costs one refresh.
+        let (signal, mut changes) = futures::channel::mpsc::channel::<()>(1);
         cx.spawn_in(window, async move |this, cx| {
             // Arming walks every folder and opens the index: about 100 ms on a
             // 5,000-note vault, so it stays off the first frame.
             let started = cx
                 .background_spawn(async move {
                     app_runtime::VaultWatcher::start_notify(&vault, &index_path, move || {
-                        flag.store(true, Ordering::Release);
+                        // Full means a refresh is already queued.
+                        let _ = signal.clone().try_send(());
                     })
                 })
                 .await;
@@ -1556,21 +1554,18 @@ impl Shell {
                 }
             };
             let current = this.update(cx, |shell, _| {
-                (shell.watch_id == id).then(|| shell.watch = Some((watcher, changed)))
+                (shell.watch_id == id).then(|| shell.watch = Some(watcher))
             });
             if !matches!(current, Ok(Some(()))) {
                 return;
             }
-            // The weak flag dies with the watcher, which ends the loop.
-            while let Some(flag) = weak.upgrade() {
-                cx.background_executor().timer(WATCH_POLL).await;
-                if flag.swap(false, Ordering::Acquire) {
-                    let ok = this.update_in(cx, |shell, window, cx| {
-                        shell.external_change(window, cx);
-                    });
-                    if ok.is_err() {
-                        break;
-                    }
+            // Dropping the watcher drops the sender, which ends the stream.
+            while changes.next().await.is_some() {
+                let ok = this.update_in(cx, |shell, window, cx| {
+                    shell.external_change(window, cx);
+                });
+                if ok.is_err() {
+                    break;
                 }
             }
         })

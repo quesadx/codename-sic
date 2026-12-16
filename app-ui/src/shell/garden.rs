@@ -2229,13 +2229,12 @@ fn paint(
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
     // A slightly lumpy ellipse: a canopy is not compass-drawn.
     let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64| {
-        let ring: Vec<_> = (0..10)
-            .map(|k| {
-                let angle = k as f32 * std::f32::consts::TAU / 10.;
-                let lump = 0.9 + jitter(seed, 40 + k) * 0.2;
-                p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin())
-            })
-            .collect();
+        // An array, not a Vec: daylight paints up to four blobs per plant per frame.
+        let ring: [_; 10] = std::array::from_fn(|k| {
+            let angle = k as f32 * std::f32::consts::TAU / 10.;
+            let lump = 0.9 + jitter(seed, 40 + k as u32) * 0.2;
+            p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin())
+        });
         path.add_polygon(&ring, true);
     };
 

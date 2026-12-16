@@ -771,6 +771,14 @@ fn c7_export_popover_writes_clean_svg_with_options(cx: &mut TestAppContext) {
         window.click("drawing-export", cx);
         window.render_frame(cx);
         assert!(window.try_find("drawing-export-panel").is_some());
+        let panel = window.find("drawing-export-panel").bounds();
+        let surface = window.find("drawing-surface").bounds();
+        assert_eq!(panel.right(), surface.right());
+        assert_eq!(panel.bottom(), surface.bottom());
+        assert_eq!(
+            panel.size.width,
+            px(scale::DRAWING_EXPORT * f32::from(window.rem_size()))
+        );
         window.click("export-svg", cx);
         window.click("export-bg-transparent", cx);
         window.click("export-selection", cx);
@@ -789,6 +797,9 @@ fn c7_export_popover_writes_clean_svg_with_options(cx: &mut TestAppContext) {
         window.click("export-bg-white", cx);
         window.click("export-selection", cx);
         window.click("export-copy", cx);
+        window.click("export-close", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("drawing-export-panel").is_none());
     })
     .expect("copy");
     let copied = cx.update(|cx| {

@@ -2,92 +2,125 @@
   <img src="resources/branding/ksic/original/vector/ksic_original.svg" alt="ksic icon" width="96">
 </p>
 
-# ksic
+<h1 align="center">ksic</h1>
 
-A local-first, keyboard-driven desktop workspace where Markdown notes, tasks, calendar
-and projects share one vault. Native Rust on GPUI: no web view, no account, no
-telemetry. Your notes stay plain `.md` files (Obsidian-compatible); events are plain
-`.ics` files; the SQLite index is disposable.
+<p align="center">
+  A local-first, keyboard-driven desktop workspace for Markdown notes, tasks, calendar and projects.<br>
+  Native Rust on <a href="https://www.gpui.rs">GPUI</a>. No web view, no account, no telemetry.
+</p>
 
-> **Preview.** This is an early public preview for Linux via Nix. It is safe with your
-> files (atomic writes, deletes go to the vault's `.trash/`, read-only files are left
-> alone), but it is not feature-complete. Back up your vault anyway, and please
-> [report what breaks](../../issues/new/choose).
+<p align="center">
+  <a href="#run-it">Run it</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="#known-limits">Known limits</a> ·
+  <a href="#development">Development</a>
+</p>
 
-## What works
+<p align="center">
+  <img src="docs/screenshots/home.png" alt="ksic home: today's events and tasks beside the note tree" width="900">
+</p>
 
-- **Notes:** fuzzy jump (`ctrl-p`), Live and Source editors, reading view (`f5`),
-  `[[wikilinks]]` with completion and backlinks, renames that rewrite links, find in
-  note, full-text search, daily notes, tabs.
-- **Tasks:** Obsidian Tasks syntax (`- [ ] … 📅 2026-12-18 ⏫`). One Tasks tab with Today,
-  Upcoming, Overdue, No date and Done; toggle and set dates from the list; one capture
-  prompt (`ctrl-n`) that reads `Call mom fri`, `Lab wed 10:00-12:00`, `next week`.
-- **Calendar:** month and week grids with a Day list of events and due tasks; repeat
-  and reminder; location and notes; UTC and time-zone events show at your local time;
-  ICS import and export.
-- **Drawings:** right-click a folder, *New drawing…*. Rectangles, diamonds, ellipses,
-  straight/curved/elbow arrows (with per-end heads and labels) that stay attached to their
-  shapes, multi-point lines, pen, text (multi-line, sans/mono/serif, S-XL, alignment) and
-  labels; stroke/background colours, dash styles, opacity, hatch/cross-hatch fills, rotation,
-  flip, snapping/grid, align, groups and flowchart/UML stencils; hand and eraser tools,
-  copy/cut/paste, layers, a context properties panel and shortcut help. A drawing is a plain
-  `.svg` that opens in any browser or editor and that ksic reopens for editing; it saves
-  itself. Boards of 100,000 elements pan on cached raster tiles. `![](drawing.svg)` shows it
-  in a note; the export popover writes PNG (1x/2x/3x, transparent/white/theme, selection
-  only, copy to clipboard) or a clean SVG for sharing.
-- **Projects:** a project is a folder in `.ksic/projects.json` or a git repository; its
-  hub lists its notes, tasks, linked events and read-only git status.
+> [!WARNING]
+> **Raw preview.** ksic is early, unfinished and rough. It is careful with your files
+> (atomic writes, deletes go to `.trash/`, read-only files are left alone), but back up
+> your vault and expect bugs. Please [report what breaks](../../issues/new/choose).
+>
+> **Built with AI.** Large parts of the code were written with AI coding assistants,
+> directed and reviewed by the author. Every change is recorded in `docs/tasks/`.
 
-## Performance
+## Run it
 
-Lightweight and fast is a feature. Measured on a Ryzen 5 7530U, release build, a
-5,000-note vault:
-
-| | |
-|---|---:|
-| Launch to first frame | 170 ms |
-| Idle CPU | < 1% |
-| Private memory (`RssAnon`), idle / after switching views | 25 / 31 MB |
-| Frame time, 10 KB / 200 KB note | 0.8 / 7.4 ms |
-
-Every number, method and change is in [docs/PERFORMANCE.md](docs/PERFORMANCE.md) and
-[docs/RAM.md](docs/RAM.md).
-
-## Install (Linux, Nix)
+Linux with [Nix](https://nixos.org/download) (flakes enabled):
 
 ```sh
-nix run github:quesadx/ksic -- ~/notes   # try it without installing
+nix run github:quesadx/ksic -- ~/notes   # try it, nothing installed
 nix profile add github:quesadx/ksic      # install `ksic`
 ksic ~/notes
 ```
 
-Prebuilt packages live in the `ksic` Cachix cache. Nix asks before using a flake's cache:
-answer yes, pass `--accept-flake-config`, or run `cachix use ksic` once. Otherwise the
-first run compiles for about 15 minutes.
+Prebuilt binaries come from the `ksic` Cachix cache. Accept the flake's cache when Nix asks
+(or `cachix use ksic`); otherwise the first run compiles for about 15 minutes. Nix ignores
+the cache unless you are a trusted user (`trusted-users` in `nix.conf`), or you list
+`https://ksic.cachix.org` and its key from `flake.nix` under `substituters` yourself.
 
-From a clone, `./scripts/install.sh` builds and installs `ksic` into `~/.local/bin`
-with a desktop entry and icon (`update` and `uninstall` too); see
-[Run and install](#run-and-install).
+From a clone:
+
+```sh
+./scripts/install.sh            # build and install to ~/.local/bin, with a desktop entry
+./scripts/install.sh update     # rebuild and overwrite
+./scripts/install.sh uninstall  # remove
+nix run .# -- ~/notes           # or build and launch straight from the flake
+```
+
+macOS and Windows are untested. The vault argument is optional; without it ksic uses
+`settings.json`.
+
+## Why
+
+- **Files first.** Notes are plain `.md`, events are `.ics`,
+  drawings are `.svg`. The SQLite index is disposable.
+- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 170 ms,
+  under 1% idle CPU, 25 MB private memory on a 5,000-note vault
+  ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
+- **Keyboard-driven.** `ctrl-p` jumps to a note, `ctrl-n` captures a task, `ctrl-shift-p`
+  opens every command.
+
+## Keys
+
+| | |
+|---|---|
+| `ctrl-p` | Jump to a note |
+| `ctrl-shift-p` | Command palette |
+| `ctrl-n` | Capture a task |
+| `ctrl-shift-c` | Calendar |
+| `ctrl-alt-d` | Daily note |
+| `f5` | Reading view |
+
+Every binding can be changed in [`keymap.json`](#configuration).
+
+## Features
+
+| | |
+|---|---|
+| **Notes** | Live and Source editors, reading view, `[[wikilinks]]` with backlinks and link-rewriting renames, full-text search, daily notes, tabs |
+| **Tasks** | Checkbox tasks with `📅` dates and priorities. Today, Upcoming, Overdue and Done views; quick capture reads `Call mom fri` or `Lab wed 10:00-12:00` |
+| **Calendar** | Month and week grids, repeats, reminders, time zones, ICS import and export |
+| **Drawings** | Shapes, attached arrows, pen, text, layers; saved as a plain `.svg` ksic can reopen; PNG and SVG export |
+| **Projects** | A folder or git repository as a hub of its notes, tasks, events and read-only git status |
+| **Garden** | Your vault as isometric beds of plants, arranged on a grid, graded by time of day |
+
+## Screenshots
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/calendar.png" alt="Month calendar"><br><sub>Calendar, month view with the day list</sub></td>
+    <td><img src="docs/screenshots/calendar-event.png" alt="New event form"><br><sub>New event, linked to a project</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/drawing.png" alt="Drawing with the pen panel"><br><sub>Drawings, pen panel</sub></td>
+    <td><img src="docs/screenshots/drawing-menu.png" alt="Drawing with the View menu open"><br><sub>Drawings and the View menu</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/garden.png" alt="The Garden"><br><sub>Garden</sub></td>
+    <td><img src="docs/screenshots/garden-arrange.png" alt="Arranging Garden beds"><br><sub>Garden, arranging beds</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/garden-dusk.png" alt="The Garden at dusk"><br><sub>Garden at dusk</sub></td>
+  </tr>
+</table>
 
 ## Known limits
 
-- Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is off in this build
+- Remote sync (WebDAV, Google Drive, CalDAV) is off in this build
   ([D-0034](docs/decisions/0034-remote-sync-dormant.md)).
-- No HTML/ICS-per-note/CSV/PDF/DOCX export, no updater, no AppImage or platform
-  installers: Nix on Linux only. macOS and Windows are not built in CI and are untested.
-- Repeating tasks (`🔁`) are not repeated; completing one just closes it. Imported
-  calendar tasks (VTODO) are kept but not shown. Of the Obsidian Tasks fields only `📅`,
-  `⏳` and priorities are read: `✅`, `🛫` and `➕` stay in the title, completing a task
-  writes no `✅` date, and only `[ ]`, `[x]` and `[-]` count as tasks.
-- Editing one occurrence of a repeating event is not supported yet (skip it, or edit the
-  whole series). A series with moved occurrences, common in Google and Outlook exports,
-  cannot be edited at all yet, only skipped or deleted. Repeating events show up to two
-  years either side of today. New events are in floating local time; there is no
-  time-zone picker, and Windows zone names (`W. Europe Standard Time`) show as written
-  and do not remind.
-- Notes must be UTF-8; other encodings open read-only with an error.
-- The note editor exposes no text to screen readers; no editor splits, graph view,
-  plugins or mobile app.
+- Linux via Nix only: no updater, AppImage or installers, and no HTML, PDF or DOCX export.
+- Tasks: only `📅`, `⏳` and priorities are read, and repeating tasks (`🔁`) just close.
+- Calendar: editing a single occurrence of a repeating event is not supported, and new
+  events use floating local time with no time-zone picker.
+- Notes must be UTF-8; other encodings open read-only.
+- No screen-reader text in the note editor, editor splits, graph view, plugins or mobile app.
 
 ## Development
 
@@ -125,6 +158,9 @@ logged. Without Nix: `scripts/build-web.sh` then `scripts/dev-serve.py`.
 
 ### UI testing
 
+<details>
+<summary>Nested Xephyr recipe for agents</summary>
+
 Agents run the app under Xephyr, a nested X server on a private display, so parallel
 sessions never fight over window focus, input or screenshots. Start one per shell and
 point the app and every X11 tool at it:
@@ -147,34 +183,7 @@ app-ui` on the host display is only for a human watching the real desktop. If Xe
 still will not start after a couple of tries, do not block: keep polishing with tests
 and logs, and record that UI evidence was skipped.
 
-## Run and install
-
-The flake builds a release binary with its runtime libraries, desktop entry and icon:
-
-```sh
-nix run .# -- ~/notes      # build and launch with a vault
-nix profile add .#         # install `ksic` (older Nix: `nix profile install`)
-ksic ~/notes
-```
-
-Or use the installer script, which puts `ksic` in `~/.local/bin` (or `$XDG_BIN_HOME`) and
-its desktop entry and icon under `~/.local/share`:
-
-```sh
-./scripts/install.sh            # build and install
-./scripts/install.sh update     # rebuild and overwrite the installed copy
-./scripts/install.sh uninstall  # remove it
-ksic ~/notes
-```
-
-Without a profile install, build once and run the absolute path:
-
-```sh
-nix build .#
-$(pwd)/result/bin/ksic ~/notes
-```
-
-The vault argument is optional; without it the app uses `settings.json`.
+</details>
 
 ## Configuration
 
@@ -216,6 +225,9 @@ never rewrites one it cannot parse.
   "palette::Quit": "ctrl-q",
 }
 ```
+
+<details>
+<summary>More on settings, editing and the calendar</summary>
 
 A relative vault path resolves against the config directory. A vault passed as the
 first command-line argument overrides `settings.json`. Keymap entries replace the
@@ -262,6 +274,8 @@ folder or note, and that project's hub lists it. A project is a folder in
 [D-0021](docs/decisions/0021-calendar-views.md),
 [D-0040](docs/decisions/0040-event-links.md) and
 [D-0046](docs/decisions/0046-project-hub-registry.md).
+
+</details>
 
 ## Docs
 

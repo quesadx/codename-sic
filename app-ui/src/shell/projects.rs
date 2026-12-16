@@ -149,6 +149,17 @@ impl Projects {
 }
 
 impl Shell {
+    /// [`Self::project_owns`] for task `index`, read from `task_owners` (computed once
+    /// per load) so a frame does not scan every project folder for every task.
+    fn task_in(&self, index: usize, task: &TaskRecord, project: &FolderProject) -> bool {
+        match (&self.projects, self.task_owners.get(index)) {
+            (ProjectState::Loaded(projects), Some(owner)) => owner
+                .and_then(|slot| projects.get(slot))
+                .is_some_and(|owner| owner.folder == project.folder),
+            _ => self.project_owns(project, &task.path),
+        }
+    }
+
     /// [`Projects::owns`] on the loaded projects.
     pub(super) fn project_owns(&self, project: &FolderProject, path: &str) -> bool {
         match &self.projects {
@@ -764,8 +775,8 @@ impl Shell {
         tasks
             .iter()
             .enumerate()
-            .filter(|(_, task)| {
-                task.status == TaskStatus::Todo.as_str() && self.project_owns(project, &task.path)
+            .filter(|(index, task)| {
+                task.status == TaskStatus::Todo.as_str() && self.task_in(*index, task, project)
             })
             .map(|(index, _)| index)
             .collect()
@@ -781,8 +792,9 @@ impl Shell {
         };
         tasks
             .iter()
-            .filter(|task| {
-                task.status != TaskStatus::Todo.as_str() && self.project_owns(project, &task.path)
+            .enumerate()
+            .filter(|(index, task)| {
+                task.status != TaskStatus::Todo.as_str() && self.task_in(*index, task, project)
             })
             .count()
     }

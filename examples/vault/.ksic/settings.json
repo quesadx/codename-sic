@@ -1,4 +1,5 @@
-// Per-vault settings for the example vault (JSONC).
 {
   "daily_folder": "Daily",
+  "garden_time": "dusk",
+  "theme": "dark"
 }

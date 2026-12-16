@@ -962,7 +962,7 @@ fn resolve_all_links(
     let resolver = Resolver::new(paths);
     let links = {
         let mut statement = transaction.prepare(
-            "SELECT l.rowid, n.path, l.kind, l.target
+            "SELECT l.rowid, n.path, l.kind, l.target, l.resolved_path
              FROM links l JOIN notes n ON n.id = l.note_id",
         )?;
         let rows = statement.query_map([], |row| {
@@ -971,16 +971,21 @@ fn resolve_all_links(
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
             ))
         })?;
         rows.collect::<Result<Vec<_>, _>>()?
     };
-    for (rowid, source, kind, target) in links {
+    for (rowid, source, kind, target, old) in links {
         let resolved = if kind == "markdown" {
             resolver.markdown(&source, &target)
         } else {
             resolver.wikilink(&target)
         };
+        // Adding one note changes few links; an unchanged row is no write.
+        if resolved == old.as_deref() {
+            continue;
+        }
         execute_cached(
             transaction,
             "UPDATE links SET resolved_path = ?1 WHERE rowid = ?2",

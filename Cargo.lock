@@ -504,6 +504,7 @@ dependencies = [
  "app-projects",
  "app-runtime",
  "blake3",
+ "futures",
  "gpui-kit",
  "image",
  "jiff 1.0.3",

@@ -467,36 +467,29 @@ fn kind_name(kind: Kind) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn export_button(
+fn export_choice(
     cx: &Context<Shell>,
     id: &'static str,
     label: &'static str,
     selected: bool,
-    accent: Hsla,
-    border: Hsla,
-    popover: Hsla,
-    hover_bg: Hsla,
     run: impl Fn(&mut OpenDrawing) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Button)
-        .aria_label(label)
-        .px_1()
-        .py_0p5()
-        .border_1()
-        .border_color(if selected { accent } else { border })
-        .bg(if selected { hover_bg } else { popover })
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _window, cx| {
+) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .selected(selected)
+        .flex_1()
+        .min_w_0()
+        .px_0()
+        .justify_center()
+        .label(label)
+        .accessibility_label(label)
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
             if let Some(open) = this.selected_open() {
                 run(open);
             }
             cx.notify();
         }))
-        .child(label)
 }
 
 fn color_of(index: u8, foreground: Hsla) -> Hsla {
@@ -1800,14 +1793,6 @@ impl Shell {
             || selected
                 .iter()
                 .any(|e| e.kind == Kind::Text || e.has_label());
-        macro_rules! exp {
-            ($id:expr, $label:expr, $sel:expr, $run:expr $(,)?) => {
-                export_button(
-                    cx, $id, $label, $sel, accent, border, popover, hover_bg, $run,
-                )
-            };
-        }
-
         let swatch = |prefix: &'static str,
                       index: u8,
                       label: &'static str,
@@ -2526,6 +2511,7 @@ impl Shell {
                     Button::new("drawing-export")
                         .ghost()
                         .small()
+                        .selected(open.export_open)
                         .label("Export")
                         .tooltip("Export PNG or SVG")
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -2619,116 +2605,176 @@ impl Shell {
             );
         }
         if open.export_open {
+            let label = |text: &'static str| {
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(text)
+                    .into_any_element()
+            };
+            let row = |cells: Vec<Button>| {
+                div()
+                    .flex()
+                    .w_full()
+                    .border_1()
+                    .border_color(border)
+                    .children(cells)
+                    .into_any_element()
+            };
+            let section = |children: Vec<AnyElement>| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .children(children)
+                    .into_any_element()
+            };
+            let header = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .h(rems(scale::BAR))
+                .flex_shrink_0()
+                .px_3()
+                .border_b_1()
+                .border_color(border)
+                .child(div().text_sm().text_color(foreground).child("Export"))
+                .child(
+                    Button::new("export-close")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Close))
+                        .tooltip("Close export")
+                        .accessibility_label("Close export")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if let Some(open) = this.selected_open() {
+                                open.export_open = false;
+                            }
+                            cx.notify();
+                        })),
+                );
+            let blocks = vec![
+                section(vec![
+                    label("Format"),
+                    row(vec![
+                        export_choice(
+                            cx,
+                            "export-png",
+                            "PNG",
+                            open.export_format == ExportFormat::Png,
+                            |open| open.export_format = ExportFormat::Png,
+                        ),
+                        export_choice(
+                            cx,
+                            "export-svg",
+                            "SVG",
+                            open.export_format == ExportFormat::Svg,
+                            |open| open.export_format = ExportFormat::Svg,
+                        ),
+                    ]),
+                ]),
+                section(vec![
+                    label("Scale"),
+                    row(vec![
+                        export_choice(cx, "export-scale-1", "1x", open.export_scale == 1, |open| {
+                            open.export_scale = 1
+                        }),
+                        export_choice(cx, "export-scale-2", "2x", open.export_scale == 2, |open| {
+                            open.export_scale = 2
+                        }),
+                        export_choice(cx, "export-scale-3", "3x", open.export_scale == 3, |open| {
+                            open.export_scale = 3
+                        }),
+                    ]),
+                ]),
+                section(vec![
+                    label("Background"),
+                    row(vec![
+                        export_choice(
+                            cx,
+                            "export-bg-transparent",
+                            "Transparent",
+                            open.export_bg == ExportBg::Transparent,
+                            |open| open.export_bg = ExportBg::Transparent,
+                        ),
+                        export_choice(
+                            cx,
+                            "export-bg-white",
+                            "White",
+                            open.export_bg == ExportBg::White,
+                            |open| open.export_bg = ExportBg::White,
+                        ),
+                        export_choice(
+                            cx,
+                            "export-bg-theme",
+                            "Theme",
+                            open.export_bg == ExportBg::Theme,
+                            |open| open.export_bg = ExportBg::Theme,
+                        ),
+                    ]),
+                ]),
+                section(vec![row(vec![export_choice(
+                    cx,
+                    "export-selection",
+                    "Selection only",
+                    open.export_selection,
+                    |open| open.export_selection = !open.export_selection,
+                )])]),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        Button::new("export-copy")
+                            .ghost()
+                            .small()
+                            .label("Copy PNG")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.export_drawing_copy(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("export-save")
+                            .primary()
+                            .small()
+                            .label("Save")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.export_drawing_save(cx);
+                            })),
+                    )
+                    .into_any_element(),
+            ];
+            let body = div()
+                .flex()
+                .flex_col()
+                .children(blocks.into_iter().enumerate().map(|(index, block)| {
+                    div()
+                        .when(index > 0, |block| block.border_t_1().border_color(border))
+                        .child(block)
+                        .into_any_element()
+                }));
             let panel = div()
                 .id("drawing-export-panel")
                 .test_support()
                 .absolute()
                 .right_0()
                 .bottom_0()
-                .p_3()
+                .w(rems(scale::DRAWING_EXPORT))
+                .occlude()
                 .bg(sidebar)
                 .border_t_1()
                 .border_l_1()
                 .border_color(border)
-                .occlude()
                 .flex()
                 .flex_col()
-                .gap_1()
-                .child(div().text_xs().child("Format"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(exp!(
-                            "export-png",
-                            "PNG",
-                            open.export_format == ExportFormat::Png,
-                            |open| open.export_format = ExportFormat::Png,
-                        ))
-                        .child(exp!(
-                            "export-svg",
-                            "SVG",
-                            open.export_format == ExportFormat::Svg,
-                            |open| open.export_format = ExportFormat::Svg,
-                        )),
-                )
-                .child(div().text_xs().child("Scale"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(exp!(
-                            "export-scale-1",
-                            "1x",
-                            open.export_scale == 1,
-                            |open| open.export_scale = 1,
-                        ))
-                        .child(exp!(
-                            "export-scale-2",
-                            "2x",
-                            open.export_scale == 2,
-                            |open| open.export_scale = 2,
-                        ))
-                        .child(exp!(
-                            "export-scale-3",
-                            "3x",
-                            open.export_scale == 3,
-                            |open| open.export_scale = 3,
-                        )),
-                )
-                .child(div().text_xs().child("Background"))
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(exp!(
-                            "export-bg-transparent",
-                            "Transparent",
-                            open.export_bg == ExportBg::Transparent,
-                            |open| open.export_bg = ExportBg::Transparent,
-                        ))
-                        .child(exp!(
-                            "export-bg-white",
-                            "White",
-                            open.export_bg == ExportBg::White,
-                            |open| open.export_bg = ExportBg::White,
-                        ))
-                        .child(exp!(
-                            "export-bg-theme",
-                            "Theme",
-                            open.export_bg == ExportBg::Theme,
-                            |open| open.export_bg = ExportBg::Theme,
-                        )),
-                )
-                .child(exp!(
-                    "export-selection",
-                    "Selection only",
-                    open.export_selection,
-                    |open| open.export_selection = !open.export_selection,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .gap_1()
-                        .child(
-                            Button::new("export-save")
-                                .ghost()
-                                .small()
-                                .label("Save")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.export_drawing_save(cx);
-                                })),
-                        )
-                        .child(
-                            Button::new("export-copy")
-                                .ghost()
-                                .small()
-                                .label("Copy PNG")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.export_drawing_copy(cx);
-                                })),
-                        ),
-                );
+                .child(header)
+                .child(body);
             surface = surface.child(panel);
         }
         if open.help {

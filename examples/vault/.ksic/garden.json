@@ -1,0 +1,120 @@
+{
+  "beds": {
+    "": [
+      0,
+      0
+    ],
+    "Archive": [
+      3,
+      -1
+    ],
+    "Daily": [
+      5,
+      7
+    ],
+    "Drawings": [
+      -5,
+      -5
+    ],
+    "Finance": [
+      -3,
+      3
+    ],
+    "Health": [
+      -11,
+      -5
+    ],
+    "Ideas": [
+      -4,
+      -9
+    ],
+    "Journal/2025": [
+      10,
+      3
+    ],
+    "Journal/2026": [
+      2,
+      11
+    ],
+    "Meetings": [
+      -6,
+      6
+    ],
+    "People": [
+      -11,
+      -8
+    ],
+    "Projects/Open Source": [
+      -17,
+      -8
+    ],
+    "Projects/Portfolio Site": [
+      0,
+      -7
+    ],
+    "Projects/Thesis Prep": [
+      13,
+      14
+    ],
+    "Reading": [
+      0,
+      -9
+    ],
+    "Reading/Books": [
+      -10,
+      -15
+    ],
+    "Reading/Papers": [
+      -15,
+      -11
+    ],
+    "Recipes": [
+      17,
+      10
+    ],
+    "Reference": [
+      13,
+      -1
+    ],
+    "Templates": [
+      10,
+      17
+    ],
+    "Travel/Costa Rica 2027": [
+      -1,
+      14
+    ],
+    "Travel/Japan 2025": [
+      -7,
+      -15
+    ],
+    "Uni/2026-fall/CS101 Algorithms": [
+      5,
+      20
+    ],
+    "Uni/2026-fall/ENG110 Writing": [
+      -19,
+      -19
+    ],
+    "Uni/2026-fall/MATH201 Linear Algebra": [
+      20,
+      5
+    ],
+    "Uni/2026-fall/PHYS150 Mechanics": [
+      -10,
+      9
+    ],
+    "Uni/2026-spring/CS100 Intro to Programming": [
+      9,
+      -11
+    ],
+    "Uni/2026-spring/MATH101 Calculus I": [
+      19,
+      21
+    ],
+    "Uni/Admin": [
+      -14,
+      -6
+    ]
+  }
+}

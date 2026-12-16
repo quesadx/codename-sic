@@ -482,3 +482,28 @@ tile path (tile cost dominates, scene is smaller); target < 4 ms is met on stead
 frames. Hit testing and the spatial index keep cost proportional to visible elements;
 `to_svg`/`from_svg` are unchanged (docs open/save cost). Selected outline budget is
 1,500 at rest and 400 while interacting, settling 120 ms after the last pan/zoom/drag.
+
+## Run 8 - 2026-12-15: review pass after M37 (not benchmarked)
+
+Code-reading pass over the Garden daylight/arrange commits, the data layer and the
+per-frame render paths. No timings were taken; each change removes work that is
+visibly redundant.
+
+- Garden `blob` painter: stack array instead of a `Vec` per call (daylight draws up to
+  four blobs per plant per frame).
+- `resolve_all_links`: skip the `UPDATE` when a link's resolved path is unchanged, so
+  adding or removing one note no longer rewrites every link row.
+- Project hub: `project_task_indices` / `project_closed_count` read `task_owners`
+  (computed once per load) instead of scanning every project folder for every task,
+  several times per frame.
+
+Reviewed and left alone: per-folder ignore-rule clone in `Vault::walk` (`Gitignore`
+clones share their data), per-frame word count (Run 5 measured and rejected caching),
+`temp_store=MEMORY` (trades RAM for speed).
+
+Open, unmeasured: `rescan` does one `SELECT` per note; `sync_paths` walks the whole
+vault per watcher batch; the month calendar filters all events for each of 42 cells.
+
+Done after this pass: the shell's watcher listener no longer polls every 250 ms. The
+worker sends on a one-deep `futures` channel and the UI task parks until it fires, so
+idle costs zero wakeups (about 4 per second before). Not benchmarked; clippy clean.
