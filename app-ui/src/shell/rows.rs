@@ -7,6 +7,7 @@ pub(super) fn backlink_row(
     path: &str,
     selected: bool,
     show_parent: bool,
+    show_extensions: bool,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement + 'static {
     let theme = cx.theme();
@@ -16,7 +17,7 @@ pub(super) fn backlink_row(
     let hover_background = theme.list_hover;
     // A backlink scans like a note row: its name leads, the folder it came from
     // is the muted trailing fact. The aria label keeps the full path.
-    let name = display_name(path.rsplit('/').next().unwrap_or(path)).to_owned();
+    let name = display_name(path.rsplit('/').next().unwrap_or(path), show_extensions).to_owned();
     let parent = if show_parent {
         path.rsplit_once('/')
             .map(|(parent, _)| parent)

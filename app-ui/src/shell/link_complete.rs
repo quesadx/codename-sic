@@ -150,9 +150,10 @@ impl Shell {
             .left()
             .min(window.viewport_size().width - width)
             .max(px(0.));
+        let show_extensions = self.layout.show_extensions;
         let rows = list.ranked.iter().enumerate().map(|(index, path)| {
             let leaf = path.rsplit('/').next().unwrap_or(path);
-            let name = super::tree::display_name(leaf).to_owned();
+            let name = super::tree::display_name(leaf, show_extensions).to_owned();
             let folder = path
                 .strip_suffix(leaf)
                 .unwrap_or("")

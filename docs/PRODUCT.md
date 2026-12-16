@@ -59,8 +59,10 @@ captured under X11.
   Opening a file ksic cannot open adds a tab that says the type is not supported.
   Everything else opens as a tab (Home, Calendar, Garden, drawings, unsupported files).
   The rail has four view cells with the sidebar toggle and the three create actions
-  pinned below; the tabs restore on reopen. Home answers "what now?": today's events and
-  recent notes.
+  pinned below; the tabs restore on reopen. View > Show file extensions (and the palette
+  command `Toggle file extensions`) reveals `.md` and `.svg` suffixes across the tree,
+  tabs, Home, quick switcher, search paths, link completion and backlinks. Home answers
+  "what now?": today's events and recent notes.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (the day's events), multi-day events,
   reminders while the app runs, ICS import/export. The event form sets a repeat

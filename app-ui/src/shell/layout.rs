@@ -253,6 +253,8 @@ pub(super) struct Layout {
     pub(super) props_open: bool,
     /// Mouse-wheel steps glide instead of jumping.
     pub(super) smooth_scroll: bool,
+    /// Show the Markdown and SVG suffixes that filename labels normally hide.
+    pub(super) show_extensions: bool,
 }
 
 impl Default for Layout {
@@ -265,6 +267,7 @@ impl Default for Layout {
             right_panel: false,
             props_open: true,
             smooth_scroll: true,
+            show_extensions: false,
         }
     }
 }
@@ -290,6 +293,7 @@ impl Layout {
                 ("right_panel", value) => layout.right_panel = value == "1",
                 ("props_open", value) => layout.props_open = value != "0",
                 ("smooth_scroll", value) => layout.smooth_scroll = value != "0",
+                ("show_extensions", value) => layout.show_extensions = value == "1",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
                 _ => {}
@@ -304,13 +308,14 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nprops_open={}\nsmooth_scroll={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nprops_open={}\nsmooth_scroll={}\nshow_extensions={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
             u8::from(self.readable_width),
             u8::from(self.right_panel),
             u8::from(self.props_open),
             u8::from(self.smooth_scroll),
+            u8::from(self.show_extensions),
         )
     }
 
@@ -441,6 +446,14 @@ impl Shell {
         self.layout.save(self.layout_path.as_deref());
         cx.notify();
     }
+
+    /// Show or hide the Markdown and SVG suffixes on filename labels.
+    pub(super) fn toggle_show_extensions(&mut self, cx: &mut Context<Self>) {
+        self.layout.show_extensions = !self.layout.show_extensions;
+        self.rebuild_tree();
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
 }
 
 #[cfg(test)]
@@ -457,6 +470,7 @@ mod tests {
             right_panel: true,
             props_open: false,
             smooth_scroll: false,
+            show_extensions: true,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
         assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
@@ -470,5 +484,8 @@ mod tests {
         assert!(!Layout::parse("props_open=0\n").props_open);
         // Smooth scrolling is opt-out: an older file keeps it on.
         assert!(Layout::parse("sidebar=1\n").smooth_scroll);
+        // Showing extensions is opt-in: an older file keeps them hidden.
+        assert!(!Layout::parse("sidebar=1\n").show_extensions);
+        assert!(Layout::parse("show_extensions=1\n").show_extensions);
     }
 }

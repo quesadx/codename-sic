@@ -104,7 +104,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 26] = [
+const COMMANDS: [(&str, CommandId); 27] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -130,6 +130,7 @@ const COMMANDS: [(&str, CommandId); 26] = [
     ("Toggle status bar", CommandId::ToggleStatusBar),
     ("Toggle readable line width", CommandId::ToggleReadableWidth),
     ("Toggle smooth scrolling", CommandId::ToggleSmoothScroll),
+    ("Toggle file extensions", CommandId::ToggleShowExtensions),
     ("Toggle dark theme", CommandId::ToggleTheme),
     ("Cycle time of day", CommandId::CycleGardenTime),
     ("Toggle full screen", CommandId::ToggleFullScreen),
@@ -182,6 +183,7 @@ enum CommandId {
     ToggleStatusBar,
     ToggleReadableWidth,
     ToggleSmoothScroll,
+    ToggleShowExtensions,
     ToggleTheme,
     CycleGardenTime,
     ToggleFullScreen,
@@ -1156,7 +1158,12 @@ impl Shell {
                 .and_then(|note| view.notes.binary_search(&note.path).ok());
         }
         let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
-            TreeRows::build(view, &collapsed, tree_row_height(zoom))
+            TreeRows::build(
+                view,
+                &collapsed,
+                tree_row_height(zoom),
+                layout.show_extensions,
+            )
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         let config_notice = config_notice(&config.warnings);

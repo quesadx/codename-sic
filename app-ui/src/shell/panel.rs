@@ -250,7 +250,14 @@ impl Shell {
                 BacklinkLoad::Loaded(paths) => {
                     let mut rows = Vec::with_capacity(paths.len());
                     for (index, path) in paths.iter().enumerate() {
-                        rows.push(backlink_row(index, path, false, false, cx));
+                        rows.push(backlink_row(
+                            index,
+                            path,
+                            false,
+                            false,
+                            self.layout.show_extensions,
+                            cx,
+                        ));
                     }
                     div()
                         .id("backlink-list")

@@ -752,6 +752,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Reading view",
                 "Readable line width",
                 "Smooth scrolling",
+                "Show file extensions",
                 "Backlinks, outline and events",
                 "Sidebar",
                 "Status bar",
@@ -893,6 +894,93 @@ fn view_menu_readable_width_centers_notes_and_persists(cx: &mut TestAppContext) 
     let saved = fs::read_to_string(&layout_path).expect("saved layout");
     assert!(saved.contains("readable_width=0"), "{saved}");
     assert!(!Layout::load(&layout_path).readable_width);
+}
+
+#[gpui_kit::test]
+fn view_menu_shows_file_extensions_and_persists(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    write(&temp.path().join("folder/beta.md"), "# Beta\n");
+    write(
+        &temp.path().join("sketch.svg"),
+        &app_draw::to_svg(&app_draw::Scene::new()),
+    );
+    write(&temp.path().join("report.pdf"), "pdf");
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| shell.read(cx).layout.show_extensions));
+    assert!(
+        cx.update(|cx| shell.read(cx).title_text())
+            .starts_with("alpha - ")
+    );
+    cx.update(|cx| {
+        assert!(
+            shell
+                .read(cx)
+                .command_list()
+                .iter()
+                .any(|(label, _)| *label == "Toggle file extensions")
+        );
+    });
+
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("menu-view-file-extensions").selected(),
+            Some(false)
+        );
+        window.click("menu-view-file-extensions", cx);
+        window.render_frame(cx);
+    })
+    .expect("enable file extensions");
+    cx.run_until_parked();
+
+    assert!(cx.update(|cx| shell.read(cx).layout.show_extensions));
+    assert!(
+        cx.update(|cx| shell.read(cx).title_text())
+            .starts_with("alpha.md - ")
+    );
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("show_extensions=1"), "{saved}");
+    assert!(Layout::load(&layout_path).show_extensions);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("ctrl-shift-p", cx);
+        shell.update(cx, |shell, cx| {
+            if let Some(palette) = &shell.palette {
+                palette
+                    .state
+                    .update(cx, |state, cx| state.set_query("toggle file", window, cx));
+            }
+        });
+        window.render_frame(cx);
+        assert!(command_rows(window).contains(&"Toggle file extensions".to_owned()));
+        window.press("enter", cx);
+    })
+    .expect("toggle file extensions from the palette");
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| shell.read(cx).layout.show_extensions));
+    assert!(
+        cx.update(|cx| shell.read(cx).title_text())
+            .starts_with("alpha - ")
+    );
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("show_extensions=0"), "{saved}");
 }
 
 #[gpui_kit::test]

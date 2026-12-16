@@ -123,7 +123,8 @@ so zoom scales the whole app.
   (clamped to 160-480px, double-click the edge to reset). It is the Notes tree only: a
   flush 24px-row list, folders before notes at every level, 12px of indent per level, a
   chevron that folds a folder (the folded set persists in the workspace state) and the
-  Markdown suffix hidden. Every row carries a muted 12px Lucide icon before its name: a
+  Markdown and SVG suffixes hidden unless View > Show file extensions is on. Every row
+  carries a muted 12px Lucide icon before its name: a
   folder (open while expanded), `file-text` for a note, `pen-line` for a drawing, and a
   typed file icon for every other vault file (full name with extension; case-insensitive
   extension, generic `file` fallback), so every label starts at the same inset. Folders
@@ -163,7 +164,9 @@ so zoom scales the whole app.
   cell at the end. The active tab uses the content fill; the strip shares the sidebar
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
   directory and file name, or the full path when those collide. Note tabs hide the
-  Markdown suffix, like the tree, Home, the quick switcher and search. There is no second
+  Markdown suffix, and drawings their SVG suffix, unless View > Show file extensions is
+  on; the tree, Home, quick switcher, search paths, link completion and backlinks say
+  the same. There is no second
   header row under the tabs. View tabs (Home, Calendar, Garden, drawings, unsupported
   files) sit in the same strip, named for the view or the file (unsupported files keep
   their extension), and their close control closes the view.
@@ -246,8 +249,9 @@ so zoom scales the whole app.
   fact a cell cut by a full-height hairline. The View menu can hide it.
 - Overlays (menus, palette, event form) are square, bordered, and sit above a dimmed
   backdrop. The command palette lists notes, search, every view as `Go to <view>`
-  (Garden included), New calendar event, ICS, the View menu's toggles (sidebar, status bar, readable line width,
-  dark theme), Change vault folder and quit; while a note tab is in front it adds Find in
+  (Garden included), New calendar event, ICS, the View menu's toggles (sidebar, status
+  bar, readable line width, smooth scrolling, file extensions, dark theme), Change vault
+  folder and quit; while a note tab is in front it adds Find in
   note, Toggle reading view, Rename note, Move note to trash and Close tab, and in editing
   view Insert math block and Insert event reference. The event form has Date, Time
   and an optional End (a same-day end, HH:MM; clearing it keeps a stored end),

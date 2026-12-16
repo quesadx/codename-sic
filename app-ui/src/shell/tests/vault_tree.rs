@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn display_names_hide_or_show_markdown_and_svg_suffixes() {
+    assert_eq!(display_name("alpha.md", false), "alpha");
+    assert_eq!(display_name("alpha.md", true), "alpha.md");
+    assert_eq!(display_name("sketch.svg", false), "sketch");
+    assert_eq!(display_name("sketch.svg", true), "sketch.svg");
+    assert_eq!(display_name("report.pdf", false), "report.pdf");
+    assert_eq!(display_name("report.pdf", true), "report.pdf");
+}
+
+#[test]
 fn file_icons_follow_common_extensions_case_insensitively() {
     for (name, icon) in [
         ("notes.PDF", "icons/file-text.svg"),
@@ -33,7 +43,7 @@ fn tree_rows_list_other_files_after_drawings_with_type_icons() {
         "unknown.bin".to_owned(),
     ];
 
-    let rows = tree_rows(&folders, &notes, &drawings, &files, &BTreeSet::new());
+    let rows = tree_rows(&folders, &notes, &drawings, &files, &BTreeSet::new(), false);
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
@@ -87,7 +97,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     ];
     let mut collapsed = BTreeSet::new();
 
-    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed);
+    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed, false);
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
@@ -113,7 +123,7 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     );
 
     collapsed.insert("a".to_owned());
-    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed);
+    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed, false);
     let visible: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
@@ -130,7 +140,7 @@ fn tree_rows_list_a_marker_named_note_like_any_other() {
     let folders = vec!["p".to_owned()];
     let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
 
-    let rows = tree_rows(&folders, &notes, &[], &[], &BTreeSet::new());
+    let rows = tree_rows(&folders, &notes, &[], &[], &BTreeSet::new(), false);
     let paths: Vec<&str> = rows
         .iter()
         .filter_map(|row| match row {

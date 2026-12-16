@@ -319,6 +319,7 @@ impl Shell {
 
         // Recent notes.
         if !self.home_recent.is_empty() {
+            let show_extensions = self.layout.show_extensions;
             let rows = self
                 .home_recent
                 .iter()
@@ -331,7 +332,8 @@ impl Shell {
                         .unwrap_or_default();
                     Self::home_link_row(
                         format!("home-note-{index}"),
-                        display_name(path.rsplit('/').next().unwrap_or(path)).to_owned(),
+                        display_name(path.rsplit('/').next().unwrap_or(path), show_extensions)
+                            .to_owned(),
                         parent,
                         hover,
                         muted,

@@ -447,6 +447,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_smooth_scroll(cx);
                     }
+                    CommandId::ToggleShowExtensions => {
+                        self.close_palette(window, cx);
+                        self.toggle_show_extensions(cx);
+                    }
                     CommandId::ToggleTheme => {
                         self.close_palette(window, cx);
                         self.toggle_theme(cx);
@@ -544,6 +548,7 @@ impl Shell {
         let on_query = confirm.clone();
         let cancel = confirm.clone();
         let empty_status = palette.status.clone();
+        let show_extensions = self.layout.show_extensions;
 
         let command = match palette.mode {
             PaletteMode::Notes => Command::new(&palette.state)
@@ -556,8 +561,9 @@ impl Shell {
                         .strip_suffix(leaf)
                         .filter(|dir| !dir.is_empty())
                         .map(str::to_owned);
-                    // The tree, tabs and Home hide the Markdown suffix; so does this list.
-                    let name = super::tree::display_name(leaf).to_owned();
+                    // The tree, tabs and Home hide the Markdown suffix unless asked;
+                    // so does this list.
+                    let name = super::tree::display_name(leaf, show_extensions).to_owned();
                     CommandItem::new().label(path).child(move |_, cx| {
                         let mut row = div()
                             .flex_1()
@@ -597,7 +603,11 @@ impl Shell {
                 .items(palette.hits.iter().enumerate().map(|(row, hit)| {
                     let title = hit.title.clone();
                     let path = hit.path.clone();
-                    let shown_path = path.strip_suffix(".md").unwrap_or(&path).to_owned();
+                    let shown_path = if show_extensions {
+                        path.clone()
+                    } else {
+                        path.strip_suffix(".md").unwrap_or(&path).to_owned()
+                    };
                     let snippet = hit.snippet.clone();
                     let id = format!("search-hit-{row}");
                     CommandItem::new().label(title.clone()).child(move |_, cx| {
@@ -667,6 +677,7 @@ impl Shell {
                 .items(palette.ranked.iter().map(|path| {
                     CommandItem::new().label(super::tree::display_name(
                         path.rsplit('/').next().unwrap_or(path),
+                        show_extensions,
                     ))
                 })),
             PaletteMode::InsertEvent => Command::new(&palette.state)

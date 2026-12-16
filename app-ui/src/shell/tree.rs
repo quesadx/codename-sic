@@ -174,6 +174,7 @@ impl TreeRows {
         view: &VaultView,
         collapsed: &BTreeSet<String>,
         row_height: Pixels,
+        show_extensions: bool,
     ) -> Self {
         let rows = tree_rows(
             &view.folders,
@@ -181,6 +182,7 @@ impl TreeRows {
             &view.drawings,
             &view.files,
             collapsed,
+            show_extensions,
         );
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
@@ -213,6 +215,7 @@ pub(super) fn tree_rows(
     drawings: &[String],
     files: &[String],
     collapsed: &BTreeSet<String>,
+    show_extensions: bool,
 ) -> Vec<TreeRow> {
     let mut root = Branch::default();
     for folder in folders {
@@ -259,7 +262,7 @@ pub(super) fn tree_rows(
         branch.files.push(path);
     }
     let mut rows = Vec::with_capacity(folders.len() + notes.len() + drawings.len() + files.len());
-    push_rows(&root, 0, collapsed, &mut rows);
+    push_rows(&root, 0, collapsed, show_extensions, &mut rows);
     rows
 }
 
@@ -267,25 +270,26 @@ fn push_rows(
     branch: &Branch<'_>,
     depth: usize,
     collapsed: &BTreeSet<String>,
+    show_extensions: bool,
     rows: &mut Vec<TreeRow>,
 ) {
     for (path, child) in &branch.folders {
         let path = SharedString::from(*path);
         let expanded = !collapsed.contains(path.as_str());
         rows.push(TreeRow::Folder {
-            name: row_name(&path),
+            name: row_name(&path, show_extensions),
             path,
             depth,
             expanded,
         });
         if expanded {
-            push_rows(child, depth + 1, collapsed, rows);
+            push_rows(child, depth + 1, collapsed, show_extensions, rows);
         }
     }
     for (path, index) in &branch.notes {
         let path = SharedString::from(*path);
         rows.push(TreeRow::Note {
-            name: row_name(&path),
+            name: row_name(&path, show_extensions),
             path,
             index: *index,
             depth,
@@ -294,7 +298,7 @@ fn push_rows(
     for path in &branch.drawings {
         let path = SharedString::from(*path);
         rows.push(TreeRow::Drawing {
-            name: row_name(&path),
+            name: row_name(&path, show_extensions),
             path,
             depth,
         });
@@ -311,10 +315,11 @@ fn push_rows(
     }
 }
 
-/// The label a row shows: the path's last segment without its Markdown suffix.
-fn row_name(path: &str) -> SharedString {
+/// The label a row shows: the path's last segment, with its suffix only when
+/// file extensions are shown.
+fn row_name(path: &str, show_extensions: bool) -> SharedString {
     let name = path.rsplit('/').next().unwrap_or(path);
-    SharedString::from(display_name(name))
+    SharedString::from(display_name(name, show_extensions))
 }
 
 /// The muted Lucide icon for a file the engine cannot open, by extension.
@@ -365,8 +370,12 @@ pub(super) fn file_icon(name: &str) -> &'static str {
     }
 }
 
-/// The note name as the tree shows it: without the Markdown suffix.
-pub(super) fn display_name(name: &str) -> &str {
+/// A filename as the UI shows it: with its suffix only when extensions are shown,
+/// otherwise without the Markdown or SVG suffix.
+pub(super) fn display_name(name: &str, show_extensions: bool) -> &str {
+    if show_extensions {
+        return name;
+    }
     name.strip_suffix(".md")
         .or_else(|| name.strip_suffix(".svg"))
         .unwrap_or(name)
@@ -1180,7 +1189,9 @@ impl Shell {
     pub(super) fn rebuild_tree(&mut self) {
         let height = tree_row_height(self.zoom);
         self.tree = match &self.vault {
-            Some(view) => TreeRows::build(view, &self.collapsed, height),
+            Some(view) => {
+                TreeRows::build(view, &self.collapsed, height, self.layout.show_extensions)
+            }
             None => TreeRows::default(),
         };
     }
@@ -1420,7 +1431,7 @@ impl Shell {
         let prefill = if is_folder {
             name.to_owned()
         } else {
-            display_name(name).to_owned()
+            display_name(name, self.layout.show_extensions).to_owned()
         };
         self.open_entry_prompt(
             PaletteMode::RenameNote,

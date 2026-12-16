@@ -816,7 +816,11 @@ impl Shell {
             Tab::Calendar(_) => Some(("Calendar".to_owned(), "view:calendar".to_owned())),
             Tab::Garden(_) => Some(("Garden".to_owned(), "view:garden".to_owned())),
             Tab::Drawing(drawing) => Some((
-                display_name(drawing.path.rsplit('/').next().unwrap_or(&drawing.path)).to_owned(),
+                display_name(
+                    drawing.path.rsplit('/').next().unwrap_or(&drawing.path),
+                    self.layout.show_extensions,
+                )
+                .to_owned(),
                 format!("drawing:{}", drawing.path),
             )),
             Tab::File(path) => Some((
@@ -831,7 +835,10 @@ impl Shell {
         let open = match self.selected.and_then(|index| self.tabs.get(index)) {
             Some(Tab::Note(note)) => {
                 let mark = if note.dirty { "* " } else { "" };
-                Some(format!("{mark}{}", display_name(&note.path)))
+                Some(format!(
+                    "{mark}{}",
+                    display_name(&note.path, self.layout.show_extensions)
+                ))
             }
             Some(tab) => self.view_tab_identity(tab).map(|(label, _)| label),
             None => None,
@@ -907,10 +914,11 @@ impl Shell {
             let label = labels[note_ordinal].clone();
             note_ordinal += 1;
             let group = format!("tab-hover:{}", tab.path);
-            // The tree, Home and search hide the Markdown suffix; a tab says the same.
+            // The tree, Home and search hide the Markdown suffix unless it is asked
+            // for; a tab says the same.
             let mut item = TabItem::new()
                 .min_h(rems(scale::BAR))
-                .label(display_name(&label).to_owned())
+                .label(display_name(&label, self.layout.show_extensions).to_owned())
                 .group(group.clone())
                 .aria_label(format!(
                     "{}{}",

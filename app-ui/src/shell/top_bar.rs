@@ -451,6 +451,14 @@ impl Shell {
             cx,
             |this, _, cx| this.toggle_smooth_scroll(cx),
         ));
+        rows.push(self.menu_item(
+            "menu-view-file-extensions",
+            "Show file extensions",
+            true,
+            self.layout.show_extensions,
+            cx,
+            |this, _, cx| this.toggle_show_extensions(cx),
+        ));
         rows.push(top_menu_separator(cx));
         rows.push(self.menu_item(
             "menu-view-right-panel",
