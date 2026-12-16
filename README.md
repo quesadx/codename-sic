@@ -314,4 +314,6 @@ like with it (it's MIT). For anything big, open an issue first so we can talk it
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). Use, modify and sell it freely, but keep the copyright notice
+and licence text in every copy or substantial portion. If you build on ksic, I'd also
+appreciate a mention and a link back to this repository.
