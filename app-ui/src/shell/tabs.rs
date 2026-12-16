@@ -14,6 +14,7 @@ impl Tab {
             Self::Drawing(drawing) => TabEntry::View(ViewEntry::Drawing {
                 path: drawing.path.clone(),
             }),
+            Self::File(path) => TabEntry::View(ViewEntry::File { path: path.clone() }),
         })
     }
 
@@ -341,7 +342,59 @@ impl Shell {
             Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
             Some(Tab::Garden(_)) => self.show_garden(window, cx),
             Some(Tab::Drawing(_)) => self.show_drawing(index, window, cx),
+            Some(Tab::File(_)) => self.show_file_tab(index, window, cx),
         }
+    }
+
+    /// The unsupported file path of the selected tab, if it is one.
+    pub(super) fn selected_file(&self) -> Option<&str> {
+        self.selected.and_then(|index| match self.tabs.get(index)? {
+            Tab::File(path) => Some(path.as_str()),
+            _ => None,
+        })
+    }
+
+    /// Bring a file tab to the content surface; it has no load of its own.
+    pub(super) fn show_file_tab(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_tab(index);
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// Open a non-note file from the tree in its own tab, or select its tab.
+    pub(super) fn open_file(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return false;
+        }
+        let listed = self.vault.as_ref().is_some_and(|view| {
+            view.files
+                .binary_search_by(|file| file.as_str().cmp(path))
+                .is_ok()
+        });
+        if !listed {
+            return false;
+        }
+        let index = self
+            .tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::File(open) if open == path))
+            .unwrap_or_else(|| {
+                self.tabs.push(Tab::File(path.to_owned()));
+                self.tabs.len() - 1
+            });
+        self.activate_tab(index, window, cx);
+        true
     }
 
     fn activate_note_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -765,6 +818,10 @@ impl Shell {
             Tab::Drawing(drawing) => Some((
                 display_name(drawing.path.rsplit('/').next().unwrap_or(&drawing.path)).to_owned(),
                 format!("drawing:{}", drawing.path),
+            )),
+            Tab::File(path) => Some((
+                path.rsplit('/').next().unwrap_or(path).to_owned(),
+                format!("file:{path}"),
             )),
         }
     }

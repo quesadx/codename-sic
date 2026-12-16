@@ -75,6 +75,7 @@ impl Shell {
             name: name.clone(),
             notes: opened.notes,
             drawings: opened.drawings,
+            files: opened.files,
             folders: opened.folders,
             selected: None,
         });

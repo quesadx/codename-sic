@@ -19,12 +19,15 @@ pub struct NoteContent {
     pub hash: blake3::Hash,
 }
 
-/// The notes and folders of a vault, both sorted, from one directory walk.
+/// The notes, drawings, other files and folders of a vault, all sorted, from one
+/// directory walk.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct VaultEntries {
     pub notes: Vec<String>,
     /// `.svg` files ksic wrote (D-0059), sorted. Any other `.svg` is a plain image.
     pub drawings: Vec<String>,
+    /// Other files ksic lists in the tree but cannot open, sorted.
+    pub files: Vec<String>,
     pub folders: Vec<String>,
 }
 
@@ -91,13 +94,15 @@ impl Vault {
         &self.root
     }
 
-    /// List notes and folders in one walk, each as sorted, `/`-separated paths.
+    /// List notes, drawings, other files and folders in one walk, each as sorted,
+    /// `/`-separated paths.
     ///
     /// `.git`, `.obsidian` and `target` are skipped, as are `.gitignore` matches. So
     /// are ksic's own root `calendar/` and `.ksic/` folders, which are plumbing.
     /// Dotfiles elsewhere are skipped too, matching Obsidian's file browser, and
     /// symlinked entries are not followed or listed. An empty folder is listed so
-    /// the sidebar can show it before it holds a note.
+    /// the sidebar can show it before it holds a note. Files that are neither notes
+    /// nor ksic drawings land in [`VaultEntries::files`], for the tree to list only.
     ///
     /// The list is sorted, which callers may rely on for binary search.
     // shortcut: non-UTF-8 note names are omitted, upgrade when paths leave `String`.
@@ -106,10 +111,12 @@ impl Vault {
         self.walk(&self.root, "", &[], &mut entries)?;
         entries.notes.sort();
         entries.drawings.sort();
+        entries.files.sort();
         entries.folders.sort();
         // The lists live as long as the vault is open; drop the growth slack.
         entries.notes.shrink_to_fit();
         entries.drawings.shrink_to_fit();
+        entries.files.shrink_to_fit();
         entries.folders.shrink_to_fit();
         Ok(entries)
     }
@@ -191,7 +198,7 @@ impl Vault {
                 match path.extension().and_then(OsStr::to_str) {
                     Some("md") => out.notes.push(child),
                     Some("svg") if is_drawing(&path) => out.drawings.push(child),
-                    _ => {}
+                    _ => out.files.push(child),
                 }
             }
         }

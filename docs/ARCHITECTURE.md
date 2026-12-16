@@ -38,6 +38,7 @@ app-draw, app-calendar, app-sync: no workspace deps
 <vault>/
   **/*.md                notes (UTF-8)
   **/*.svg               drawings ksic wrote (root `data-ksic="1"`); other SVGs are plain images
+  other non-hidden files listed in the tree with a type icon; never indexed or opened
   Daily/YYYY-MM-DD.md    daily notes (setting `daily_folder`)
   Templates/             note templates ({{title}}, {{date}})
   calendar/*.ics         one event per file (vdir), optionally linked to a note; deleted events go to .trash/
@@ -57,7 +58,8 @@ $XDG_STATE_HOME/ksic/    logs/, zoom, sidebar width, window size and place, welc
 ```
 
 The note walk skips dot-directories and the root `calendar/`, so plumbing never shows
-as notes.
+as notes. Other files it finds live in `VaultEntries::files` for the tree only; the
+index, links and sync read `notes`.
 
 ## Main flows
 
@@ -98,7 +100,7 @@ editors), `palette.rs` and `commands.rs` (palette and actions), one file per vie
 (`home.rs`, `calendar.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
-`sidebar.rs` (notes and drawings tree), `drawing.rs` (the drawing tab: canvas, input, autosave,
+`sidebar.rs` (the vault tree: notes, drawings and other files), `drawing.rs` (the drawing tab: canvas, input, autosave,
 context panel, export popover), `drawing_tiles.rs` (cached 512 px raster tiles for heavy
 boards), `welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per

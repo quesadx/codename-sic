@@ -15,7 +15,9 @@ drawing inspector to the middle-left edge and flattened the toolbar and zoom/exp
 into flush sectioned bars. M37-001 gives Linux windows app-drawn chrome: under
 client-side decorations the existing top bar and a matching setup bar carry drag and
 window controls (D-0063); `run-with-toolbar` forces the bar under server-side fallback. M37-006 gives the Garden a
-time of day: a colour grade with soft sun-led shadows, auto or pinned.
+time of day: a colour grade with soft sun-led shadows, auto or pinned. M41-001 gives
+the Notes tree type icons for notes, drawings and other vault files, and opens
+unsupported files on a quiet tab that says the type is not supported.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -98,5 +100,6 @@ Every phase below is done. The task files are the evidence.
 | M35 | Drawings: SVG files with the scene embedded, `app-draw`, the drawing tab, diagrams (bound arrows, snapping, groups, stencils), drawings in notes, PNG export; M35-009 heavy-board spatial index/raster tiles and Excalidraw-level features (styles, text, arrow types, rotation, clipboard, export, properties panel) | 2026-12-15 |
 | M36 | First-run welcome guide: notes, capture, calendar and real garden stages, `welcome-seen` marker, Help replay | 2026-12-15 |
 | M37 | In-app window bar on client-side decorations for the workspace and setup windows (D-0063) | 2026-12-15 |
+| M41 | Vault tree type icons and unsupported-file tabs | 2026-12-16 |
 
 Finished plans and spikes are in [archive/](archive/).

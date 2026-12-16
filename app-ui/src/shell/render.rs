@@ -57,7 +57,7 @@ impl Render for Shell {
                     return;
                 }
                 // Home has no keys of its own; they must not move the hidden tree.
-                if this.home_selected() {
+                if this.home_selected() || this.selected_file().is_some() {
                     return;
                 }
                 if this.drawing_selected() {

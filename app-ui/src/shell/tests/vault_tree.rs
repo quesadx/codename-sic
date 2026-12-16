@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn file_icons_follow_common_extensions_case_insensitively() {
+    for (name, icon) in [
+        ("notes.PDF", "icons/file-text.svg"),
+        ("photo.PNG", "icons/file-image.svg"),
+        ("main.rs", "icons/file-code.svg"),
+        ("config.json", "icons/file-braces.svg"),
+        ("track.mp3", "icons/file-music.svg"),
+        ("clip.mp4", "icons/file-video-camera.svg"),
+        ("backup.tar.gz", "icons/file-archive.svg"),
+        ("data.csv", "icons/file-spreadsheet.svg"),
+        ("key.pem", "icons/file-key.svg"),
+        ("font.woff2", "icons/file-type.svg"),
+        ("standup.ics", "icons/calendar.svg"),
+        ("Dockerfile", "icons/file.svg"),
+        ("blob.bin", "icons/file.svg"),
+    ] {
+        assert_eq!(file_icon(name), icon, "{name}");
+    }
+}
+
+#[test]
+fn tree_rows_list_other_files_after_drawings_with_type_icons() {
+    let folders = vec!["folder".to_owned()];
+    let notes = vec!["alpha.md".to_owned()];
+    let drawings = vec!["sketch.svg".to_owned()];
+    let files = vec![
+        "folder/data.CSV".to_owned(),
+        "folder/photo.PNG".to_owned(),
+        "notes.pdf".to_owned(),
+        "unknown.bin".to_owned(),
+    ];
+
+    let rows = tree_rows(&folders, &notes, &drawings, &files, &BTreeSet::new());
+    let shape: Vec<String> = rows
+        .iter()
+        .map(|row| match row {
+            TreeRow::Folder { path, depth, .. }
+            | TreeRow::Note { path, depth, .. }
+            | TreeRow::Drawing { path, depth, .. }
+            | TreeRow::File { path, depth, .. } => {
+                format!("{}{path}", "  ".repeat(*depth))
+            }
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "folder",
+            "  folder/data.CSV",
+            "  folder/photo.PNG",
+            "alpha.md",
+            "sketch.svg",
+            "notes.pdf",
+            "unknown.bin",
+        ]
+    );
+
+    let icons: Vec<(&str, &str)> = rows
+        .iter()
+        .filter_map(|row| match row {
+            TreeRow::File { name, icon, .. } => Some((name.as_ref(), *icon)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        icons,
+        [
+            ("data.CSV", "icons/file-spreadsheet.svg"),
+            ("photo.PNG", "icons/file-image.svg"),
+            ("notes.pdf", "icons/file-text.svg"),
+            ("unknown.bin", "icons/file.svg"),
+        ]
+    );
+}
+
+#[test]
 fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     let folders = vec!["a".to_owned(), "a/b".to_owned(), "z".to_owned()];
     let notes = vec![
@@ -11,13 +87,14 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     ];
     let mut collapsed = BTreeSet::new();
 
-    let rows = tree_rows(&folders, &notes, &[], &collapsed);
+    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed);
     let shape: Vec<String> = rows
         .iter()
         .map(|row| match row {
             TreeRow::Folder { path, depth, .. }
             | TreeRow::Note { path, depth, .. }
-            | TreeRow::Drawing { path, depth, .. } => {
+            | TreeRow::Drawing { path, depth, .. }
+            | TreeRow::File { path, depth, .. } => {
                 format!("{}{path}", "  ".repeat(*depth))
             }
         })
@@ -36,12 +113,12 @@ fn tree_rows_put_folders_first_and_hide_collapsed_notes() {
     );
 
     collapsed.insert("a".to_owned());
-    let rows = tree_rows(&folders, &notes, &[], &collapsed);
+    let rows = tree_rows(&folders, &notes, &[], &[], &collapsed);
     let visible: Vec<usize> = rows
         .iter()
         .filter_map(|row| match row {
             TreeRow::Note { index, .. } => Some(*index),
-            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } | TreeRow::File { .. } => None,
         })
         .collect();
     // Folders first at the root, so `z/three.md` comes before `root.md`.
@@ -53,12 +130,12 @@ fn tree_rows_list_a_marker_named_note_like_any_other() {
     let folders = vec!["p".to_owned()];
     let notes = vec!["p/_project.md".to_owned(), "p/note.md".to_owned()];
 
-    let rows = tree_rows(&folders, &notes, &[], &BTreeSet::new());
+    let rows = tree_rows(&folders, &notes, &[], &[], &BTreeSet::new());
     let paths: Vec<&str> = rows
         .iter()
         .filter_map(|row| match row {
             TreeRow::Note { path, .. } => Some(path.as_ref()),
-            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } | TreeRow::File { .. } => None,
         })
         .collect();
     assert_eq!(paths, ["p/_project.md", "p/note.md"]);
@@ -82,6 +159,77 @@ fn the_notes_tree_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
         );
     })
     .expect("frame");
+}
+
+#[gpui_kit::test]
+fn unsupported_file_opens_a_tab_with_an_unsupported_message(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    write(&temp.path().join("report.pdf"), "pdf");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("file-report.pdf").label(),
+            Some("report.pdf, file")
+        );
+        window.click("file-report.pdf", cx);
+    })
+    .expect("open an unsupported file");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("file-unsupported").label(),
+            Some("This file type is not supported yet.")
+        );
+    })
+    .expect("show the unsupported message");
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).selected_file().map(str::to_owned)),
+        Some("report.pdf".to_owned())
+    );
+    assert_eq!(
+        Workspace::load(temp.path()).tabs,
+        [
+            TabEntry::note("alpha.md"),
+            TabEntry::View(ViewEntry::File {
+                path: "report.pdf".to_owned()
+            }),
+        ]
+    );
+
+    let (restored_handle, restored) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(restored_handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("file-unsupported").label(),
+            Some("This file type is not supported yet.")
+        );
+    })
+    .expect("restore the unsupported file tab");
+    assert_eq!(
+        cx.update(|cx| restored.read(cx).selected_file().map(str::to_owned)),
+        Some("report.pdf".to_owned())
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| {
+            let index = shell.selected.expect("file tab selected");
+            shell.close_tab(index, window, cx);
+        });
+    })
+    .expect("close the file tab");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("alpha.md".to_owned()),
+        "closing the file tab returns to the note"
+    );
 }
 
 #[gpui_kit::test]

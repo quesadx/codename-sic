@@ -11,6 +11,7 @@ impl Shell {
             None
         };
         let theme = cx.theme();
+        let foreground = theme.foreground;
         let muted = theme.muted_foreground;
         let danger = theme.danger_foreground;
         let border = theme.border;
@@ -25,6 +26,13 @@ impl Shell {
             self.garden_content(window, cx)
         } else if self.drawing_selected() {
             self.drawing_content(window, cx)
+        } else if self.selected_file().is_some() {
+            centered_message(
+                "file-unsupported",
+                "This file type is not supported yet.".to_owned(),
+                foreground,
+            )
+            .into_any_element()
         } else {
             match (&self.vault, self.active_tab()) {
                 // The first run lives in its own window; a shell without a vault

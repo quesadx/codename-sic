@@ -39,6 +39,10 @@ pub enum ViewEntry {
     Drawing {
         path: String,
     },
+    /// A non-note file ksic lists but cannot open, by its vault-relative path.
+    File {
+        path: String,
+    },
     #[serde(other)]
     Unknown,
 }

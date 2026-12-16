@@ -193,6 +193,51 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/send-to-back.svg"
             ))));
         }
+        if path == "icons/file-image.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-image.svg"
+            ))));
+        }
+        if path == "icons/file-code.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-code.svg"
+            ))));
+        }
+        if path == "icons/file-braces.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-braces.svg"
+            ))));
+        }
+        if path == "icons/file-music.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-music.svg"
+            ))));
+        }
+        if path == "icons/file-video-camera.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-video-camera.svg"
+            ))));
+        }
+        if path == "icons/file-archive.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-archive.svg"
+            ))));
+        }
+        if path == "icons/file-spreadsheet.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-spreadsheet.svg"
+            ))));
+        }
+        if path == "icons/file-key.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-key.svg"
+            ))));
+        }
+        if path == "icons/file-type.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/file-type.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.
@@ -469,6 +514,34 @@ fn onboarding_options(cx: &mut App) -> WindowOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tree_icon_is_bundled() {
+        use gpui_kit::AssetSource as _;
+        let assets = AppAssets::new("");
+        for path in [
+            "icons/folder.svg",
+            "icons/folder-open.svg",
+            "icons/file.svg",
+            "icons/file-text.svg",
+            "icons/pen-line.svg",
+            "icons/calendar.svg",
+            "icons/file-image.svg",
+            "icons/file-code.svg",
+            "icons/file-braces.svg",
+            "icons/file-music.svg",
+            "icons/file-video-camera.svg",
+            "icons/file-archive.svg",
+            "icons/file-spreadsheet.svg",
+            "icons/file-key.svg",
+            "icons/file-type.svg",
+        ] {
+            assert!(
+                assets.load(path).ok().flatten().is_some(),
+                "{path} is missing"
+            );
+        }
+    }
 
     #[test]
     fn help_and_version_print_instead_of_opening_a_vault() {

@@ -54,10 +54,13 @@ captured under X11.
   `ctrl-f` finds in the note; typing `[[` offers matching notes.
 - **Search:** full-text plus identifier/substring search; command palette and quick
   switcher on the same matcher.
-- **Navigation:** the sidebar is the Notes tree; everything else opens as a tab (Home,
-  Calendar, Garden, drawings). The rail has four view cells with the sidebar toggle and
-  the three create actions pinned below; the tabs restore on reopen. Home answers "what
-  now?": today's events and recent notes.
+- **Navigation:** the sidebar is the vault tree, with muted icons for folders, notes,
+  drawings and every other file the vault holds; common file types get their own icon.
+  Opening a file ksic cannot open adds a tab that says the type is not supported.
+  Everything else opens as a tab (Home, Calendar, Garden, drawings, unsupported files).
+  The rail has four view cells with the sidebar toggle and the three create actions
+  pinned below; the tabs restore on reopen. Home answers "what now?": today's events and
+  recent notes.
 - **Calendar:** local vdir `.ics` calendars in one tab, month and week grids with the
   Day panel beside them (the day's events), multi-day events,
   reminders while the app runs, ICS import/export. The event form sets a repeat

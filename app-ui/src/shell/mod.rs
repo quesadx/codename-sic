@@ -704,6 +704,8 @@ struct VaultView {
     notes: Vec<String>,
     /// Drawings (`.svg` files ksic wrote), sorted. They are not notes: no index, no links.
     drawings: Vec<String>,
+    /// Other files ksic lists in the tree but cannot open, sorted.
+    files: Vec<String>,
     /// Folders listed even while empty, so a new one shows before its first note.
     folders: Vec<String>,
     selected: Option<usize>,
@@ -800,6 +802,8 @@ enum Tab {
     Garden(GardenView),
     /// A drawing, one tab per file.
     Drawing(DrawingTab),
+    /// A file ksic lists but cannot open, one tab per file.
+    File(String),
 }
 
 impl NoteView {
@@ -1102,6 +1106,7 @@ impl Shell {
                         name: opened.name,
                         notes: opened.notes,
                         drawings: opened.drawings,
+                        files: opened.files,
                         folders: opened.folders,
                         selected: None,
                     }),
@@ -1456,6 +1461,7 @@ pub(super) fn open_vault(path: &Path) -> Result<OpenedVault, String> {
         name,
         notes: entries.notes,
         drawings: entries.drawings,
+        files: entries.files,
         folders: entries.folders,
     })
 }
@@ -1485,6 +1491,7 @@ fn restore_tabs(
             TabEntry::View(ViewEntry::Drawing { path }) => {
                 view.drawings.binary_search(path).is_ok()
             }
+            TabEntry::View(ViewEntry::File { path }) => view.files.binary_search(path).is_ok(),
             TabEntry::View(_) => true,
         };
         if keep && !entries.contains(&entry) {
@@ -1515,6 +1522,7 @@ fn restore_tabs(
             TabEntry::View(ViewEntry::Drawing { path }) => {
                 Some(Tab::Drawing(DrawingTab::read(path.clone(), &view.vault)))
             }
+            TabEntry::View(ViewEntry::File { path }) => Some(Tab::File(path.clone())),
             // Filtered above; kept total so a new kind cannot panic here.
             TabEntry::View(ViewEntry::Unknown) => None,
         })
@@ -1577,12 +1585,13 @@ thread_local! {
     static START_ON_FIRST_NOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// A freshly read vault: the handle plus the two lists the tree renders.
+/// A freshly read vault: the handle plus the lists the tree renders.
 pub(super) struct OpenedVault {
     vault: Vault,
     name: String,
     notes: Vec<String>,
     drawings: Vec<String>,
+    files: Vec<String>,
     folders: Vec<String>,
 }
 

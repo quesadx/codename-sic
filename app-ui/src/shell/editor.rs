@@ -568,6 +568,7 @@ impl Shell {
         let moved = open_vault(view.vault.root()).is_ok_and(|opened| {
             opened.notes != view.notes
                 || opened.drawings != view.drawings
+                || opened.files != view.files
                 || opened.folders != view.folders
         });
         if moved {
@@ -613,6 +614,7 @@ impl Shell {
                     name: opened.name,
                     notes: opened.notes,
                     drawings: opened.drawings,
+                    files: opened.files,
                     folders: opened.folders,
                     selected: None,
                 });

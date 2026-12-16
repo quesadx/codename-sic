@@ -80,6 +80,27 @@ fn lists_markdown_notes_and_respects_ignore_rules() {
 }
 
 #[test]
+fn lists_other_files_apart_from_notes_and_drawings() {
+    let (_temp, vault) = fixture();
+    let root = vault.root().to_path_buf();
+    write_file(&root.join("folder/data.json"), "{}");
+    write_file(&root.join("notes.pdf"), "pdf");
+    write_file(
+        &root.join("logo.svg"),
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"4\"/></svg>",
+    );
+
+    let entries = vault.list_entries().unwrap();
+    assert_eq!(
+        entries.files,
+        ["folder/data.json", "image.png", "logo.svg", "notes.pdf"]
+    );
+    assert_eq!(entries.notes, EXPECTED);
+    assert!(entries.drawings.is_empty());
+    assert_eq!(vault.list_notes().unwrap(), EXPECTED);
+}
+
+#[test]
 fn ksic_plumbing_is_never_listed() {
     let (_temp, vault) = fixture();
     let root = vault.root().to_path_buf();

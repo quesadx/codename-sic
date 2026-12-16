@@ -123,14 +123,21 @@ so zoom scales the whole app.
   (clamped to 160-480px, double-click the edge to reset). It is the Notes tree only: a
   flush 24px-row list, folders before notes at every level, 12px of indent per level, a
   chevron that folds a folder (the folded set persists in the workspace state) and the
-  Markdown suffix hidden. Selecting a folder or note never opens another view.
-  `calendar/` and `.ksic/` are
+  Markdown suffix hidden. Every row carries a muted 12px Lucide icon before its name: a
+  folder (open while expanded), `file-text` for a note, `pen-line` for a drawing, and a
+  typed file icon for every other vault file (full name with extension; case-insensitive
+  extension, generic `file` fallback), so every label starts at the same inset. Folders
+  come before notes, then drawings, then other files. Selecting a folder or note never
+  opens another view. `calendar/` and `.ksic/` are
   not tree rows, Garden plants, search hits or tab titles. Right-clicking a note moves
   the tree cursor to that row before its menu opens; a folder clears the note cursor,
   so the highlight always names the row the menu acts on. Right-click a note for Open /
   Open in new tab / Rename / Reveal / Move to trash, a folder for New note / New
-  drawing / New folder / Rename / Move / Reveal / Move to trash, and the empty list for the three create actions; the File menu repeats them for
-  keyboard users. Moving to trash renames the entry into `.trash/` in the vault and
+  drawing / New folder / Rename / Move / Reveal / Move to trash, another file for Open /
+  Reveal in file manager / Move to trash, and the empty list for the three create
+  actions; the File menu repeats them for
+  keyboard users. Opening an unsupported file adds a tab named for the file whose body
+  says `This file type is not supported yet.` in the primary text colour. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
 - Right panel: Backlinks, Outline and Events for the active note, toggled from the View menu or
@@ -157,8 +164,9 @@ so zoom scales the whole app.
   fill. An unsaved tab carries a round accent dot; duplicate basenames show the last
   directory and file name, or the full path when those collide. Note tabs hide the
   Markdown suffix, like the tree, Home, the quick switcher and search. There is no second
-  header row under the tabs. View tabs (Home, Calendar, Garden, drawings) sit in the
-  same strip, named for the view or the file, and their close control closes the view.
+  header row under the tabs. View tabs (Home, Calendar, Garden, drawings, unsupported
+  files) sit in the same strip, named for the view or the file (unsupported files keep
+  their extension), and their close control closes the view.
 - Editor: the buffer starts directly under the tab strip. Readable line width (View
   menu, on by default) centers note text in a 512px column with side padding; with it
   off the buffer uses the full pane width. The reading view shares the same measure,

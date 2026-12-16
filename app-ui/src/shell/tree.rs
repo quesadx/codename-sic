@@ -29,6 +29,13 @@ pub(super) enum TreeRow {
         name: SharedString,
         depth: usize,
     },
+    /// Any other vault file; it sits after the drawings of its folder.
+    File {
+        path: SharedString,
+        name: SharedString,
+        icon: &'static str,
+        depth: usize,
+    },
 }
 
 #[derive(Default)]
@@ -37,6 +44,7 @@ struct Branch<'a> {
     /// Note path and vault index, in list order.
     notes: Vec<(&'a str, usize)>,
     drawings: Vec<&'a str>,
+    files: Vec<&'a str>,
 }
 
 /// One note whose text must change after a rename or move.
@@ -167,7 +175,13 @@ impl TreeRows {
         collapsed: &BTreeSet<String>,
         row_height: Pixels,
     ) -> Self {
-        let rows = tree_rows(&view.folders, &view.notes, &view.drawings, collapsed);
+        let rows = tree_rows(
+            &view.folders,
+            &view.notes,
+            &view.drawings,
+            &view.files,
+            collapsed,
+        );
         let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
         Self { rows, sizes }
     }
@@ -176,7 +190,7 @@ impl TreeRows {
     pub(super) fn visible_notes(&self) -> impl Iterator<Item = usize> + '_ {
         self.rows.iter().filter_map(|row| match row {
             TreeRow::Note { index, .. } => Some(*index),
-            TreeRow::Folder { .. } | TreeRow::Drawing { .. } => None,
+            TreeRow::Folder { .. } | TreeRow::Drawing { .. } | TreeRow::File { .. } => None,
         })
     }
 }
@@ -197,6 +211,7 @@ pub(super) fn tree_rows(
     folders: &[String],
     notes: &[String],
     drawings: &[String],
+    files: &[String],
     collapsed: &BTreeSet<String>,
 ) -> Vec<TreeRow> {
     let mut root = Branch::default();
@@ -232,7 +247,18 @@ pub(super) fn tree_rows(
         }
         branch.drawings.push(path);
     }
-    let mut rows = Vec::with_capacity(folders.len() + notes.len() + drawings.len());
+    for path in files {
+        let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let mut branch = &mut root;
+        for (end, _) in parent.match_indices('/') {
+            branch = branch.folders.entry(&parent[..end]).or_default();
+        }
+        if !parent.is_empty() {
+            branch = branch.folders.entry(parent).or_default();
+        }
+        branch.files.push(path);
+    }
+    let mut rows = Vec::with_capacity(folders.len() + notes.len() + drawings.len() + files.len());
     push_rows(&root, 0, collapsed, &mut rows);
     rows
 }
@@ -273,12 +299,70 @@ fn push_rows(
             depth,
         });
     }
+    for path in &branch.files {
+        let path = SharedString::from(*path);
+        let leaf = path.rsplit('/').next().unwrap_or(path.as_ref());
+        rows.push(TreeRow::File {
+            name: SharedString::from(leaf),
+            icon: file_icon(leaf),
+            path,
+            depth,
+        });
+    }
 }
 
 /// The label a row shows: the path's last segment without its Markdown suffix.
 fn row_name(path: &str) -> SharedString {
     let name = path.rsplit('/').next().unwrap_or(path);
     SharedString::from(display_name(name))
+}
+
+/// The muted Lucide icon for a file the engine cannot open, by extension.
+pub(super) fn file_icon(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some(
+            "txt" | "md" | "markdown" | "mdx" | "pdf" | "doc" | "docx" | "odt" | "rtf" | "pages"
+            | "tex" | "epub",
+        ) => "icons/file-text.svg",
+        Some(
+            "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "tif" | "tiff" | "ico" | "avif"
+            | "heic" | "heif" | "psd" | "ai" | "svg",
+        ) => "icons/file-image.svg",
+        Some(
+            "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "c" | "h" | "cc"
+            | "cpp" | "hpp" | "cs" | "java" | "kt" | "kts" | "swift" | "rb" | "php" | "lua" | "r"
+            | "scala" | "dart" | "ex" | "exs" | "erl" | "hs" | "ml" | "clj" | "zig" | "nim" | "sh"
+            | "bash" | "zsh" | "fish" | "ps1" | "bat" | "cmd" | "html" | "htm" | "css" | "scss"
+            | "sass" | "less" | "vue" | "svelte" | "astro" | "sql" | "graphql" | "gql" | "proto"
+            | "nix",
+        ) => "icons/file-code.svg",
+        Some(
+            "json" | "jsonc" | "json5" | "toml" | "yaml" | "yml" | "xml" | "ini" | "cfg" | "conf"
+            | "env" | "properties" | "plist",
+        ) => "icons/file-braces.svg",
+        Some(
+            "mp3" | "wav" | "flac" | "ogg" | "oga" | "m4a" | "aac" | "opus" | "mid" | "midi"
+            | "aiff",
+        ) => "icons/file-music.svg",
+        Some(
+            "mp4" | "m4v" | "mov" | "mkv" | "avi" | "webm" | "wmv" | "flv" | "mpg" | "mpeg" | "ogv"
+            | "3gp",
+        ) => "icons/file-video-camera.svg",
+        Some(
+            "zip" | "tar" | "gz" | "tgz" | "bz2" | "tbz2" | "xz" | "txz" | "zst" | "7z" | "rar"
+            | "lz4" | "lzma" | "iso" | "dmg",
+        ) => "icons/file-archive.svg",
+        Some("csv" | "tsv" | "xls" | "xlsx" | "ods" | "numbers") => "icons/file-spreadsheet.svg",
+        Some("pem" | "crt" | "cer" | "key" | "pub" | "asc" | "gpg" | "p12" | "pfx" | "jks") => {
+            "icons/file-key.svg"
+        }
+        Some("ttf" | "otf" | "woff" | "woff2" | "eot") => "icons/file-type.svg",
+        Some("ics") => "icons/calendar.svg",
+        _ => "icons/file.svg",
+    }
 }
 
 /// The note name as the tree shows it: without the Markdown suffix.
@@ -299,7 +383,11 @@ impl Shell {
 
         let body = div().id("notes-body").flex_1().min_h_0().flex().flex_col();
 
-        if vault.notes.is_empty() && vault.drawings.is_empty() && vault.folders.is_empty() {
+        if vault.notes.is_empty()
+            && vault.drawings.is_empty()
+            && vault.files.is_empty()
+            && vault.folders.is_empty()
+        {
             return body.child(Self::notes_empty_state(cx)).into_any_element();
         }
 
@@ -337,7 +425,8 @@ impl Shell {
                                         let path = match row {
                                             TreeRow::Folder { path, .. }
                                             | TreeRow::Note { path, .. }
-                                            | TreeRow::Drawing { path, .. } => path,
+                                            | TreeRow::Drawing { path, .. }
+                                            | TreeRow::File { path, .. } => path,
                                         };
                                         (path.as_ref() != folder && in_entry(path, folder))
                                             .then_some(*seq)
@@ -423,7 +512,8 @@ impl Shell {
         let row_path = match row {
             TreeRow::Folder { path, .. }
             | TreeRow::Note { path, .. }
-            | TreeRow::Drawing { path, .. } => path.clone(),
+            | TreeRow::Drawing { path, .. }
+            | TreeRow::File { path, .. } => path.clone(),
         };
 
         let row = match row {
@@ -453,6 +543,16 @@ impl Shell {
                         })
                         .size(rems(scale::ICON_SM))
                         .text_color(muted),
+                    )
+                    .child(
+                        Icon::default()
+                            .path(if expanded {
+                                "icons/folder-open.svg"
+                            } else {
+                                "icons/folder.svg"
+                            })
+                            .size(rems(scale::ICON_SM))
+                            .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()));
                 let content = match settling {
@@ -515,7 +615,14 @@ impl Shell {
                     .test_support()
                     .flex()
                     .items_center()
+                    .gap_1()
                     .size_full()
+                    .child(
+                        Icon::default()
+                            .path("icons/file-text.svg")
+                            .size(rems(scale::ICON_SM))
+                            .text_color(muted),
+                    )
                     .child(div().flex_1().min_w_0().truncate().child(name.clone()));
                 let content = match settling {
                     Some(seq) => row_enter(content, format!("tree-reveal-{seq}-{row_path}"))
@@ -606,6 +713,50 @@ impl Shell {
                     .child(
                         Icon::default()
                             .path("icons/pen-line.svg")
+                            .size(rems(scale::ICON_SM))
+                            .text_color(muted),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                    .into_any_element()
+            }
+            TreeRow::File {
+                path,
+                name,
+                icon,
+                depth,
+            } => {
+                let depth = *depth;
+                let icon = *icon;
+                let target = path.clone();
+                let menu_target = path.clone();
+                div()
+                    .id(format!("file-{path}"))
+                    .role(Role::ListItem)
+                    .aria_label(format!("{name}, file"))
+                    .test_support()
+                    .flex_shrink_0()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .h(rems(scale::ROW))
+                    .pl(rems(scale::X6 + depth as f32 * scale::TREE_INDENT))
+                    .pr_3()
+                    .cursor_pointer()
+                    .overflow_hidden()
+                    .text_sm()
+                    .text_color(foreground)
+                    .hover(move |row| row.bg(hover_background))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.open_file(&target, window, cx);
+                    }))
+                    .context_menu({
+                        let shell = cx.entity().downgrade();
+                        move |menu, _, _| file_menu(menu, shell.clone(), menu_target.clone())
+                    })
+                    .child(
+                        Icon::default()
+                            .path(icon)
                             .size(rems(scale::ICON_SM))
                             .text_color(muted),
                     )
@@ -739,6 +890,33 @@ fn drawing_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -
             });
         }),
     )
+    .item(
+        PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
+            let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
+        }),
+    )
+    .separator()
+    .item(
+        PopupMenuItem::new("Move to trash").on_click(move |_, window, cx| {
+            let _ = trash.update(cx, |this, cx| this.trash_entry(&trash_path, window, cx));
+        }),
+    )
+}
+
+/// Commands on an unsupported file row: open it, reveal it or remove it.
+fn file_menu(menu: PopupMenu, shell: WeakEntity<Shell>, path: SharedString) -> PopupMenu {
+    let open = shell.clone();
+    let reveal = shell.clone();
+    let trash = shell.clone();
+    let open_path = path.clone();
+    let reveal_path = path.clone();
+    let trash_path = path.clone();
+    menu.item(PopupMenuItem::new("Open").on_click(move |_, window, cx| {
+        let _ = open.update(cx, |this, cx| {
+            this.open_file(&open_path, window, cx);
+        });
+    }))
+    .separator()
     .item(
         PopupMenuItem::new("Reveal in file manager").on_click(move |_, _, cx| {
             let _ = reveal.update(cx, |this, cx| this.reveal_entry(&reveal_path, cx));
@@ -979,6 +1157,7 @@ impl Shell {
             .and_then(|index| view.notes.get(index).cloned());
         view.notes = entries.notes;
         view.drawings = entries.drawings;
+        view.files = entries.files;
         view.folders = entries.folders;
         view.selected = selected.and_then(|path| {
             view.notes
@@ -1503,6 +1682,7 @@ impl Shell {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
                 Tab::Drawing(drawing) => &mut drawing.path,
+                Tab::File(path) => path,
                 _ => continue,
             };
             if let Some(rest) = path.strip_prefix(from)
@@ -1548,16 +1728,21 @@ impl Shell {
                 for index in victims {
                     self.close_tab(index, window, cx);
                 }
-                // The file is gone: its drawing tabs close without saving it back.
-                let drawings: Vec<usize> = self
+                // The file is gone: its drawing and unsupported-file tabs close without
+                // saving anything back.
+                let views: Vec<usize> = self
                     .tabs
                     .iter()
                     .enumerate()
-                    .filter(|(_, tab)| matches!(tab, Tab::Drawing(d) if in_entry(&d.path, path)))
+                    .filter(|(_, tab)| match tab {
+                        Tab::Drawing(drawing) => in_entry(&drawing.path, path),
+                        Tab::File(file) => in_entry(file, path),
+                        _ => false,
+                    })
                     .map(|(index, _)| index)
                     .rev()
                     .collect();
-                for index in drawings {
+                for index in views {
                     self.close_view_tab(index, window, cx);
                 }
                 self.reload_tree();

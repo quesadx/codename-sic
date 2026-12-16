@@ -13,6 +13,7 @@ fn strip(shell: &Shell) -> Vec<String> {
             Tab::Calendar(_) => "calendar".to_owned(),
             Tab::Garden(_) => "garden".to_owned(),
             Tab::Drawing(drawing) => format!("drawing:{}", drawing.path),
+            Tab::File(path) => format!("file:{path}"),
         })
         .collect()
 }
