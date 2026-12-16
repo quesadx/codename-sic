@@ -1,0 +1,30 @@
+app-id: io.github.quesadx.ksic
+runtime: org.freedesktop.Platform
+runtime-version: "25.08"
+sdk: org.freedesktop.Sdk
+command: ksic
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=ipc
+  - --share=network
+  - --filesystem=home
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: ksic
+    buildsystem: simple
+    build-options:
+      # shortcut: network at build time to fetch rustup and crates (bundle only, not Flathub),
+      # upgrade when submitting to Flathub with flatpak-cargo-generator offline sources.
+      build-args: [--share=network]
+    build-commands:
+      - curl -fsSL https://sh.rustup.rs | CARGO_HOME=/run/build/ksic/cargo RUSTUP_HOME=/run/build/ksic/rustup sh -s -- -y --profile minimal --default-toolchain none
+      - CARGO_HOME=/run/build/ksic/cargo RUSTUP_HOME=/run/build/ksic/rustup /run/build/ksic/cargo/bin/cargo build --release --locked --package app-ui
+      - install -Dm755 target/release/app-ui /app/bin/ksic
+      - sed -e 's/^Icon=.*/Icon=io.github.quesadx.ksic/' -e '$a StartupWMClass=ksic' resources/ksic.desktop > io.github.quesadx.ksic.desktop
+      - install -Dm644 io.github.quesadx.ksic.desktop /app/share/applications/io.github.quesadx.ksic.desktop
+      - install -Dm644 resources/branding/ksic/original/vector/ksic_original.svg /app/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
+    sources:
+      - type: dir
+        path: ../..

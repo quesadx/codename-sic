@@ -2,6 +2,11 @@
   description = "ksic — local-first developer workspace";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Mesa for non-NixOS hosts, where Nix cannot see the system GPU driver.
+  inputs.nixGL = {
+    url = "github:nix-community/nixGL";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
 
   # Prebuilt packages from CI (.github/workflows/cache.yml); Nix asks before using them.
   nixConfig = {
@@ -10,7 +15,7 @@
   };
 
   outputs =
-    { self, nixpkgs }:
+    { self, nixpkgs, nixGL }:
     let
       systems = [
         "x86_64-linux"
@@ -57,8 +62,16 @@
         system:
         let
           pkgs = import nixpkgs { inherit system; };
+          ksic = self.packages.${system}.default;
         in
         {
+          # `nix run github:quesadx/ksic#gl` on Arch, Fedora, Ubuntu...: ksic on nix's Mesa.
+          # shortcut: Mesa only (AMD, Intel); proprietary NVIDIA needs nixGL's impure
+          # `auto` wrapper, see README.
+          gl = pkgs.writeShellScriptBin "ksic" ''
+            exec ${nixGL.packages.${system}.nixGLIntel}/bin/nixGLIntel ${ksic}/bin/ksic "$@"
+          '';
+
           default = pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
             pname = "ksic";
             version = "0.1.0-preview";

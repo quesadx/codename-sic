@@ -79,12 +79,26 @@ Prebuilt binaries come from the `ksic` Cachix cache. Accept the flake's cache wh
 the cache unless you are a trusted user (`trusted-users` in `nix.conf`), or you list
 `https://ksic.cachix.org` and its key from `flake.nix` under `substituters` yourself.
 
-Not on NixOS (Arch, CachyOS, Ubuntu...)? If the window fails with `Failed to create
-surface`, Nix cannot see your GPU driver. Wrap it with
-[nixGL](https://github.com/nix-community/nixGL) (`nixGLNvidia` for the proprietary NVIDIA driver):
+Not on NixOS (Arch, Fedora, Ubuntu...)? Nix cannot see your GPU driver there, so use the
+wrapped build, which runs ksic on Nix's Mesa (AMD, Intel):
+
+```sh
+nix run github:quesadx/ksic#gl -- ~/notes
+```
+
+On the proprietary NVIDIA driver, wrap it with
+[nixGL](https://github.com/nix-community/nixGL) instead (`Failed to create surface` is the
+symptom):
 
 ```sh
 nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic
+```
+
+No Nix? Each [release](https://github.com/quesadx/ksic/releases) has a Flatpak bundle:
+
+```sh
+flatpak install --user ./ksic-x86_64.flatpak
+flatpak run io.github.quesadx.ksic
 ```
 
 From a clone:
@@ -161,7 +175,7 @@ Every binding can be changed in [`keymap.json`](#configuration).
 
 - Remote sync (WebDAV, Google Drive, CalDAV) is off in this build
   ([D-0034](docs/decisions/0034-remote-sync-dormant.md)).
-- Linux via Nix only: no updater, AppImage or installers, and no HTML, PDF or DOCX export.
+- Linux via Nix only: no updater, AppImage or installers (Flatpak bundle only), and no HTML, PDF or DOCX export.
 - Calendar: editing a single occurrence of a repeating event is not supported, and new
   events use floating local time with no time-zone picker.
 - Notes must be UTF-8; other encodings open read-only.
