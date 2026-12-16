@@ -2,7 +2,7 @@
 id: M37-001
 title: In-app window bar on client-side decorations
 phase: M37
-status: doing
+status: done
 depends_on: []
 branch: task/M37-001-in-app-window-bar
 ---
