@@ -76,6 +76,8 @@ macOS and Windows are untested. The vault argument is optional; without it ksic 
 - **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 170 ms,
   under 1% idle CPU, 25 MB private memory on a 5,000-note vault
   ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
+- **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
+  goal is to type them super quickly, with no LaTeX to memorise (coming soon).
 - **Keyboard-driven.** `ctrl-p` jumps to a note, `ctrl-n` captures a task, `ctrl-shift-p`
   opens every command.
 
