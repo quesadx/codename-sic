@@ -23,7 +23,7 @@ M43-001 gives every dialog and one-line prompt one form standard: danger `*` req
 marks, placeholders that describe values, disabled primaries until required fields are
 filled, and sentence errors fixed above the footer outside scrolling fields.
 M44-001 makes the Notes tree glide on the app's smooth-wheel figure and drag rows onto
-folders or the root to move them.
+folders or the root to move them. M45-001 polishes the math form's labels, roles and sizes.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -109,5 +109,6 @@ Every phase below is done. The task files are the evidence.
 | M41 | Vault tree type icons, unsupported-file tabs and Show file extensions | 2026-12-16 |
 | M43 | Dialog form standard: required marks, disabled primaries, fixed sentence errors | 2026-12-16 |
 | M44 | Sidebar drag-to-move, drag preview motion, edge autoscroll and fluid tree scrolling | 2026-12-16 |
+| M45 | Math form polish: required field labels, dialog role, scale tokens | 2026-12-16 |
 
 Finished plans and spikes are in [archive/](archive/).

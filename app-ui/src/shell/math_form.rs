@@ -90,7 +90,7 @@ impl Shell {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 8)
-                .placeholder("Type LaTeX or use the boxes above")
+                .placeholder("Type a formula or use the boxes above")
                 .default_value(source.clone())
         });
         let end = source.len();
@@ -597,8 +597,8 @@ impl Shell {
         let empty = form.input.read(cx).value().trim().is_empty();
 
         // The preview never grows past the form: wide formulas shrink to fit.
-        let preview_max_w = rem * (scale::DIALOG - 2.0);
-        let preview_max_h = rem * 8.0;
+        let preview_max_w = rem * (scale::DIALOG - scale::X8);
+        let preview_max_h = rem * scale::X32;
         // The visual editor: the typeset formula with its caret and boxes. It never
         // grows past the form; wide formulas shrink to fit.
         let focused = form.visual_focus.is_focused(window);
@@ -609,9 +609,9 @@ impl Shell {
             .test_support()
             .role(Role::TextInput)
             .aria_label(match (&form.preview, &form.error) {
-                (_, Some(error)) => format!("Preview, not updated: {error}"),
-                _ if form.formula.root.is_empty() => "Preview, empty".to_owned(),
-                _ => "Preview".to_owned(),
+                (_, Some(error)) => format!("Formula (required), not updated: {error}"),
+                _ if form.formula.root.is_empty() => "Formula (required), empty".to_owned(),
+                _ => "Formula (required)".to_owned(),
             })
             .key_context(VISUAL_CONTEXT)
             .track_focus(&form.visual_focus)
@@ -649,7 +649,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .flex_shrink_0()
-            .min_h(rems(4.5))
+            .min_h(rems(scale::X10))
             .p_2()
             .overflow_hidden()
             .border_1()
@@ -691,35 +691,54 @@ impl Shell {
                 ),
             });
 
-        let status = match (&form.message, &form.error) {
-            (Some(message), _) => Some((message.clone(), danger)),
-            (None, Some(error)) => Some((error.clone(), danger)),
-            (None, None) => None,
-        };
         let commit_key = if cfg!(target_os = "macos") {
             "Cmd+Enter"
         } else {
             "Ctrl+Enter"
         };
+        let commit_verb = if editing { "saves" } else { "inserts" };
+        let (status_text, status_color, status_role) = match (&form.message, &form.error) {
+            (Some(message), _) => (message.clone(), danger, Role::Alert),
+            (None, Some(error)) => (error.clone(), danger, Role::Alert),
+            (None, None) if form.visual_active => (
+                "Type to fill the boxes: / fraction, ^ power, _ index, Tab next box.".to_owned(),
+                muted,
+                Role::Status,
+            ),
+            (None, None) => (
+                format!("Tab moves to the next empty box. {commit_key} {commit_verb}."),
+                muted,
+                Role::Status,
+            ),
+        };
         let status_line = div()
             .id("math-form-status")
             .test_support()
+            .role(status_role)
+            .aria_label(status_text.clone())
             .flex_shrink_0()
             .min_h(rems(scale::ROW))
             .text_xs()
-            .map(|line| match status {
-                Some((text, color)) => line
-                    .role(Role::Alert)
-                    .aria_label(text.clone())
-                    .text_color(color)
-                    .child(text),
-                None if form.visual_active => line
-                    .text_color(muted)
-                    .child("Type to fill the boxes: / fraction, ^ power, _ index, Tab next box."),
-                None => line.text_color(muted).child(format!(
-                    "Tab moves to the next empty box. {commit_key} saves."
-                )),
-            });
+            .text_color(status_color)
+            .child(status_text);
+
+        let field_label = |label: &'static str, required_id: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_xs()
+                .text_color(muted)
+                .child(label)
+                .child(
+                    div()
+                        .id(required_id)
+                        .test_support()
+                        .aria_label("Required")
+                        .text_color(danger)
+                        .child("*"),
+                )
+        };
 
         // Rows and columns for the matrix, cases or aligned block the caret is in.
         let grid_bar = form.formula.in_grid().then(|| {
@@ -779,7 +798,7 @@ impl Shell {
                 )
             }));
 
-        let face_h = rem * 2.0;
+        let face_h = rem * scale::X8;
         let gallery = div()
             .id("math-form-gallery")
             .test_support()
@@ -800,8 +819,8 @@ impl Shell {
                         let button = Button::new((category_id(form.category), index))
                             .ghost()
                             .small()
-                            .min_w(rems(2.0))
-                            .h(rems(2.5))
+                            .min_w(rems(scale::X10))
+                            .h(rems(scale::X10))
                             .accessibility_label(item.name)
                             .tooltip(format!("{} - {}", item.name, item.latex.replace('\n', " ")));
                         let button = match face {
@@ -816,7 +835,7 @@ impl Shell {
                             }
                             // A face that did not typeset still has its name.
                             None if item.glyph.is_empty() => button.label(item.name),
-                            None => button.child(div().text_base().child(item.glyph)),
+                            None => button.child(div().text_sm().child(item.glyph)),
                         };
                         button
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -901,6 +920,7 @@ impl Shell {
                             div()
                                 .id("math-form")
                                 .test_support()
+                                .role(Role::Dialog)
                                 .aria_label(title)
                                 .w(rems(scale::DIALOG))
                                 .max_w_full()
@@ -924,33 +944,53 @@ impl Shell {
                                         .flex_col()
                                         .gap_2()
                                         .child(DialogTitle::new().child(title))
-                                        .child(preview)
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(field_label(
+                                                    "Formula",
+                                                    "math-form-formula-required",
+                                                ))
+                                                .child(preview),
+                                        )
                                         .children(grid_bar)
                                         .child(
                                             div()
-                                                .id("math-form-source")
-                                                .test_support()
-                                                .flex_shrink_0()
-                                                // A click into the source makes it the
-                                                // gallery's target (the input's own focus
-                                                // event does not reach the form).
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(
-                                                        |this, _: &MouseDownEvent, _, cx| {
-                                                            if let Some(form) = &mut this.math_form
-                                                            {
-                                                                form.visual_active = false;
-                                                            }
-                                                            this.refresh_math_preview(cx);
-                                                        },
-                                                    ),
-                                                )
-                                                .font_family(mono)
+                                                .flex()
+                                                .flex_col()
+                                                .gap_1()
+                                                .child(field_label("LaTeX", "math-form-source-required"))
                                                 .child(
-                                                    Textarea::new(&form.input)
-                                                        .aria_label("LaTeX source")
-                                                        .text_sm(),
+                                                    div()
+                                                        .id("math-form-source")
+                                                        .test_support()
+                                                        .flex_shrink_0()
+                                                        // A click into the source makes it the
+                                                        // gallery's target (the input's own focus
+                                                        // event does not reach the form).
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(
+                                                                |this, _: &MouseDownEvent, _, cx| {
+                                                                    if let Some(form) =
+                                                                        &mut this.math_form
+                                                                    {
+                                                                        form.visual_active = false;
+                                                                    }
+                                                                    this.refresh_math_preview(cx);
+                                                                },
+                                                            ),
+                                                        )
+                                                        .font_family(mono)
+                                                        .child(
+                                                            Textarea::new(&form.input)
+                                                                .aria_label(
+                                                                    "LaTeX source (required)",
+                                                                )
+                                                                .text_sm(),
+                                                        ),
                                                 ),
                                         )
                                         .child(tabs)

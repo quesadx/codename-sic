@@ -282,7 +282,9 @@ so zoom scales the whole app.
   and click paths.
 - Math (D-0060) renders in Live mode in the note's text colour, display blocks at 1.21×
   the note size. The math form is the event form's twin over the note: title `Math
-  block`, `Edit math block` or `Edit inline formula`. First the visual editor, focused:
+  block`, `Edit math block` or `Edit inline formula` (a `Role::Dialog`). First the
+  visual editor under a muted 12px `Formula *` label (danger `*`, `(required)` in its
+  accessible name), focused:
   the typeset formula on the content fill, bordered in the accent while it has focus, a
   thin accent caret and a muted `□` for each empty box; a wide formula shrinks to fit,
   and while the LaTeX does not typeset the last good picture dims to 35%. Typing fills
@@ -293,12 +295,14 @@ so zoom scales the whole app.
   box, Home/End to the ends of a box, Backspace removes an empty structure and steps
   into a full one, a click puts the caret in the box under it. Inside a matrix, cases or
   aligned block a row of ghost buttons adds and removes rows and columns, and Enter adds
-  a row. Under it, the LaTeX source in mono (2 to 8 lines); either edits the other.
+  a row. Under it, the LaTeX source in mono (2 to 8 lines) with its own `LaTeX *` label;
+  either edits the other.
   Six text tabs (Structures, Greek, Operators, Relations, Arrows, Accents) and the
   gallery's wrapping grid of 2.5rem ghost buttons follow, inserting into whichever of
   the two was used last; the preview, source, grid bar, tabs and gallery scroll together
   when the window is short. Below that scroll area one fixed 12px status line
-  (the parser's sentence in the danger colour, else a muted hint) sits above the footer.
+  (the parser's sentence in the danger colour with `Role::Alert`, else a muted
+  `Role::Status` hint that says `inserts` or `saves` like the primary) sits above the footer.
   Structures and accents show their own typeset face with empty boxes; symbols show the
   glyph; every button's tooltip is its name and LaTeX. Footer: `Delete` (danger) only when editing,
   `Cancel`, `Insert` / `Save` (disabled while empty). Ctrl/Cmd+Enter commits, Escape

@@ -2,7 +2,7 @@
 id: M45-001
 title: Math form labels, scale tokens and gallery polish
 phase: M45
-status: doing
+status: done
 depends_on: []
 branch: task/M45-001-math-form-polish
 ---
@@ -43,15 +43,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] The math form's visual editor and source box have visible required field
+- [x] The math form's visual editor and source box have visible required field
       labels matching the event form's label anatomy, accessible names include
       `(required)`, and the source placeholder does not repeat its label.
-- [ ] The form is a `Role::Dialog`, its status line uses `Role::Alert` for
+- [x] The form is a `Role::Dialog`, its status line uses `Role::Alert` for
       errors and `Role::Status` for hints, and the source hint says `inserts` /
       `saves` to match the primary button.
-- [ ] No literal rem dimensions remain in `math_form.rs`; gallery glyphs use the
+- [x] No literal rem dimensions remain in `math_form.rs`; gallery glyphs use the
       14px control size and gallery cells use the 2.5rem scale measure.
-- [ ] Tests cover the labels, roles, hint and gallery cell; `./scripts/check.sh`
+- [x] Tests cover the labels, roles, hint and gallery cell; `./scripts/check.sh`
       passes.
 
 ## Verification
@@ -67,7 +67,13 @@ empty-form error, source hint in insert and edit modes.
 ## Log
 
 - 2026-12-16 agent: started; branch created.
+- 2026-12-16 agent: implemented; 43 math tests pass. The labels add height, so the
+  gallery test that clicks row two zooms to 80% (the form's fields scroll by design).
+  Xephyr "before" captured at /tmp/opencode/mathpolish-*.png; no "after" screenshot taken.
 
 ## Result
 
-Pending.
+Done. The math form now carries `Formula *` and `LaTeX *` field labels, is a
+`Role::Dialog`, its status line has a role and names `inserts`/`saves`, and literal rem
+sizes moved to `scale.rs` (gallery cells 2.5rem, glyph fallback 14px, preview min 2.5rem).
+Placeholder reads `Type a formula or use the boxes above`. DESIGN Math updated.

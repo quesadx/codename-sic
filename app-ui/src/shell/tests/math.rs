@@ -123,19 +123,22 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
     );
     assert_eq!(
         label(handle, "math-form-preview", cx).as_deref(),
-        Some("Preview, empty")
+        Some("Formula (required), empty")
     );
 
     open_source(handle, cx);
     type_in(handle, r"\frac{a}{b}", cx);
     assert_eq!(
         label(handle, "math-form-preview", cx).as_deref(),
-        Some("Preview")
+        Some("Formula (required)")
     );
     // An unfinished edit keeps the last good preview and says why.
     type_in(handle, r"+\frac{", cx);
     let preview = label(handle, "math-form-preview", cx).expect("preview label");
-    assert!(preview.starts_with("Preview, not updated:"), "{preview}");
+    assert!(
+        preview.starts_with("Formula (required), not updated:"),
+        "{preview}"
+    );
     assert!(label(handle, "math-form-status", cx).is_some_and(|text| text.ends_with('.')));
     press(handle, "backspace", cx);
     press(handle, "backspace", cx);
@@ -146,7 +149,7 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
     press(handle, "backspace", cx);
     assert_eq!(
         label(handle, "math-form-preview", cx).as_deref(),
-        Some("Preview")
+        Some("Formula (required)")
     );
 
     press(handle, "ctrl-enter", cx);
@@ -164,6 +167,35 @@ fn insert_types_a_fraction_with_a_live_preview_and_writes_a_block(cx: &mut TestA
     // One undo step removes the block.
     press(handle, "secondary-z", cx);
     assert_eq!(note_text(&shell, cx), "Before\nAfter");
+}
+
+#[gpui_kit::test]
+fn the_form_is_a_dialog_with_required_field_labels_and_a_matching_hint(cx: &mut TestAppContext) {
+    let (_temp, handle, shell) = open_math_note(MARKED, cx);
+    emit_editor_event(&shell, EditorEvent::InsertMath, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("math-form").role(), Some(Role::Dialog));
+        assert!(window.try_find("math-form-formula-required").is_some());
+        assert!(window.try_find("math-form-source-required").is_some());
+        let status = window.find("math-form-status");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert!(
+            status
+                .label()
+                .is_some_and(|text| text.starts_with("Type to fill"))
+        );
+    })
+    .expect("form anatomy");
+    open_source(handle, cx);
+    let hint = label(handle, "math-form-status", cx).expect("status");
+    assert_eq!(hint, "Tab moves to the next empty box. Ctrl+Enter inserts.");
+    press(handle, "escape", cx);
+
+    emit_editor_event(&shell, edit_event(MARKED, true), cx);
+    open_source(handle, cx);
+    let hint = label(handle, "math-form-status", cx).expect("status");
+    assert!(hint.ends_with("Ctrl+Enter saves."), "{hint}");
 }
 
 #[gpui_kit::test]
@@ -488,7 +520,7 @@ fn typing_in_the_visual_editor_builds_a_fraction_without_latex(cx: &mut TestAppC
     assert_eq!(source(&shell, cx), r"\frac{1}{2}");
     assert_eq!(
         label(handle, "math-form-preview", cx).as_deref(),
-        Some("Preview")
+        Some("Formula (required)")
     );
     keys(handle, &["right", "+", "x", "^", "2"], cx);
     assert_eq!(source(&shell, cx), r"\frac{1}{2}+x^2");
@@ -526,6 +558,9 @@ fn a_matrix_grows_and_shrinks(cx: &mut TestAppContext) {
     let (_temp, handle, shell) = open_math_note("", cx);
     emit_editor_event(&shell, EditorEvent::InsertMath, cx);
     cx.update_window(handle, |_, window, cx| {
+        // The labelled form is taller than the 600px test window at 100%; zoom out so
+        // the gallery's second row is fully in view.
+        shell.update(cx, |shell, cx| shell.set_zoom(0.8, window, cx));
         window.render_frame(cx);
         // Matrix 2×2.
         window.click(("math-tab-structures", 15usize), cx);
