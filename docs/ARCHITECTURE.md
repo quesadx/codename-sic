@@ -80,8 +80,9 @@ index, links and sync read `notes`.
   may carry one link to a note (`X-SIC-LINK`); the note's right panel lists its events.
   A note can point back with an `event:<uid>` Markdown link, inserted from the editor's
   right-click menu and opened in the Calendar on click (D-0065).
-- **Rename.** Renaming or moving a note or folder rewrites links that point at it
-  (D-0042) and event links that follow it (D-0052).
+- **Rename and move.** Renaming or moving a note or folder rewrites links that point at
+  it (D-0042) and event links that follow it (D-0052). Moving from the tree's drag and
+  drop reuses the same background pass; entries land in a folder or the vault root.
 - **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`
   parses and lays the LaTeX out as SVG with embedded KaTeX outlines, gpui's `resvg`
   rasterises it at 2×, and one cache keyed by source serves every editor and the form
@@ -100,7 +101,8 @@ editors), `palette.rs` and `commands.rs` (palette and actions), one file per vie
 (`home.rs`, `calendar.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
 and its visual editor), `tree.rs` and
-`sidebar.rs` (the vault tree: notes, drawings and other files), `drawing.rs` (the drawing tab: canvas, input, autosave,
+`sidebar.rs` (the vault tree: a uniform virtual list of notes, drawings and other
+files with drag-to-move, a shared context menu and edge autoscroll), `drawing.rs` (the drawing tab: canvas, input, autosave,
 context panel, export popover), `drawing_tiles.rs` (cached 512 px raster tiles for heavy
 boards), `welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per

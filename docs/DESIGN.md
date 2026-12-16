@@ -140,7 +140,16 @@ so zoom scales the whole app.
   drawing / New folder / Rename / Move / Reveal / Move to trash, another file for Open /
   Reveal in file manager / Move to trash, and the empty list for the three create
   actions; the File menu repeats them for
-  keyboard users. Opening an unsupported file adds a tab named for the file whose body
+  keyboard users. Dragging a row lifts a popover-fill preview of it (square, 1px
+  hairline) on the shared entrance figure, dims the source row to 40%, and gives a
+  valid folder target the `list_active` fill with a 1px accent outline; dropping on a
+  folder moves the entry inside it, dropping on a non-folder row targets that row's
+  folder, and dropping on the empty list area targets the vault root. The same folder
+  or a folder inside itself is not a target, and the cursor is the closed hand over a
+  valid target and not-allowed elsewhere. Holding a drag within one row of the list's
+  top or bottom edge eases the tree toward that edge. A move reuses the rename/move
+  link rewrite and tab remap, and its result or refusal arrives as the bottom-right
+  notice. Opening an unsupported file adds a tab named for the file whose body
   says `This file type is not supported yet.` in the primary text colour. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
@@ -353,7 +362,9 @@ when the platform asks for reduced motion.
   trigger's icon fades into a close mark. The top-bar menus, command palette, date
   picker, event form and math form fade in while settling 0.5 rem from above, and a
   backdrop fades with its panel (top-bar menus have no backdrop). Opening a folder in
-  the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A notice
+  the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A tree
+  drag preview fades in while settling 0.5 rem from above on the same figure; dimming
+  the source row and outlining a drop target are instant. A notice
   settles 0.5 rem down into the bottom corner; its time bar drains linearly over the
   four seconds it is readable (a refusal stays until the next action and has no bar).
 - **Reversible toggles.** Only a user toggle animates a panel out again. The drawing
@@ -367,9 +378,11 @@ when the platform asks for reduced motion.
   and disappear at once, so the editor answers the next keystroke, not the last click.
 - **Glides.** Mouse-wheel line steps are taken back from GPUI and replayed over 150 ms
   ease-out, and steps add up; touchpad pixel scrolling passes through. The Garden's pan
-  eases after its target on the same figure (95% of the gap in 150 ms). View > Smooth
-  scrolling (persisted in the layout file) turns both off, as does reduced motion. The
-  Reading view scrolls inside the kit's list and does not glide.
+  eases after its target on the same figure (95% of the gap in 150 ms), and a tree drag
+  held near the top or bottom edge advances the list at the same follow pace. View >
+  Smooth scrolling (persisted in the layout file) turns smooth wheel scrolling off;
+  reduced motion settles both figures immediately. The Reading view scrolls inside the
+  kit's list and does not glide.
 
 ## Building UI
 

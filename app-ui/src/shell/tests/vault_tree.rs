@@ -1537,3 +1537,381 @@ fn the_palette_finds_trash_commands_by_delete(cx: &mut TestAppContext) {
     })
     .expect("search the palette");
 }
+
+#[gpui_kit::test]
+fn wheel_steps_glide_in_the_notes_tree(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    for index in 0..100 {
+        write(&temp.path().join(format!("note{index:03}.md")), "# Note\n");
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let wheel = gpui_kit::ScrollDelta::Lines(point(0., -3.));
+    let offset = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).tree_scroll.0.borrow().base_handle.offset().y)
+    };
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll("note-list", wheel, cx);
+    })
+    .expect("one wheel step");
+    // The step is taken back and replayed over the entrance figure.
+    assert!(offset(cx) > px(-1.), "the tree jumped: {:?}", offset(cx));
+    let mut settled = px(0.);
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(5));
+        cx.update_window(handle, |_, window, cx| {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        })
+        .expect("a glide frame");
+        settled = offset(cx);
+    }
+    assert!(
+        settled < px(-20.),
+        "the tree glide did not arrive: {settled:?}"
+    );
+
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_smooth_scroll(cx)));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.scroll("note-list", wheel, cx);
+    })
+    .expect("a step with smooth scrolling off");
+    assert!(
+        offset(cx) < settled - px(20.),
+        "the tree step did not jump: {:?} from {settled:?}",
+        offset(cx)
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_note_onto_a_folder_moves_it(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("note-0").bounds().center();
+        let to = window.find("folder-folder").bounds().center();
+        window.drag(from, to, cx);
+    })
+    .expect("drag the note into the folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("folder/alpha.md").is_file());
+    assert!(!temp.path().join("alpha.md").exists());
+    assert_eq!(
+        cx.update(|cx| active_path(shell.read(cx))),
+        Some("folder/alpha.md".to_owned()),
+        "the open tab follows the drop"
+    );
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("move notice");
+    assert_eq!(notice.tone, NoticeTone::Info);
+    assert!(
+        notice.message.contains("Moved alpha.md"),
+        "{}",
+        notice.message
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_row_to_the_empty_tree_area_moves_it_to_the_root(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("note-1").bounds().center();
+        let list = window.find("note-list").bounds();
+        let to = point(list.center().x, list.bottom() - px(12.));
+        window.drag(from, to, cx);
+    })
+    .expect("drag the note to the root area");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("beta.md").is_file());
+    assert!(!temp.path().join("folder/beta.md").exists());
+}
+
+#[gpui_kit::test]
+fn dragging_a_folder_into_itself_or_a_folder_into_its_own_folder_is_refused(
+    cx: &mut TestAppContext,
+) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("outer/inner/note.md"), "note");
+    write(&temp.path().join("other/keep.md"), "keep");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let outer = window.find("folder-outer").bounds().center();
+        let inner = window.find("folder-outer/inner").bounds().center();
+        window.drag(outer, inner, cx);
+    })
+    .expect("drag a folder into its child");
+    cx.run_until_parked();
+    assert!(temp.path().join("outer/inner/note.md").is_file());
+    assert!(!temp.path().join("outer/inner/outer").exists());
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // Dropping a note on the folder it already lives in is a no-op.
+        let note = window.find("note-1").bounds().center();
+        let same_folder = window.find("folder-outer/inner").bounds().center();
+        window.drag(note, same_folder, cx);
+    })
+    .expect("drag a note into its current folder");
+    cx.run_until_parked();
+    assert!(temp.path().join("outer/inner/note.md").is_file());
+    assert_eq!(
+        cx.update(|cx| shell.read(cx).notes_notice.as_ref().map(|n| n.tone)),
+        None
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_folder_onto_another_folder_moves_it(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("outer/note.md"), "note");
+    write(&temp.path().join("other/keep.md"), "keep");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("folder-outer").bounds().center();
+        let to = window.find("folder-other").bounds().center();
+        window.drag(from, to, cx);
+    })
+    .expect("drag the folder into another folder");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("other/outer/note.md").is_file());
+    assert!(!temp.path().join("outer").exists());
+}
+
+#[gpui_kit::test]
+fn dragging_a_linked_note_refuses_when_a_linking_note_is_dirty(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "alpha");
+    write(&temp.path().join("folder/keep.md"), "keep");
+    write(&temp.path().join("beta.md"), "See [alpha](alpha.md).\n");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| {
+            shell.open_note("beta.md".into(), OpenMode::NewTab, window, cx)
+        });
+    })
+    .expect("open the linking note");
+    cx.run_until_parked();
+    append_to_editor(handle, "!", cx);
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("note-0").bounds().center();
+        let to = window.find("folder-folder").bounds().center();
+        window.drag(from, to, cx);
+    })
+    .expect("drag the linked note");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("alpha.md").is_file());
+    assert!(!temp.path().join("folder/alpha.md").exists());
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("refusal notice");
+    assert_eq!(notice.tone, NoticeTone::Danger);
+    assert!(
+        notice.message.contains("save beta.md"),
+        "{}",
+        notice.message
+    );
+}
+
+#[gpui_kit::test]
+fn dragging_a_note_onto_another_note_moves_it_to_that_notes_folder(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "alpha");
+    write(&temp.path().join("folder/target.md"), "target");
+    let (handle, _) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("note-0").bounds().center();
+        let to = window.find("note-1").bounds().center();
+        window.drag(from, to, cx);
+    })
+    .expect("drag alpha onto the folder note");
+    cx.run_until_parked();
+
+    assert!(temp.path().join("folder/alpha.md").is_file());
+    assert!(!temp.path().join("alpha.md").exists());
+}
+
+#[gpui_kit::test]
+fn drag_preview_lifts_on_the_entrance_figure_and_highlights_a_folder(cx: &mut TestAppContext) {
+    use gpui_kit::MouseButton;
+    use gpui_kit::test::TestEventExt as _;
+
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let (from, to) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            (
+                window.find("note-0").bounds().center(),
+                window.find("folder-folder").bounds().center(),
+            )
+        })
+        .expect("row bounds");
+
+    let opening = cx
+        .update_window(handle, |_, window, cx| {
+            window.pointer_down(from, MouseButton::Left, cx);
+            window.pointer_move(point(from.x + px(8.), from.y), Some(MouseButton::Left), cx);
+            assert_eq!(
+                shell.read(cx).tree_drag.as_ref().map(|path| path.as_ref()),
+                Some("alpha.md")
+            );
+            assert!(window.try_find("tree-drag-preview").is_some());
+            window.find("tree-drag-preview").bounds().origin.y
+        })
+        .expect("grab a row");
+
+    cx.executor().advance_clock(motion::ENTER / 2);
+    cx.run_until_parked();
+    let mid = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("tree-drag-preview").bounds().origin.y
+        })
+        .expect("mid-enter frame");
+
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+    let settled = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("tree-drag-preview").bounds().origin.y
+        })
+        .expect("settled preview");
+
+    assert!(
+        opening < mid && mid < settled,
+        "the preview lifts on the entrance figure: {opening:?}, {mid:?}, {settled:?}"
+    );
+
+    let spot = cx
+        .update_window(handle, |_, window, cx| {
+            window.pointer_move(to, Some(MouseButton::Left), cx);
+            assert_eq!(
+                shell.read(cx).tree_drop.as_ref().map(|path| path.as_ref()),
+                Some("folder")
+            );
+            point(px(600.), px(500.))
+        })
+        .expect("valid folder target");
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(spot, Some(MouseButton::Left), cx);
+        window.pointer_up(spot, MouseButton::Left, cx);
+    })
+    .expect("cancel the drag");
+    cx.run_until_parked();
+    assert!(temp.path().join("alpha.md").is_file());
+    assert!(!temp.path().join("folder/alpha.md").exists());
+}
+
+#[gpui_kit::test]
+fn dragging_a_row_near_the_tree_edge_autoscrolls(cx: &mut TestAppContext) {
+    use gpui_kit::MouseButton;
+    use gpui_kit::test::TestEventExt as _;
+
+    let temp = tempfile::tempdir().expect("temp vault");
+    for index in 0..100 {
+        write(&temp.path().join(format!("note{index:03}.md")), "# Note\n");
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let (from, edge) = cx
+        .update_window(handle, |_, window, cx| {
+            window.render_frame(cx);
+            let from = window.find("note-0").bounds().center();
+            let list = window.find("note-list").bounds();
+            (from, point(list.center().x, list.bottom() - px(6.)))
+        })
+        .expect("row and list bounds");
+
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(point(from.x + px(8.), from.y), Some(MouseButton::Left), cx);
+        window.pointer_move(edge, Some(MouseButton::Left), cx);
+    })
+    .expect("hold the drag at the bottom edge");
+
+    for _ in 0..25 {
+        std::thread::sleep(Duration::from_millis(5));
+        cx.update_window(handle, |_, window, cx| {
+            window.simulate_next_frame(cx);
+            window.render_frame(cx);
+        })
+        .expect("an autoscroll frame");
+    }
+    let offset = cx.update(|cx| shell.read(cx).tree_scroll.0.borrow().base_handle.offset().y);
+    assert!(offset < px(-2.), "the tree did not autoscroll: {offset:?}");
+
+    let outside = point(px(600.), px(500.));
+    cx.update_window(handle, |_, window, cx| {
+        window.pointer_move(outside, Some(MouseButton::Left), cx);
+        window.pointer_up(outside, MouseButton::Left, cx);
+    })
+    .expect("cancel the drag");
+    cx.run_until_parked();
+    assert!(cx.update(|cx| shell.read(cx).tree_drag_scroll.is_none()));
+}
+
+#[gpui_kit::test]
+fn dragging_a_note_onto_a_folder_with_the_same_name_refuses(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "root alpha");
+    write(&temp.path().join("folder/alpha.md"), "folder alpha");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let from = window.find("note-0").bounds().center();
+        let to = window.find("folder-folder").bounds().center();
+        window.drag(from, to, cx);
+    })
+    .expect("drag the clashing note");
+    cx.run_until_parked();
+
+    assert_eq!(
+        fs::read_to_string(temp.path().join("alpha.md")).expect("root alpha"),
+        "root alpha"
+    );
+    assert_eq!(
+        fs::read_to_string(temp.path().join("folder/alpha.md")).expect("folder alpha"),
+        "folder alpha"
+    );
+    let notice = cx
+        .update(|cx| shell.read(cx).notes_notice.clone())
+        .expect("clash notice");
+    assert_eq!(notice.tone, NoticeTone::Danger);
+    assert!(
+        notice.message.contains("already exists"),
+        "{}",
+        notice.message
+    );
+}

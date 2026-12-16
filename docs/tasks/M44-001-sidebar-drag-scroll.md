@@ -2,7 +2,7 @@
 id: M44-001
 title: Sidebar drag-to-move and fluid scrolling
 phase: M44
-status: doing
+status: done
 depends_on: []
 branch: "task/M44-001-sidebar-drag-scroll"
 ---
@@ -53,15 +53,15 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Tree wheel steps glide on the app's 150 ms ease-out figure and follow
+- [x] Tree wheel steps glide on the app's 150 ms ease-out figure and follow
       View > Smooth scrolling; touchpad precise scrolling passes through.
-- [ ] Only rows in view are built, and per-frame row work no longer includes a
+- [x] Only rows in view are built, and per-frame row work no longer includes a
       per-row context-menu wrapper or the dynamic-list measurement pass.
-- [ ] Dragging a tree row onto a folder or root area moves it, rewriting links and
+- [x] Dragging a tree row onto a folder or root area moves it, rewriting links and
       remapping open tabs through the existing move; invalid targets do nothing.
-- [ ] The drag preview lifts on the shared motion figure and a valid folder target
+- [x] The drag preview lifts on the shared motion figure and a valid folder target
       is visibly highlighted; right-click menus and keyboard selection unchanged.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -78,8 +78,41 @@ folder, and record the observation.
 
 - 2026-12-16 agent: started; branch created. Diagnosed the tree scroll jump:
   `v_virtual_list` claims the wheel and stops bubble propagation before the outer
-  `smooth_wheel` listener, so the glide never runs.
+  `smooth_wheel` listener, so the glide never runs. `notes_body` moved to
+  `uniform_list` (gpui-kit's fixed-row list, no scroll claim) with `smooth_wheel` on
+  the same interactive element as GPUI's scroll handler; only visible rows render and
+  the list keeps the view's one scroll handle.
+- 2026-12-16 agent: row context menus moved from one `ContextMenu` wrapper per row to
+  one on the list wrapper; the pressed row stores `TreeMenuTarget` and the list's
+  capture listener clears it before each right-click, so empty-space and row menus
+  keep their actions. Dragging uses GPUI active drag (`on_drag`, `on_drag_move`,
+  `on_drop`): a popover-fill, hairline-bordered preview of the row fades and settles
+  0.5 rem through `motion::overlay_enter` with a per-drag sequence, the source row
+  dims, a valid folder target gets `list_active` plus a 1px accent outline, and
+  invalid/self/same-folder targets show the not-allowed cursor. Drops reuse the
+  existing background link-rewriting move with `RetargetReport::Notice` for toast
+  refusals; a drag within one row of the tree's edge eases the scroll on
+  `motion::follow`.
+- 2026-12-16 agent: tests added for the tree wheel glide and smooth-scroll toggle,
+  drag into a folder, drag to root empty space, folder/drag invalid targets, folder
+  move, note-onto-note folder targeting, dirty-buffer refusal, same-name refusal,
+  preview entrance timing, drop target state and edge autoscroll. A throwaway
+  test-profile frame measurement over a 400-note tree for 100 scroll frames with the
+  same draw path gave ~13.7 ms before and ~12.6 ms after (test-support observation
+  included; the production build has none). `./scripts/check.sh` passed (fmt, clippy,
+  web clippy, nextest all features, doctests, machete, deny, audit, board, policy).
+  Xephyr UI walk skipped: the nested X server failed to create a GPU surface
+  (`Failed to create surface` / no xinput pointers), so no interactive observation;
+  the headless GPUI tests cover the pointer path. `/graphify . --update` was attempted
+  and refused because no LLM API key is configured for doc extraction.
 
 ## Result
 
-Filled when done.
+Done. The Notes tree now scrolls with the app's one smooth-wheel glide (mouse wheel
+steps ease over 150 ms, touchpad pixels pass through, View > Smooth scrolling turns it
+off), virtualizes to the visible rows with one list-level context menu, and supports
+dragging any row onto a folder, a non-folder row's folder, or the empty root area to
+move it through the existing safe link-rewriting move. Valid targets highlight, invalid
+targets and dirty linking notes refuse with a danger notice, and edge autoscroll follows
+the app's follow figure. Docs: DESIGN.md sidebar and Motion, ARCHITECTURE.md rename/move
+and tree notes.

@@ -9,6 +9,13 @@ impl Render for Shell {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| tracing::info!("first shell render"));
         self.refresh_word_counts(cx);
+        // The platform clears an active drag on mouse up; drop the visual tree
+        // drag state with it when the drop was not over the list.
+        if !cx.has_active_drag() {
+            self.tree_drag = None;
+            self.tree_drop = None;
+            self.tree_drag_scroll = None;
+        }
         self.reveal_caret(window, cx);
         self.settle_drawing(window, cx);
         let title = self.title_text();

@@ -3,7 +3,7 @@
 
 use super::motion::{ENTER, row_enter};
 use super::*;
-use gpui_kit::{ClipboardItem, MouseButton, MouseDownEvent};
+use gpui_kit::{ClipboardItem, CursorStyle, MouseButton, MouseDownEvent};
 
 /// One visible row of the Notes tree.
 ///
@@ -38,6 +38,106 @@ pub(super) enum TreeRow {
     },
 }
 
+impl TreeRow {
+    pub(super) fn path(&self) -> &SharedString {
+        match self {
+            TreeRow::Folder { path, .. }
+            | TreeRow::Note { path, .. }
+            | TreeRow::Drawing { path, .. }
+            | TreeRow::File { path, .. } => path,
+        }
+    }
+
+    fn name(&self) -> &SharedString {
+        match self {
+            TreeRow::Folder { name, .. }
+            | TreeRow::Note { name, .. }
+            | TreeRow::Drawing { name, .. }
+            | TreeRow::File { name, .. } => name,
+        }
+    }
+
+    fn icon(&self) -> &'static str {
+        match self {
+            TreeRow::Folder { .. } => "icons/folder.svg",
+            TreeRow::Note { .. } => "icons/file-text.svg",
+            TreeRow::Drawing { .. } => "icons/pen-line.svg",
+            TreeRow::File { icon, .. } => icon,
+        }
+    }
+}
+
+/// What a tree row hands to GPUI's active drag.
+#[derive(Clone)]
+struct TreeDrag {
+    path: SharedString,
+    name: SharedString,
+    icon: &'static str,
+    folder: bool,
+    width: f32,
+}
+
+/// A valid drop destination for a dragged tree row.
+enum DropTarget {
+    Root,
+    Folder(SharedString),
+}
+
+/// The bordered row that follows the pointer while a tree row is dragged.
+struct TreeDragPreview {
+    name: SharedString,
+    icon: &'static str,
+    width: f32,
+    seq: u64,
+}
+
+impl TreeDragPreview {
+    fn new(drag: &TreeDrag, seq: u64) -> Self {
+        Self {
+            name: drag.name.clone(),
+            icon: drag.icon,
+            width: drag.width,
+            seq,
+        }
+    }
+}
+
+impl Render for TreeDragPreview {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let content = div()
+            .id("tree-drag-preview")
+            .test_support()
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .h(rems(scale::ROW))
+            .w(rems(self.width))
+            .px_3()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .text_sm()
+            .text_color(theme.popover_foreground)
+            .child(
+                Icon::default()
+                    .path(self.icon)
+                    .size(rems(scale::ICON_SM))
+                    .text_color(muted),
+            )
+            .child(div().flex_1().min_w_0().truncate().child(self.name.clone()));
+        motion::overlay_enter(
+            content,
+            ("tree-drag-preview-enter", self.seq),
+            rems(0.),
+            rems(motion::SETTLE_REMS),
+            false,
+        )
+    }
+}
+
 #[derive(Default)]
 struct Branch<'a> {
     folders: BTreeMap<&'a str, Branch<'a>>,
@@ -52,6 +152,15 @@ struct LinkRewrite {
     /// New vault path the rewritten text is written to.
     path: String,
     text: String,
+}
+
+/// Where a refused rename or move reports its reason.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RetargetReport {
+    /// Inline under the open palette prompt.
+    Inline,
+    /// In the bottom-right notice, for a drag-and-drop move.
+    Notice,
 }
 
 /// What the background half of a rename or move hands back to the UI thread.
@@ -164,13 +273,10 @@ fn retarget_work(
     outcome
 }
 
-/// The flattened tree and the row sizes its virtual list renders.
-///
-/// `sizes` holds one entry per row, so the list and the rows cannot disagree.
+/// The flattened tree the Notes pane renders.
 #[derive(Default)]
 pub(super) struct TreeRows {
     rows: Vec<TreeRow>,
-    sizes: Rc<Vec<Size<Pixels>>>,
 }
 
 impl TreeRows {
@@ -178,7 +284,6 @@ impl TreeRows {
     pub(super) fn build(
         view: &VaultView,
         collapsed: &BTreeSet<String>,
-        row_height: Pixels,
         show_extensions: bool,
     ) -> Self {
         let rows = tree_rows(
@@ -189,8 +294,7 @@ impl TreeRows {
             collapsed,
             show_extensions,
         );
-        let sizes = Rc::new(vec![size(px(0.), row_height); rows.len()]);
-        Self { rows, sizes }
+        Self { rows }
     }
 
     /// Note indexes in the order the tree shows them.
@@ -386,6 +490,28 @@ pub(super) fn display_name(name: &str, show_extensions: bool) -> &str {
         .unwrap_or(name)
 }
 
+/// Attach the active drag to a tree row.
+fn attach_tree_drag<E: InteractiveElement + StatefulInteractiveElement>(
+    row: E,
+    drag: TreeDrag,
+    shell: WeakEntity<Shell>,
+) -> E {
+    row.on_drag(drag, move |drag: &TreeDrag, _, window, cx| {
+        let seq = shell
+            .update(cx, |this, cx| {
+                this.tree_drag_seq = this.tree_drag_seq.wrapping_add(1);
+                this.tree_drag = Some(drag.path.clone());
+                this.tree_drop = None;
+                this.tree_drag_scroll = None;
+                cx.notify();
+                this.tree_drag_seq
+            })
+            .unwrap_or(0);
+        cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
+        cx.new(|_| TreeDragPreview::new(drag, seq))
+    })
+}
+
 impl Shell {
     /// The Notes pane: its create controls, then every visible row.
     pub(super) fn notes_body(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -405,57 +531,99 @@ impl Shell {
             return body.child(Self::notes_empty_state(cx)).into_any_element();
         }
 
-        let sizes = self.tree.sizes.clone();
-
-        body.child(
+        let shell = cx.entity();
+        let rows = self.tree.rows.len();
+        let width = self.sidebar_width;
+        let menu_target = self.tree_menu_target.clone();
+        let scroll_handle = self.tree_scroll.0.borrow().base_handle.clone();
+        let body = body.child(
             div()
                 .id("note-list")
                 .test_support()
-                .map(|list| {
-                    motion::smooth_wheel(list, &self.tree_scroll, self.layout.smooth_scroll)
-                })
                 .flex_1()
                 .min_h_0()
                 .flex()
                 .flex_col()
+                .on_drag_move(cx.listener(Self::tree_drag_move))
+                .on_drop({
+                    let shell = cx.entity().downgrade();
+                    move |drag: &TreeDrag, window, cx| {
+                        let _ = shell.update(cx, |this, cx| this.tree_drop(drag, window, cx));
+                    }
+                })
+                .capture_any_mouse_down({
+                    let target = menu_target.clone();
+                    move |event: &MouseDownEvent, _, _| {
+                        if event.button == MouseButton::Right {
+                            target.borrow_mut().take();
+                        }
+                    }
+                })
                 .context_menu({
                     let shell = cx.entity().downgrade();
-                    move |menu, _, _| new_entry_menu(menu, shell.clone(), None)
+                    let target = menu_target.clone();
+                    move |menu, _, _| {
+                        let target = target.borrow().clone();
+                        match target {
+                            None => new_entry_menu(menu, shell.clone(), None),
+                            Some(TreeMenuTarget::Folder(path)) => {
+                                folder_menu(menu, shell.clone(), path)
+                            }
+                            Some(TreeMenuTarget::Note(path)) => {
+                                note_menu(menu, shell.clone(), path)
+                            }
+                            Some(TreeMenuTarget::Drawing(path)) => {
+                                drawing_menu(menu, shell.clone(), path)
+                            }
+                            Some(TreeMenuTarget::File(path)) => {
+                                file_menu(menu, shell.clone(), path)
+                            }
+                        }
+                    }
                 })
-                // Only the rows in view are built, so a 5,000-note vault costs
-                // the same per frame as a 50-note one.
                 .child(
-                    v_virtual_list(
-                        cx.entity(),
-                        "note-tree",
-                        sizes,
-                        move |shell, range, _, cx| {
+                    uniform_list("note-tree", rows, move |range, _, cx| {
+                        shell.update(cx, |shell, cx| {
                             let selected = shell.vault.as_ref().and_then(|vault| vault.selected);
-                            let reveal = shell.tree_reveal.as_ref();
-                            shell.tree.rows[range]
-                                .iter()
-                                .map(|row| {
-                                    let settling = reveal.and_then(|(folder, seq)| {
-                                        let path = match row {
-                                            TreeRow::Folder { path, .. }
-                                            | TreeRow::Note { path, .. }
-                                            | TreeRow::Drawing { path, .. }
-                                            | TreeRow::File { path, .. } => path,
-                                        };
-                                        (path.as_ref() != folder && in_entry(path, folder))
-                                            .then_some(*seq)
+                            let reveal = shell.tree_reveal.clone();
+                            let dragging = shell.tree_drag.clone();
+                            let drop_target = shell.tree_drop.clone();
+                            range
+                                .map(|index| {
+                                    let row = &shell.tree.rows[index];
+                                    let settling = reveal.as_ref().and_then(|(folder, seq)| {
+                                        (row.path().as_ref() != folder
+                                            && in_entry(row.path(), folder))
+                                        .then_some(*seq)
                                     });
-                                    Self::tree_row(row, selected, settling, cx)
+                                    let row_dragging = dragging
+                                        .as_deref()
+                                        .is_some_and(|path| path == row.path().as_ref());
+                                    let row_drop = drop_target
+                                        .as_deref()
+                                        .is_some_and(|path| path == row.path().as_ref());
+                                    Self::tree_row(
+                                        row,
+                                        selected,
+                                        settling,
+                                        row_dragging,
+                                        row_drop,
+                                        width,
+                                        cx,
+                                    )
                                 })
                                 .collect()
-                        },
-                    )
+                        })
+                    })
                     .track_scroll(&self.tree_scroll)
+                    .map(|list| {
+                        motion::smooth_wheel(list, &scroll_handle, self.layout.smooth_scroll)
+                    })
                     .flex_1()
                     .min_h_0(),
                 ),
-        )
-        .into_any_element()
+        );
+        body.into_any_element()
     }
 
     fn notes_empty_state(cx: &mut Context<Self>) -> AnyElement {
@@ -516,6 +684,9 @@ impl Shell {
         row: &TreeRow,
         selected: Option<usize>,
         settling: Option<u64>,
+        dragging: bool,
+        drop_target: bool,
+        width: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -523,14 +694,18 @@ impl Shell {
         let muted = theme.muted_foreground;
         let active_background = theme.list_active;
         let hover_background = theme.list_hover;
-        let row_path = match row {
-            TreeRow::Folder { path, .. }
-            | TreeRow::Note { path, .. }
-            | TreeRow::Drawing { path, .. }
-            | TreeRow::File { path, .. } => path.clone(),
+        let accent = crate::theme::accent(theme);
+        let row_path = row.path().clone();
+        let drag = TreeDrag {
+            path: row_path.clone(),
+            name: row.name().clone(),
+            icon: row.icon(),
+            folder: matches!(row, TreeRow::Folder { .. }),
+            width,
         };
+        let drag_shell = cx.entity().downgrade();
 
-        let row = match row {
+        match row {
             TreeRow::Folder {
                 path,
                 name,
@@ -574,7 +749,7 @@ impl Shell {
                         .into_any_element(),
                     None => content.into_any_element(),
                 };
-                div()
+                let row = div()
                     .id(format!("folder-{path}"))
                     .role(Role::Button)
                     .aria_expanded(expanded)
@@ -592,27 +767,35 @@ impl Shell {
                     .overflow_hidden()
                     .text_sm()
                     .text_color(foreground)
-                    .hover(move |row| row.bg(hover_background))
+                    .when(drop_target, |row| row.bg(active_background))
+                    .when(!drop_target, |row| {
+                        row.hover(move |row| row.bg(hover_background))
+                    })
                     // The menu acts on the folder; a note highlight would name
                     // a different row.
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                             if let Some(vault) = &mut this.vault {
                                 vault.selected = None;
                             }
+                            *this.tree_menu_target.borrow_mut() =
+                                Some(TreeMenuTarget::Folder(menu_target.clone()));
                             cx.notify();
                         }),
                     )
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.toggle_folder(&target, cx);
                     }))
-                    .context_menu({
-                        let shell = cx.entity().downgrade();
-                        move |menu, _, _| folder_menu(menu, shell.clone(), menu_target.clone())
-                    })
-                    .child(content)
-                    .into_any_element()
+                    .child(content);
+                let row = attach_tree_drag(row, drag, drag_shell);
+                let row = if drop_target {
+                    row.child(div().absolute().inset_0().border_1().border_color(accent))
+                } else {
+                    row
+                };
+                let row = row.when(dragging, |row| row.opacity(0.4));
+                row.into_any_element()
             }
             TreeRow::Note {
                 path,
@@ -643,7 +826,7 @@ impl Shell {
                         .into_any_element(),
                     None => content.into_any_element(),
                 };
-                div()
+                let row = div()
                     .id(format!("note-{index}"))
                     .role(Role::ListItem)
                     .aria_selected(selected == Some(index))
@@ -673,6 +856,8 @@ impl Shell {
                             if let Some(vault) = &mut this.vault {
                                 vault.selected = Some(index);
                             }
+                            *this.tree_menu_target.borrow_mut() =
+                                Some(TreeMenuTarget::Note(menu_target.clone()));
                             cx.notify();
                         }),
                     )
@@ -688,18 +873,16 @@ impl Shell {
                             this.open_vault_note(&target, window, cx);
                         }
                     }))
-                    .context_menu({
-                        let shell = cx.entity().downgrade();
-                        move |menu, _, _| note_menu(menu, shell.clone(), menu_target.clone())
-                    })
-                    .child(content)
-                    .into_any_element()
+                    .child(content);
+                let row = attach_tree_drag(row, drag, drag_shell);
+                let row = row.when(dragging, |row| row.opacity(0.4));
+                row.into_any_element()
             }
             TreeRow::Drawing { path, name, depth } => {
                 let depth = *depth;
                 let target = path.clone();
                 let menu_target = path.clone();
-                div()
+                let row = div()
                     .id(format!("drawing-{path}"))
                     .role(Role::ListItem)
                     .aria_label(format!("{name}, drawing"))
@@ -717,21 +900,27 @@ impl Shell {
                     .text_sm()
                     .text_color(foreground)
                     .hover(move |row| row.bg(hover_background))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            *this.tree_menu_target.borrow_mut() =
+                                Some(TreeMenuTarget::Drawing(menu_target.clone()));
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_drawing(&target, window, cx);
                     }))
-                    .context_menu({
-                        let shell = cx.entity().downgrade();
-                        move |menu, _, _| drawing_menu(menu, shell.clone(), menu_target.clone())
-                    })
                     .child(
                         Icon::default()
                             .path("icons/pen-line.svg")
                             .size(rems(scale::ICON_SM))
                             .text_color(muted),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .into_any_element()
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()));
+                let row = attach_tree_drag(row, drag, drag_shell);
+                let row = row.when(dragging, |row| row.opacity(0.4));
+                row.into_any_element()
             }
             TreeRow::File {
                 path,
@@ -743,7 +932,7 @@ impl Shell {
                 let icon = *icon;
                 let target = path.clone();
                 let menu_target = path.clone();
-                div()
+                let row = div()
                     .id(format!("file-{path}"))
                     .role(Role::ListItem)
                     .aria_label(format!("{name}, file"))
@@ -761,29 +950,221 @@ impl Shell {
                     .text_sm()
                     .text_color(foreground)
                     .hover(move |row| row.bg(hover_background))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                            *this.tree_menu_target.borrow_mut() =
+                                Some(TreeMenuTarget::File(menu_target.clone()));
+                            cx.notify();
+                        }),
+                    )
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.open_file(&target, window, cx);
                     }))
-                    .context_menu({
-                        let shell = cx.entity().downgrade();
-                        move |menu, _, _| file_menu(menu, shell.clone(), menu_target.clone())
-                    })
                     .child(
                         Icon::default()
                             .path(icon)
                             .size(rems(scale::ICON_SM))
                             .text_color(muted),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(name.clone()))
-                    .into_any_element()
+                    .child(div().flex_1().min_w_0().truncate().child(name.clone()));
+                let row = attach_tree_drag(row, drag, drag_shell);
+                let row = row.when(dragging, |row| row.opacity(0.4));
+                row.into_any_element()
+            }
+        }
+    }
+
+    /// Track the tree row under an active drag and the drop target it offers.
+    fn tree_drag_move(
+        &mut self,
+        event: &DragMoveEvent<TreeDrag>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let drag = event.drag(cx).clone();
+        let position = event.event.position;
+        self.tree_drag_point = position;
+        let target = self.table_drop_target(position, &drag.path, drag.folder);
+        let highlight = match &target {
+            Some(DropTarget::Folder(path)) => Some(path.clone()),
+            _ => None,
+        };
+        let changed = highlight != self.tree_drop;
+        self.tree_drop = highlight;
+        let cursor = if target.is_some() {
+            CursorStyle::ClosedHand
+        } else {
+            CursorStyle::OperationNotAllowed
+        };
+        if cx.active_drag_cursor_style() != Some(cursor) {
+            cx.set_active_drag_cursor_style(cursor, window);
+        }
+        if changed {
+            cx.notify();
+        }
+        self.update_drag_scroll(position, window, cx);
+    }
+
+    /// Ease the tree toward its edge while a dragged row sits in the edge band.
+    ///
+    /// The follow loop runs on the app's one follow figure; the step scales with
+    /// the frame time so a slow frame scrolls the same distance per second.
+    fn update_drag_scroll(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let direction = {
+            let scroll = self.tree_scroll.0.borrow();
+            let bounds = scroll.base_handle.bounds();
+            let row = f32::from(tree_row_height(self.zoom));
+            if row > 0. && bounds.size.height > px(0.) && bounds.contains(&position) {
+                let from_top = f32::from(position.y - bounds.top());
+                let from_bottom = f32::from(bounds.bottom() - position.y);
+                if from_top < row {
+                    Some(-1.)
+                } else if from_bottom < row {
+                    Some(1.)
+                } else {
+                    None
+                }
+            } else {
+                None
             }
         };
+        self.tree_drag_scroll = direction;
+        if direction.is_some() && !self.tree_drag_scrolling {
+            self.tree_drag_scrolling = true;
+            let shell = cx.entity().downgrade();
+            motion::follow(
+                window,
+                Rc::new(move |share, cx| {
+                    shell
+                        .update(cx, |this, cx| {
+                            let Some(direction) = this.tree_drag_scroll else {
+                                this.tree_drag_scrolling = false;
+                                return false;
+                            };
+                            if this.tree_drag.is_none() {
+                                this.tree_drag_scroll = None;
+                                this.tree_drag_scrolling = false;
+                                return false;
+                            }
+                            let handle = this.tree_scroll.0.borrow().base_handle.clone();
+                            let offset = handle.offset();
+                            let max = handle.max_offset().y;
+                            let step = tree_row_height(this.zoom) * share * direction;
+                            let next = (offset.y - step).clamp(-max, px(0.));
+                            if next == offset.y {
+                                this.tree_drag_scroll = None;
+                                this.tree_drag_scrolling = false;
+                                return false;
+                            }
+                            handle.set_offset(point(offset.x, next));
+                            if let Some(path) = this.tree_drag.clone() {
+                                let folder = this.vault.as_ref().is_some_and(|view| {
+                                    view.folders
+                                        .binary_search_by(|folder| {
+                                            folder.as_str().cmp(path.as_ref())
+                                        })
+                                        .is_ok()
+                                });
+                                let target =
+                                    this.table_drop_target(this.tree_drag_point, &path, folder);
+                                this.tree_drop = match target {
+                                    Some(DropTarget::Folder(path)) => Some(path),
+                                    _ => None,
+                                };
+                            }
+                            cx.notify();
+                            true
+                        })
+                        .unwrap_or(false)
+                }),
+            );
+        }
+    }
 
-        // A folder's rows drop in together over the one entrance figure; the
-        // folder row itself was already on screen, and each row clips its own
-        // body so a settling row never paints over the row above it. Like every
-        // other dismissal, folding removes rows at once.
-        row
+    /// Commit a tree drag that was released over the list.
+    fn tree_drop(&mut self, drag: &TreeDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let position = window.mouse_position();
+        let target = self.table_drop_target(position, &drag.path, drag.folder);
+        self.tree_drag = None;
+        self.tree_drop = None;
+        self.tree_drag_scroll = None;
+        if let Some(target) = target {
+            let destination = match target {
+                DropTarget::Root => String::new(),
+                DropTarget::Folder(path) => path.to_string(),
+            };
+            self.move_entry_dragged(&drag.path, &destination, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Resolve a window position over the tree to a valid drop folder for a drag.
+    fn table_drop_target(
+        &self,
+        position: Point<Pixels>,
+        from: &str,
+        folder: bool,
+    ) -> Option<DropTarget> {
+        let scroll = self.tree_scroll.0.borrow();
+        let bounds = scroll.base_handle.bounds();
+        if bounds.size.width <= px(0.) || bounds.size.height <= px(0.) {
+            return None;
+        }
+        if !bounds.contains(&position) {
+            return None;
+        }
+        let row_height = f32::from(tree_row_height(self.zoom));
+        if row_height <= 0. {
+            return None;
+        }
+        let y = f32::from(position.y - bounds.top() - scroll.base_handle.offset().y);
+        let index = (y / row_height).floor();
+        let target = if index < 0. {
+            None
+        } else {
+            let index = index as usize;
+            match self.tree.rows.get(index) {
+                Some(TreeRow::Folder { path, .. }) => Some(DropTarget::Folder(path.clone())),
+                Some(row) => {
+                    let parent = row
+                        .path()
+                        .rsplit_once('/')
+                        .map(|(parent, _)| SharedString::from(parent));
+                    Some(match parent {
+                        Some(parent) => DropTarget::Folder(parent),
+                        None => DropTarget::Root,
+                    })
+                }
+                None => Some(DropTarget::Root),
+            }
+        }?;
+        let destination = match &target {
+            DropTarget::Root => "",
+            DropTarget::Folder(path) => path.as_ref(),
+        };
+        let current_parent = from.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if destination == current_parent {
+            return None;
+        }
+        if folder && (destination == from || destination.starts_with(&format!("{from}/"))) {
+            return None;
+        }
+        if !destination.is_empty()
+            && !self.vault.as_ref().is_some_and(|view| {
+                view.folders
+                    .binary_search_by(|folder| folder.as_str().cmp(destination))
+                    .is_ok()
+            })
+        {
+            return None;
+        }
+        Some(target)
     }
 }
 
@@ -1192,11 +1573,8 @@ impl Shell {
 
     /// Rebuild the cached tree after the note list, folding or zoom changed.
     pub(super) fn rebuild_tree(&mut self) {
-        let height = tree_row_height(self.zoom);
         self.tree = match &self.vault {
-            Some(view) => {
-                TreeRows::build(view, &self.collapsed, height, self.layout.show_extensions)
-            }
+            Some(view) => TreeRows::build(view, &self.collapsed, self.layout.show_extensions),
             None => TreeRows::default(),
         };
     }
@@ -1485,7 +1863,15 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        self.retarget_entry(from, &to, "Renamed", "renaming", window, cx);
+        self.retarget_entry(
+            from,
+            &to,
+            "Renamed",
+            "renaming",
+            RetargetReport::Inline,
+            window,
+            cx,
+        );
     }
 
     /// Move a note or folder to another vault folder, keeping its name.
@@ -1540,7 +1926,73 @@ impl Shell {
             self.close_palette(window, cx);
             return;
         }
-        self.retarget_entry(from, &to, "Moved", "moving", window, cx);
+        self.retarget_entry(
+            from,
+            &to,
+            "Moved",
+            "moving",
+            RetargetReport::Inline,
+            window,
+            cx,
+        );
+    }
+
+    /// Move a tree row to the folder it was dropped on, reporting in the toast.
+    pub(super) fn move_entry_dragged(
+        &mut self,
+        from: &str,
+        destination: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(issue) = self.prompt_guard() {
+            self.show_notice(Notice::danger(issue), cx);
+            cx.notify();
+            return;
+        }
+        let Some(view) = self.vault.as_ref() else {
+            return;
+        };
+        let is_folder = view
+            .folders
+            .binary_search_by(|folder| folder.as_str().cmp(from))
+            .is_ok();
+        let destination = destination.trim_matches('/');
+        if is_folder && (in_entry(destination, from) || destination == from) {
+            self.show_notice(
+                Notice::danger("A folder cannot move into itself.".to_owned()),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        if !destination.is_empty()
+            && view
+                .folders
+                .binary_search_by(|folder| folder.as_str().cmp(destination))
+                .is_err()
+        {
+            self.show_notice(
+                Notice::danger(format!("No folder at {destination} in the vault.")),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        let name = from.rsplit('/').next().unwrap_or(from);
+        let to = join_path(Some(destination), name);
+        if to == from {
+            return;
+        }
+        self.retarget_entry(
+            from,
+            &to,
+            "Moved",
+            "moving",
+            RetargetReport::Notice,
+            window,
+            cx,
+        );
     }
 
     /// Rename or move `from` to `to`, then rewrite the links that pointed at it.
@@ -1550,28 +2002,31 @@ impl Shell {
     /// The whole-vault link pass and every write then run in the background; the
     /// palette stays open and shows the work until it lands. Link write failures are
     /// reported after the rename, whose own write already succeeded.
+    #[allow(clippy::too_many_arguments)]
     fn retarget_entry(
         &mut self,
         from: &str,
         to: &str,
         verb: &str,
         action: &str,
+        report: RetargetReport,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.retarget_busy {
-            self.entry_message = Some("Another rename or move is still running.".to_owned());
-            cx.notify();
+            self.retarget_refusal(
+                "Another rename or move is still running.".to_owned(),
+                report,
+                cx,
+            );
             return;
         }
         if let Err(message) = self.dirty_buffer_guard(from, to, action, cx) {
-            self.entry_message = Some(message);
-            cx.notify();
+            self.retarget_refusal(message, report, cx);
             return;
         }
         let Some(view) = &self.vault else {
-            self.entry_message = Some("No vault is open.".to_owned());
-            cx.notify();
+            self.retarget_refusal("No vault is open.".to_owned(), report, cx);
             return;
         };
         let vault = view.vault.clone();
@@ -1585,7 +2040,7 @@ impl Shell {
         let (from, to) = (from.to_owned(), to.to_owned());
         let (verb, action) = (verb.to_owned(), action.to_owned());
         self.retarget_busy = true;
-        self.entry_message = Some("Working…".to_owned());
+        self.entry_message = (report == RetargetReport::Inline).then(|| "Working…".to_owned());
         cx.notify();
         let (work_from, work_to, work_action) = (from.clone(), to.clone(), action);
         self.spawn_guarded(
@@ -1600,17 +2055,33 @@ impl Shell {
                 if shell.vault.as_ref().map(|view| view.vault.root()) != Some(root.as_path()) {
                     return;
                 }
-                shell.finish_retarget(&from, &to, &verb, outcome, window, cx);
+                shell.finish_retarget(&from, &to, &verb, report, outcome, window, cx);
             },
         );
     }
 
+    /// Report a refused rename or move where its surface can show it.
+    fn retarget_refusal(
+        &mut self,
+        message: String,
+        report: RetargetReport,
+        cx: &mut Context<Self>,
+    ) {
+        match report {
+            RetargetReport::Inline => self.entry_message = Some(message),
+            RetargetReport::Notice => self.show_notice(Notice::danger(message), cx),
+        }
+        cx.notify();
+    }
+
     /// The UI half of a rename or move once the background work has landed.
+    #[allow(clippy::too_many_arguments)]
     fn finish_retarget(
         &mut self,
         from: &str,
         to: &str,
         verb: &str,
+        report: RetargetReport,
         outcome: RetargetOutcome,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1621,8 +2092,17 @@ impl Shell {
             written,
         } = outcome;
         if let Err(message) = result {
-            self.entry_message = Some(sentence(&message));
-            cx.notify();
+            match report {
+                RetargetReport::Inline => {
+                    self.entry_message = Some(sentence(&message));
+                    cx.notify();
+                }
+                RetargetReport::Notice => {
+                    self.entry_message = None;
+                    self.show_notice(Notice::danger(message), cx);
+                    cx.notify();
+                }
+            }
             return;
         }
         self.remap_entry_paths(from, to);

@@ -21,10 +21,7 @@ use app_core::index::{Index, Resolver, SearchHit};
 use app_core::vault::{NoteContent, Vault, VaultError};
 use app_runtime::workspace::{TabEntry, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
-use gpui_kit::base::{
-    HandleEdge, InteractiveElementExt as _, Selectable, VirtualListScrollHandle, resize_handle,
-    v_virtual_list,
-};
+use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::dialog::{DialogEntrance, DialogFooter, DialogTitle};
@@ -41,9 +38,9 @@ use gpui_kit::component::{
 use gpui_kit::{
     Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
     DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
-    Keystroke, ParentElement, Pixels, Render, Role, ScrollEvent, ScrollHandle, SharedString, Size,
-    Styled, Subscription, TestSupportExt, WeakEntity, Window, div, point, prelude::*, px, relative,
-    rems, size,
+    Keystroke, ParentElement, Pixels, Point, Render, Role, ScrollEvent, ScrollHandle, SharedString,
+    Styled, Subscription, TestSupportExt, UniformListScrollHandle, WeakEntity, Window, div, point,
+    prelude::*, px, relative, rems, uniform_list,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -559,7 +556,21 @@ pub struct Shell {
     collapsed: BTreeSet<String>,
     /// The flattened Notes tree; rebuilt on a tree change, not on every frame.
     tree: TreeRows,
-    tree_scroll: VirtualListScrollHandle,
+    tree_scroll: UniformListScrollHandle,
+    /// Path of the tree row being dragged, while a tree drag is active.
+    tree_drag: Option<SharedString>,
+    /// Folder row the active tree drag would drop into, when one is valid.
+    tree_drop: Option<SharedString>,
+    /// Last pointer position during a tree drag, so edge autoscroll can retarget.
+    tree_drag_point: Point<Pixels>,
+    /// Scroll direction while a tree drag sits in the top or bottom edge zone.
+    tree_drag_scroll: Option<f32>,
+    /// Whether the drag-autoscroll follow loop is running.
+    tree_drag_scrolling: bool,
+    /// Bumped per drag so each preview's entrance replays.
+    tree_drag_seq: u64,
+    /// The row the tree's one context menu was opened on; None is empty space.
+    tree_menu_target: Rc<std::cell::RefCell<Option<TreeMenuTarget>>>,
     /// Scroll areas without a handle of their own, by element id; see `scroll_area`.
     scrolls: std::cell::RefCell<BTreeMap<String, ScrollHandle>>,
     /// A rename or move is running in the background; a second one waits.
@@ -681,6 +692,15 @@ enum PanelTab {
     Backlinks,
     Outline,
     Events,
+}
+
+/// The tree row whose context menu is open, captured when the row is pressed.
+#[derive(Clone)]
+pub(super) enum TreeMenuTarget {
+    Folder(SharedString),
+    Note(SharedString),
+    Drawing(SharedString),
+    File(SharedString),
 }
 
 /// Drag payload for the sidebar edge; only carried, never painted.
@@ -1158,12 +1178,7 @@ impl Shell {
                 .and_then(|note| view.notes.binary_search(&note.path).ok());
         }
         let tree = vault.as_ref().map_or_else(TreeRows::default, |view| {
-            TreeRows::build(
-                view,
-                &collapsed,
-                tree_row_height(zoom),
-                layout.show_extensions,
-            )
+            TreeRows::build(view, &collapsed, layout.show_extensions)
         });
         let config_dir = app.as_ref().map(|paths| paths.config_dir().to_path_buf());
         let config_notice = config_notice(&config.warnings);
@@ -1229,7 +1244,14 @@ impl Shell {
             tree_reveal: None,
             collapsed,
             tree,
-            tree_scroll: VirtualListScrollHandle::new(),
+            tree_scroll: UniformListScrollHandle::new(),
+            tree_drag: None,
+            tree_drop: None,
+            tree_drag_point: point(px(0.), px(0.)),
+            tree_drag_scroll: None,
+            tree_drag_scrolling: false,
+            tree_drag_seq: 0,
+            tree_menu_target: Rc::new(std::cell::RefCell::new(None)),
             scrolls: Default::default(),
             retarget_busy: false,
             home_recent: Vec::new(),
