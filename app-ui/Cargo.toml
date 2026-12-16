@@ -16,7 +16,6 @@ app-git = { version = "=0.1.0-preview", path = "../app-git" }
 app-projects = { version = "=0.1.0-preview", path = "../app-projects" }
 app-runtime = { version = "=0.1.0-preview", path = "../app-runtime" }
 blake3 = "1"
-futures = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }
 jiff = "1"
 nucleo-matcher = "0.3.1"

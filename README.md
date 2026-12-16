@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="#coming-soon-ksic-in-your-browser">In the browser</a> ·
   <a href="#run-it">Run it</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
@@ -29,6 +30,17 @@
 >
 > **Built with AI.** Large parts of the code were written with AI coding assistants,
 > directed and reviewed by the author. Every change is recorded in `docs/tasks/`.
+
+## Coming soon: ksic in your browser
+
+The same app, running as WebAssembly. No server renders it and no web UI is rewritten: the
+Rust and GPUI code is compiled to `wasm32-unknown-unknown`, bound with `wasm-bindgen`, and
+drawn on one `<canvas>` through WebGPU (WebGL2 fallback). Your vault opens over WebDAV from
+your own Nextcloud. Work in progress: a sample vault today (see [Web build](#web-build)).
+
+<p align="center">
+  <img src="docs/screenshots/web.png" alt="ksic running in Chromium at localhost:8765, compiled to WebAssembly" width="900">
+</p>
 
 ## Run it
 
@@ -84,6 +96,7 @@ Every binding can be changed in [`keymap.json`](#configuration).
 
 | | |
 |---|---|
+| **Math** | LaTeX math typeset live in your notes, inline (`$A = LU$`) and as blocks (`$$…$$`). Click a formula to edit it visually: type `/` for a fraction, `^` for a power, `_` for an index, or pick structures, Greek letters, operators and arrows from a palette. The plain LaTeX stays visible below the preview |
 | **Notes** | Live and Source editors, reading view, `[[wikilinks]]` with backlinks and link-rewriting renames, full-text search, daily notes, tabs |
 | **Tasks** | Checkbox tasks with `📅` dates and priorities. Today, Upcoming, Overdue and Done views; quick capture reads `Call mom fri` or `Lab wed 10:00-12:00` |
 | **Calendar** | Month and week grids, repeats, reminders, time zones, ICS import and export |
@@ -94,6 +107,10 @@ Every binding can be changed in [`keymap.json`](#configuration).
 ## Screenshots
 
 <table>
+  <tr>
+    <td><img src="docs/screenshots/math.png" alt="A formula sheet with typeset math"><br><sub>Math, typeset live in a note</sub></td>
+    <td><img src="docs/screenshots/math-editor.png" alt="The visual math editor"><br><sub>Math, the visual editor with its symbol palette</sub></td>
+  </tr>
   <tr>
     <td><img src="docs/screenshots/calendar.png" alt="Month calendar"><br><sub>Calendar, month view with the day list</sub></td>
     <td><img src="docs/screenshots/calendar-event.png" alt="New event form"><br><sub>New event, linked to a project</sub></td>
