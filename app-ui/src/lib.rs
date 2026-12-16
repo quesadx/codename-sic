@@ -10,6 +10,7 @@ mod reminders;
 mod scale;
 mod shell;
 mod theme;
+mod vulkan_pin;
 #[cfg(target_family = "wasm")]
 pub mod web;
 mod window_chrome;
@@ -281,6 +282,7 @@ pub fn run() {
         println!("{text}");
         return;
     }
+    vulkan_pin::pin();
     let runtime = match app_runtime::init() {
         Ok(runtime) => runtime,
         Err(error) => {

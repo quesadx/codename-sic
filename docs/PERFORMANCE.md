@@ -22,6 +22,27 @@ the README's Performance table too.
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
 
+## Run 7 - 2026-12-16 (task M42-001): start in 78 ms
+
+Release (fat LTO), AMD Radeon (RADV), headless sway, warm Mesa shader cache, 5-note vault,
+5 runs each. Time is exec to the new `first shell render` log line.
+
+| Step | Start to first render | `RssAnon` |
+|---|---:|---:|
+| Baseline (`main` a0e65d1) | 136-141 ms | 16.7-16.9 MB |
+| One Vulkan instance instead of probe + real (D-0066) | 96-100 ms | 16.6 MB |
+| Plus Vulkan loader pinned to the one vendor | 77-80 ms | 15.4-15.6 MB |
+
+With a cold shader cache the baseline is 186-225 ms. Where the baseline went: the loader
+opened 13 ICDs and the two instances each enumerated adapters (about 41 ms apiece).
+
+Measured and not kept: `malloc_trim` after start (-0.4 MB, needs `unsafe`); skipping only
+lavapipe (no time change). Not touched: GPUI's system font scan (about 400 files on this
+NixOS box, a few ms), `jiff` walking `/usr/share/zoneinfo` on the first Home render.
+Heap at idle is mostly live driver state (heaptrack: 8.9 MB peak, 1.4 MB live at exit),
+so idle RAM sits near its floor: RADV and LLVM relocations, the PIE binary's 2.4 MB and
+the GPU stack. A 50% cut is not reachable without dropping the GPU renderer.
+
 ## Essential parts
 
 1. **Startup** — `app_ui::run` → `app_runtime::init` → `Shell::new`: one vault walk
@@ -60,6 +81,7 @@ the README's Performance table too.
 | Idle CPU, 5,000-note vault with a git repo (Run 5, Xephyr) | — | 425 ticks / 5 s | 3 ticks / 5 s | −99% |
 | Idle vault directory opens (Run 5) | — | ~800 / s | 0 | −100% |
 | Process start to first shell render (Run 5, Xephyr/llvmpipe) | — | 370 ms | 275 ms | −26% |
+| Process start to first shell render (Run 7, real GPU, warm shader cache) | 137 ms | 137 ms | 78 ms | −43% |
 
 Run 2 re-baselined the new metrics before changing code; for those rows the "Previous
 run" column holds the Run 2 starting measurement. Run 4 does the same for memory: the

@@ -6,6 +6,8 @@ use gpui_kit::{KeyUpEvent, Rems};
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        static FIRST: std::sync::Once = std::sync::Once::new();
+        FIRST.call_once(|| tracing::info!("first shell render"));
         self.refresh_word_counts(cx);
         self.reveal_caret(window, cx);
         self.settle_drawing(window, cx);

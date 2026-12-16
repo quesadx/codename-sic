@@ -209,7 +209,7 @@ impl WgpuContext {
         any(test, feature = "bench-support", feature = "test-support")
     ))]
     fn create_headless() -> anyhow::Result<(Self, wgpu::TextureFormat)> {
-        let instance = Self::instance(None);
+        let instance = Self::instance(&|| None);
         let device_id_filter = Self::device_id_filter();
         let (adapter, device, queue, dual_source_blending, color_texture_format, target_format) =
             gpui::block_on(async {
@@ -489,30 +489,48 @@ impl WgpuContext {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
+    pub fn instance(
+        display: &dyn Fn() -> Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    ) -> wgpu::Instance {
         // ksic patch: an instance with the GL backend loads EGL, Mesa gallium and LLVM
-        // (about 15 MB resident). Try Vulkan alone first and add GL only when Vulkan
-        // has no adapter, or when KSIC_WGPU_GL is set. See docs/RAM.md.
-        let make = |backends: wgpu::Backends, display| {
+        // (about 15 MB resident). Use Vulkan alone and add GL only when Vulkan has no
+        // adapter, or when KSIC_WGPU_GL is set. The Vulkan instance doubles as the probe
+        // (upstream-style code built a second instance just to count adapters, about 40 ms).
+        // See docs/RAM.md.
+        let make = |backends: wgpu::Backends| {
             wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,
                 flags: wgpu::InstanceFlags::default(),
                 backend_options: wgpu::BackendOptions::default(),
                 memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),
-                display,
+                display: display(),
             })
         };
         let all = wgpu::Backends::VULKAN | wgpu::Backends::GL;
         if std::env::var_os("KSIC_WGPU_GL").is_some() {
-            return make(all, display);
+            return make(all);
         }
         // shortcut: no GL retry if Vulkan adapters exist but cannot present to the
         // surface; set KSIC_WGPU_GL=1 then. Upgrade when a report needs it.
-        let vulkan = make(wgpu::Backends::VULKAN, None);
+        let vulkan = make(wgpu::Backends::VULKAN);
         if gpui::block_on(vulkan.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty() {
-            return make(all, display);
+            // The app pinned the Vulkan loader to one vendor's drivers (app-ui
+            // `vulkan_pin`) and none matched: start again with every driver.
+            #[cfg(unix)]
+            if std::env::var_os("KSIC_VK_PINNED").is_some() {
+                use std::os::unix::process::CommandExt;
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe)
+                        .args(std::env::args_os().skip(1))
+                        .env_remove("VK_LOADER_DRIVERS_SELECT")
+                        .env_remove("KSIC_VK_PINNED")
+                        .env("KSIC_VK_ALL", "1")
+                        .exec();
+                }
+            }
+            return make(all);
         }
-        make(wgpu::Backends::VULKAN, display)
+        vulkan
     }
 
     pub fn check_compatible_with_surface(&self, surface: &wgpu::Surface<'_>) -> anyhow::Result<()> {

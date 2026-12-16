@@ -12,3 +12,9 @@ Delta:
 
 Drop the vendor and the `[patch.crates-io]` entry when upstream makes the backend
 set configurable or lazy.
+
+- `WgpuContext::instance` takes a display factory and builds one Vulkan instance that
+  also serves as the adapter probe (upstream-style probing built two, about 40 ms).
+- When no Vulkan adapter appears and `KSIC_VK_PINNED` is set (app-ui pinned the loader
+  to one vendor's drivers), `instance` re-execs once with every driver instead of
+  falling to GL.
