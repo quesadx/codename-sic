@@ -1,46 +1,19 @@
 # Release note — 0.1.0-preview
 
-The first public preview of ksic: a local-first desktop workspace for Markdown notes, a
-plain `.ics` calendar, drawings and the Garden. Linux only. No account, no telemetry.
+First public preview of ksic: Markdown notes, a plain `.ics` calendar, drawings and the
+Garden. Linux only, no account, no telemetry.
 
 ## Install
 
-- **Nix:** `nix run github:quesadx/ksic` (NixOS) or `nix run github:quesadx/ksic#gl`
-  (Arch, Fedora, Ubuntu... with Nix, AMD or Intel GPU).
+- **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
 - **No Nix:** download `ksic-x86_64.flatpak` below, then
-  `flatpak install --user ./ksic-x86_64.flatpak` and `flatpak run io.github.quesadx.ksic`.
-
-The README has the full install guide, including NVIDIA.
-
-## Safe with your files
-
-- Every write goes through a temp file, sync and rename; a crash leaves the old or the
-  new file, never half of one. A read-only note or calendar file is refused, not
-  replaced.
-- Deleted notes, folders and events move to the vault's `.trash/`. Closing, quitting or
-  switching away from unsaved changes asks Save / Discard / Cancel.
-- A note changed on disk reloads in a clean tab and keeps your buffer in a dirty one.
-- A panic writes `panic.log` beside `ksic.log` in `~/.local/state/ksic/logs`.
+  `flatpak install --user ./ksic-x86_64.flatpak`.
 
 ## What is in it
 
-- **Notes:** Live and Source editors, reading view, wikilinks with completion, backlinks,
-  link-rewriting renames, find in note, full-text search, daily notes and tabs.
-- **Math:** LaTeX typeset live in notes and edited visually.
-- **Drawings:** shapes, attached arrows, pen, text and layers, saved as a plain `.svg`
-  that any viewer shows and ksic reopens for editing; PNG and SVG export.
-- **Calendar:** month and week grids with a Day list; repeat, reminder, location and
-  notes; time-zone events at local time; ICS import and export. An event can link to a
-  note.
-- **Garden:** your vault as isometric beds of plants.
+Notes with wikilinks and live math, drawings saved as plain `.svg`, a calendar, the Garden.
 
-Projects, tasks and capture were removed before this release (D-0064).
-
-## Not in this preview
-
-Remote sync, exports beyond ICS, PNG and SVG, an updater, installers other than Nix and
-the Flatpak bundle, editing one occurrence of a repeating event, screen-reader access to
-the editor, editor splits, a graph view, plugins and mobile.
+Raw preview: back up your vault. Not included: sync, an updater, tasks and projects.
 
 # Release note — M15 overhaul
 
