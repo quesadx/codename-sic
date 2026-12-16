@@ -89,7 +89,7 @@ so zoom scales the whole app.
   cut by a full-height hairline holds 32px square minimize, maximize/restore and close
   cells (14px Lucide icons, muted to foreground on neutral hover/active fills), showing
   only controls the compositor supports. Under server-side decorations the native title
-  bar stays and the app shows no window controls. There is no `ksic` wordmark in the
+  bar stays and the app shows no window controls unless `run-with-toolbar` forces the bar. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14.5rem
   live stage inside a hairline border. Four steps (notes, capture, calendar, garden)

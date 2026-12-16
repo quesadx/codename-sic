@@ -25,7 +25,9 @@ above its brand panel and form while client-decorated.
 If the platform keeps server-side decorations (X11 without a compositor, or a Wayland
 compositor forcing server-side), the native title bar stays and the app draws neither its
 window bar on setup nor window controls in the workspace top bar, so controls never
-duplicate. Other platforms keep their existing window options.
+duplicate. Setting `KSIC_WINDOW_BAR=1` or `always` (the `run-with-toolbar` dev-shell
+command) forces the bar anyway for tiling setups whose compositor reports server-side
+decorations but draws none. Other platforms keep their existing window options.
 
 ## Consequences
 

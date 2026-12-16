@@ -2,7 +2,7 @@
 id: M37-002
 title: run-with-toolbar always shows the in-app window bar
 phase: M37
-status: doing
+status: done
 depends_on: [M37-001]
 branch: task/M37-002-run-with-toolbar
 ---
@@ -27,10 +27,10 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] `run-with-toolbar` exists in the dev shell and runs the app with the bar forced.
-- [ ] Forced mode shows the workspace controls and setup bar even under server-side
+- [x] `run-with-toolbar` exists in the dev shell and runs the app with the bar forced.
+- [x] Forced mode shows the workspace controls and setup bar even under server-side
       decorations; normal mode still hides them.
-- [ ] Unit test covers the env parsing; `./scripts/check.sh` passes.
+- [x] Unit test covers the env parsing; `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -42,7 +42,16 @@ nix develop -c ./scripts/check.sh
 ## Log
 
 - 2026-12-15 agent: started; branch created.
+- 2026-12-15 added `KSIC_WINDOW_BAR` env handling in `window_chrome`, the
+  `run-with-toolbar` dev-shell command, README line, D-0063 note, and env parsing test.
+  Xephyr :140 without a compositor (server-side fallback) with `KSIC_WINDOW_BAR=1`
+  showed the trailing controls in `/tmp/opencode/m37-forced.png`; normal fallback tests
+  still hide them.
+- 2026-12-15 `nix develop -c ./scripts/check.sh` green; graphify update skipped (no LLM
+  API key).
 
 ## Result
 
-Filled when done.
+The dev shell exposes `run-with-toolbar`, which runs the app with `KSIC_WINDOW_BAR=1`.
+The workspace top bar and setup bar are then drawn even when the runtime keeps
+server-side decorations; unset/0 keeps the standard fallback.

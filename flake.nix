@@ -143,6 +143,11 @@
                 (pkgs.writeShellScriptBin "run" ''
                   exec cargo run -p app-ui -- "$@"
                 '')
+                # `run-with-toolbar` keeps the in-app window bar even when the
+                # compositor keeps server-side decorations.
+                (pkgs.writeShellScriptBin "run-with-toolbar" ''
+                  exec env KSIC_WINDOW_BAR=1 cargo run -p app-ui -- "$@"
+                '')
                 # `run-web` builds the browser bundle and serves it (D-0058).
                 (pkgs.writeShellScriptBin "run-web" ''
                   exec "$(git rev-parse --show-toplevel)/scripts/dev-web.sh" "$@"

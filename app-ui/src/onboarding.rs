@@ -215,7 +215,7 @@ impl Onboarding {
     }
 
     fn window_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !window_chrome::client_decorated(window) {
+        if !window_chrome::shows_window_bar(window) {
             return None;
         }
         let theme = cx.theme();

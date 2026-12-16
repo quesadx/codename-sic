@@ -9,9 +9,17 @@ use gpui_kit::{
 
 use crate::scale;
 
-/// Whether this window currently draws its own client-side decorations.
-pub(crate) fn client_decorated(window: &Window) -> bool {
-    matches!(window.window_decorations(), Decorations::Client { .. })
+/// Whether this window should draw the app's window bar: the compositor granted
+/// client-side decorations, or `KSIC_WINDOW_BAR=1` (`run-with-toolbar`) forces it.
+pub(crate) fn shows_window_bar(window: &Window) -> bool {
+    window_bar_forced(std::env::var_os("KSIC_WINDOW_BAR").as_deref())
+        || matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+fn window_bar_forced(value: Option<&std::ffi::OsStr>) -> bool {
+    value
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|value| value == "1" || value == "always")
 }
 
 /// A press on the bar starts a window move; a double click zooms it. Controls in
@@ -22,7 +30,7 @@ pub(crate) fn drag_mouse_down(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if !client_decorated(window) {
+    if !shows_window_bar(window) {
         *should_move = false;
         return;
     }
@@ -56,13 +64,13 @@ pub(crate) fn drag_mouse_move(
 }
 
 /// The trailing window-control group, or `None` when the platform draws server-side
-/// decorations and its own controls.
+/// decorations and the bar is not forced.
 pub(crate) fn window_controls(
     window: &Window,
     cx: &mut App,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Option<AnyElement> {
-    if !client_decorated(window) {
+    if !shows_window_bar(window) {
         return None;
     }
     let theme = cx.theme();
@@ -132,4 +140,18 @@ pub(crate) fn window_controls(
     group =
         group.child(cell("window-close", "Close window", IconName::WindowClose).on_click(on_close));
     Some(group.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_bar_force_accepts_one_or_always() {
+        assert!(window_bar_forced(Some(std::ffi::OsStr::new("1"))));
+        assert!(window_bar_forced(Some(std::ffi::OsStr::new("always"))));
+        assert!(!window_bar_forced(None));
+        assert!(!window_bar_forced(Some(std::ffi::OsStr::new("0"))));
+        assert!(!window_bar_forced(Some(std::ffi::OsStr::new(""))));
+    }
 }

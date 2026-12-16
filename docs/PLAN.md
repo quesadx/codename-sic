@@ -14,7 +14,7 @@ redesign, its animated hide/show and the right panel's width motion; M35-011 sna
 drawing inspector to the middle-left edge and flattened the toolbar and zoom/export bar
 into flush sectioned bars. M37-001 gives Linux windows app-drawn chrome: under
 client-side decorations the existing top bar and a matching setup bar carry drag and
-window controls (D-0063).
+window controls (D-0063); `run-with-toolbar` forces the bar under server-side fallback.
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 

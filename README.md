@@ -99,6 +99,7 @@ nix develop
 ./scripts/check.sh
 cargo run -p app-cli -- --version
 cargo run -p app-ui        # GPUI smoke window
+run-with-toolbar           # same, forcing the in-app window bar
 ```
 
 Without an interactive shell:
