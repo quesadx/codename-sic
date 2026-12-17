@@ -17,7 +17,7 @@ Host as Run 2. Release (LTO off, 16 codegen units), `MALLOC_ARENA_MAX=1`.
 | Before | 44,640 KiB |
 | 4 MB blocks only (the 4 MB subpixel atlas needed its own block) | 48,736 KiB |
 | 512x512 atlases and 512 KB instance buffer only (8 MB blocks hid it) | 44,636 KiB |
-| Both ([D-0069](decisions/0069-smaller-gpu-blocks.md), `proposed`) | 40,536 KiB (-4.1 MB, -9%) |
+| Both ([D-0069](decisions/0069-smaller-gpu-blocks.md), accepted) | 40,536 KiB (-4.1 MB, -9%) |
 
 A screenshot of the first frame (grim, same sway) renders correctly. Command:
 `nix develop -c ./run.sh target/release/app-ui` where the script starts

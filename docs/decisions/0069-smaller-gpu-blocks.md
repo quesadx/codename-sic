@@ -1,6 +1,6 @@
 # D-0069: Smaller GPU memory blocks, atlases and instance buffer
 
-- Status: proposed (changes two vendored crates; needs the user's sign-off before merge)
+- Status: accepted (the user signed off on 2026-12-17)
 - Date: 2026-12-17
 - Task: M52-001
 

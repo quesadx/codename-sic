@@ -22,8 +22,8 @@ Out: the shaping loop (measured, filed below), `malloc_trim`.
 
 - [x] Before/after measured: VRAM 44.6 -> 40.5 MB; 1 MB note open -3.0 MiB.
 - [x] Dirty tracking tests: `saved_text_tests`, and the existing `app-ui` suite (495 pass).
-- [x] D-0069 written as `proposed`; vendor `PATCH.md` files updated.
-- [ ] `scripts/check.sh` green, merge: waits for the user's sign-off on D-0069.
+- [x] D-0069 written, then accepted; vendor `PATCH.md` files updated.
+- [x] `scripts/check.sh` green; D-0069 signed off by the user, merged.
 
 ## Log
 
