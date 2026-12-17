@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="resources/branding/ksic/original/vector/ksic_original.svg" alt="ksic icon" width="96">
+  <img src="resources/branding/ksic/app/vector/ksic_app.svg" alt="ksic icon" width="96">
 </p>
 
 <h1 align="center">ksic</h1>
 
 <p align="center">
-  A local-first, performance-focused desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
-  Native Rust on <a href="https://www.gpui.rs">GPUI</a>. No web view, no account, no telemetry.
+  A local-first desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
+  First frame in 65 ms, 13 MB of memory at idle. Native Rust on <a href="https://www.gpui.rs">GPUI</a>:
+  no web view, no account, no telemetry.
 </p>
 
 <p align="center">
@@ -38,6 +39,10 @@ its first frame **65 ms** after launch, and it idles at **13.4 MB** of private m
 | CPU to start (first 6 s) | 190-240 ms | **110 ms** |
 | CPU at idle | under 0.2% | **under 0.1%** |
 | Stripped binary | 53.5 MB | 53.6 MB |
+
+Big notes stay quick too: a 1 MB note repaints in 7.7 ms (62 ms in 0.1.1) and a keystroke
+in it takes 35 ms; an ordinary 20 KB note repaints in under 1 ms
+([PERFORMANCE.md](docs/PERFORMANCE.md), Runs 10 to 13).
 
 It starts fast because it does less: one GPU instance, only the installed GPU's Vulkan
 driver, and shaders compiled at build time, not at launch. Measured on an AMD GPU with

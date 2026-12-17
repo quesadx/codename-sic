@@ -1,8 +1,7 @@
 # Release note — 0.1.2-preview
 
-- Large notes are much quicker: a 1 MB note scrolls and repaints about 4x faster (frame
-  31 -> 7.7 ms), opens faster, and typing in it costs a quarter less (47 -> 35 ms a key).
-  A 20 KB note's frame drops from 1.5 to 0.9 ms.
+- Large notes are much quicker: a 1 MB note repaints in 7.7 ms instead of 62 ms, opens
+  faster, and a keystroke in it takes 35 ms. A 20 KB note's frame drops from 1.5 to 0.9 ms.
 - Less memory: a large note uses about 65% less (1 MB note: 118 -> 41 bytes per source
   byte), open tabs no longer keep a second copy of their text, and the GPU holds about
   4 MB less.
