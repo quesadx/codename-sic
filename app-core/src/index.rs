@@ -266,19 +266,21 @@ impl Index {
         // WAL switch and the migrations: both take locks, and on a first open several
         // connections race to create the file and switch its journal mode.
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Threads of this process queue on a mutex held from the WAL switch through the
+        // migration: the journal-mode change needs an exclusive lock that the busy
+        // timeout does not always wait out, and two first opens can both read schema
+        // version 0, the loser then failing on "already exists". Other processes (the
+        // CLI) are covered by re-reading the version the winner committed.
+        // shortcut: bounded retry across processes, upgrade to a BEGIN IMMEDIATE around
+        // the migration if the library ever exposes it.
+        static OPENING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = OPENING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         // WAL returns "memory" for in-memory databases; only the journal mode matters.
         connection.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
         connection.pragma_update(None, "foreign_keys", true)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
-        // Two first opens can both read schema version 0; the loser then fails on
-        // "already exists". Threads of this process queue on a mutex; other processes
-        // (the CLI) are covered by re-reading the version the winner committed.
-        // shortcut: bounded retry across processes, upgrade to a BEGIN IMMEDIATE around
-        // the migration if the library ever exposes it.
-        static MIGRATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _guard = MIGRATING
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut attempt = 1;
         while let Err(error) = migrations().to_latest(&mut connection) {
             if attempt == 5 || error_is_unusable(&error) {

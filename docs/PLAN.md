@@ -37,8 +37,7 @@ saves.
 M50-001 moves the tab strip and split pane on the same figure: a tab that leaves the
 strip collapses its slot and the tabs after it slide over, a tab that rejoins grows back,
 a split pane slides open and shut with its content, and the split drop zone matches the
-notes tree's drop target. Its gate has one red test, the M39-002 flake, which another agent
-is fixing.
+notes tree's drop target. The M39-002 index-open flake that left its gate red is fixed.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -58,8 +57,6 @@ Then the release track:
 2. [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
    audit (calendar and flow; its task and project items lapsed with D-0064). Split it
    into tasks if one item grows.
-3. [M39-002](tasks/M39-002-index-concurrent-open-flake.md) — the concurrent index-open
-   test is flaky.
 
 Backlog, unscheduled (each needs a task file before work starts):
 

@@ -2,9 +2,9 @@
 id: M39-002
 title: Index concurrent first opens test is flaky
 phase: M39
-status: todo
+status: done
 depends_on: []
-branch: ""
+branch: task/fix-main-ci
 ---
 
 ## Goal
@@ -29,8 +29,8 @@ Out: cross-process locking beyond what the existing retry covers.
 
 ## Acceptance criteria
 
-- [ ] 50 isolated runs of the test pass.
-- [ ] `./scripts/check.sh` passes.
+- [x] 50 isolated runs of the test pass.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -40,4 +40,9 @@ nix develop -c bash -c 'for i in $(seq 50); do cargo test -q -p app-core --lib c
 
 ## Log
 
+- 2026-12-16 agent: moved the in-process mutex in `Index::from_connection` ahead of the
+  WAL switch, so concurrent first opens queue instead of racing the journal-mode change.
+
 ## Result
+
+Fixed: 50 isolated runs of the test pass; `./scripts/check.sh` green.
