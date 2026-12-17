@@ -2,7 +2,7 @@
 id: M50-001
 title: Tab strip, split pane and drop motion on the one figure
 phase: M50
-status: blocked
+status: done
 depends_on: []
 branch: task/M50-001-tab-rail-motion
 ---
@@ -62,7 +62,7 @@ Out:
 - [x] Split drop zone highlight is instant and uses the tree's drop fill and outline (`tab_drop_overlay` in `split.rs`; DESIGN Splits and Motion).
 - [x] DESIGN.md Motion and Splits sections describe the new behaviour.
 - [x] Unit tests cover the eased figure and the strip plan: collapse, grow, fade, replacement, reduced motion and expiry (`shell::strip::tests`, 8 tests).
-- [ ] `nix develop -c ./scripts/check.sh` passes. Blocked: its one red step is the pre-existing `app-core` test `concurrent_first_opens_do_not_report_a_locked_database` (M39-002), which fails the same way on `main` in this environment. Every other step passes.
+- [ ] `nix develop -c ./scripts/check.sh` passes. Open: its one red step is the pre-existing `app-core` test `concurrent_first_opens_do_not_report_a_locked_database` (M39-002), which fails the same way on `main` before this change. Every other step passes. Merged to `main` on the user's instruction; another agent is fixing that test.
 
 ## Verification
 
@@ -119,13 +119,14 @@ Wayland display unset and the vault copied to scratch):
   right after opening a calendar now lets the entrance land.
 - 2026-12-16 agent: visual check under Xephyr as in Verification; repaint log removed
   afterwards; `cargo fmt` clean.
+- 2026-12-16 agent: the user asked for the change on `main` with the M39-002 test left
+  red for another agent. Fast-forwarded `main`, then pushed `origin main`.
 
 ## Result
 
-Blocked on the gate, not on the work. The branch `task/M50-001-tab-rail-motion` holds
-the complete change; it is not merged into `main`, because the gate's tests step is red
-on the M39-002 test, which `main` also fails here. Decide whether to fix M39-002 first or
-merge on top of that known red test; the merge and push are one `--ff-only` away.
+Shipped and merged to `main` (fast-forward) on the user's instruction. The gate's tests
+step is red on the M39-002 test, which fails the same way on `main` before this change;
+another agent is fixing it. Every other `check.sh` step passes.
 
 What the change does. Tabs and the split pane now move on the app's one figure:
 
