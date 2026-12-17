@@ -958,6 +958,7 @@ fn editor_subscriptions(
                     pointer: true,
                     ..
                 } => {
+                    shell.focus_pane_of(editor);
                     let target = math_form::MathTarget::Edit {
                         range: range.clone(),
                         source: source.to_string(),

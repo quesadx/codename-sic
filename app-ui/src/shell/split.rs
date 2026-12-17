@@ -461,6 +461,23 @@ impl Shell {
         }
     }
 
+    /// Focus the pane showing `editor`. An editor event (right-click row, formula
+    /// click) can come from the pane that did not take the press, e.g. a
+    /// right-click, and focused-pane actions would otherwise hit the other note.
+    pub(super) fn focus_pane_of(&mut self, editor: &Entity<EditorState>) {
+        let Some(split) = self.split else {
+            return;
+        };
+        let in_split = matches!(
+            self.note(split.tab).map(|note| &note.body),
+            Some(NoteBody::Loaded { editor: e, .. }) if e == editor
+        );
+        if self.split_focused != in_split {
+            self.split_focused = in_split;
+            self.sync_selection();
+        }
+    }
+
     /// Mark the split focused when a press lands in it, without stealing the click.
     pub(super) fn focus_split_on_press(
         &mut self,
