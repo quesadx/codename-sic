@@ -2722,11 +2722,7 @@ fn shape_for(
 ) -> ShapedDoc {
     let sf = window.scale_factor();
     let scan = editor.scan_data();
-    let cacheable = editor.block_chip.is_none()
-        && editor.embed_view.is_none()
-        && editor.block_mermaid.is_none()
-        && editor.code_highlight.is_none()
-        && editor.editing_block.is_none()
+    let cacheable = editor.editing_block.is_none()
         && editor.image_resize.is_none()
         && editor.table_col_resize.is_none()
         && editor.line_starts().len() >= DOC_CACHE_MIN_ROWS;
@@ -2810,6 +2806,50 @@ fn shape_with(
         (None, Some(f)) => Some(Box::new(move |src: &str| f(src))),
         _ => None,
     };
+    let rec_chip: Option<BlockChipFn> = editor.block_chip.clone().map(|f| -> BlockChipFn {
+        let log = log.cloned();
+        Box::new(move |src: &str| {
+            let r = f(src);
+            if let Some(log) = &log {
+                log.borrow_mut().push(Probe::Chip(src.to_owned(), r.clone()));
+            }
+            r
+        })
+    });
+    let rec_embed: Option<EmbedViewFn> = editor.embed_view.clone().map(|f| -> EmbedViewFn {
+        let log = log.cloned();
+        Box::new(move |src: &str| {
+            let r = f(src);
+            if let Some(log) = &log {
+                let id = r.as_ref().map(|(view, h)| (view.entity_id(), *h));
+                log.borrow_mut().push(Probe::Embed(src.to_owned(), id));
+            }
+            r
+        })
+    });
+    let rec_mermaid: Option<BlockMermaidFn> =
+        editor.block_mermaid.clone().map(|f| -> BlockMermaidFn {
+            let log = log.cloned();
+            Box::new(move |src: &str| {
+                let r = f(src);
+                if let Some(log) = &log {
+                    log.borrow_mut().push(Probe::Mermaid(src.to_owned(), r.clone()));
+                }
+                r
+            })
+        });
+    let rec_highlight: Option<CodeHighlightFn> =
+        editor.code_highlight.clone().map(|f| -> CodeHighlightFn {
+            let log = log.cloned();
+            Box::new(move |lang: &str, block: &str| {
+                let r = f(lang, block);
+                if let Some(log) = &log {
+                    log.borrow_mut()
+                        .push(Probe::Highlight(lang.to_owned(), block.to_owned(), r.clone()));
+                }
+                r
+            })
+        });
     let rec_math: Option<BlockMathFn> = match (log, editor.block_math.clone()) {
         (Some(log), Some(f)) => {
             let log = log.clone();
@@ -2835,11 +2875,11 @@ fn shape_with(
         wrap_width,
         caret_row,
         rec_image.as_ref(),
-        editor.block_chip.as_ref(),
-        editor.embed_view.as_ref(),
-        editor.block_mermaid.as_ref(),
+        rec_chip.as_ref(),
+        rec_embed.as_ref(),
+        rec_mermaid.as_ref(),
         rec_math.as_ref(),
-        editor.code_highlight.as_ref(),
+        rec_highlight.as_ref(),
         editor.tab_indent,
         editor.block_math_em,
         editor.editing_block.as_ref().map(|eb| {
@@ -2917,7 +2957,7 @@ fn shape_document(
     // height 0 like a folded callout's body.
     folded_headings: &std::collections::HashSet<String>,
 ) -> ShapedDoc {
-    let lines: Vec<&str> = content.split('\n').collect();
+    let lines = lines_from_starts(content, &scan.starts);
     let mut out = ShapedDoc::with_capacity(lines.len());
     // Ordered items paint their computed CommonMark position, not their
     // literal source digits (the reader renumbers the same way).
@@ -3082,7 +3122,7 @@ fn shape_document(
     // Per-row content-key memo, valid for this (scan generation, epoch).
     let row_keys_epoch = {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let mut h = crate::FastHasher::default();
         scan.generation.hash(&mut h);
         run_epoch.hash(&mut h);
         Some(h.finish())
@@ -3099,7 +3139,7 @@ fn shape_document(
     let region_cols: std::rc::Rc<Vec<Vec<Pixels>>> = {
         let cols_key = {
             use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let mut h = crate::FastHasher::default();
             // The scan generation covers every table byte and the `cols=`
             // attr — no need to rehash the table text per frame.
             scan.generation.hash(&mut h);
@@ -3779,7 +3819,7 @@ fn shape_document(
                     Some(k) => k,
                     None => {
                         use std::hash::{Hash, Hasher};
-                        let mut h = std::collections::hash_map::DefaultHasher::new();
+                        let mut h = crate::FastHasher::default();
                         line.hash(&mut h);
                         line_base.a.to_bits().hash(&mut h);
                         line_base.h.to_bits().hash(&mut h);
@@ -3805,7 +3845,7 @@ fn shape_document(
             };
             let key = {
                 use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
+                let mut h = crate::FastHasher::default();
                 ckey.hash(&mut h);
                 caret_col.hash(&mut h);
                 reveal_prefix.hash(&mut h);
@@ -3830,7 +3870,7 @@ fn shape_document(
                 && !collapse_marker)
                 .then(|| {
                     use std::hash::{Hash, Hasher};
-                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    let mut h = crate::FastHasher::default();
                     key.hash(&mut h);
                     f32::from(fs).to_bits().hash(&mut h);
                     line_wrap_plain
@@ -4015,7 +4055,7 @@ fn shape_document(
                     Some(t) => {
                         let row_key = {
                             use std::hash::{Hash, Hasher};
-                            let mut h = std::collections::hash_map::DefaultHasher::new();
+                            let mut h = crate::FastHasher::default();
                             line.hash(&mut h);
                             for w in &t.col_widths {
                                 f32::from(*w).to_bits().hash(&mut h);

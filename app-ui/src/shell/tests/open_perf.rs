@@ -136,3 +136,68 @@ fn open_note_memory(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Cost of the frame after one typed character in the middle of a note, by note size.
+/// `cargo test --release -p app-ui --lib typing_frame_cost -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn typing_frame_cost(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let sizes: Vec<usize> = std::env::var("KSIC_BENCH_SIZES")
+        .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_else(|_| vec![2_000, 20_000, 200_000, 1_000_000]);
+    for &size in &sizes {
+        write(&temp.path().join(format!("n{size}.md")), &markdown(size));
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    for &size in &sizes {
+        let path = format!("n{size}.md");
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_note(path.clone(), OpenMode::NewTab, window, cx);
+            });
+        })
+        .expect("open");
+        cx.run_until_parked();
+        let editor = cx.update(|cx| active_editor(shell.read(cx)));
+        let mut times = Vec::new();
+        cx.update_window(handle, |_, window, cx| {
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+            for _ in 0..11 {
+                // The whole keystroke: the edit and the events it sets off (word count,
+                // dirty flag), then the frame. One character in the middle of the note, at
+                // a line end so the edit stays in prose.
+                let t = Instant::now();
+                editor.update(cx, |state, cx| {
+                    let mut at = state.text().len() / 2;
+                    while !state.text().is_char_boundary(at) || state.text().as_bytes()[at] != b'\n'
+                    {
+                        at += 1;
+                    }
+                    state.replace_range(at..at, "x", cx);
+                });
+                window.render_frame(cx);
+                times.push(t.elapsed());
+            }
+        })
+        .expect("type");
+        times.remove(0);
+        times.sort();
+        println!(
+            "{size:>8} B: keystroke (edit + frame) {:?}",
+            times[times.len() / 2]
+        );
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                if let Some(index) = shell.tab_index(&path) {
+                    shell.remove_tab(index, window, cx);
+                }
+            });
+        })
+        .expect("close");
+        cx.run_until_parked();
+    }
+}

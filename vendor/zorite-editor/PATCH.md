@@ -64,12 +64,20 @@ https://github.com/packetThrower/zorite-editor
   (`src/lib.rs`: content generation, wrap width, caret row, selection, font size, scale,
   run epoch, text colour, tab indent, math em, shaping band, link hover, diagnostic style,
   folded headings) equals the last shaping's, and whose recorded image and math provider
-  calls return the same results, reuses it. Documents under 400 rows, with a chip, embed,
-  mermaid or code-highlight provider, a resize drag or a block edit, or with a
-  right-to-left row opt out. `src/lib.rs`: `ShapeCaches::doc` (cleared by
+  calls (image, math, chip, embed, mermaid, code highlight) return the same results, reuses it.
+  Documents under 400 rows, a resize drag or a block edit, or a right-to-left row opt out. `src/lib.rs`: `ShapeCaches::doc` (cleared by
   `set_diagnostics`, `set_markdown_style`, `restyle_hovered_link` and every provider
   setter), `ShapedDoc::wrapped` and `EditorState::wrapped` become `Rc<Vec<WrappedLine>>`
   (`WrappedLine` is not `Clone`), `PackedDoc` keeps the per-row slots sparsely, and
   `EditorState::shape_reuse_count()` is public for tests and probes. The block image and
   math providers are stored as `Rc` so a frame can wrap them with a recorder. Re-apply
   with the other deltas on a zorite bump.
+- **Typing path (M52-003).** `src/lib.rs`: `scan_data` skips the table, mermaid, math,
+  property and alert-fold passes unless the note contains their trigger text (`|`,
+  `mermaid`, `$$`, `::`, `[!`; each pass's output requires it), `line_starts` uses
+  `match_indices` (memchr) instead of a byte filter, `ScanData::starts` and
+  `lines_from_starts` replace the two `split('\n')` passes over the whole text, and
+  `FastHasher` (fixed-key multiply-rotate with an avalanche) replaces `DefaultHasher` and
+  SipHash in the per-row cache keys and the three `u64`-keyed maps. `src/element.rs`:
+  `shape_document` builds its lines from `scan.starts`; the hasher swap touches every
+  `DefaultHasher::new()` site. Re-apply with the other deltas on a zorite bump.

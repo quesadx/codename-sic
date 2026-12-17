@@ -22,6 +22,57 @@ the README's Performance table too.
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
 
+## Run 13 - 2026-12-17 (task M52-003): the typing path, and every provider replayed
+
+Same host and build as Run 12. New ignored probe `typing_frame_cost` times a whole keystroke
+(one character inserted in the middle of the note, the events it sets off, then the frame):
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  nix develop -c cargo test --release -p app-ui --lib typing_frame_cost -- --ignored --nocapture --test-threads=1
+```
+
+| Note | Keystroke before | after |
+|---:|---:|---:|
+| 2 KB | 1.05 ms | 1.01 ms (noise) |
+| 20 KB | 1.82 ms | 1.57 ms (-14%) |
+| 200 KB | 9.9 ms | 7.9 ms (-20%) |
+| 1 MB | 47.2 ms | 35.1 ms (-26%) |
+
+Medians of two invocations each; before/after run back to back. Where a 1 MB keystroke went
+(timing marks): structural scan 8.3 ms, shaping 23.6 ms, packing the cache 1.7 ms, the rest
+(layout, paint, shell) about 12 ms. Applied:
+
+- **Scan skips passes that cannot match.** Table, mermaid, math, property and alert-fold scans
+  run only when the note contains their trigger text; 8.3 -> 1.5 ms. Each pass's output
+  requires the trigger (checked against the source of every pass), and each also did its own
+  split of the whole text.
+- **One line table.** `line_starts` uses memchr (it was a byte filter) and both the scan and the
+  shaper build their lines from it instead of two more `split('\n')` passes.
+- **A fast hasher** for the per-row cache keys and the `u64`-keyed maps (SipHash was 8% of the
+  instructions). Not DoS-resistant, which keys built from the user's own text do not need; the
+  run cache still compares the stored text on a hit.
+- **Word count** in one pass instead of two, and `note_changed` marks the generation counted so
+  the next frame does not repeat the scan. The probe does not show this one (the work is a few
+  ms at 1 MB, inside the noise of the 35 ms); the callgrind total fell with it. A unit test
+  checks the count equals `split_whitespace().count()` on Unicode spaces.
+- **Open also gets faster** (same probe as Run 12): 1 MB load + editor 85 -> 65 ms, first frame
+  46 -> 41 ms; steady frames unchanged. Callgrind of the typing probe: 6,654 M -> 4,394 M
+  instructions (-34%).
+- **Every provider is replayed** in the shaping cache, not only image and math: chip, embed
+  (by view identity and height), mermaid and code highlight (re-run, so a note with a slow
+  highlighter gains nothing from the cache; ksic installs none). A test covers chip and highlight.
+
+Memory: a 1 MB open is +52,204 KiB, 1 MiB (+2%) above Run 12's +51,144; 200 KB is unchanged
+(+10,584 against +10,604 KiB).
+
+Not done, and why: the shaping loop still visits every row (about 0.3 us each, 20+ ms at 1 MB).
+Making typing touch only the edited row needs row-level reuse across edits, and a row's
+result depends on context (fences, lists, tables, alert runs); an edit that changes that
+context would need to be detected exactly. Rejected as too risky for this task. Code and
+list rows are also never band-skipped, which the fixture (a third of its rows) overstates for
+ordinary prose.
+
 ## Run 12 - 2026-12-17 (task M52-002): reuse a note's shaping across frames
 
 Same host, fixture, profile and probe as Run 10 (release, LTO off, 16 codegen units, headless

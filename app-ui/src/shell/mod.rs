@@ -879,11 +879,16 @@ struct WordCount {
 }
 
 impl WordCount {
+    /// One pass for both counts (two passes cost 5 ms on a 1 MB note, per keystroke).
     fn new(text: &str) -> Self {
-        Self {
-            count: text.split_whitespace().count(),
-            chars: text.chars().count(),
+        let (mut count, mut chars, mut in_word) = (0, 0, false);
+        for c in text.chars() {
+            chars += 1;
+            let space = c.is_whitespace();
+            count += usize::from(!space && !in_word);
+            in_word = !space;
         }
+        Self { count, chars }
     }
 
     fn count(&self) -> usize {
@@ -1157,6 +1162,27 @@ impl SavedText {
     fn key(&self) -> (usize, usize) {
         let head = self.hash.as_bytes()[..8].try_into().unwrap_or([0; 8]);
         (self.len, u64::from_le_bytes(head) as usize)
+    }
+}
+
+#[cfg(test)]
+mod word_count_tests {
+    use super::WordCount;
+
+    #[test]
+    fn counts_like_split_whitespace() {
+        for text in [
+            "",
+            "one",
+            "  two  words\n",
+            "tab\tsep\u{a0}nbsp\u{2003}em\u{3000}ideo",
+            "línea con acentos y ñ\r\nsegunda línea",
+            "emoji 🙂 here",
+        ] {
+            let counted = WordCount::new(text);
+            assert_eq!(counted.count, text.split_whitespace().count(), "{text:?}");
+            assert_eq!(counted.chars, text.chars().count(), "{text:?}");
+        }
     }
 }
 
@@ -1701,9 +1727,13 @@ impl Shell {
         if let Some(note) = self.tab_for_editor(editor) {
             note.reveal_caret = true;
             if let NoteBody::Loaded { saved, editor, .. } = &note.body {
-                let text = editor.read(cx).text();
+                let editor = editor.read(cx);
+                let text = editor.text();
                 note.dirty = !saved.matches(text);
                 note.words = WordCount::new(text);
+                // The next frame's `refresh_word_counts` would redo both scans for this edit.
+                let (len, head) = saved.key();
+                note.counted = Some((editor.content_generation(), len, head));
             }
         }
     }

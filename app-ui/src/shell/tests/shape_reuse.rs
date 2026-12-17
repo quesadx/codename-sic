@@ -9,7 +9,7 @@ fn note_text() -> String {
     for i in 0..1_200 {
         text.push_str(&format!("line {i}\n"));
         if i == 600 {
-            text.push_str("\n![](pic.png)\n\n");
+            text.push_str("\n![](pic.png)\n\n```rust\nlet x = 1;\n```\n");
         }
     }
     text
@@ -111,4 +111,55 @@ fn an_image_that_changes_between_frames_is_shaped_again(cx: &mut TestAppContext)
     );
     frames(cx, handle, 2);
     assert!(reuse(cx, &shell) > before);
+}
+
+#[gpui_kit::test]
+fn a_chip_or_highlight_that_changes_between_frames_is_shaped_again(cx: &mut TestAppContext) {
+    let (handle, shell, _temp) = open_large(cx);
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+    let label = std::rc::Rc::new(std::cell::Cell::new(false));
+    let colour = std::rc::Rc::new(std::cell::Cell::new(0.0_f32));
+    cx.update_window(handle, |_, _, cx| {
+        let (label, colour) = (label.clone(), colour.clone());
+        editor.update(cx, |state, _| {
+            state.set_block_chip_provider(move |_| label.get().then(|| "Slides".into()));
+            state.set_code_highlighter(move |_, _| {
+                vec![(
+                    0..3,
+                    gpui_kit::HighlightStyle {
+                        color: Some(gpui_kit::hsla(colour.get(), 1.0, 0.5, 1.0)),
+                        ..Default::default()
+                    },
+                )]
+            });
+        });
+    })
+    .expect("providers");
+    frames(cx, handle, 3);
+    let settled = reuse(cx, &shell);
+    frames(cx, handle, 2);
+    assert!(
+        reuse(cx, &shell) > settled,
+        "unchanged providers are reused"
+    );
+
+    label.set(true);
+    let before = reuse(cx, &shell);
+    frames(cx, handle, 1);
+    assert_eq!(
+        reuse(cx, &shell),
+        before,
+        "a chip label that appears must be shaped again"
+    );
+    frames(cx, handle, 2);
+    let before = reuse(cx, &shell);
+    assert!(before > settled);
+
+    colour.set(0.5);
+    frames(cx, handle, 1);
+    assert_eq!(
+        reuse(cx, &shell),
+        before,
+        "a new highlight must be shaped again"
+    );
 }

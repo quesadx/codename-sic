@@ -981,16 +981,16 @@ pub struct EditorState {
     block_image: Option<std::rc::Rc<dyn Fn(&str) -> Option<Arc<RenderImage>>>>,
     /// Classifies an `![](src)` as a file chip (e.g. a PDF) + its label; set by
     /// the host via [`Self::set_block_chip_provider`].
-    block_chip: Option<BlockChipFn>,
-    embed_view: Option<EmbedViewFn>,
+    block_chip: Option<std::rc::Rc<dyn Fn(&str) -> Option<SharedString>>>,
+    embed_view: Option<std::rc::Rc<dyn Fn(&str) -> Option<(gpui::AnyView, Pixels)>>>,
     /// Resolves a ` ```mermaid ` block's source to a rendered diagram; set by the
     /// host via [`Self::set_block_mermaid_provider`].
-    block_mermaid: Option<BlockMermaidFn>,
+    block_mermaid: Option<std::rc::Rc<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>>,
     /// Resolves a `$$…$$` block's LaTeX to a typeset equation; set by the host via
     /// [`Self::set_block_math_provider`].
     block_math: Option<std::rc::Rc<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>>,
     /// Fenced-code syntax highlighter, see [`CodeHighlightFn`].
-    code_highlight: Option<CodeHighlightFn>,
+    code_highlight: Option<std::rc::Rc<dyn Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)>>>,
     /// Host auto-replace hook, see [`Self::set_auto_replace`].
     auto_replace: Option<AutoReplaceFn>,
     /// What the most recent keystroke edit replaced (the selected text), for
@@ -1490,7 +1490,7 @@ impl EditorState {
         &mut self,
         provider: impl Fn(&str) -> Option<SharedString> + 'static,
     ) {
-        self.block_chip = Some(Box::new(provider));
+        self.block_chip = Some(std::rc::Rc::new(provider));
         *self.shape_caches.doc.borrow_mut() = None;
     }
 
@@ -1502,7 +1502,7 @@ impl EditorState {
         &mut self,
         provider: impl Fn(&str) -> Option<(gpui::AnyView, Pixels)> + 'static,
     ) {
-        self.embed_view = Some(Box::new(provider));
+        self.embed_view = Some(std::rc::Rc::new(provider));
         *self.shape_caches.doc.borrow_mut() = None;
     }
 
@@ -1516,7 +1516,7 @@ impl EditorState {
         &mut self,
         provider: impl Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)> + 'static,
     ) {
-        self.block_mermaid = Some(Box::new(provider));
+        self.block_mermaid = Some(std::rc::Rc::new(provider));
         *self.shape_caches.doc.borrow_mut() = None;
     }
 
@@ -1576,7 +1576,7 @@ impl EditorState {
         &mut self,
         f: impl Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
     ) {
-        self.code_highlight = Some(Box::new(f));
+        self.code_highlight = Some(std::rc::Rc::new(f));
         *self.shape_caches.doc.borrow_mut() = None;
     }
 
@@ -1952,7 +1952,8 @@ impl EditorState {
         {
             return data.clone();
         }
-        let lines: Vec<&str> = self.content.split('\n').collect();
+        let starts = self.line_starts();
+        let lines = lines_from_starts(&self.content, &starts);
         let mut fence_odd = Vec::with_capacity(lines.len());
         let mut odd = false;
         for l in &lines {
@@ -1963,12 +1964,37 @@ impl EditorState {
         }
         let data = std::rc::Rc::new(ScanData {
             generation: self.content_gen,
+            starts,
             ordered: markdown_syntax::ordered_numbers(&lines),
-            tables: markdown_syntax::table_regions(&self.content),
-            mermaid: markdown_syntax::mermaid_blocks(&self.content),
-            math: markdown_syntax::math_regions(&self.content),
-            props: markdown_syntax::property_regions(&self.content),
-            alert_folds: markdown_syntax::alert_fold_regions(&self.content),
+            // ksic patch: each scan can only find something when its trigger text is in the
+            // note (a table row starts with `|`, a math region has `$$`, a property has
+            // `::`, an alert marker `[!`, a mermaid block the word), so a note without it
+            // skips the pass and its own split of the whole text (8 ms per keystroke at 1 MB).
+            tables: if self.content.contains('|') {
+                markdown_syntax::table_regions(&self.content)
+            } else {
+                Vec::new()
+            },
+            mermaid: if self.content.contains("mermaid") {
+                markdown_syntax::mermaid_blocks(&self.content)
+            } else {
+                Vec::new()
+            },
+            math: if self.content.contains("$$") {
+                markdown_syntax::math_regions(&self.content)
+            } else {
+                Vec::new()
+            },
+            props: if self.content.contains("::") {
+                markdown_syntax::property_regions(&self.content)
+            } else {
+                Vec::new()
+            },
+            alert_folds: if self.content.contains("[!") {
+                markdown_syntax::alert_fold_regions(&self.content)
+            } else {
+                Vec::new()
+            },
             fence_odd,
         });
         *self.scan_cache.borrow_mut() = Some((self.content_gen, data.clone()));
@@ -5009,14 +5035,9 @@ impl EditorState {
         {
             return starts.clone();
         }
+        // `match_indices` searches with memchr; the byte-by-byte filter was 5 ms per MB.
         let starts: std::rc::Rc<[usize]> = std::iter::once(0)
-            .chain(
-                self.content
-                    .bytes()
-                    .enumerate()
-                    .filter(|&(_, b)| b == b'\n')
-                    .map(|(i, _)| i + 1),
-            )
+            .chain(self.content.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         *self.line_starts_cache.borrow_mut() = Some((self.content_gen, starts.clone()));
         starts
@@ -7629,13 +7650,13 @@ type RegionCols = Option<(u64, std::rc::Rc<Vec<Vec<Pixels>>>)>;
 /// - `cell_rows`: per table row, how many wrap rows its tallest cell needs.
 #[derive(Default)]
 struct ShapeCaches {
-    line_runs: std::cell::RefCell<std::collections::HashMap<u64, CachedLineRuns>>,
+    line_runs: std::cell::RefCell<std::collections::HashMap<u64, CachedLineRuns, FastBuild>>,
     region_cols: std::cell::RefCell<RegionCols>,
-    cell_rows: std::cell::RefCell<std::collections::HashMap<u64, usize>>,
+    cell_rows: std::cell::RefCell<std::collections::HashMap<u64, usize, FastBuild>>,
     /// Per-line (row height, wrap rows), keyed by the line-run key ⊕ font
     /// size ⊕ wrap width — the shaping window's exact heights for skipped
     /// offscreen lines.
-    line_heights: std::cell::RefCell<std::collections::HashMap<u64, (Pixels, usize)>>,
+    line_heights: std::cell::RefCell<std::collections::HashMap<u64, (Pixels, usize), FastBuild>>,
     /// Per-row CONTENT-part run keys (line bytes + line_base + diags + epoch),
     /// valid for one (scan generation, epoch) pair — so a steady-state frame
     /// hashes three u64s per line instead of every line's bytes. Diagnostics
@@ -7675,6 +7696,11 @@ struct DocKey {
 enum Probe {
     Image(String, Option<Arc<RenderImage>>),
     Math(String, Option<(Arc<RenderImage>, f32, f32)>),
+    Mermaid(String, Option<(Arc<RenderImage>, f32, f32)>),
+    Chip(String, Option<SharedString>),
+    Embed(String, Option<(gpui::EntityId, Pixels)>),
+    /// Language, block text, tokens.
+    Highlight(String, String, Vec<(Range<usize>, HighlightStyle)>),
 }
 
 impl Probe {
@@ -7690,13 +7716,43 @@ impl Probe {
             }
             Probe::Math(latex, was) => {
                 let now = editor.block_math.as_ref().and_then(|f| f(latex));
-                match (was, now) {
-                    (None, None) => true,
-                    (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2,
-                    _ => false,
-                }
+                same_raster(was, &now)
+            }
+            Probe::Mermaid(src, was) => {
+                let now = editor.block_mermaid.as_ref().and_then(|f| f(src));
+                same_raster(was, &now)
+            }
+            Probe::Chip(src, was) => {
+                *was == editor.block_chip.as_ref().and_then(|f| f(src))
+            }
+            Probe::Embed(src, was) => {
+                let now = editor
+                    .embed_view
+                    .as_ref()
+                    .and_then(|f| f(src))
+                    .map(|(view, h)| (view.entity_id(), h));
+                *was == now
+            }
+            // Replaying re-runs the highlighter, which is what a frame did before the cache:
+            // a host with a slow highlighter gains nothing on notes with code blocks.
+            Probe::Highlight(lang, block, was) => {
+                editor
+                    .code_highlight
+                    .as_ref()
+                    .is_some_and(|f| f(lang, block) == *was)
             }
         }
+    }
+}
+
+fn same_raster(
+    was: &Option<(Arc<RenderImage>, f32, f32)>,
+    now: &Option<(Arc<RenderImage>, f32, f32)>,
+) -> bool {
+    match (was, now) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2,
+        _ => false,
     }
 }
 
@@ -7752,14 +7808,80 @@ impl PackedDoc {
 /// 130 rows; the cached copy is sparse, so it costs no measurable memory above this).
 const DOC_CACHE_MIN_ROWS: usize = 400;
 
+/// ksic patch: the per-row cache keys were SipHash (8% of a 1 MB note's typing frame). A
+/// fixed-key multiply-rotate hasher with a final avalanche: not DoS-resistant, which these
+/// keys (built from the user's own text, inside one process) do not need. Cache hits are
+/// still checked against the stored text where a wrong hit would paint wrongly.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FastHasher(u64);
+
+pub(crate) type FastBuild = std::hash::BuildHasherDefault<FastHasher>;
+
+impl FastHasher {
+    const K: u64 = 0x517c_c1b7_2722_0a95;
+
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl std::hash::Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(chunk);
+            self.add(u64::from_le_bytes(word));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut word = [0u8; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            // The length keeps "a" and "a\0" apart.
+            self.add(u64::from_le_bytes(word) ^ ((rest.len() as u64) << 56));
+        }
+    }
+    fn write_u8(&mut self, v: u8) {
+        self.add(u64::from(v));
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.add(u64::from(v));
+    }
+    fn write_u64(&mut self, v: u64) {
+        self.add(v);
+    }
+    fn write_usize(&mut self, v: usize) {
+        self.add(v as u64);
+    }
+    fn finish(&self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 32;
+        h = h.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^ (h >> 29)
+    }
+}
+
+/// The lines of `content` from its cached line starts: no search over the text.
+fn lines_from_starts<'a>(content: &'a str, starts: &[usize]) -> Vec<&'a str> {
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            let e = starts.get(i + 1).map_or(content.len(), |&n| n - 1);
+            &content[s..e]
+        })
+        .collect()
+}
+
 /// A hash of the inputs shared by every line's run build (font + palette) —
 /// part of the per-line cache key, so a theme or font change misses cleanly.
 fn line_run_epoch(font: &Font, st: Option<&SyntaxStyle>, diag: &DiagnosticStyle) -> u64 {
     use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut h = FastHasher::default();
     font.family.hash(&mut h);
     font.weight.0.to_bits().hash(&mut h);
-    let hash_hsla = |c: Hsla, h: &mut std::collections::hash_map::DefaultHasher| {
+    let hash_hsla = |c: Hsla, h: &mut FastHasher| {
         c.h.to_bits().hash(h);
         c.s.to_bits().hash(h);
         c.l.to_bits().hash(h);
@@ -7783,10 +7905,10 @@ fn line_run_epoch(font: &Font, st: Option<&SyntaxStyle>, diag: &DiagnosticStyle)
 pub(crate) fn hash_text_style(
     color: Option<Hsla>,
     underline: Option<gpui::UnderlineStyle>,
-    h: &mut std::collections::hash_map::DefaultHasher,
+    h: &mut FastHasher,
 ) {
     use std::hash::Hash;
-    let hash_hsla = |c: Hsla, h: &mut std::collections::hash_map::DefaultHasher| {
+    let hash_hsla = |c: Hsla, h: &mut FastHasher| {
         c.h.to_bits().hash(h);
         c.s.to_bits().hash(h);
         c.l.to_bits().hash(h);
@@ -7823,6 +7945,8 @@ pub(crate) struct ScanData {
     /// The `content_gen` this scan was built for — cache keys use this
     /// instead of rehashing content.
     generation: u64,
+    /// Byte offset of each line (see [`EditorState::line_starts`]).
+    starts: std::rc::Rc<[usize]>,
     ordered: Vec<(u32, usize)>,
     tables: Vec<markdown_syntax::TableRegion>,
     mermaid: Vec<(Range<usize>, String)>,
