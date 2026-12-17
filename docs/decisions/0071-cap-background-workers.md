@@ -21,8 +21,8 @@ never fewer than 2, and `KSIC_WORKERS=<n>` overrides the cap. The delta is in
 
 - Idle `RssAnon` -0.36 MB (-3.4%), 8 fewer threads on a 12-thread host.
 - Background work (PDF page raster, indexing, file reads) runs on four threads. The PDF
-  viewer rasterises only the visible pages, closest first, so four are enough for the
-  document sizes measured in PERFORMANCE.md Run 14; a many-page burst is the case to
-  re-measure.
+  viewer rasterises only the visible pages, closest first, but a burst of many visible
+  pages (a tiny zoom on a long document) was not measured at four against twelve workers;
+  that is the case to re-measure before accepting, and `KSIC_WORKERS` restores more.
 - A `gpui-kit` bump re-applies `PATCH.md`; drop the vendor when upstream lets the embedder
   choose the worker count.
