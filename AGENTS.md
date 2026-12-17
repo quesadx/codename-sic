@@ -40,14 +40,17 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
 - Exact pins (`=x.y.z`) are deliberate: `gpui-kit` 0.13.0, the `opendal-*` 0.59.5
   crates, `calcard` 0.3.14, `libdav` 0.11.2, the keyring stores 1.0.1, the `ratex-*` 0.1.16 crates. Never run
   `cargo update` on them; upgrades are dedicated tasks with a decision record.
-- `vendor/zorite-editor/` is the pinned `zorite-editor 0.11.13` with two ksic patches:
-  the gutter drag grip is hidden and the caret blinks. Re-apply its `PATCH.md` on a
-  zorite bump; drop the vendor and the `[patch.crates-io]` entry when upstream covers both.
-- `vendor/gpui-pre-wgpu/` is `gpui-pre-wgpu 0.3.16` with one patch: a Vulkan-only wgpu
-  instance, GL only when Vulkan has no adapter (D-0050, `docs/RAM.md`). Re-apply its `PATCH.md`
+- `vendor/zorite-editor/` is the pinned `zorite-editor 0.11.13` with ksic patches (the
+  gutter grip is hidden, the caret blinks, memory and speed work for large notes; the
+  full list is in its `PATCH.md`). Re-apply `PATCH.md` on a zorite bump; drop a patch
+  and the `[patch.crates-io]` entry when upstream covers it.
+- `vendor/gpui-pre-wgpu/` is `gpui-pre-wgpu 0.3.16` with ksic patches: a Vulkan-only wgpu
+  instance (GL only when Vulkan has no adapter), one precompiled shader module, smaller
+  atlases and instance buffer (D-0050, D-0066, D-0067, D-0069, `docs/RAM.md`). Re-apply its
+  `PATCH.md` on a `gpui-kit` bump.
+- `vendor/wgpu-hal/` is `wgpu-hal 30.0.2` with ksic patches: Vulkan command buffers in
+  batches of 2, not 16 (D-0057), and 4 MB memory blocks (D-0069). Re-apply its `PATCH.md`
   on a `gpui-kit` bump.
-- `vendor/wgpu-hal/` is `wgpu-hal 30.0.2` with one patch: Vulkan command buffers in
-  batches of 2, not 16 (D-0057). Re-apply its `PATCH.md` on a `gpui-kit` bump.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
   (`scripts/check.sh` enforces both).
 - Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,

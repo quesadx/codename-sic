@@ -2707,8 +2707,8 @@ fn shape_inline_images(
 /// a 1 MB note's 31 ms frame. ksic patch.
 ///
 /// Reuse needs equal [`DocKey`] values and every recorded provider call to return what it did
-/// (image and math only; any other provider, a resize drag or a block edit opts out, as does a
-/// short document). Setters that change inputs not in the key clear the cache.
+/// (every provider is recorded; a resize drag, a block edit, a right-to-left row or a short
+/// document opts out). Setters that change inputs not in the key clear the cache.
 #[allow(clippy::too_many_arguments)]
 fn shape_for(
     editor: &EditorState,
@@ -2778,7 +2778,7 @@ fn shape_for(
     shaped
 }
 
-/// The shaping call itself; with a `log`, the image and math providers record each call.
+/// The shaping call itself; with a `log`, every provider records each call.
 #[allow(clippy::too_many_arguments)]
 fn shape_with(
     editor: &EditorState,
