@@ -24,7 +24,7 @@ modules:
       - install -Dm755 target/release/app-ui /app/bin/ksic
       - sed -e 's/^Icon=.*/Icon=io.github.quesadx.ksic/' -e '$a StartupWMClass=ksic' resources/ksic.desktop > io.github.quesadx.ksic.desktop
       - install -Dm644 io.github.quesadx.ksic.desktop /app/share/applications/io.github.quesadx.ksic.desktop
-      - install -Dm644 resources/branding/ksic/original/vector/ksic_original.svg /app/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
+      - install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg /app/share/icons/hicolor/scalable/apps/io.github.quesadx.ksic.svg
     sources:
       - type: dir
         path: ../..

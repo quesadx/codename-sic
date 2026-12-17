@@ -74,7 +74,7 @@
 
           default = pkgs.rustPackages_1_100.rustPlatform.buildRustPackage {
             pname = "ksic";
-            version = "0.1.0-preview";
+            version = "0.1.1-preview";
             src = ./.;
             cargoLock.lockFile = ./Cargo.lock;
             cargoBuildFlags = [ "--package" "app-ui" ];
@@ -94,7 +94,7 @@
             postInstall = ''
               mv $out/bin/app-ui $out/bin/ksic
               install -Dm644 resources/ksic.desktop $out/share/applications/ksic.desktop
-              install -Dm644 resources/branding/ksic/original/vector/ksic_original.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
+              install -Dm644 resources/branding/ksic/app/vector/ksic_app.svg $out/share/icons/hicolor/scalable/apps/ksic.svg
 
               # One glibc malloc arena: per-thread arenas each kept a peak copy of
               # background loads (D-0056).

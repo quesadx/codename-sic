@@ -1,3 +1,12 @@
+# Release note — 0.1.1-preview
+
+- Fast PDF viewer: pages stream in and hidden tabs release their caches.
+- Split view, tab drag between panes and torn-off windows; smoother tab drops.
+- The rail's Notes cell follows the front tab, not the sidebar.
+- Fix: concurrent first opens of a vault no longer race the index's WAL switch.
+
+Same install and caveats as 0.1.0-preview below.
+
 # Release note — 0.1.0-preview
 
 First public preview of ksic: Markdown notes, a plain `.ics` calendar, drawings and the
