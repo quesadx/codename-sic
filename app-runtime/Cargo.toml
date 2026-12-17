@@ -9,7 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-app-core = { version = "=0.1.1-preview", path = "../app-core" }
+app-core = { version = "=0.1.2-preview", path = "../app-core" }
 blake3 = "1"
 dirs = "6"
 ignore = "0.4"
