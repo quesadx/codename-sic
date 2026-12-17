@@ -49,8 +49,12 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
   atlases and instance buffer (D-0050, D-0066, D-0067, D-0069, `docs/RAM.md`). Re-apply its
   `PATCH.md` on a `gpui-kit` bump.
 - `vendor/wgpu-hal/` is `wgpu-hal 30.0.2` with ksic patches: Vulkan command buffers in
-  batches of 2, not 16 (D-0057), and 4 MB memory blocks (D-0069). Re-apply its `PATCH.md`
-  on a `gpui-kit` bump.
+  batches of 1, not 16 (D-0057, M53-001), and 4 MB memory blocks (D-0069). Re-apply its
+  `PATCH.md` on a `gpui-kit` bump.
+- `vendor/gpui-pre-linux/` is `gpui-pre-linux 0.3.16` with one patch: at most four
+  background worker threads (D-0071, proposed). Re-apply its `PATCH.md` on a `gpui-kit` bump.
+- The desktop binary links at a fixed address (`app-ui/build.rs`, D-0070, proposed);
+  `KSIC_PIE=1` at build time restores a position-independent link.
 - Rustls with `ring` only. `openssl-sys` and `aws-lc-sys` must not appear in `cargo tree`
   (`scripts/check.sh` enforces both).
 - Permissive licences only (Apache-2.0, MIT, ISC, BSD, 0BSD, CC0, Unicode, OFL,

@@ -111,7 +111,11 @@ mod tests {
         assert_eq!(idle.as_mut().poll(&mut cx), Poll::Pending);
         tx.send();
         tx.send();
-        assert_eq!(counter.0.load(Ordering::SeqCst), 1, "the second send has no one to wake");
+        assert_eq!(
+            counter.0.load(Ordering::SeqCst),
+            1,
+            "the second send has no one to wake"
+        );
         assert_eq!(idle.as_mut().poll(&mut cx), Poll::Ready(true));
 
         // Two sends before a wait collapse into one.

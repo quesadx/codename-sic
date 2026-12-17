@@ -165,9 +165,9 @@ through WebGPU, falling back to WebGL2. Stable Rust 1.100 builds it because the 
   `zorite-editor =0.11.13`, `calcard =0.3.14`, `libdav =0.11.2`, `opendal-* =0.59.5`,
   keyring stores `=1.0.1`. GPUI has no current official crates.io release, so ksic
   rides Longbridge's `gpui-pre` snapshots; upgrades are dedicated tasks (D-0003, D-0035).
-- `vendor/zorite-editor/`, `vendor/gpui-pre-wgpu/` and `vendor/wgpu-hal/` carry small
-  ksic patches, each with a `PATCH.md` to re-apply on a bump (D-0044, D-0050, D-0057,
-  D-0060).
+- `vendor/zorite-editor/`, `vendor/gpui-pre-wgpu/`, `vendor/wgpu-hal/` and
+  `vendor/gpui-pre-linux/` carry small ksic patches, each with a `PATCH.md` to re-apply on
+  a bump (D-0044, D-0050, D-0057, D-0060, D-0071).
 - `ratex-*` `=0.1.16` typeset math (D-0060); they bump together, as one task.
 - `hayro =0.10.0` rasterises PDF pages in-process, pure Rust with no GPU or native
   library (D-0068); it is exact-pinned and bumps as its own task.
