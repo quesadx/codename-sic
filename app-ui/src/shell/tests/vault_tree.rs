@@ -175,17 +175,17 @@ fn the_notes_tree_renders_only_the_rows_in_view(cx: &mut TestAppContext) {
 fn unsupported_file_opens_a_tab_with_an_unsupported_message(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");
-    write(&temp.path().join("report.pdf"), "pdf");
+    write(&temp.path().join("report.bin"), "pdf");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert_eq!(
-            window.find("file-report.pdf").label(),
-            Some("report.pdf, file")
+            window.find("file-report.bin").label(),
+            Some("report.bin, file")
         );
-        window.click("file-report.pdf", cx);
+        window.click("file-report.bin", cx);
     })
     .expect("open an unsupported file");
     cx.run_until_parked();
@@ -200,14 +200,14 @@ fn unsupported_file_opens_a_tab_with_an_unsupported_message(cx: &mut TestAppCont
     .expect("show the unsupported message");
     assert_eq!(
         cx.update(|cx| shell.read(cx).selected_file().map(str::to_owned)),
-        Some("report.pdf".to_owned())
+        Some("report.bin".to_owned())
     );
     assert_eq!(
         Workspace::load(temp.path()).tabs,
         [
             TabEntry::note("alpha.md"),
             TabEntry::View(ViewEntry::File {
-                path: "report.pdf".to_owned()
+                path: "report.bin".to_owned()
             }),
         ]
     );
@@ -224,7 +224,7 @@ fn unsupported_file_opens_a_tab_with_an_unsupported_message(cx: &mut TestAppCont
     .expect("restore the unsupported file tab");
     assert_eq!(
         cx.update(|cx| restored.read(cx).selected_file().map(str::to_owned)),
-        Some("report.pdf".to_owned())
+        Some("report.bin".to_owned())
     );
 
     cx.update_window(handle, |_, window, cx| {

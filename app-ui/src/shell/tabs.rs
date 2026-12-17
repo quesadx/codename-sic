@@ -218,6 +218,9 @@ impl Shell {
             return None;
         }
         let tab = self.tabs.remove(index);
+        if let Tab::File(path) = &tab {
+            self.pdf.close(path);
+        }
         let shift = |pointer: &mut Option<usize>| {
             *pointer = match *pointer {
                 Some(at) if at == index => None,
@@ -369,6 +372,11 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         self.select_tab(index);
+        if let Some(path) = self.selected_file().map(str::to_owned)
+            && pdf::is_pdf(&path)
+        {
+            self.open_pdf(&path, window, cx);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }

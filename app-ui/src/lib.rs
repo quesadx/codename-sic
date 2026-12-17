@@ -239,6 +239,11 @@ impl gpui_kit::AssetSource for AppAssets {
                 "../assets/icons/file-type.svg"
             ))));
         }
+        if path == "icons/plus.svg" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../assets/icons/plus.svg"
+            ))));
+        }
         if path == "branding/ksic-original.png" {
             // The original branded icon from
             // resources/branding/ksic/original/png, tile and all.
@@ -537,6 +542,7 @@ mod tests {
             "icons/file-spreadsheet.svg",
             "icons/file-key.svg",
             "icons/file-type.svg",
+            "icons/plus.svg",
         ] {
             assert!(
                 assets.load(path).ok().flatten().is_some(),

@@ -460,6 +460,8 @@ pub struct Shell {
     window_drag: bool,
     /// Every open tab in strip order: notes and views (D-0045).
     tabs: Vec<Tab>,
+    /// PDF viewer state keyed by vault path, and its page caches.
+    pdf: pdf::Pdfs,
     /// The tab on the content surface; any kind.
     selected: Option<usize>,
     /// The note tab you are in. It stays put while a view is selected, because
@@ -824,7 +826,7 @@ enum Tab {
     Garden(GardenView),
     /// A drawing, one tab per file.
     Drawing(DrawingTab),
-    /// A file ksic lists but cannot open, one tab per file.
+    /// A file ksic lists but cannot open, or a PDF shown in the viewer; one tab per file.
     File(String),
 }
 
@@ -1194,6 +1196,7 @@ impl Shell {
             menu_bar_open: false,
             window_drag: false,
             tabs,
+            pdf: pdf::Pdfs::default(),
             selected,
             active,
             pending_replace: None,
@@ -1650,6 +1653,7 @@ mod motion;
 mod palette;
 mod panel;
 mod panes;
+mod pdf;
 mod render;
 mod rows;
 mod sidebar;

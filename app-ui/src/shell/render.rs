@@ -18,6 +18,7 @@ impl Render for Shell {
         }
         self.reveal_caret(window, cx);
         self.settle_drawing(window, cx);
+        self.settle_pdf(window, cx);
         let title = self.title_text();
         if self.window_title != title {
             window.set_window_title(&title);
@@ -66,7 +67,18 @@ impl Render for Shell {
                     return;
                 }
                 // Home has no keys of its own; they must not move the hidden tree.
-                if this.home_selected() || this.selected_file().is_some() {
+                if this.home_selected() {
+                    return;
+                }
+                if this.selected_file().is_some() {
+                    let modifiers = event.keystroke.modifiers;
+                    if this.pdf_selected()
+                        && !modifiers.control
+                        && !modifiers.platform
+                        && !modifiers.alt
+                    {
+                        this.pdf_key(&event.keystroke.key, window, cx);
+                    }
                     return;
                 }
                 if this.drawing_selected() {

@@ -97,12 +97,23 @@ pub(super) fn smooth_wheel<E: InteractiveElement>(
     handle: &ScrollHandle,
     on: bool,
 ) -> E {
+    smooth_wheel_when(element, handle, on, |_| true)
+}
+
+/// [`smooth_wheel`] for a surface that owns some wheel events itself, such as
+/// the PDF viewer's Ctrl/Cmd+wheel zoom.
+pub(super) fn smooth_wheel_when<E: InteractiveElement>(
+    element: E,
+    handle: &ScrollHandle,
+    on: bool,
+    accepts: impl Fn(&ScrollEvent) -> bool + 'static,
+) -> E {
     if !on {
         return element;
     }
     let handle = handle.clone();
     element.on_scroll(move |event: &ScrollEvent, window, cx| {
-        if event.delta.precise() || cx.reduce_motion() {
+        if !accepts(event) || event.delta.precise() || cx.reduce_motion() {
             return;
         }
         let step = event.delta.pixel_delta(window.line_height()).y;

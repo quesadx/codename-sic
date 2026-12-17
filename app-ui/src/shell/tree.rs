@@ -2183,6 +2183,7 @@ impl Shell {
             }
         }
         self.remap_collapsed(from, to);
+        self.pdf.remap(from, to);
         self.save_workspace();
     }
 

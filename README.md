@@ -185,6 +185,7 @@ anything. Drawing screenshots are under [Screenshots](#screenshots).
 | **Notes** | Live and Source editors, reading view, `[[wikilinks]]` with backlinks and link-rewriting renames, full-text search, daily notes, tabs |
 | **Calendar** | Plain `.ics` files: month and week grids, repeats, reminders, time zones, ICS import and export. An event can link to the note it belongs to |
 | **Drawings** | Shapes, attached arrows, pen, text, layers; every drawing is a plain `.svg` any viewer shows and ksic reopens for editing; PNG and SVG export. [More](#drawings) |
+| **PDF viewer** | `.pdf` files open in a native tab: pure-Rust lazy page rendering off the UI thread, fit width, zoom, page indicator and bounded page cache; read-only |
 | **Garden** | Your vault as isometric beds of plants, arranged on a grid, graded by time of day |
 
 ## Screenshots
@@ -219,6 +220,8 @@ anything. Drawing screenshots are under [Screenshots](#screenshots).
 - Calendar: editing a single occurrence of a repeating event is not supported, and new
   events use floating local time with no time-zone picker.
 - Notes must be UTF-8; other encodings open read-only.
+- PDFs are view-only: no text selection or search, and encrypted PDFs show an error
+  instead of asking for a password.
 - No screen-reader text in the note editor, editor splits, graph view, plugins or mobile app.
 
 ## Development

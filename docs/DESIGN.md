@@ -140,7 +140,9 @@ so zoom scales the whole app.
   drawing / New folder / Rename / Move / Reveal / Move to trash, another file for Open /
   Reveal in file manager / Move to trash, and the empty list for the three create
   actions; the File menu repeats them for
-  keyboard users. Dragging a row lifts a popover-fill preview of it (square, 1px
+  keyboard users. Opening a `.pdf` file adds a file tab showing the PDF viewer (see
+  below); any other unsupported file opens a tab named for the file whose body says
+  `This file type is not supported yet.` in the primary text colour. Dragging a row lifts a popover-fill preview of it (square, 1px
   hairline) on the shared entrance figure, dims the source row to 40%, and gives a
   valid folder target the `list_active` fill with a 1px accent outline; dropping on a
   folder moves the entry inside it, dropping on a non-folder row targets that row's
@@ -149,8 +151,7 @@ so zoom scales the whole app.
   valid target and not-allowed elsewhere. Holding a drag within one row of the list's
   top or bottom edge eases the tree toward that edge. A move reuses the rename/move
   link rewrite and tab remap, and its result or refusal arrives as the bottom-right
-  notice. Opening an unsupported file adds a tab named for the file whose body
-  says `This file type is not supported yet.` in the primary text colour. Moving to trash renames the entry into `.trash/` in the vault and
+  notice. Moving to trash renames the entry into `.trash/` in the vault and
   closes its tabs; a dirty buffer refuses it. The rail's Notes cell or the View menu
   hides the sidebar, which can also move to the right edge; the choice persists.
 - Right panel: Backlinks, Outline and Events for the active note, toggled from the View menu or
@@ -179,9 +180,9 @@ so zoom scales the whole app.
   Markdown suffix, and drawings their SVG suffix, unless View > Show file extensions is
   on; the tree, Home, quick switcher, search paths, link completion and backlinks say
   the same. There is no second
-  header row under the tabs. View tabs (Home, Calendar, Garden, drawings, unsupported
-  files) sit in the same strip, named for the view or the file (unsupported files keep
-  their extension), and their close control closes the view.
+  header row under the tabs. View tabs (Home, Calendar, Garden, drawings, PDFs and other
+  unsupported files) sit in the same strip, named for the view or the file (file tabs
+  keep their extension), and their close control closes the view.
 - Editor: the buffer starts directly under the tab strip. Readable line width (View
   menu, on by default) centers note text in a 512px column with side padding; with it
   off the buffer uses the full pane width. The reading view shares the same measure,
@@ -322,6 +323,21 @@ so zoom scales the whole app.
   32px icon cell snapped to the same middle-left edge. A flush 32px bar at the bottom
   carries zoom, Fit and Export as sections divided by full-height hairlines. The
   export popover and shortcut help remain overlays.
+- PDF viewer: a `.pdf` file tab keeps the file tab name and shows a flush 32px toolbar
+  on the content fill under the tab strip, cut by a bottom hairline. At the leading edge
+  are a ghost minus icon cell (Zoom out), a centred 12px muted percentage (2.5rem wide),
+  a ghost plus icon cell (Zoom in), a full-height hairline, and the `Fit width` text
+  toggle (active at the default 100%); `Page x of n` sits at the trailing edge in 12px
+  muted metadata. Below it, pages stack vertically, centred, fit to the pane width with
+  a 24px side pad and 16px gaps; each page is a sheet with a 1px hairline border and
+  popover fill until its raster arrives. Only pages intersecting the viewport are
+  built and rasterised, in a background batch; the page area scrolls on GPUI's scroll
+  container and the shared wheel glide (View > Smooth scrolling), Ctrl/Cmd+wheel zooms
+  around the pointer, and `-`, `=` and `0` zoom out, in and back to fit width; Page
+  Up/Down, Home/End, Up/Down and Left/Right scroll. A page image at a neighbouring zoom level stays
+  on screen, scaled, until the requested level renders. Loading is `Loading PDF…`; an
+  empty document reads `No pages` with `This PDF has no pages to show.`; a bad file
+  shows the danger sentence and `Retry`.
 - Empty content states carry their next step: no note offers New note and Go to note, an
   empty calendar offers New event. The state line takes the primary text colour and its
   hint the muted one, so the state reads before the instruction. A first run with no
@@ -386,7 +402,8 @@ when the platform asks for reduced motion.
   held near the top or bottom edge advances the list at the same follow pace. View >
   Smooth scrolling (persisted in the layout file) turns smooth wheel scrolling off;
   reduced motion settles both figures immediately. The Reading view scrolls inside the
-  kit's list and does not glide.
+  kit's list and does not glide. The PDF viewer uses the shared wheel glide for pages;
+  its Ctrl/Cmd+wheel zoom and page-image arrivals are instant.
 
 ## Building UI
 
@@ -405,7 +422,7 @@ extends it instead of restating it:
 | Panes / snapped surfaces | `Shell::panel_surface` for width-animated panes; docked panels flush to the pane edge with hairlines only on open sides; widths from `scale.rs` |
 | Action results | `format::Notice` via `show_notice`/`inline_notice`; info drains the 4s bar, danger stays until the next action |
 | States | `centered_message` / `centered_hint_message` / `view_error` centred in view tabs; `empty_state_hint` / `sidebar_error` / `empty_state` top-left in narrow panes; `Role::Alert` on errors, `Role::Status` on info and confirmations |
-| Motion | `motion.rs` only (`enter`, `overlay_enter`, `width_enter`, `edge_enter`, `row_enter`, `smooth_wheel`); update the Motion section for every new animated surface |
+| Motion | `motion.rs` only (`enter`, `overlay_enter`, `width_enter`, `edge_enter`, `row_enter`, `smooth_wheel`, `smooth_wheel_when`); update the Motion section for every new animated surface |
 
 Before a new surface is done: it has loading, empty and error states that match the
 state table; every control has a role and accessible label (plus selected/expanded
@@ -450,6 +467,7 @@ anatomy is recorded here.
   | Home Today | `Loading calendar…` | `Nothing today` | message + Retry (inline) |
   | Calendar | `Loading calendar…` | the grid always draws; Day panel `Nothing on this day` | message + Retry |
   | Garden | `Loading garden…` | `No plants yet` / `Every note grows a plant here.` / New note | message + Retry |
+  | PDF viewer | `Loading PDF…` | `No pages` / `This PDF has no pages to show.` / n/a | message + Retry |
   | Sidebar tree | n/a | `No notes yet` / `Create one to start writing.` / New note, New folder | message + Retry |
   | Side panel | `Loading backlinks…`, `Loading events…` | `No backlinks`, `No headings`, `No events` + a hint | message + Retry |
 
@@ -460,8 +478,8 @@ anatomy is recorded here.
 - Lists are contiguous rows, 24px high, one line per item, truncated rather than
   wrapped. Rows carry no gaps.
 - Icons come from the Lucide set `gpui-component` bundles (plus the app's own
-  `icons/list-todo.svg` and `icons/folder-plus.svg`) at 14px; no Unicode glyphs as
-  icons.
+  `icons/list-todo.svg`, `icons/folder-plus.svg` and `icons/plus.svg`) at 14px; no
+  Unicode glyphs as icons.
 - Placeholders say what goes in a field, in sentence case with no end punctuation, and
   never repeat the field's label or show an example value that could pass for input.
   Search and pick fields name the verb and scope (`Search notes`, `Go to note`,

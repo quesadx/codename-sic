@@ -28,7 +28,7 @@ app-draw, app-calendar, app-sync: no workspace deps
 | `app-calendar` | iCalendar model, vdir store, recurrence, ICS import/export (VTODOs in a file are preserved, not shown); CalDAV behind the `caldav` feature | `calcard` (the only place `chrono` appears), `jiff` |
 | `app-draw` | Drawings: scene model, the SVG file with the scene embedded, spatial index, outline budget, hatch/arrow geometry, clipboard, hit-testing, editing state machine and undo (D-0059, D-0062). Pure Rust, no GPUI, no I/O | `serde_json`, `blake3` |
 | `app-sync` | OS keyring secrets (always on); WebDAV/Google Drive sync and OAuth behind the `remote` feature | `keyring-core` + platform stores; `opendal-*`, `reqwest` (dormant) |
-| `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `nucleo-matcher`, `notify-rust` |
+| `app-ui` | Window, shell, tabs, editors, views, palette, reminders; the `ksic` desktop binary | `gpui-kit`, `zorite-editor`, `hayro`, `nucleo-matcher`, `notify-rust` |
 | `app-web` | `wasm-bindgen` entry point: `run(base_url)` calls `app_ui::web::run`; empty off wasm | `wasm-bindgen`, `console_error_panic_hook` |
 | `app-cli` | `ksic` CLI for scripting: vault, search, secret commands | `clap` |
 
@@ -38,7 +38,8 @@ app-draw, app-calendar, app-sync: no workspace deps
 <vault>/
   **/*.md                notes (UTF-8)
   **/*.svg               drawings ksic wrote (root `data-ksic="1"`); other SVGs are plain images
-  other non-hidden files listed in the tree with a type icon; never indexed or opened
+  other non-hidden files listed in the tree with a type icon; `.pdf` files open read-only in
+  the PDF viewer, never indexed; other files stay listed but unopened
   Daily/YYYY-MM-DD.md    daily notes (setting `daily_folder`)
   Templates/             note templates ({{title}}, {{date}})
   calendar/*.ics         one event per file (vdir), optionally linked to a note; deleted events go to .trash/
@@ -83,6 +84,16 @@ index, links and sync read `notes`.
 - **Rename and move.** Renaming or moving a note or folder rewrites links that point at
   it (D-0042) and event links that follow it (D-0052). Moving from the tree's drag and
   drop reuses the same background pass; entries land in a folder or the vault root.
+- **PDF viewer.** A `.pdf` file tab (`Tab::File`) has a viewer in `app-ui/src/shell/pdf.rs`.
+  Opening reads and parses the file off the UI thread with `hayro` once per document and
+  collects page sizes; only pages intersecting the viewport are requested, in one
+  background batch at a time per document that reuses the parsed `Pdf` and shares one
+  `RenderCache` across its pages. Page images are rasterised at 1.5× scale buckets
+  (capped by page pixels/dimensions) and kept in a 64 MB / 32-page LRU keyed by page and
+  level; a stale job result is dropped by token, and a page from a nearby level paints
+  scaled while the exact level renders. Fit-width layout is virtualised to visible rows
+  plus spacers; Ctrl/Cmd+wheel zooms around the pointer and `-`/`=`/`0` zoom from the
+  keyboard (D-0068).
 - **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`
   parses and lays the LaTeX out as SVG with embedded KaTeX outlines, gpui's `resvg`
   rasterises it at 2×, and one cache keyed by source serves every editor and the form
@@ -104,7 +115,8 @@ and its visual editor), `tree.rs` and
 `sidebar.rs` (the vault tree: a uniform virtual list of notes, drawings and other
 files with drag-to-move, a shared context menu and edge autoscroll), `drawing.rs` (the drawing tab: canvas, input, autosave,
 context panel, export popover), `drawing_tiles.rs` (cached 512 px raster tiles for heavy
-boards), `welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
+boards), `pdf.rs` (the PDF viewer: lazy hayro rendering, bounded page cache, toolbar),
+`welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
 tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
 surface.
 
@@ -138,6 +150,8 @@ through WebGPU, falling back to WebGL2. Stable Rust 1.100 builds it because the 
   ksic patches, each with a `PATCH.md` to re-apply on a bump (D-0044, D-0050, D-0057,
   D-0060).
 - `ratex-*` `=0.1.16` typeset math (D-0060); they bump together, as one task.
+- `hayro =0.10.0` rasterises PDF pages in-process, pure Rust with no GPU or native
+  library (D-0068); it is exact-pinned and bumps as its own task.
 - TLS is rustls with `ring` only; `scripts/check.sh` fails if `openssl-sys` or
   `aws-lc-sys` enter the tree. Licences and advisories are enforced by `deny.toml`.
 - Remote sync (CalDAV, WebDAV, Google Drive) is dormant (D-0034): compiled and tested
@@ -158,6 +172,8 @@ logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
 - Linux needs Vulkan (GL fallback only when no Vulkan adapter exists).
 - The editors paint their own text and expose nothing to screen readers.
 - Reminders fire only while the app is running.
+- The PDF viewer is read-only and has no text selection or search; encrypted PDFs report
+  an error rather than prompting for a password.
 - The web build exposes nothing to screen readers, like the editors, has no git, file
   watcher or reminder pop-ups, and is tested in Chromium only (Firefox and Safari: unchecked).
 - macOS and Windows are not built or tested in CI and are not used by anyone yet.

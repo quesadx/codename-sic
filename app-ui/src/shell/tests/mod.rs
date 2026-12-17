@@ -466,6 +466,7 @@ mod math;
 mod note_tabs;
 mod notes;
 mod palette_search;
+mod pdf;
 mod tab_model;
 mod vault_tree;
 mod welcome;

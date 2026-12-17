@@ -26,6 +26,8 @@ impl Shell {
             self.garden_content(window, cx)
         } else if self.drawing_selected() {
             self.drawing_content(window, cx)
+        } else if self.pdf_selected() {
+            self.pdf_content(window, cx)
         } else if self.selected_file().is_some() {
             centered_message(
                 "file-unsupported",

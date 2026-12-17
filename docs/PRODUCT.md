@@ -56,8 +56,9 @@ captured under X11.
   switcher on the same matcher.
 - **Navigation:** the sidebar is the vault tree, with muted icons for folders, notes,
   drawings and every other file the vault holds; common file types get their own icon.
-  Opening a file ksic cannot open adds a tab that says the type is not supported.
-  Everything else opens as a tab (Home, Calendar, Garden, drawings, unsupported files).
+  Opening a `.pdf` opens the PDF viewer tab; a file ksic cannot open adds a tab that says
+  the type is not supported. Everything else opens as a tab (Home, Calendar, Garden,
+  drawings, PDFs, unsupported files).
   The rail has four view cells with the sidebar toggle and the three create actions
   pinned below; the tabs restore on reopen. View > Show file extensions (and the palette
   command `Toggle file extensions`) reveals `.md` and `.svg` suffixes across the tree,
@@ -72,6 +73,10 @@ captured under X11.
   through a grouped picker; an older folder link is kept and reads as not found. Events carry free-text categories,
   and the calendar filters by them. Recurring events expand into every occurrence (up to 1,000 per file) and are marked `↻`. CalDAV sync is
   deferred (D-0034) and not compiled by default (`caldav` feature).
+- **PDF viewer:** `.pdf` files open in a native tab without a webview or native PDF
+  library: pages render lazily off the UI thread, only the visible pages at the current
+  zoom, with keyboard zoom and scrolling, a page indicator, and an error + Retry for bad
+  files. Read-only; no text selection/search or password prompt yet.
 - **Garden:** the vault as a garden: each note grows a plant in its folder's bed, links
   are leaves and edits are colour, with a time-of-day light (`garden_time`).
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
