@@ -17,8 +17,11 @@ use super::*;
 
 const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_CACHED_PAGES: usize = 32;
-/// Pages rendered in one background batch; the visible set is usually smaller.
-const MAX_PAGES_PER_JOB: usize = 6;
+/// Raster jobs running at once for one document: enough to render both pages a
+/// fit-width viewport usually shows, without piling up work while zooming.
+// shortcut: two concurrent page jobs per document, upgrade when heavy pages on a
+// many-core host make a second visible page wait noticeably.
+const MAX_JOBS_PER_DOC: usize = 2;
 /// Upper bound on one raster page: 40 MB at RGBA8, below the cache budget.
 const MAX_PAGE_PIXELS: f64 = 10_000_000.0;
 const MAX_PAGE_DIM: f32 = 8192.0;
@@ -59,6 +62,35 @@ impl Pdfs {
 
     pub(super) fn close(&mut self, path: &str) {
         self.docs.remove(path);
+    }
+
+    pub(super) fn insert(&mut self, path: String, doc: PdfDoc) {
+        self.docs.insert(path, doc);
+    }
+
+    /// Move an open viewer to another window without dropping its cached pages.
+    pub(super) fn take(&mut self, path: &str) -> Option<PdfDoc> {
+        let mut doc = self.docs.remove(path)?;
+        // Jobs belong to the old shell; the new window starts fresh from the cache.
+        doc.jobs.clear();
+        doc.shown = false;
+        Some(doc)
+    }
+
+    /// Release page rasters and drop jobs for PDFs no pane is showing.
+    pub(super) fn retain_visible(&mut self, main: Option<&str>, split: Option<&str>) {
+        for (path, doc) in &mut self.docs {
+            let shown = Some(path.as_str()) == main || Some(path.as_str()) == split;
+            if !shown {
+                if !doc.cache.entries.is_empty() {
+                    doc.cache.clear();
+                }
+                if !doc.jobs.is_empty() {
+                    doc.jobs.clear();
+                }
+            }
+            doc.shown = shown;
+        }
     }
 
     /// Keep an open viewer's state on its tab when the file is renamed or moved.
@@ -116,6 +148,10 @@ impl Pdfs {
         let size = entry.image.size(0);
         Some((size.width.0, size.height.0))
     }
+
+    pub(super) fn cache_bytes(&self, path: &str) -> usize {
+        self.get(path).map_or(0, |doc| doc.cache.bytes)
+    }
 }
 
 fn entry_contains(entry: &str, path: &str) -> bool {
@@ -125,7 +161,7 @@ fn entry_contains(entry: &str, path: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
-struct PdfDoc {
+pub(super) struct PdfDoc {
     token: u64,
     status: PdfStatus,
     /// Multiplier of fit-width; 1.0 is fit width.
@@ -134,10 +170,20 @@ struct PdfDoc {
     /// A page/fraction to keep under `viewport_y` when the layout changes.
     anchor: Option<PdfAnchor>,
     cache: PageCache,
-    in_flight: bool,
+    /// Raster jobs in flight, by job id and requested page/level.
+    jobs: Vec<RunningPage>,
+    job_seq: u64,
+    /// Whether either content pane currently shows this document.
+    shown: bool,
     scroll: ScrollHandle,
     visible: Range<usize>,
     current_page: usize,
+}
+
+#[derive(Clone, Copy)]
+struct RunningPage {
+    id: u64,
+    request: PageRequest,
 }
 
 impl PdfDoc {
@@ -149,7 +195,9 @@ impl PdfDoc {
             layout: None,
             anchor: None,
             cache: PageCache::default(),
-            in_flight: false,
+            jobs: Vec::new(),
+            job_seq: 0,
+            shown: false,
             scroll: ScrollHandle::new(),
             visible: 0..0,
             current_page: 0,
@@ -162,7 +210,8 @@ impl PdfDoc {
         self.layout = None;
         self.anchor = None;
         self.cache.clear();
-        self.in_flight = false;
+        self.jobs.clear();
+        self.job_seq = 0;
         self.visible = 0..0;
         self.current_page = 0;
     }
@@ -481,7 +530,7 @@ fn desired_level(size: PageSize, display_width: f32, dpr: f32) -> i32 {
     level_for_scale(scale)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PageRequest {
     page: usize,
     level: i32,
@@ -521,60 +570,44 @@ fn load_pdf_file(root: &Path, path: &str) -> Result<PdfMeta, String> {
     })
 }
 
-/// Rasterise one batch, sharing hayro's caches across the batch, and return
-/// GPUI-ready BGRA images.
-fn render_pdf_pages(pdf: Arc<Pdf>, requests: Vec<PageRequest>) -> Vec<RenderedPage> {
+/// Rasterise one page into a GPUI-ready BGRA image.
+fn render_pdf_page(pdf: Arc<Pdf>, request: PageRequest) -> Option<RenderedPage> {
     let cache = RenderCache::new();
     let interpreter = InterpreterSettings::default();
     let settings = RenderSettings::default();
-    let mut rendered = Vec::with_capacity(requests.len());
-    for request in requests {
-        let Some(page) = pdf.pages().get(request.page) else {
-            continue;
-        };
-        let (width, height) = page.render_dimensions();
-        let scale = effective_scale(PageSize { width, height }, request.level);
-        let pixmap = hayro::render(
-            page,
-            &cache,
-            &interpreter,
-            &settings,
-            &PixmapSettings {
-                x_scale: scale,
-                y_scale: scale,
-                bg_color: WHITE,
-            },
-        );
-        let (pixel_w, pixel_h) = (pixmap.width(), pixmap.height());
-        if pixel_w == 0 || pixel_h == 0 {
-            continue;
-        }
-        let mut data = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
-        // GPUI paints unpremultiplied BGRA; pages render over opaque white.
-        for pixel in data.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            let alpha = pixel[3];
-            if alpha != 0 && alpha != 255 {
-                let alpha = f32::from(alpha) / 255.0;
-                for channel in &mut pixel[..3] {
-                    *channel = (f32::from(*channel) / alpha).min(255.0) as u8;
-                }
-            }
-        }
-        let Some(buffer) = image::RgbaImage::from_raw(u32::from(pixel_w), u32::from(pixel_h), data)
-        else {
-            continue;
-        };
-        let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
-        rendered.push(RenderedPage {
-            key: PageKey {
-                page: request.page,
-                level: request.level,
-            },
-            image,
-        });
+    let page = pdf.pages().get(request.page)?;
+    let (width, height) = page.render_dimensions();
+    let scale = effective_scale(PageSize { width, height }, request.level);
+    let pixmap = hayro::render(
+        page,
+        &cache,
+        &interpreter,
+        &settings,
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    let (pixel_w, pixel_h) = (pixmap.width(), pixmap.height());
+    if pixel_w == 0 || pixel_h == 0 {
+        return None;
     }
-    rendered
+    let mut data = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+    // GPUI paints BGRA; hayro's pixmap starts from opaque white, so alpha is 255
+    // everywhere and premultiplied equals straight colour: swap R and B in place.
+    for pixel in data.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::RgbaImage::from_raw(u32::from(pixel_w), u32::from(pixel_h), data)?;
+    let image = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+    Some(RenderedPage {
+        key: PageKey {
+            page: request.page,
+            level: request.level,
+        },
+        image,
+    })
 }
 
 impl Shell {
@@ -635,32 +668,51 @@ impl Shell {
         self.start_pdf_load(path, window, cx);
     }
 
-    fn finish_pdf_job(&mut self, token: u64, rendered: Vec<RenderedPage>) {
+    fn finish_pdf_job(
+        &mut self,
+        token: u64,
+        job_id: u64,
+        rendered: Option<RenderedPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(doc) = self.pdf.find_token_mut(token) else {
             return;
         };
-        doc.in_flight = false;
-        for page in rendered {
+        let Some(position) = doc.jobs.iter().position(|job| job.id == job_id) else {
+            return;
+        };
+        doc.jobs.remove(position);
+        if doc.shown
+            && let Some(page) = rendered
+        {
             doc.cache.put(page.key, page.image);
         }
+        self.settle_pdf(window, cx);
     }
 
-    /// Recompute layout/visible pages and start one background batch for the
-    /// visible pages still missing at the current zoom level.
+    /// Recompute layout/visible pages and start background raster jobs for the
+    /// closest visible pages still missing at the current zoom level. Jobs run
+    /// per page so the first page paints without waiting for the others; jobs
+    /// for pages that scrolled away or zoomed out of date are dropped.
     pub(super) fn settle_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut paths = Vec::new();
-        if let Some(Tab::File(path)) = self.selected.and_then(|index| self.tabs.get(index))
-            && is_pdf(path)
-        {
-            paths.push(path.clone());
+        let main_path = match self.selected.and_then(|index| self.tabs.get(index)) {
+            Some(Tab::File(path)) if is_pdf(path) => Some(path.as_str()),
+            _ => None,
+        };
+        let split_path = match self.split.and_then(|split| self.tabs.get(split.tab)) {
+            Some(Tab::File(path)) if is_pdf(path) && Some(path.as_str()) != main_path => {
+                Some(path.as_str())
+            }
+            _ => None,
+        };
+        self.pdf.retain_visible(main_path, split_path);
+        let main_owned = main_path.map(str::to_owned);
+        let split_owned = split_path.map(str::to_owned);
+        if let Some(path) = main_owned {
+            self.settle_pdf_path(&path, window, cx);
         }
-        if let Some(Tab::File(path)) = self.split.and_then(|split| self.tabs.get(split.tab))
-            && is_pdf(path)
-            && !paths.contains(path)
-        {
-            paths.push(path.clone());
-        }
-        for path in paths {
+        if let Some(path) = split_owned {
             self.settle_pdf_path(&path, window, cx);
         }
     }
@@ -668,7 +720,7 @@ impl Shell {
     fn settle_pdf_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let rem = f32::from(window.rem_size());
         let dpr = window.scale_factor();
-        let job = {
+        let launches = {
             let Some(doc) = self.pdf.get_mut(path) else {
                 return;
             };
@@ -679,7 +731,9 @@ impl Shell {
                 layout,
                 anchor,
                 cache,
-                in_flight,
+                jobs,
+                job_seq,
+                shown: _,
                 scroll,
                 visible: visible_slot,
                 current_page,
@@ -712,10 +766,12 @@ impl Shell {
             *current_page = layout
                 .as_ref()
                 .map_or(0, |layout| layout.page_at(scroll_top + viewport_h * 0.5));
-            if *in_flight || visible.is_empty() {
+            if visible.is_empty() {
+                jobs.clear();
                 return;
             }
             let Some(page_w) = layout.as_ref().map(|layout| layout.page_w) else {
+                jobs.clear();
                 return;
             };
             let center = scroll_top + viewport_h * 0.5;
@@ -738,28 +794,40 @@ impl Shell {
                 missing.push((distance, PageRequest { page, level }));
             }
             if missing.is_empty() {
+                jobs.clear();
                 return;
             }
             missing.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let requests: Vec<PageRequest> = missing
-                .into_iter()
-                .take(MAX_PAGES_PER_JOB)
-                .map(|(_, request)| request)
-                .collect();
-            *in_flight = true;
-            (*token, Arc::clone(&meta.pdf), requests)
+            // Forget jobs whose page/level is no longer wanted; their results are
+            // ignored when they arrive, so the visible page never waits on them.
+            jobs.retain(|job| missing.iter().any(|(_, request)| *request == job.request));
+            let mut launches = Vec::new();
+            for (_, request) in missing {
+                if jobs.len() >= MAX_JOBS_PER_DOC {
+                    break;
+                }
+                if jobs.iter().any(|job| job.request == request) {
+                    continue;
+                }
+                *job_seq = job_seq.wrapping_add(1);
+                let id = *job_seq;
+                jobs.push(RunningPage { id, request });
+                launches.push((*token, id, Arc::clone(&meta.pdf), request));
+            }
+            launches
         };
-        let (token, pdf, requests) = job;
-        cx.spawn_in(window, async move |this, cx| {
-            let rendered = cx
-                .background_spawn(async move { render_pdf_pages(pdf, requests) })
-                .await;
-            let _ = this.update_in(cx, |shell, _window, cx| {
-                shell.finish_pdf_job(token, rendered);
-                cx.notify();
-            });
-        })
-        .detach();
+        for (token, id, pdf, request) in launches {
+            cx.spawn_in(window, async move |this, cx| {
+                let rendered = cx
+                    .background_spawn(async move { render_pdf_page(pdf, request) })
+                    .await;
+                let _ = this.update_in(cx, |shell, window, cx| {
+                    shell.finish_pdf_job(token, id, rendered, window, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     fn pdf_scroll(
@@ -1240,6 +1308,29 @@ mod tests {
     }
 
     #[test]
+    fn hidden_documents_release_page_cache_and_pending_jobs() {
+        let mut pdfs = Pdfs::default();
+        let mut doc = PdfDoc::loading(1);
+        doc.shown = true;
+        doc.cache.insert_dummy(PageKey { page: 0, level: 0 }, 8);
+        doc.jobs.push(RunningPage {
+            id: 1,
+            request: PageRequest { page: 0, level: 0 },
+        });
+        pdfs.insert("a.pdf".to_owned(), doc);
+        pdfs.retain_visible(Some("a.pdf"), None);
+        assert_eq!(pdfs.cache_bytes("a.pdf"), 8);
+        assert_eq!(pdfs.get("a.pdf").map(|doc| doc.jobs.len()), Some(1));
+        pdfs.retain_visible(Some("b.pdf"), None);
+        assert_eq!(pdfs.cache_bytes("a.pdf"), 0);
+        assert_eq!(pdfs.get("a.pdf").map(|doc| doc.jobs.len()), Some(0));
+        assert!(!pdfs.get("a.pdf").is_some_and(|doc| doc.shown));
+        pdfs.take("a.pdf").expect("take open document");
+        assert!(pdfs.get("a.pdf").is_none());
+        pdfs.retain_visible(None, None);
+    }
+
+    #[test]
     fn remap_moves_open_viewer_state_and_removes_trashed_ones() {
         let mut pdfs = Pdfs::default();
         pdfs.docs
@@ -1253,6 +1344,135 @@ mod tests {
         assert_eq!(pdfs.get("b.pdf").map(|doc| doc.token), Some(7));
         pdfs.close("b.pdf");
         assert_eq!(pdfs.doc_count(), 1);
+    }
+
+    /// Ignored measurement over a real PDF:
+    /// `KSIC_BENCH_PDF=/path.pdf cargo test --release -p app-ui --lib pdf_pipeline_timing -- --ignored --nocapture`
+    #[test]
+    #[ignore = "measurement"]
+    fn pdf_pipeline_timing() {
+        let Some(path) = std::env::var_os("KSIC_BENCH_PDF") else {
+            println!("set KSIC_BENCH_PDF to a PDF file");
+            return;
+        };
+        let bytes = app_core::fs::read(&path).expect("bench PDF");
+        let file_bytes = bytes.len();
+        let mut parse_times = Vec::new();
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let pdf = Pdf::new(bytes.clone()).expect("valid PDF");
+            let _ = pdf.pages().iter().count();
+            parse_times.push(t.elapsed());
+        }
+        parse_times.sort();
+        let pdf = Arc::new(Pdf::new(bytes.clone()).expect("valid PDF"));
+        let sizes: Vec<PageSize> = pdf
+            .pages()
+            .iter()
+            .map(|page| {
+                let (width, height) = page.render_dimensions();
+                PageSize { width, height }
+            })
+            .collect();
+        println!(
+            "file {file_bytes} bytes, {} pages, parse median {:.1} ms",
+            sizes.len(),
+            parse_times[parse_times.len() / 2].as_secs_f64() * 1e3
+        );
+        let n = sizes.len().min(6);
+        let requests: Vec<PageRequest> = (0..n)
+            .map(|page| PageRequest {
+                page,
+                level: desired_level(sizes[page], 752.0, 1.5),
+            })
+            .collect();
+
+        let first = requests[0];
+        let mut first_times = Vec::new();
+        let mut first_images = Vec::new();
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            let rendered = render_pdf_page(Arc::clone(&pdf), first).expect("first page");
+            first_times.push(t.elapsed());
+            let size = rendered.image.size(0);
+            first_images = vec![(size.width.0, size.height.0)];
+        }
+        first_times.sort();
+
+        let mut all_times = Vec::new();
+        for _ in 0..5 {
+            let t = std::time::Instant::now();
+            for request in &requests {
+                let _ = render_pdf_page(Arc::clone(&pdf), *request);
+            }
+            all_times.push(t.elapsed());
+        }
+        all_times.sort();
+
+        println!(
+            "page 0 alone median {:.1} ms ({first_images:?})",
+            first_times[2].as_secs_f64() * 1e3
+        );
+        println!(
+            "same {n} pages one job each median {:.1} ms",
+            all_times[2].as_secs_f64() * 1e3
+        );
+
+        let mut cache_times = Vec::new();
+        for _ in 0..100 {
+            let t = std::time::Instant::now();
+            let cache = RenderCache::new();
+            std::hint::black_box(&cache);
+            cache_times.push(t.elapsed());
+        }
+        cache_times.sort();
+        println!(
+            "RenderCache::new median {:.3} ms",
+            cache_times[50].as_secs_f64() * 1e3
+        );
+
+        let page = pdf.pages().first().expect("first page");
+        let (width, height) = page.render_dimensions();
+        let size = PageSize { width, height };
+        let level = desired_level(size, 752.0, 1.5);
+        let scale = effective_scale(size, level);
+        let cache = RenderCache::new();
+        let interpreter = InterpreterSettings::default();
+        let settings = RenderSettings::default();
+        let t = std::time::Instant::now();
+        let pixmap = hayro::render(
+            page,
+            &cache,
+            &interpreter,
+            &settings,
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: WHITE,
+            },
+        );
+        let render_time = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut data = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
+        let take_time = t.elapsed();
+        let t = std::time::Instant::now();
+        for pixel in data.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        let swizzle_time = t.elapsed();
+        let translucent = data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|pixel| pixel[3] != 255)
+            .count();
+        println!(
+            "page 0 level {level} scale {scale:.3}: hayro.render {:.1} ms, take_rgba8 {:.2} ms, swizzle {:.1} ms, {} bytes, {translucent} non-opaque pixels",
+            render_time.as_secs_f64() * 1e3,
+            take_time.as_secs_f64() * 1e3,
+            swizzle_time.as_secs_f64() * 1e3,
+            data.len()
+        );
     }
 
     #[test]

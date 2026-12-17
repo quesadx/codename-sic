@@ -27,7 +27,7 @@ impl Shell {
             return;
         }
         match view.vault.create_note(&path, initial) {
-            Ok(_) => self.reload_tree(),
+            Ok(_) => self.reload_tree(cx),
             Err(VaultError::AlreadyExists(_)) => {}
             Err(error) => {
                 self.show_notice(
@@ -37,7 +37,7 @@ impl Shell {
                 return;
             }
         }
-        self.expand_to(&path);
+        self.expand_to(&path, cx);
         self.open_note(path, OpenMode::Replace, window, cx);
     }
 

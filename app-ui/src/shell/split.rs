@@ -200,7 +200,7 @@ impl Shell {
         {
             split.side = side;
             self.focus_split(window, cx);
-            self.save_workspace();
+            self.save_workspace(cx);
             cx.notify();
             return true;
         }
@@ -220,7 +220,7 @@ impl Shell {
         self.split_focused = true;
         self.sync_selection();
         self.focus_split(window, cx);
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
         true
     }
@@ -249,7 +249,7 @@ impl Shell {
         self.split_focused = true;
         self.sync_selection();
         self.focus_split(window, cx);
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
         true
     }
@@ -261,7 +261,7 @@ impl Shell {
         };
         self.split_focused = false;
         self.activate_tab(split.tab, window, cx);
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
     }
 
@@ -424,8 +424,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let drag = event.drag(cx).clone();
-        let target = self.tab_drop_target(&drag, event.event.position, event.bounds);
+        let target = {
+            let drag = event.drag(cx);
+            self.tab_drop_target(drag, event.event.position, event.bounds)
+        };
         if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
             cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
         }
@@ -607,11 +609,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(vault_root) = self
-            .vault
-            .as_ref()
-            .map(|view| view.vault.root().to_path_buf())
-        else {
+        let Some(vault_view) = self.vault.as_ref().map(|view| {
+            let mut view = view.clone();
+            view.selected = None;
+            view
+        }) else {
             return;
         };
         let index = if drag.from_split {
@@ -635,6 +637,12 @@ impl Shell {
             None
         } else {
             self.tabs.get(index).and_then(Tab::entry)
+        };
+        let pdf_start = match self.tabs.get(index) {
+            Some(Tab::File(path)) if pdf::is_pdf(path) => {
+                self.pdf.take(path).map(|doc| (path.clone(), doc))
+            }
+            _ => None,
         };
         let start = if is_note {
             let Some(Tab::Note(mut note)) = self.take_tab(index) else {
@@ -661,6 +669,9 @@ impl Shell {
             self.link_complete = None;
             note._editor_events.clear();
             InitialTab::Note(note)
+        } else if let Some((path, doc)) = pdf_start {
+            let _ = self.take_tab(index);
+            InitialTab::Pdf { path, doc }
         } else {
             let Some(entry) = entry else {
                 return;
@@ -697,7 +708,7 @@ impl Shell {
             self.sync_selection();
             self.focus_active_note(window, cx);
         }
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
 
         let paths = ShellPaths {
@@ -715,7 +726,7 @@ impl Shell {
             .collect();
         let bounds = tear_off_bounds(source, screen, &displays);
         let source_handle = window.window_handle();
-        self.open_torn_window(vault_root, paths, start, bounds, source_handle, cx);
+        self.open_torn_window(vault_view, paths, start, bounds, source_handle, cx);
     }
 
     /// Tear a tab off from a menu rather than a drop, centring the new window on
@@ -747,7 +758,7 @@ impl Shell {
 
     fn open_torn_window(
         &mut self,
-        vault_root: PathBuf,
+        vault: VaultView,
         paths: ShellPaths,
         start: InitialTab,
         bounds: Bounds<Pixels>,
@@ -763,8 +774,7 @@ impl Shell {
                 .borrow_mut()
                 .take()
                 .unwrap_or_else(|| InitialTab::Entry(TabEntry::View(ViewEntry::Home)));
-            let vault = vault_root.clone();
-            let shell = cx.new(|cx| Shell::new_with_tab(Some(vault), paths, start, window, cx));
+            let shell = cx.new(|cx| Shell::new_with_tab(vault, paths, start, window, cx));
             let weak = shell.downgrade();
             window.on_window_should_close(cx, move |window, cx| {
                 weak.update(cx, |shell, cx| shell.can_close_window(window, cx))
@@ -806,6 +816,10 @@ impl Shell {
                 }
                 Tab::Note(note)
             }
+            InitialTab::Pdf { path, doc } => {
+                self.pdf.insert(path.clone(), doc);
+                Tab::File(path)
+            }
             InitialTab::Entry(entry) => {
                 let Some(view) = self.vault.as_ref() else {
                     return;
@@ -820,14 +834,14 @@ impl Shell {
         self.tabs.push(tab);
         let index = self.tabs.len() - 1;
         if !self.is_split_tab(index) {
-            self.select_tab(index);
+            self.select_tab(index, cx);
             if is_note {
                 self.active = Some(index);
             }
         }
         self.sync_selection();
         self.focus_active_note(window, cx);
-        self.save_workspace();
+        self.save_workspace(cx);
         cx.notify();
     }
 }

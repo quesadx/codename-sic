@@ -490,6 +490,10 @@ pub struct Shell {
     tab_drag_seq: u64,
     /// Sequence of the closing drop overlay timer.
     tab_drop_close_seq: u64,
+    /// Latest workspace state waiting for its background write, coalescing bursts.
+    workspace_pending: std::cell::RefCell<Option<(PathBuf, Workspace)>>,
+    /// A background workspace write is in flight.
+    workspace_saving: std::cell::Cell<bool>,
     /// A window close from the frame is waiting on the dirty prompt, not a quit.
     quit_closes_window: bool,
     /// Whether this window writes the vault's disposable workspace.json. Torn-off
@@ -658,10 +662,12 @@ pub(crate) struct ShellWindows {
 
 impl Global for ShellWindows {}
 
-/// What a torn-off window opens: a moved note with its editor state intact, or an
-/// entry rebuilt from the vault (views, files and drawings).
-pub(super) enum InitialTab {
+/// What a torn-off window opens: a moved note with its editor state intact, an
+/// open PDF with its parsed document and page cache, or an entry rebuilt from the
+/// vault (views, files and drawings).
+enum InitialTab {
     Note(NoteView),
+    Pdf { path: String, doc: pdf::PdfDoc },
     Entry(TabEntry),
 }
 
@@ -799,6 +805,7 @@ enum BacklinkLoad {
     Error(String),
 }
 
+#[derive(Clone)]
 struct VaultView {
     vault: Vault,
     name: String,
@@ -1189,22 +1196,24 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_inner(vault, paths, None, window, cx)
+        Self::new_inner(vault, None, paths, None, window, cx)
     }
 
-    /// Build a torn-off window with one initial tab, skipping workspace restore.
-    pub(super) fn new_with_tab(
-        vault: Option<PathBuf>,
+    /// Build a torn-off window with one initial tab, skipping workspace restore
+    /// and reusing the source window's vault listing.
+    fn new_with_tab(
+        vault: VaultView,
         paths: ShellPaths,
         start: InitialTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new_inner(vault, paths, Some(start), window, cx)
+        Self::new_inner(None, Some(vault), paths, Some(start), window, cx)
     }
 
     fn new_inner(
-        vault: Option<PathBuf>,
+        vault_path: Option<PathBuf>,
+        torn_vault: Option<VaultView>,
         paths: ShellPaths,
         start: Option<InitialTab>,
         window: &mut Window,
@@ -1227,9 +1236,14 @@ impl Shell {
         let layout_path = zoom_path.as_ref().map(|path| path.with_file_name("layout"));
         let layout = layout_path.as_deref().map(Layout::load).unwrap_or_default();
 
-        let (mut vault, error) = match vault.map(|path| open_vault(&path)) {
-            None => (None, None),
-            Some(Ok(opened)) => {
+        let (mut vault, error) = match (torn_vault, vault_path.map(|path| open_vault(&path))) {
+            (Some(mut view), _) => {
+                view.selected = None;
+                images::set_image_root(view.vault.root(), cx);
+                (Some(view), None)
+            }
+            (None, None) => (None, None),
+            (None, Some(Ok(opened))) => {
                 images::set_image_root(opened.vault.root(), cx);
                 (
                     Some(VaultView {
@@ -1244,7 +1258,7 @@ impl Shell {
                     None,
                 )
             }
-            Some(Err(error)) => (None, Some(error)),
+            (None, Some(Err(error))) => (None, Some(error)),
         };
         let config = vault_config(app.as_ref(), vault.as_ref().map(|view| view.vault.root()));
         let editor_font_size = config.settings.editor_font_size;
@@ -1269,6 +1283,7 @@ impl Shell {
                 .cloned()
                 .collect()
         });
+        let mut initial_pdf = None;
         let mut restored = match start {
             Some(InitialTab::Note(mut note)) => {
                 if let NoteBody::Loaded { editor, .. } = &note.body {
@@ -1278,6 +1293,15 @@ impl Shell {
                     tabs: vec![Tab::Note(note)],
                     selected: Some(0),
                     active: Some(0),
+                    split: None,
+                }
+            }
+            Some(InitialTab::Pdf { path, doc }) => {
+                initial_pdf = Some((path.clone(), doc));
+                Restored {
+                    tabs: vec![Tab::File(path)],
+                    selected: Some(0),
+                    active: None,
                     split: None,
                 }
             }
@@ -1337,6 +1361,8 @@ impl Shell {
             tab_drop_seq: 0,
             tab_drag_seq: 0,
             tab_drop_close_seq: 0,
+            workspace_pending: std::cell::RefCell::new(None),
+            workspace_saving: std::cell::Cell::new(false),
             quit_closes_window: false,
             owns_workspace: !fresh,
             pending_replace: None,
@@ -1404,6 +1430,9 @@ impl Shell {
             link_dismissed: None,
             _link_keys: Self::link_complete_intercept(cx),
         };
+        if let Some((path, doc)) = initial_pdf {
+            shell.pdf.insert(path, doc);
+        }
         shell.register_window(window, cx);
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
@@ -1541,8 +1570,9 @@ impl Shell {
     }
 
     /// Persist open tabs, the selected tab and folded folders in the vault's
-    /// `.ksic/workspace.json`. A failed save is logged: it costs state, not notes.
-    fn save_workspace(&self) {
+    /// `.ksic/workspace.json`. The atomic write (with its fsyncs) runs in the
+    /// background; rapid changes coalesce into one latest pending write.
+    fn save_workspace(&self, cx: &mut Context<Self>) {
         // shortcut: torn-off windows share workspace.json but only the original
         // window writes it; upgrade when multi-window restore lands.
         if !self.owns_workspace {
@@ -1567,9 +1597,32 @@ impl Shell {
             split,
             collapsed: self.collapsed.clone(),
         };
-        if let Err(error) = workspace.save(view.vault.root()) {
-            tracing::warn!(%error, "could not save workspace state");
+        // shortcut: a write still queued when the process exits is dropped; the
+        // last complete workspace.json stays valid (disposable state, D-0048).
+        *self.workspace_pending.borrow_mut() = Some((view.vault.root().to_path_buf(), workspace));
+        if self.workspace_saving.get() {
+            return;
         }
+        self.workspace_saving.set(true);
+        cx.spawn(async move |this, cx| {
+            loop {
+                let next = this
+                    .update(cx, |this, _| this.workspace_pending.borrow_mut().take())
+                    .ok()
+                    .flatten();
+                let Some((root, workspace)) = next else {
+                    let _ = this.update(cx, |this, _| this.workspace_saving.set(false));
+                    break;
+                };
+                let result = cx
+                    .background_spawn(async move { workspace.save(&root) })
+                    .await;
+                if let Err(error) = result {
+                    tracing::warn!(%error, "could not save workspace state");
+                }
+            }
+        })
+        .detach();
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut NoteView> {

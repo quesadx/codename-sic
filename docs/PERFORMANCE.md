@@ -540,3 +540,68 @@ vault per watcher batch; the month calendar filters all events for each of 42 ce
 Done after this pass: the shell's watcher listener no longer polls every 250 ms. The
 worker sends on a one-deep `futures` channel and the UI task parks until it fires, so
 idle costs zero wakeups (about 4 per second before). Not benchmarked; clippy clean.
+
+## Run 9 - 2026-12-16 (task M49-001): PDF viewer and tab drag
+
+Same host as Run 7 (NixOS, Ryzen 5 7530U, 14 GB, ext4 `/dev/nvme0n1p3`, Rust 1.100.0).
+Fixtures: `/tmp/opencode/m49/slides.pdf` (1,260,259 B, 11 pages, slide pages 960×540 pt)
+and `/tmp/opencode/m49/dbs.pdf` (503,332 B, 41 pages), copied from PDFs on the host and
+not kept in the tree. Release build, LTO off and 16 codegen units for fast rebuilds
+(`CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`). Measurements
+are medians; the ignored probes are `pdf.rs::tests::pdf_pipeline_timing` (direct pipeline)
+and `tests/perf_m49.rs` (headless `#[gpui_kit::test]` frames, drop/tear-off timings).
+
+Exact commands:
+
+```sh
+KSIC_BENCH_PDF=/tmp/opencode/m49/slides.pdf \
+  CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  nix develop -c cargo test --release -p app-ui --lib pdf_pipeline_timing -- --ignored --nocapture
+KSIC_BENCH_PDF=/tmp/opencode/m49/slides.pdf \
+  CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  nix develop -c cargo test --release -p app-ui --lib perf_m49 -- --ignored --nocapture --test-threads=1
+```
+
+| Measure | Before | After |
+|---|---:|---:|
+| PDF raster: 6 visible pages, slides.pdf (one batch returned at end vs per-page jobs) | 71.8 ms until all 6 finish | 68.9 ms all 6; page 0 alone 5.2 ms |
+| PDF raster: 6 visible pages, dbs.pdf | 41.0 ms until all 6 finish | 29.9 ms all 6; page 0 alone 6.3 ms |
+| Page post-process, 1440×810 page | 0.6 ms swizzle | 0.5 ms swizzle (0 non-opaque pixels on both fixtures; branch removed) |
+| Tab-drag frame, note open (test profile, full UI frame) | 0.74 ms idle / 0.76 ms over target / 0.76 ms no target | 0.74-0.77 / 0.76-0.79 / 0.76-0.79 ms (noise; no regression) |
+| PDF scroll / zoom frame (test profile, full UI frame) | 0.79 / 0.83 ms | 0.76-0.79 / 0.83-0.86 ms (noise) |
+| Drop handler: `split_tab` / `unsplit` (async workspace save) | `Workspace::save` in the same call: p50 0.92-1.01 ms, p90 14.1-16.2 ms, max 14.6-17.0 ms | p50 3.4-6.0 µs, p90 7.7-9.4 µs, max 11-20 µs (100 drops) |
+| Tear-off new-window vault listing, 2,000 notes | `open_vault` walk p50 1.68 ms, p90 1.74 ms | `VaultView` clone p50 34 µs, p90 36 µs; tear-off call 83 µs |
+| Tear-off open PDF (slides.pdf) | new window reran read + parse + raster (page cache rebuilt) | parsed `Pdf` + 4,147,200 B page cache carried; tear-off call 20.7 µs |
+
+Real-app check under private headless sway (release, `MALLOC_ARENA_MAX=1`, clean XDG,
+1440×900, workspace restoring `slides.pdf` as the selected tab, 3 runs): load start to
+loaded 36-37 ms; loaded to first raster job 57-58 ms (the headless window is inactive,
+so GPUI's inactive-window frame throttle sets the frame pace); page 0 ready 11.7-12.3 ms
+after launch, page 1 14-15 ms; `RssAnon` 38.4 MB with the two visible 1440×810 rasters
+resident. The first raster request now launches both visible pages (count 2), and page 0
+paints when it finishes instead of after its neighbour.
+
+Applied:
+
+- Per-page background raster jobs (`MAX_JOBS_PER_DOC = 2`, closest page first), started
+  from any visible page still missing at its desired level; a finished page immediately
+  settles the next one. Stale jobs for an old level or a page that left the viewport
+  are forgotten and their results dropped; no job means no wait on a stale batch.
+- Hidden PDF tabs clear their page cache and jobs on the first frame they are no longer
+  in the main or split pane; a hidden job's result is discarded.
+- Tear-off carries an open PDF's `PdfDoc` (parsed document + LRU rasters) and reuses the
+  source window's cloned vault listing instead of walking disk in the new window.
+- Workspace saves serialize on the UI thread and coalesce into one background atomic
+  write (latest pending state, ordered), removing the directory/file fsync spike from
+  tab clicks, split/merge/swap drops and tear-off.
+- Removing the per-pointer-move `TabDrag` clone; drag frame cost was already identical
+  to an idle frame, so no animation change was needed.
+
+Tried and rejected:
+
+| Idea | Result | Why not |
+|---|---|---|
+| Share one `RenderCache` across a page batch | `RenderCache::new` is <0.001 ms; 6-page fresh-cache total matched or beat the shared batch once warm-order bias was removed | Per-page jobs stream the first page sooner and drop stale work; the shared cache buys no measurable time |
+| Defer the first-frame settle to the post-draw phase | Real-app loaded-to-job time stayed 57-58 ms (inactive-window throttle dominates) | No measured win; reverted to the simpler deferred-refresh path |
+| Keep the alpha unpremultiply branch in the pixel swap | 0 non-opaque pixels across both fixtures and pages; swizzle 0.6 -> 0.5 ms | Pages render over opaque white; simpler swap-only loop kept |
+| Faster byte-swizzle unrolling | 0.50-0.56 ms per 4.66 MB page, same as the simple loop | Within noise; no extra code |

@@ -473,6 +473,7 @@ mod note_tabs;
 mod notes;
 mod palette_search;
 mod pdf;
+mod perf_m49;
 mod split_windows;
 mod tab_model;
 mod vault_tree;

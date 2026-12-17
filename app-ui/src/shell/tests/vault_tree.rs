@@ -1138,7 +1138,7 @@ fn a_tree_refresh_keeps_the_cursor_on_its_note(cx: &mut TestAppContext) {
             .and_then(|vault| vault.selected_path().map(str::to_owned));
         assert_eq!(selected.as_deref(), Some("zeta.md"));
         fs::remove_file(temp.path().join("alpha.md")).expect("remove note");
-        shell.update(cx, |shell, _| shell.reload_tree());
+        shell.update(cx, |shell, cx| shell.reload_tree(cx));
     })
     .expect("refresh with a cursor");
     cx.run_until_parked();

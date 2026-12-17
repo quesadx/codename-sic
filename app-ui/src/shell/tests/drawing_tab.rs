@@ -318,7 +318,7 @@ fn workspace_restores_drawing_tabs_and_skips_vanished_ones(cx: &mut TestAppConte
     cx.update_window(handle, |_, window, cx| {
         create(&shell, "keep", window, cx);
         create(&shell, "gone", window, cx);
-        shell.update(cx, |shell, _| shell.save_workspace());
+        shell.update(cx, |shell, cx| shell.save_workspace(cx));
     })
     .expect("create");
     cx.run_until_parked();

@@ -1512,13 +1512,13 @@ impl Shell {
         } else {
             self.collapsed.insert(path.to_owned());
         }
-        self.save_workspace();
+        self.save_workspace(cx);
         self.rebuild_tree();
         cx.notify();
     }
 
     /// Unfold every folder above `path`, so a keyboard move always lands on a row.
-    pub(super) fn expand_to(&mut self, path: &str) {
+    pub(super) fn expand_to(&mut self, path: &str, cx: &mut Context<Self>) {
         let Some((parent, _)) = path.rsplit_once('/') else {
             return;
         };
@@ -1532,13 +1532,13 @@ impl Shell {
             changed |= self.collapsed.remove(&prefix);
         }
         if changed {
-            self.save_workspace();
+            self.save_workspace(cx);
             self.rebuild_tree();
         }
     }
 
     /// Re-list notes and folders after a change on disk.
-    pub(super) fn reload_tree(&mut self) {
+    pub(super) fn reload_tree(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.vault.as_mut() else {
             return;
         };
@@ -1565,7 +1565,7 @@ impl Shell {
         self.collapsed
             .retain(|folder| view.folders.binary_search(folder).is_ok());
         if self.collapsed.len() != before {
-            self.save_workspace();
+            self.save_workspace(cx);
         }
         self.rebuild_tree();
         self.sync_selection();
@@ -1580,7 +1580,7 @@ impl Shell {
     }
 
     /// Move folding state from an old path prefix to its new one.
-    fn remap_collapsed(&mut self, from: &str, to: &str) {
+    fn remap_collapsed(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         let remapped: BTreeSet<String> = self
             .collapsed
             .iter()
@@ -1591,7 +1591,7 @@ impl Shell {
             .collect();
         if remapped != self.collapsed {
             self.collapsed = remapped;
-            self.save_workspace();
+            self.save_workspace(cx);
             self.rebuild_tree();
         }
     }
@@ -1650,10 +1650,10 @@ impl Shell {
                         cx,
                     );
                 }
-                self.reload_tree();
+                self.reload_tree(cx);
                 // A note created inside a folded folder would open in a tab the
                 // tree does not show; unfold its ancestors first.
-                self.expand_to(&relative);
+                self.expand_to(&relative, cx);
                 self.open_note(relative, OpenMode::NewTab, window, cx);
                 cx.notify();
             }
@@ -1710,8 +1710,8 @@ impl Shell {
                         cx,
                     );
                 }
-                self.reload_tree();
-                self.expand_to(&relative);
+                self.reload_tree(cx);
+                self.expand_to(&relative, cx);
                 self.open_drawing(&relative, window, cx);
                 cx.notify();
             }
@@ -1786,7 +1786,7 @@ impl Shell {
             Ok(()) => {
                 self.entry_message = None;
                 self.close_palette(window, cx);
-                self.reload_tree();
+                self.reload_tree(cx);
                 self.notes_notice = None;
                 cx.notify();
             }
@@ -2105,7 +2105,7 @@ impl Shell {
             }
             return;
         }
-        self.remap_entry_paths(from, to);
+        self.remap_entry_paths(from, to, cx);
         for (path, content) in written {
             // A buffer typed into while the work ran keeps its text; its next save
             // refuses the changed bytes and offers overwrite or reload, so nothing is
@@ -2115,7 +2115,7 @@ impl Shell {
             }
         }
         self.entry_message = None;
-        self.reload_tree();
+        self.reload_tree(cx);
         if self.calendar_selected() {
             self.load_calendar(window, cx);
         }
@@ -2168,7 +2168,7 @@ impl Shell {
     }
 
     /// Point tabs and folds at a renamed or moved path prefix.
-    pub(super) fn remap_entry_paths(&mut self, from: &str, to: &str) {
+    pub(super) fn remap_entry_paths(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
         for tab in &mut self.tabs {
             let path = match tab {
                 Tab::Note(note) => &mut note.path,
@@ -2182,9 +2182,9 @@ impl Shell {
                 *path = format!("{to}{rest}");
             }
         }
-        self.remap_collapsed(from, to);
+        self.remap_collapsed(from, to, cx);
         self.pdf.remap(from, to);
-        self.save_workspace();
+        self.save_workspace(cx);
     }
 
     /// Move an entry to `.trash/`; unsaved buffers block it, open tabs close.
@@ -2237,7 +2237,7 @@ impl Shell {
                 for index in views {
                     self.close_view_tab(index, window, cx);
                 }
-                self.reload_tree();
+                self.reload_tree(cx);
                 self.show_notice(Notice::info(format!("Moved {path} to trash.")), cx);
             }
             Err(error) => self.show_notice(Notice::danger(error.to_string()), cx),

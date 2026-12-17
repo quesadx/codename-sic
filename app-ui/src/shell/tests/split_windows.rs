@@ -62,6 +62,7 @@ fn split_state_is_saved_and_restored(cx: &mut TestAppContext) {
         });
     })
     .expect("split left");
+    cx.run_until_parked();
     let workspace = Workspace::load(temp.path());
     assert_eq!(
         workspace.split,
@@ -493,6 +494,59 @@ fn the_split_survives_a_view_tab_and_f5_previews_only_the_focused_note(cx: &mut 
         assert!(shell.note(zeta).is_some_and(|note| note.preview));
         let alpha = shell.tab_index("alpha.md").expect("alpha");
         assert!(shell.note(alpha).is_some_and(|note| !note.preview));
+    });
+}
+
+#[gpui_kit::test]
+fn tearing_off_a_pdf_keeps_its_parsed_document_and_cache(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    fs::write(temp.path().join("report.pdf"), super::pdf::sample_pdf(3)).expect("PDF fixture");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.update(cx, |shell, cx| shell.open_file("report.pdf", window, cx)));
+    })
+    .expect("open PDF");
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("frame");
+        if cx.update(|cx| shell.read(cx).pdf.has_image("report.pdf", 0)) {
+            break;
+        }
+    }
+    let cache_before = cx.update(|cx| shell.read(cx).pdf.cache_bytes("report.pdf"));
+    assert!(cache_before > 0, "the visible page rasterized");
+    assert!(
+        cx.update(|cx| shell.read(cx).tab_index_file("report.pdf").is_some()),
+        "PDF tab is open"
+    );
+
+    cx.update_window(handle, |_, window, cx| {
+        let index = shell
+            .read(cx)
+            .tab_index_file("report.pdf")
+            .expect("PDF tab");
+        shell.update(cx, |shell, cx| {
+            shell.tear_off_tab_by_index(index, false, window, cx);
+        });
+    })
+    .expect("tear off PDF");
+    cx.run_until_parked();
+    let old_id = shell.entity_id();
+    let (_, new_shell) = cx.update(|cx| {
+        Shell::live_windows(cx)
+            .into_iter()
+            .find(|(_, shell)| shell.entity_id() != old_id)
+            .expect("torn-off shell")
+    });
+    cx.update(|cx| {
+        assert_eq!(shell.read(cx).pdf.doc_count(), 0);
+        let new = new_shell.read(cx);
+        assert_eq!(new.pdf.page_count("report.pdf"), Some(3));
+        assert_eq!(new.pdf.cache_bytes("report.pdf"), cache_before);
+        assert!(new.pdf.has_image("report.pdf", 0));
     });
 }
 

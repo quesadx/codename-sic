@@ -101,7 +101,7 @@ impl Shell {
                 self.tabs.len() - 1
             }
         };
-        self.select_tab(index);
+        self.select_tab(index, cx);
         cx.notify();
     }
 
@@ -163,7 +163,7 @@ impl Shell {
             .is_some_and(|tab| matches!(tab, Tab::Garden(_)))
     }
 
-    pub(super) fn select_tab(&mut self, index: usize) {
+    pub(super) fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if index >= self.tabs.len() || self.is_split_tab(index) {
             return;
         }
@@ -173,7 +173,7 @@ impl Shell {
             self.active = Some(index);
         }
         self.tab_scroll.scroll_to_item(index);
-        self.save_workspace();
+        self.save_workspace(cx);
     }
 
     /// Find or open the Calendar tab and select it, loading its data on first open.
@@ -199,7 +199,7 @@ impl Shell {
                 self.tabs.len() - 1
             }
         };
-        self.select_tab(index);
+        self.select_tab(index, cx);
     }
 
     /// Find or open the Garden tab and select it.
@@ -215,7 +215,7 @@ impl Shell {
                 self.tabs.len() - 1
             }
         };
-        self.select_tab(index);
+        self.select_tab(index, cx);
     }
 
     /// Enter the main pane's selected tab surface when it is a view: pane, loads
@@ -405,7 +405,7 @@ impl Shell {
             Some(Tab::Note(_)) => self.activate_note_tab(index, window, cx),
             Some(Tab::Home) => self.show_home(window, cx),
             Some(Tab::Calendar(_)) => {
-                self.select_tab(index);
+                self.select_tab(index, cx);
                 if matches!(self.calendar_data, CalendarLoad::Loading) {
                     self.load_calendar(window, cx);
                 }
@@ -413,7 +413,7 @@ impl Shell {
                 cx.notify();
             }
             Some(Tab::Garden(_)) => {
-                self.select_tab(index);
+                self.select_tab(index, cx);
                 self.load_garden(window, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
@@ -442,7 +442,7 @@ impl Shell {
             self.focus_split(window, cx);
             return;
         }
-        self.select_tab(index);
+        self.select_tab(index, cx);
         if let Some(path) = self.selected_file().map(str::to_owned)
             && pdf::is_pdf(&path)
         {
@@ -488,7 +488,7 @@ impl Shell {
             return;
         };
         self.pending_replace = None;
-        self.select_tab(index);
+        self.select_tab(index, cx);
         let stale_caret = self
             .pending_caret
             .as_ref()
@@ -570,7 +570,7 @@ impl Shell {
                 self.tabs.len() - 1
             }
         };
-        self.select_tab(index);
+        self.select_tab(index, cx);
         self.sync_selection();
         if replace_now {
             self.load_replace(index, window, cx);
@@ -747,7 +747,7 @@ impl Shell {
         if was_split {
             self.split_focused = false;
             self.sync_selection();
-            self.save_workspace();
+            self.save_workspace(cx);
             self.focus_active_note(window, cx);
             cx.notify();
             return;
@@ -765,7 +765,7 @@ impl Shell {
             self.tab_scroll.scroll_to_item(selected);
         }
         self.sync_selection();
-        self.save_workspace();
+        self.save_workspace(cx);
         if closed_selected && self.main_view_selected() {
             self.enter_selected_view(window, cx);
         } else if closed_active || closed_selected {
@@ -789,7 +789,7 @@ impl Shell {
             return;
         }
         let was_split = self.is_split_tab(index);
-        let Some(closed_selected) = self.drop_view_tab(index) else {
+        let Some(closed_selected) = self.drop_view_tab(index, cx) else {
             return;
         };
         if was_split {
@@ -813,7 +813,7 @@ impl Shell {
     /// Take a view tab out of the strip and move the surface off it when it was
     /// selected, touching neither pane nor focus. Returns whether it was selected,
     /// or `None` when `index` is not a view tab.
-    pub(super) fn drop_view_tab(&mut self, index: usize) -> Option<bool> {
+    pub(super) fn drop_view_tab(&mut self, index: usize, cx: &mut Context<Self>) -> Option<bool> {
         if index >= self.tabs.len() || self.note(index).is_some() {
             return None;
         }
@@ -825,7 +825,7 @@ impl Shell {
                 .or_else(|| (index < self.tabs.len()).then_some(index))
                 .or_else(|| index.checked_sub(1));
         }
-        self.save_workspace();
+        self.save_workspace(cx);
         Some(closed_selected)
     }
 
@@ -880,7 +880,7 @@ impl Shell {
         let Some(pending) = self.pending_replace.take() else {
             return;
         };
-        self.select_tab(pending.tab);
+        self.select_tab(pending.tab, cx);
         if !self.try_save_active(cx) {
             // The target never opened, so a search caret for it is stale.
             self.pending_caret = None;
@@ -892,7 +892,7 @@ impl Shell {
             tab.path = pending.target;
         }
         self.sync_selection();
-        self.save_workspace();
+        self.save_workspace(cx);
         self.load_replace(pending.tab, window, cx);
         self.reindex_links_if_visible(window, cx);
     }
@@ -901,12 +901,12 @@ impl Shell {
         let Some(pending) = self.pending_replace.take() else {
             return;
         };
-        self.select_tab(pending.tab);
+        self.select_tab(pending.tab, cx);
         if let Some(tab) = self.note_mut(pending.tab) {
             tab.path = pending.target;
         }
         self.sync_selection();
-        self.save_workspace();
+        self.save_workspace(cx);
         self.load_replace(pending.tab, window, cx);
     }
 

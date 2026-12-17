@@ -68,7 +68,7 @@ impl Shell {
         self.garden_daylight = config.settings.garden_daylight;
         let name = opened.name.clone();
         // The previous vault keeps its tabs when the user comes back to it.
-        self.save_workspace();
+        self.save_workspace(cx);
         images::set_image_root(&root, cx);
         self.vault = Some(VaultView {
             vault: opened.vault,

@@ -46,3 +46,11 @@ build also needs a pure-Rust path over `app_core::fs`.
 - Password-protected PDFs report the error; encrypted PDFs are not unlocked yet.
 - hayro is pinned exactly like other `app-ui` dependencies; upgrades are dedicated tasks
   and compare rendering against a small fixture set.
+
+## Amendment (M49-001, 2026-12-16)
+
+Visible pages render in individual background jobs (up to two per document, closest
+first) rather than one batch that returns together, so the first page paints without
+waiting for the others; stale page/level jobs are dropped, and page rasters are released
+while no pane shows the document. The parsed `Pdf` is still kept per open tab, and the
+64 MB / 32-page per-document cache bound is unchanged.

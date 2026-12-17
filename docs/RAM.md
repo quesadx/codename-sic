@@ -298,3 +298,32 @@ move it.
   `cache_never_exceeds_tile_or_byte_budget` checks both.
 - Below 300 visible elements no tiles are rendered and painting is the old live path;
   idle RSS with no drawing open is unchanged (drawing state exists only for open tabs).
+
+## PDF viewer and tab drag - 2026-12-16 (task M49-001)
+
+Host and method: same NixOS host as Run 2. PDF numbers are exact bytes from the release
+test harness (`Pdfs::cache_bytes`, `KSIC_BENCH_PDF=/tmp/opencode/m49/slides.pdf`,
+LTO off, 16 codegen units) and the real-app run uses release (no LTO) under private
+headless sway (1440×900, real GPU, clean XDG dirs, `MALLOC_ARENA_MAX=1`, 3 s after
+launch, workspace restoring `slides.pdf` as the selected tab).
+
+| Metric | Before | After |
+|---|---:|---:|
+| Page cache held after hiding a PDF tab (one 1440×810 raster) | 4,147,200 B | 0 B |
+| Page cache held by PDF tabs not in the main or split pane | up to 64 MB / 32 pages each | 0 B (parsed `Pdf` kept while the tab is open) |
+| Tear-off of an open PDF: page cache in the new window | rebuilt empty (read + parse + raster again) | 4,147,200 B carried with the parsed document |
+
+What it took: `Pdfs::retain_visible` clears the page cache and forgets in-flight jobs for
+every document no pane shows; results that arrive from a hidden job are dropped before
+they can re-populate the cache, and GPUI's image atlas drops the textures once the
+`Arc<RenderImage>`s are released. `Pdfs::take` moves an open `PdfDoc` into the torn-off
+window with its jobs cleared so the cached pages paint on the first frame.
+
+Deliberate ceiling (`shortcut:` in `pdf.rs`): the parsed `Pdf` (the file's compressed
+bytes) stays resident for every open PDF tab even when hidden; only rasters are released.
+Switching back to a hidden PDF keeps the instant re-open (D-0068); upgrade when several
+large PDFs open in the background make their document bytes matter.
+
+Real-app context (not a before/after; hiding a tab needs input): with `slides.pdf`
+selected, `RssAnon` 38.4 MB and `RssFile` 91.4 MB, holding two 1440×810 rasters
+(9.3 MB of pixel data) plus the parsed 1.26 MB file and the normal app/GPU baseline.

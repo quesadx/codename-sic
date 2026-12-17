@@ -30,6 +30,10 @@ zoom, a page indicator and error/empty states (D-0068).
 M48-001 adds tab drags: drag a tab to a side for a persistent split pane, drag it
 outside the window to tear it off into a new window, and guard unsaved work across
 windows.
+M49-001 optimizes the M47 PDF viewer and M48 tab drags: streamed per-page raster jobs
+with closest-first ordering and stale-result drops, visible-only page caches, PDF state
+and vault listings carried into torn-off windows, and background coalesced workspace
+saves.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -118,5 +122,6 @@ Every phase below is done. The task files are the evidence.
 | M45 | Math form polish: required field labels, dialog role, scale tokens | 2026-12-16 |
 | M47 | PDF viewer: lazy hayro rendering, bounded cache, fit width, zoom and page indicator (D-0068) | 2026-12-16 |
 | M48 | Split view, tab drag between panes and tear-off windows | 2026-12-16 |
+| M49 | PDF viewer and tab drag performance pass: streamed page jobs, visible-only caches, carried tear-off state, background workspace saves | 2026-12-16 |
 
 Finished plans and spikes are in [archive/](archive/).

@@ -581,7 +581,7 @@ impl Shell {
             self.focus_split(window, cx);
             return;
         }
-        self.select_tab(index);
+        self.select_tab(index, cx);
         self.enter_drawing(index, window, cx);
     }
 
@@ -1068,9 +1068,9 @@ impl Shell {
                 open.conflict = None;
                 open.message = None;
                 tab.path = copy.clone();
-                self.reload_tree();
-                self.expand_to(&copy);
-                self.save_workspace();
+                self.reload_tree(cx);
+                self.expand_to(&copy, cx);
+                self.save_workspace(cx);
                 self.show_notice(Notice::info(format!("Saved a copy as {copy}.")), cx);
             }
             Err(error) => {

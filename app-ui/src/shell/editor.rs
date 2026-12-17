@@ -794,7 +794,7 @@ impl Shell {
             return;
         };
         vault.selected = Some(next);
-        self.expand_to(&path);
+        self.expand_to(&path, cx);
         cx.notify();
     }
 }

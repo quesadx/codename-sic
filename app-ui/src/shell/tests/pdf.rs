@@ -202,6 +202,132 @@ fn pdf_opens_renders_visible_pages_and_restores(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn zooming_out_renders_every_visible_page(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    fs::write(temp.path().join("report.pdf"), sample_pdf(3)).expect("PDF fixture");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.update(cx, |shell, cx| shell.open_file("report.pdf", window, cx)));
+    })
+    .expect("open PDF");
+    pump_until(handle, cx, |cx| {
+        cx.update(|cx| shell.read(cx).pdf.has_image("report.pdf", 0))
+    });
+    cx.update_window(handle, |_, window, cx| {
+        for _ in 0..3 {
+            shell.update(cx, |shell, cx| shell.pdf_key("-", window, cx));
+        }
+        window.render_frame(cx);
+    })
+    .expect("zoom out");
+    let visible = cx
+        .update(|cx| shell.read(cx).pdf.visible_range("report.pdf"))
+        .expect("visible range");
+    assert!(
+        visible.len() > 1,
+        "zoomed out shows more than one page: {visible:?}"
+    );
+    pump_until(handle, cx, |cx| {
+        cx.update(|cx| {
+            let pdf = &shell.read(cx).pdf;
+            visible
+                .clone()
+                .all(|page| pdf.has_image("report.pdf", page))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn zooming_back_before_a_page_finishes_drops_the_stale_result(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    fs::write(temp.path().join("report.pdf"), sample_pdf(3)).expect("PDF fixture");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.update(cx, |shell, cx| shell.open_file("report.pdf", window, cx)));
+    })
+    .expect("open PDF");
+    pump_until(handle, cx, |cx| {
+        cx.update(|cx| shell.read(cx).pdf.has_image("report.pdf", 0))
+    });
+    let before = cx.update(|cx| {
+        let pdf = &shell.read(cx).pdf;
+        (
+            pdf.image_size("report.pdf", 0).expect("page raster"),
+            pdf.cache_bytes("report.pdf"),
+        )
+    });
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.pdf_key("=", window, cx));
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.pdf_key("0", window, cx));
+        window.render_frame(cx);
+    })
+    .expect("zoom out and back");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+        .expect("frame");
+    cx.update(|cx| {
+        let pdf = &shell.read(cx).pdf;
+        assert_eq!(
+            pdf.cache_bytes("report.pdf"),
+            before.1,
+            "the stale level result is dropped, not cached"
+        );
+        assert_eq!(
+            pdf.image_size("report.pdf", 0),
+            Some(before.0),
+            "the original level stays on screen"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn hiding_a_pdf_tab_releases_its_page_cache(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    fs::write(temp.path().join("report.pdf"), sample_pdf(3)).expect("PDF fixture");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(shell.update(cx, |shell, cx| shell.open_file("report.pdf", window, cx)));
+    })
+    .expect("open PDF");
+    pump_until(handle, cx, |cx| {
+        cx.update(|cx| shell.read(cx).pdf.has_image("report.pdf", 0))
+    });
+    cx.update(|cx| {
+        assert!(shell.read(cx).pdf.cache_bytes("report.pdf") > 0);
+    });
+
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.activate_tab(0, window, cx));
+        window.render_frame(cx);
+    })
+    .expect("hide PDF");
+    cx.update(|cx| {
+        assert_eq!(shell.read(cx).pdf.cache_bytes("report.pdf"), 0);
+    });
+
+    let index = cx.update(|cx| {
+        shell
+            .read(cx)
+            .tab_index_file("report.pdf")
+            .expect("PDF tab")
+    });
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.activate_tab(index, window, cx));
+    })
+    .expect("show PDF");
+    pump_until(handle, cx, |cx| {
+        cx.update(|cx| shell.read(cx).pdf.has_image("report.pdf", 0))
+    });
+}
+
+#[gpui_kit::test]
 fn a_pdf_with_no_pages_shows_the_empty_state(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");

@@ -87,23 +87,27 @@ index, links and sync read `notes`.
 - **PDF viewer.** A `.pdf` file tab (`Tab::File`) has a viewer in `app-ui/src/shell/pdf.rs`.
   Opening reads and parses the file off the UI thread with `hayro` once per document,
   keeping the parsed `Pdf` for the tab; only pages intersecting the viewport are
-  requested, in one background batch at a time per document that shares one
-  `RenderCache` across its pages. Page images are rasterised at 1.5× scale buckets
-  (capped by page pixels/dimensions) and kept in a 64 MB / 32-page LRU keyed by page and
-  level; a stale job result is dropped by token, and a page from a nearby level paints
-  scaled while the exact level renders. Fit-width layout is virtualised to visible rows
-  plus spacers; Ctrl/Cmd+wheel zooms around the pointer and `-`/`=`/`0` zoom from the
-  keyboard (D-0068).
+  requested, as individual background raster jobs (up to two at once per document,
+  closest page first) so the first page paints without waiting for the rest. Page images
+  are rasterised at 1.5× scale buckets (capped by page pixels/dimensions) and kept in a
+  64 MB / 32-page LRU keyed by page and level; stale jobs for pages that scrolled away
+  or an old zoom level are dropped, a page from a nearby level paints scaled while the
+  exact level renders, and hiding a PDF tab releases its page rasters (the parsed
+  document stays). Fit-width layout is virtualised to visible rows plus spacers;
+  Ctrl/Cmd+wheel zooms around the pointer and `-`/`=`/`0` zoom from the keyboard
+  (D-0068).
 - **Split view and windows.** A tab dragged to the left or right side of the content
   area becomes the one split pane's tab; the tab stays in `Shell::tabs` so workspace
   saves, watcher refreshes and quit checks still see it, while the main strip skips it.
   The focused pane (`split_focused`) owns active-tab actions and the status bar. Drag
   moves compute the drop target and repaint only when it changes; layout changes once
-  on drop. Dropping a tab outside the window opens a new GPUI window with
-  `Shell::new_with_tab`: a note moves as its live `NoteView` (editor entity, undo
-  history, unsaved text) and is re-subscribed to the new shell; views and drawings
-  rebuild from their saved entry after a drawing flush. Shells register in an app
-  registry, so quit checks dirty tabs and events across every window and window close
+  on drop. Workspace saves coalesce into one background atomic write, so a drop or tear
+  never waits on fsync. Dropping a tab outside the window opens a new GPUI window with
+  `Shell::new_with_tab`, reusing the source window's vault listing: a note moves as its
+  live `NoteView` (editor entity, undo history, unsaved text) and is re-subscribed to
+  the new shell; an open PDF moves with its parsed document and page cache; views and
+  drawings rebuild from their saved entry after a drawing flush. Shells register in an
+  app registry, so quit checks dirty tabs and events across every window and window close
   guards only its own; torn-off windows share the vault but only the original window
   writes `workspace.json`.
 
