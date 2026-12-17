@@ -2,7 +2,7 @@
 id: M48-001
 title: Split view and multiple windows from tab drag
 phase: M48
-status: doing
+status: done
 depends_on: []
 branch: task/M48-001-split-and-windows
 ---
@@ -47,18 +47,18 @@ Out:
 
 ## Acceptance criteria
 
-- [ ] Dragging a tab to the left/right side splits the content area into two panes.
-- [ ] Dragging the split tab back merges it into the main strip; dropping a main tab
+- [x] Dragging a tab to the left/right side splits the content area into two panes.
+- [x] Dragging the split tab back merges it into the main strip; dropping a main tab
       on an existing split swaps them.
-- [ ] Dragging a tab outside the window opens a new window with that tab, keeping
+- [x] Dragging a tab outside the window opens a new window with that tab, keeping
       unsaved note edits.
-- [ ] Both panes are usable; focused-pane save/preview/find/close/drawing keys act on
+- [x] Both panes are usable; focused-pane save/preview/find/close/drawing keys act on
       the pane that holds focus.
-- [ ] Split panes persist and restore from workspace.json.
-- [ ] Multi-window close and quit guard unsaved work in every open window.
-- [ ] Drag preview and drop overlay animate only through `motion.rs`; no per-move
+- [x] Split panes persist and restore from workspace.json.
+- [x] Multi-window close and quit guard unsaved work in every open window.
+- [x] Drag preview and drop overlay animate only through `motion.rs`; no per-move
       shell re-render when the drop zone does not change.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -76,7 +76,40 @@ UI: run under the Xephyr recipe in README.md and record what was observed.
   paths keep seeing it), focused-pane action routing, drag payload on tab items,
   tear-off opens a Shell adopting the moved tab, and a small window registry for
   cross-window quit checks.
+- 2026-12-16 agent: implemented split view, tab drag preview and drop overlay
+  (`motion.rs::fade_enter`, `overlay_enter`), split/merge/swap, persisted `split`
+  workspace entry, focused-pane actions (save, preview, source, find, close,
+  drawings, views), tab context-menu fallbacks, tear-off windows preserving unsaved
+  `NoteView`s with re-bound editor subscriptions, and cross-window close/quit guards
+  (`ShellWindows` registry). Added 12 UI tests in `tests/split_windows.rs` and a bounds
+  unit test. After rebasing onto M47, a PDF file tab renders and settles in
+  either pane (`pdf_content_for`, `settle_pdf` covers both panes).
+- 2026-12-16 agent: UI evidence under private Xephyr `:177` (1440×900, X11,
+  `KSIC_*_DIR` in `/tmp/opencode`, temporary vault with alpha/beta/gamma): dragged
+  `alpha` to the right half (preview chip and accent-outlined right half visible),
+  dropped to show main beta/gamma tabs beside split alpha; then dragged beta tab
+  outside left and saw a second 1200×800 ksic window showing beta while the source
+  kept gamma main and alpha split; workspace.json persisted the split. Screenshots in
+  `/tmp/opencode/m48-*.png`. Logs clean apart from the pre-existing fontdb/xinput
+  warnings and Mesa DRI3 note. Also verified drop-zone animation and multi-window
+  quit/close guard behavior through tests.
+- 2026-12-16 agent: `nix develop -c cargo fmt --all`, clippy `-D warnings` clean;
+  `nix develop -c ./scripts/check.sh` all checks passed (fmt, clippy including
+  wasm, nextest, doctests, machete, deny, audit warnings only, task board, TLS/file
+  policy). Rebased onto M47's PDF viewer; `pdf` and `split_windows` tests pass and
+  the full check was rerun. `/graphify . --update` attempted but skipped: no LLM API
+  key in the environment (graphify-out is untracked).
 
 ## Result
 
-Filled when done.
+Shipped M48-001: dragging a tab to the left/right third of the content area opens
+one split pane (fixed equal halves, full-height hairline, own single-tab strip) and
+keeps the tab in the shared tab list so watcher/save/workspace paths still see it.
+Dropping a main tab on a split swaps, dropping the split tab back on the main pane
+merges, and dropping any tab outside the window tears it off into a new window with
+its unsaved note buffer intact (drawings flush first; views rebuild from entry).
+Tab context menus offer the same actions without a pointer drag. Split state persists
+in `workspace.json`; torn-off windows do not overwrite the original window's workspace.
+Cross-window quit guards dirty notes/event drafts/drawings in every window; window
+close guards only its own. Drag moves repaint only when the drop target changes;
+layout changes only on drop; previews animate through `motion.rs`.

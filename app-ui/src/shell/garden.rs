@@ -916,7 +916,7 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.open_garden_tab();
+        self.open_garden_tab(window, cx);
         self.load_garden(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();

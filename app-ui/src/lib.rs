@@ -391,7 +391,7 @@ fn open_workspace(
         });
         let weak = shell.downgrade();
         window.on_window_should_close(cx, move |window, cx| {
-            weak.update(cx, |shell, cx| shell.can_quit(window, cx))
+            weak.update(cx, |shell, cx| shell.can_close_window(window, cx))
                 .unwrap_or(true)
         });
         shell
@@ -427,6 +427,11 @@ fn workspace_options(saved: Option<WindowBounds>, cx: &mut App) -> WindowOptions
                 cx,
             ))
         });
+    workspace_options_at(bounds, cx)
+}
+
+/// Workspace window options at explicit bounds, for a window opened from a tab.
+pub(crate) fn workspace_options_at(bounds: WindowBounds, _cx: &mut App) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(bounds),
         // Below this the calendar and project headers wrap and the

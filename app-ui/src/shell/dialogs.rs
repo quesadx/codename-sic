@@ -7,6 +7,7 @@ use super::*;
 pub(super) enum UnsavedPrompt {
     Close,
     Quit,
+    CloseWindow,
     Replace,
 }
 
@@ -22,7 +23,7 @@ impl UnsavedPrompt {
     fn prefix(self) -> &'static str {
         match self {
             Self::Close => "close",
-            Self::Quit => "quit",
+            Self::Quit | Self::CloseWindow => "quit",
             Self::Replace => "replace",
         }
     }
@@ -31,6 +32,7 @@ impl UnsavedPrompt {
         match self {
             Self::Close => "Close note?",
             Self::Quit => "Quit ksic?",
+            Self::CloseWindow => "Close window?",
             Self::Replace => "Open note?",
         }
     }
@@ -168,7 +170,7 @@ impl Shell {
     ) {
         let open = match prompt {
             UnsavedPrompt::Close => self.close_prompt.is_some(),
-            UnsavedPrompt::Quit => self.quit_prompt_open,
+            UnsavedPrompt::Quit | UnsavedPrompt::CloseWindow => self.quit_prompt_open,
             UnsavedPrompt::Replace => self.pending_replace.is_some(),
         };
         if open {
@@ -193,14 +195,21 @@ impl Shell {
             (UnsavedPrompt::Close, UnsavedChoice::Save) => {
                 self.save_close_prompt(window, cx);
             }
-            (UnsavedPrompt::Quit, UnsavedChoice::Cancel) => {
+            (UnsavedPrompt::Quit, UnsavedChoice::Cancel)
+            | (UnsavedPrompt::CloseWindow, UnsavedChoice::Cancel) => {
                 self.cancel_quit_prompt(window, cx);
             }
-            (UnsavedPrompt::Quit, UnsavedChoice::Discard) => {
+            (UnsavedPrompt::Quit, UnsavedChoice::Discard)
+            | (UnsavedPrompt::CloseWindow, UnsavedChoice::Discard) => {
                 self.quit_prompt_open = false;
-                cx.quit();
+                if std::mem::take(&mut self.quit_closes_window) {
+                    window.remove_window();
+                } else {
+                    cx.quit();
+                }
             }
-            (UnsavedPrompt::Quit, UnsavedChoice::Save) => {
+            (UnsavedPrompt::Quit, UnsavedChoice::Save)
+            | (UnsavedPrompt::CloseWindow, UnsavedChoice::Save) => {
                 self.save_quit_prompt(window, cx);
             }
             (UnsavedPrompt::Replace, UnsavedChoice::Cancel) => {

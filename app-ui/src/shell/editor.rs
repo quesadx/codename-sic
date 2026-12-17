@@ -58,33 +58,102 @@ impl Shell {
     ///
     /// Dirty tabs open the quit dialog; the event form keeps its inline refusal.
     /// Both the Quit action and the window close button use this rule.
+    pub(crate) fn can_close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.can_quit_with(window, cx, true)
+    }
+
     pub(crate) fn can_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.can_quit_with(window, cx, false)
+    }
+
+    fn can_quit_with(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        closes_window: bool,
+    ) -> bool {
+        self.quit_closes_window = closes_window;
         if self.calendar_editor.is_some() {
             self.refuse_editor_switch(cx);
             self.palette = None;
             cx.notify();
             return false;
         }
+        if closes_window {
+            if !self.flush_all_drawings(window, cx) {
+                return false;
+            }
+            let dirty = self.dirty_note_paths(cx);
+            if !dirty.is_empty() {
+                self.open_quit_prompt(dirty, window, cx);
+                return false;
+            }
+            return true;
+        }
+
+        // Quit guards every open ksic window, not only the one that asked.
+        let self_id = cx.entity_id();
+        let others: Vec<(AnyWindowHandle, Entity<Shell>)> = Self::live_windows(cx)
+            .into_iter()
+            .filter(|(_, shell)| shell.entity_id() != self_id)
+            .collect();
+        for (_, shell) in &others {
+            if shell.read(&*cx).calendar_editor.is_some() {
+                self.show_notice(
+                    Notice::info(
+                        "Finish or cancel the event in the other window first.".to_owned(),
+                    ),
+                    cx,
+                );
+                cx.notify();
+                return false;
+            }
+        }
         if !self.flush_all_drawings(window, cx) {
             return false;
         }
-        if self.notes().any(|tab| tab.is_dirty(cx)) {
-            self.open_quit_prompt(window, cx);
+        for (_, shell) in &others {
+            let saved = shell.update(cx, |shell, cx| shell.flush_drawings_quiet(cx));
+            if !saved {
+                self.show_notice(
+                    Notice::danger(
+                        "Another window has a drawing that could not be saved.".to_owned(),
+                    ),
+                    cx,
+                );
+                cx.notify();
+                return false;
+            }
+        }
+        let mut dirty = self.dirty_note_paths(cx);
+        for (_, shell) in &others {
+            let mut paths = shell.update(cx, |shell, cx| shell.dirty_note_paths(cx));
+            dirty.append(&mut paths);
+        }
+        if !dirty.is_empty() {
+            self.open_quit_prompt(dirty, window, cx);
             return false;
         }
         true
     }
 
-    /// Ask before quitting with dirty tabs; Save writes them all first.
-    fn open_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn dirty_note_paths(&self, cx: &App) -> Vec<String> {
+        self.notes()
+            .filter(|tab| tab.is_dirty(cx))
+            .map(|tab| tab.path.clone())
+            .collect()
+    }
+
+    /// Ask before quitting or closing with dirty tabs; Save writes them all first.
+    fn open_quit_prompt(
+        &mut self,
+        dirty: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.quit_prompt_open {
             return;
         }
-        let dirty: Vec<String> = self
-            .notes()
-            .filter(|tab| tab.is_dirty(cx))
-            .map(|tab| tab.path.clone())
-            .collect();
         let Some(first) = dirty.first().cloned() else {
             return;
         };
@@ -92,37 +161,59 @@ impl Shell {
         // The dialog owns the next key; do not strand the palette under it.
         self.palette = None;
         self.open_menu = None;
+        let leaving = if self.quit_closes_window {
+            "closing"
+        } else {
+            "quitting"
+        };
         let question = if dirty.len() == 1 {
-            format!("Save changes to {first} before quitting?")
+            format!("Save changes to {first} before {leaving}?")
         } else {
             let mut names = dirty.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
             if dirty.len() > 3 {
                 names.push_str(", …");
             }
             format!(
-                "{} notes have unsaved changes: {names}. Save them all before quitting?",
+                "{} notes have unsaved changes: {names}. Save them all before {leaving}?",
                 dirty.len()
             )
         };
-        self.open_unsaved_prompt(UnsavedPrompt::Quit, question, window, cx);
+        let prompt = if self.quit_closes_window {
+            UnsavedPrompt::CloseWindow
+        } else {
+            UnsavedPrompt::Quit
+        };
+        self.open_unsaved_prompt(prompt, question, window, cx);
         cx.notify();
     }
 
     pub(super) fn cancel_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.quit_prompt_open = false;
+        self.quit_closes_window = false;
         self.focus_active_note(window, cx);
         cx.notify();
     }
 
     pub(super) fn save_quit_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.quit_prompt_open = false;
-        if self.save_all_dirty(window, cx) {
-            cx.quit();
+        let closes_window = self.quit_closes_window;
+        self.quit_closes_window = false;
+        let saved = if closes_window {
+            self.save_all_dirty(window, cx)
+        } else {
+            self.save_all_dirty_all(window, cx)
+        };
+        if saved {
+            if closes_window {
+                window.remove_window();
+            } else {
+                cx.quit();
+            }
         }
         cx.notify();
     }
 
-    /// Write every dirty tab; a failed save activates that tab and stops.
+    /// Write every dirty tab in this window; a failed save activates that tab and stops.
     fn save_all_dirty(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let dirty: Vec<usize> = self
             .note_entries()
@@ -133,6 +224,40 @@ impl Shell {
             if !self.try_save_tab(index, cx) {
                 // The conflict banner lives on the tab, so bring it into view.
                 self.activate_tab(index, window, cx);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Write every dirty tab in this and every other open window.
+    fn save_all_dirty_all(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.save_all_dirty(window, cx) {
+            return false;
+        }
+        let self_id = cx.entity_id();
+        let others: Vec<Entity<Shell>> = Self::live_windows(cx)
+            .into_iter()
+            .filter(|(_, shell)| shell.entity_id() != self_id)
+            .map(|(_, shell)| shell)
+            .collect();
+        for shell in others {
+            let saved = shell.update(cx, |shell, cx| {
+                let dirty: Vec<usize> = shell
+                    .note_entries()
+                    .filter(|(_, tab)| tab.is_dirty(cx))
+                    .map(|(index, _)| index)
+                    .collect();
+                dirty.into_iter().all(|index| shell.try_save_tab(index, cx))
+            });
+            if !saved {
+                self.show_notice(
+                    Notice::danger(
+                        "Another window has unsaved changes that could not be saved.".to_owned(),
+                    ),
+                    cx,
+                );
+                cx.notify();
                 return false;
             }
         }
@@ -206,7 +331,7 @@ impl Shell {
         if self.palette.is_some() || self.calendar_editor.is_some() || self.view_selected() {
             return;
         }
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return;
         };
         let Some(tab) = self.note_mut(index) else {
@@ -338,14 +463,14 @@ impl Shell {
             self.save_selected_drawing(cx);
             return;
         }
-        if self.active.is_none() {
+        if self.focused_active_index().is_none() {
             return;
         }
         self.start_save_active(window, cx);
     }
 
     fn start_save_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return;
         };
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
@@ -454,7 +579,7 @@ impl Shell {
     }
 
     pub(super) fn try_save_active(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return false;
         };
         self.try_save_tab(index, cx)
@@ -465,7 +590,7 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return;
         };
         let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
@@ -495,7 +620,7 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return;
         };
         let Some(path) = self.note(index).map(|tab| tab.path.clone()) else {
@@ -514,7 +639,7 @@ impl Shell {
         let Some(vault) = self.vault.as_ref().map(|view| view.vault.clone()) else {
             return;
         };
-        let Some(index) = self.active else {
+        let Some(index) = self.focused_active_index() else {
             return;
         };
         let Some(note) = self.note_mut(index) else {

@@ -39,6 +39,9 @@ impl Global for Images {}
 /// Point the shared store at a vault; drops images cached from the previous one.
 pub(super) fn set_image_root(root: &Path, cx: &mut App) {
     let store = cx.default_global::<Images>().0.clone();
+    if store.root.borrow().as_deref() == Some(root) {
+        return;
+    }
     *store.root.borrow_mut() = Some(root.to_path_buf());
     store.cache.borrow_mut().clear();
 }

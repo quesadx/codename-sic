@@ -22,7 +22,11 @@ impl Shell {
         let sidebar = cx.theme().sidebar;
         let border = cx.theme().sidebar_border;
         let muted = cx.theme().muted_foreground;
-        let close = cx.listener(|this, _: &ClickEvent, window, cx| this.quit(window, cx));
+        let close = cx.listener(|this, _: &ClickEvent, window, cx| {
+            if this.can_close_window(window, cx) {
+                window.remove_window();
+            }
+        });
         div()
             .id("top-bar")
             .test_support()

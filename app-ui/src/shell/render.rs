@@ -15,6 +15,9 @@ impl Render for Shell {
             self.tree_drag = None;
             self.tree_drop = None;
             self.tree_drag_scroll = None;
+            if self.tab_drag.is_some() {
+                self.clear_tab_drag();
+            }
         }
         self.reveal_caret(window, cx);
         self.settle_drawing(window, cx);
@@ -37,6 +40,14 @@ impl Render for Shell {
             .text_sm()
             .text_color(foreground)
             .track_focus(&self.focus)
+            .on_mouse_up_out(
+                gpui_kit::MouseButton::Left,
+                cx.listener(Self::tab_drag_released_outside),
+            )
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(Self::tab_drag_released_inside),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if this.palette.is_some() || !this.focus.is_focused(window) {
                     return;

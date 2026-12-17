@@ -66,8 +66,14 @@ impl Shell {
             .map(|(index, _)| index)
     }
 
-    /// A view, not a note, is on the content surface.
+    /// A view, not a note, is on the focused content surface.
     pub(super) fn view_selected(&self) -> bool {
+        self.focused_tab()
+            .is_some_and(|tab| tab.as_note().is_none())
+    }
+
+    /// The main pane shows a view tab rather than a note.
+    pub(super) fn main_view_selected(&self) -> bool {
         self.selected
             .and_then(|index| self.tabs.get(index))
             .is_some_and(|tab| tab.as_note().is_none())
@@ -78,17 +84,25 @@ impl Shell {
     }
 
     pub(super) fn home_selected(&self) -> bool {
-        self.selected
-            .is_some_and(|index| self.home_index() == Some(index))
+        self.focused_tab()
+            .is_some_and(|tab| matches!(tab, Tab::Home))
     }
 
     /// Find or open the Home tab and select it.
-    pub(super) fn open_home_tab(&mut self) {
-        let index = self.home_index().unwrap_or_else(|| {
-            self.tabs.push(Tab::Home);
-            self.tabs.len() - 1
-        });
+    pub(super) fn open_home_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let index = match self.home_index() {
+            Some(index) if self.is_split_tab(index) => {
+                self.focus_split(window, cx);
+                return;
+            }
+            Some(index) => index,
+            None => {
+                self.tabs.push(Tab::Home);
+                self.tabs.len() - 1
+            }
+        };
         self.select_tab(index);
+        cx.notify();
     }
 
     pub(super) fn calendar_index(&self) -> Option<usize> {
@@ -112,10 +126,10 @@ impl Shell {
         })
     }
 
-    /// The Calendar is the tab on the content surface.
+    /// The Calendar is the tab on the focused content surface.
     pub(super) fn calendar_selected(&self) -> bool {
-        self.selected
-            .is_some_and(|index| self.calendar_index() == Some(index))
+        self.focused_tab()
+            .is_some_and(|tab| matches!(tab, Tab::Calendar(_)))
     }
 
     /// The Calendar tab is on the content surface and the sidebar is not asking for a
@@ -145,15 +159,16 @@ impl Shell {
     }
 
     pub(super) fn garden_selected(&self) -> bool {
-        self.selected
-            .is_some_and(|index| self.garden_index() == Some(index))
+        self.focused_tab()
+            .is_some_and(|tab| matches!(tab, Tab::Garden(_)))
     }
 
     pub(super) fn select_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() {
+        if index >= self.tabs.len() || self.is_split_tab(index) {
             return;
         }
         self.selected = Some(index);
+        self.split_focused = false;
         if matches!(self.tabs[index], Tab::Note(_)) {
             self.active = Some(index);
         }
@@ -170,6 +185,10 @@ impl Shell {
                 if matches!(self.calendar_data, CalendarLoad::Loading) {
                     self.load_calendar(window, cx);
                 }
+                if self.is_split_tab(index) {
+                    self.focus_split(window, cx);
+                    return;
+                }
                 index
             }
             None => {
@@ -184,8 +203,12 @@ impl Shell {
     }
 
     /// Find or open the Garden tab and select it.
-    pub(super) fn open_garden_tab(&mut self) {
+    pub(super) fn open_garden_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let index = match self.garden_index() {
+            Some(index) if self.is_split_tab(index) => {
+                self.focus_split(window, cx);
+                return;
+            }
             Some(index) => index,
             None => {
                 self.tabs.push(Tab::Garden(GardenView::default()));
@@ -195,25 +218,27 @@ impl Shell {
         self.select_tab(index);
     }
 
-    /// Enter the selected tab's surface when it is a view: pane, loads and focus,
-    /// the same path a click on its tab takes. A note needs nothing.
+    /// Enter the main pane's selected tab surface when it is a view: pane, loads
+    /// and focus, the same path a click on its tab takes. A note needs nothing.
     pub(super) fn enter_selected_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view_selected()
+        if self.main_view_selected()
             && let Some(index) = self.selected
         {
             // A restored Calendar has never read its events, and one reached by
             // closing its neighbour may be stale; entering it reads them again.
-            if self.calendar_selected() {
+            if matches!(self.tabs.get(index), Some(Tab::Calendar(_))) {
                 self.load_calendar(window, cx);
             }
-            self.activate_tab(index, window, cx);
+            self.split_focused = false;
+            let was_split = false;
+            self.activate_main_tab(index, was_split, window, cx);
         }
     }
 
     /// Take a tab out of the strip and keep both pointers on the tabs they named.
     /// `selected` and `active` only ever become `None` here; the caller picks what
     /// replaces them.
-    fn take_tab(&mut self, index: usize) -> Option<Tab> {
+    pub(super) fn take_tab(&mut self, index: usize) -> Option<Tab> {
         if index >= self.tabs.len() {
             return None;
         }
@@ -230,21 +255,31 @@ impl Shell {
         };
         shift(&mut self.selected);
         shift(&mut self.active);
+        match self.split.as_mut() {
+            Some(split) if split.tab == index => {
+                self.split = None;
+                self.split_focused = false;
+            }
+            Some(split) if split.tab > index => split.tab -= 1,
+            _ => {}
+        }
         Some(tab)
     }
 
     /// The note nearest `index`: the first to its right, else the last to its left.
-    fn nearest_note(&self, index: usize) -> Option<usize> {
+    pub(super) fn nearest_note(&self, index: usize) -> Option<usize> {
+        let split = self.split.map(|split| split.tab);
         self.tabs
             .iter()
             .enumerate()
             .skip(index)
-            .find(|(_, tab)| tab.as_note().is_some())
+            .find(|(at, tab)| tab.as_note().is_some() && Some(*at) != split)
             .map(|(at, _)| at)
             .or_else(|| {
                 self.tabs[..index.min(self.tabs.len())]
                     .iter()
-                    .rposition(|tab| tab.as_note().is_some())
+                    .enumerate()
+                    .rposition(|(at, tab)| tab.as_note().is_some() && Some(at) != split)
             })
     }
 
@@ -300,7 +335,7 @@ impl Shell {
             return false;
         };
         let offset = {
-            let Some(tab) = self.active_tab() else {
+            let Some(tab) = self.main_active_tab() else {
                 self.pending_caret = None;
                 return false;
             };
@@ -323,7 +358,7 @@ impl Shell {
         let Some(NoteView {
             body: NoteBody::Loaded { editor, .. },
             ..
-        }) = self.active_tab()
+        }) = self.main_active_tab()
         else {
             return false;
         };
@@ -334,7 +369,8 @@ impl Shell {
     }
 
     /// Select a tab of any kind. A note takes the Notes pane; a view takes its own
-    /// pane and reloads, like entering it from the rail.
+    /// pane and reloads, like entering it from the rail. A tab in the split pane
+    /// focuses that pane instead of touching the main strip.
     pub(super) fn activate_tab(
         &mut self,
         index: usize,
@@ -345,23 +381,54 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
+        if self.is_split_tab(index) {
+            self.focus_split(window, cx);
+            return;
+        }
+        self.activate_main_tab(index, false, window, cx);
+    }
+
+    fn activate_main_tab(
+        &mut self,
+        index: usize,
+        _from_split: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.calendar_editor.is_some() {
+            self.refuse_editor_switch(cx);
+            return;
+        }
+        self.split_focused = false;
         match self.tabs.get(index) {
             None => {}
             Some(Tab::Note(_)) => self.activate_note_tab(index, window, cx),
             Some(Tab::Home) => self.show_home(window, cx),
-            Some(Tab::Calendar(_)) => self.show_calendar(window, cx),
-            Some(Tab::Garden(_)) => self.show_garden(window, cx),
+            Some(Tab::Calendar(_)) => {
+                self.select_tab(index);
+                if matches!(self.calendar_data, CalendarLoad::Loading) {
+                    self.load_calendar(window, cx);
+                }
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
+            Some(Tab::Garden(_)) => {
+                self.select_tab(index);
+                self.load_garden(window, cx);
+                window.focus(&self.focus, cx);
+                cx.notify();
+            }
             Some(Tab::Drawing(_)) => self.show_drawing(index, window, cx),
             Some(Tab::File(_)) => self.show_file_tab(index, window, cx),
         }
     }
 
-    /// The unsupported file path of the selected tab, if it is one.
+    /// The unsupported file path of the focused tab, if it is one.
     pub(super) fn selected_file(&self) -> Option<&str> {
-        self.selected.and_then(|index| match self.tabs.get(index)? {
+        match self.focused_tab()? {
             Tab::File(path) => Some(path.as_str()),
             _ => None,
-        })
+        }
     }
 
     /// Bring a file tab to the content surface; it has no load of its own.
@@ -371,6 +438,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_split_tab(index) {
+            self.focus_split(window, cx);
+            return;
+        }
         self.select_tab(index);
         if let Some(path) = self.selected_file().map(str::to_owned)
             && pdf::is_pdf(&path)
@@ -541,14 +612,14 @@ impl Shell {
         cx.notify();
     }
 
-    /// ctrl-w: close the selected tab.
+    /// ctrl-w: close the focused pane's tab.
     pub(super) fn close_active_tab(
         &mut self,
         _: &CloseTab,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.selected {
+        if let Some(index) = self.focused_tab_index() {
             self.close_tab(index, window, cx);
         }
     }
@@ -574,12 +645,19 @@ impl Shell {
         let Some(active) = self.selected else {
             return;
         };
-        let next = if forward {
-            (active + 1) % self.tabs.len()
-        } else {
-            (active + self.tabs.len() - 1) % self.tabs.len()
-        };
-        self.activate_tab(next, window, cx);
+        let len = self.tabs.len();
+        let mut next = active;
+        for _ in 0..len {
+            next = if forward {
+                (next + 1) % len
+            } else {
+                (next + len - 1) % len
+            };
+            if !self.is_split_tab(next) {
+                self.activate_tab(next, window, cx);
+                return;
+            }
+        }
     }
 
     /// Close a tab, asking first when it holds unsaved changes.
@@ -656,6 +734,7 @@ impl Shell {
         let path = tab.path.clone();
         let closed_selected = self.selected == Some(index);
         let closed_active = self.active == Some(index);
+        let was_split = self.is_split_tab(index);
         self.pending_replace = None;
         if self
             .pending_caret
@@ -665,6 +744,14 @@ impl Shell {
             self.pending_caret = None;
         }
         self.take_tab(index);
+        if was_split {
+            self.split_focused = false;
+            self.sync_selection();
+            self.save_workspace();
+            self.focus_active_note(window, cx);
+            cx.notify();
+            return;
+        }
         if closed_active {
             self.active = self.nearest_note(index);
         }
@@ -679,7 +766,7 @@ impl Shell {
         }
         self.sync_selection();
         self.save_workspace();
-        if closed_selected && self.view_selected() {
+        if closed_selected && self.main_view_selected() {
             self.enter_selected_view(window, cx);
         } else if closed_active || closed_selected {
             // Closing the note you are in refocuses the shell or its successor,
@@ -701,14 +788,22 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
+        let was_split = self.is_split_tab(index);
         let Some(closed_selected) = self.drop_view_tab(index) else {
             return;
         };
+        if was_split {
+            self.split_focused = false;
+            self.sync_selection();
+            self.focus_active_note(window, cx);
+            cx.notify();
+            return;
+        }
         if !closed_selected {
             cx.notify();
             return;
         }
-        if self.view_selected() {
+        if self.main_view_selected() {
             self.enter_selected_view(window, cx);
         } else {
             self.show_notes(window, cx);
@@ -845,9 +940,12 @@ impl Shell {
         }
     }
 
-    /// The window title: what is open, a mark when it has unsaved text, the vault, the app.
+    /// The window title: what is focused, a mark when it has unsaved text, the vault, the app.
     pub(super) fn title_text(&self) -> String {
-        let open = match self.selected.and_then(|index| self.tabs.get(index)) {
+        let open = match self
+            .focused_tab_index()
+            .and_then(|index| self.tabs.get(index))
+        {
             Some(Tab::Note(note)) => {
                 let mark = if note.dirty { "* " } else { "" };
                 Some(format!(
@@ -867,17 +965,20 @@ impl Shell {
     pub(super) fn tab_strip(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let accent = crate::theme::accent(theme);
-        let hover = theme.list_hover;
-        let foreground = theme.foreground;
-        let muted = theme.muted_foreground;
-        let border = theme.border;
+        let sidebar = theme.sidebar;
+        let tab_active = theme.tokens.tab_active;
         let paths: Vec<&str> = self.notes().map(|tab| tab.path.as_str()).collect();
         let labels = tab_labels(&paths);
         let selected = self.selected;
+        let shell = cx.entity().downgrade();
         let mut note_ordinal = 0;
+        let mut strip_indices: Vec<usize> = Vec::with_capacity(self.tabs.len());
         let mut tabs: Vec<TabItem> = Vec::with_capacity(self.tabs.len());
         for (index, tab) in self.tabs.iter().enumerate() {
             let Tab::Note(tab) = tab else {
+                if self.is_split_tab(index) {
+                    continue;
+                }
                 let Some((label, key)) = self.view_tab_identity(&self.tabs[index]) else {
                     continue;
                 };
@@ -887,7 +988,7 @@ impl Shell {
                     .min_h(rems(scale::BAR))
                     .label(label.clone())
                     .group(group.clone())
-                    .aria_label(label)
+                    .aria_label(label.clone())
                     .selected(selected == Some(index))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.activate_tab(index, window, cx);
@@ -920,6 +1021,17 @@ impl Shell {
                                     )),
                             ),
                     );
+                let item = attach_tab_drag(
+                    item,
+                    TabDrag {
+                        index,
+                        from_split: false,
+                        label: label.into(),
+                        dirty: false,
+                    },
+                    shell.clone(),
+                );
+                strip_indices.push(index);
                 tabs.push(item);
                 continue;
             };
@@ -928,6 +1040,9 @@ impl Shell {
             let dirty = tab.dirty;
             let label = labels[note_ordinal].clone();
             note_ordinal += 1;
+            if self.is_split_tab(index) {
+                continue;
+            }
             let group = format!("tab-hover:{}", tab.path);
             // The tree, Home and search hide the Markdown suffix unless it is asked
             // for; a tab says the same.
@@ -994,42 +1109,25 @@ impl Shell {
                             })),
                     ),
             );
+            let closing = attach_tab_drag(
+                closing,
+                TabDrag {
+                    index,
+                    from_split: false,
+                    label: label.into(),
+                    dirty,
+                },
+                shell.clone(),
+            );
+            strip_indices.push(index);
             tabs.push(closing);
         }
+        let selected_strip =
+            selected.and_then(|index| strip_indices.iter().position(|&at| at == index));
         let mode = self
-            .active_tab()
-            .filter(|_| !self.view_selected())
-            .map(|tab| {
-                let mode = if tab.preview {
-                    PREVIEW_MODE
-                } else if tab.live {
-                    LIVE_MODE
-                } else {
-                    SOURCE_MODE
-                };
-                div()
-                    .id("note-mode")
-                    .role(Role::Button)
-                    .test_support()
-                    .aria_label(mode)
-                    .flex()
-                    .items_center()
-                    // Same height as the bar and the right panel's header, so the
-                    // divider never overshoots and the two headers line up.
-                    .h(rems(scale::BAR))
-                    .px_3()
-                    .border_l_1()
-                    .border_color(border)
-                    .text_sm()
-                    .text_color(muted)
-                    .cursor_pointer()
-                    .hover(move |button| button.bg(hover).text_color(foreground))
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.toggle_preview(&TogglePreview, window, cx);
-                    }))
-                    .child(mode)
-                    .into_any_element()
-            });
+            .main_active_tab()
+            .filter(|_| !self.main_view_selected())
+            .map(|note| self.note_mode_cell(note, "note-mode", window, cx));
         // An empty bar would open a menu with nothing in it.
         let has_tabs = !tabs.is_empty();
         let mut bar = TabBar::new("note-tabs")
@@ -1043,18 +1141,18 @@ impl Shell {
             // shortcut: min_h stretches the tab box, its inner label stays kit-sized;
             // upgrade when gpui-kit sizes tabs in rem.
             .h(rems(scale::BAR))
-            .bg(theme.sidebar)
+            .bg(sidebar)
             .children(tabs);
-        if let Some(selected) = selected {
+        if let Some(selected) = selected_strip {
             bar = bar.selected_index(selected);
         }
         if let Some(mode) = mode {
             bar = bar.suffix(div().flex().items_center().child(mode));
         }
-        let preview = self.active_tab().is_some_and(|tab| tab.preview);
+        let preview = self.main_active_tab().is_some_and(|tab| tab.preview);
         // Save and Preview act on a note, so they are meaningless while a view tab
         // is the selected one.
-        let view_selected = self.view_selected();
+        let view_selected = self.main_view_selected();
         // One menu for the strip: the kit TabBar only accepts Tab children. A right-click
         // selects its tab first and the rows read the selection when they run.
         div()
@@ -1070,7 +1168,7 @@ impl Shell {
             // Merge the first tab into the pane; scrolled strips have already
             // clipped that edge.
             .when(
-                selected == Some(0) && self.tab_scroll.offset().x == px(0.),
+                selected_strip == Some(0) && self.tab_scroll.offset().x == px(0.),
                 |strip| {
                     strip.child(
                         div()
@@ -1081,12 +1179,13 @@ impl Shell {
                             .bottom_0()
                             .left_0()
                             .w(px(scale::HAIRLINE_PX))
-                            .bg(theme.tokens.tab_active),
+                            .bg(tab_active),
                     )
                 },
             )
             .context_menu({
                 let shell = cx.entity().downgrade();
+                let has_split = self.split.is_some();
                 move |menu, _, _| {
                     if selected.is_none() {
                         return menu;
@@ -1094,35 +1193,296 @@ impl Shell {
                     let save = shell.clone();
                     let close = shell.clone();
                     let preview_shell = shell.clone();
-                    menu.item(PopupMenuItem::new("Save").disabled(view_selected).on_click(
+                    let split_left = shell.clone();
+                    let split_right = shell.clone();
+                    let new_window = shell.clone();
+                    let menu = menu
+                        .item(PopupMenuItem::new("Save").disabled(view_selected).on_click(
+                            move |_, window, cx| {
+                                let _ = save.update(cx, |this, cx| {
+                                    this.save_note(&SaveNote, window, cx);
+                                });
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new("Close tab").on_click(move |_, window, cx| {
+                                let _ = close.update(cx, |this, cx| {
+                                    if let Some(selected) = this.selected {
+                                        this.close_tab(selected, window, cx);
+                                    }
+                                });
+                            }),
+                        )
+                        .separator()
+                        .item(
+                            PopupMenuItem::new("Reading view")
+                                .disabled(view_selected)
+                                .checked(preview)
+                                .on_click(move |_, window, cx| {
+                                    let _ = preview_shell.update(cx, |this, cx| {
+                                        this.toggle_preview(&TogglePreview, window, cx);
+                                    });
+                                }),
+                        )
+                        .separator();
+                    let menu = if has_split {
+                        menu.item(PopupMenuItem::new("Move to split pane").on_click(
+                            move |_, window, cx| {
+                                let _ = new_window.update(cx, |this, cx| {
+                                    let Some(index) = this.selected else {
+                                        return;
+                                    };
+                                    if let Some(split) = this.split {
+                                        this.split_tab(index, split.side, window, cx);
+                                    }
+                                });
+                            },
+                        ))
+                    } else {
+                        menu.item(PopupMenuItem::new("Split left").on_click(
+                            move |_, window, cx| {
+                                let _ = split_left.update(cx, |this, cx| {
+                                    if let Some(index) = this.selected {
+                                        this.split_tab(index, SplitSide::Left, window, cx);
+                                    }
+                                });
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new("Split right").on_click(move |_, window, cx| {
+                                let _ = split_right.update(cx, |this, cx| {
+                                    if let Some(index) = this.selected {
+                                        this.split_tab(index, SplitSide::Right, window, cx);
+                                    }
+                                });
+                            }),
+                        )
+                    };
+                    let new_window = shell.clone();
+                    menu.item(PopupMenuItem::new("Open in new window").on_click(
                         move |_, window, cx| {
-                            let _ = save.update(cx, |this, cx| {
-                                this.save_note(&SaveNote, window, cx);
+                            let _ = new_window.update(cx, |this, cx| {
+                                if let Some(index) = this.selected {
+                                    this.tear_off_tab_by_index(index, false, window, cx);
+                                }
                             });
                         },
                     ))
-                    .item(
-                        PopupMenuItem::new("Close tab").on_click(move |_, window, cx| {
-                            let _ = close.update(cx, |this, cx| {
-                                if let Some(selected) = this.selected {
-                                    this.close_tab(selected, window, cx);
-                                }
-                            });
-                        }),
-                    )
-                    .separator()
-                    .item(
-                        PopupMenuItem::new("Reading view")
-                            .disabled(view_selected)
-                            .checked(preview)
-                            .on_click(move |_, window, cx| {
-                                let _ = preview_shell.update(cx, |this, cx| {
-                                    this.toggle_preview(&TogglePreview, window, cx);
-                                });
-                            }),
-                    )
                 }
             })
+            .into_any_element()
+    }
+
+    /// The split pane's one-tab strip: its title, close button, drag handle and
+    /// note mode cell, aligned with the main strip.
+    pub(super) fn split_tab_strip(
+        &self,
+        index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let accent = crate::theme::accent(theme);
+        let sidebar = theme.sidebar;
+        let Some(tab) = self.tabs.get(index) else {
+            return div().h(rems(scale::BAR)).into_any_element();
+        };
+        let (label, key, aria, dirty) = match tab {
+            Tab::Note(note) => (
+                display_name(
+                    note.path.rsplit('/').next().unwrap_or(&note.path),
+                    self.layout.show_extensions,
+                )
+                .to_owned(),
+                format!("split:{}", note.path),
+                format!(
+                    "{}{}",
+                    note.path,
+                    if note.dirty { " (unsaved)" } else { "" }
+                ),
+                note.dirty,
+            ),
+            Tab::Drawing(drawing) => (
+                display_name(
+                    drawing.path.rsplit('/').next().unwrap_or(&drawing.path),
+                    self.layout.show_extensions,
+                )
+                .to_owned(),
+                format!("split:drawing:{}", drawing.path),
+                drawing.path.clone(),
+                false,
+            ),
+            Tab::File(path) => (
+                path.rsplit('/').next().unwrap_or(path).to_owned(),
+                format!("split:file:{path}"),
+                path.clone(),
+                false,
+            ),
+            Tab::Home => (
+                "Home".to_owned(),
+                "split:home".to_owned(),
+                "Home".to_owned(),
+                false,
+            ),
+            Tab::Calendar(_) => (
+                "Calendar".to_owned(),
+                "split:calendar".to_owned(),
+                "Calendar".to_owned(),
+                false,
+            ),
+            Tab::Garden(_) => (
+                "Garden".to_owned(),
+                "split:garden".to_owned(),
+                "Garden".to_owned(),
+                false,
+            ),
+        };
+        let group = format!("split-tab-hover:{key}");
+        let mut item = TabItem::new()
+            .min_h(rems(scale::BAR))
+            .label(label.clone())
+            .group(group.clone())
+            .aria_label(aria.clone())
+            .selected(true)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.focus_split(window, cx);
+            }))
+            .on_mouse_down(
+                gpui_kit::MouseButton::Right,
+                cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                    this.focus_split(window, cx);
+                }),
+            );
+        if dirty {
+            item = item.prefix(
+                div()
+                    .id("split-tab-dirty")
+                    .test_support()
+                    .aria_label("unsaved")
+                    .ml(rems(scale::MARK))
+                    .mr(-rems(scale::X2))
+                    .size(rems(scale::MARK))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(accent),
+            );
+        }
+        let item = item.suffix(
+            div()
+                .opacity(0.)
+                .mr(rems(scale::MARK))
+                .group_hover(group, |this| this.opacity(1.))
+                .child(
+                    Button::new("split-tab-close")
+                        .ghost()
+                        .small()
+                        .icon(Icon::new(IconName::Close))
+                        .tooltip("Close tab")
+                        .accessibility_label(format!("Close {label}"))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(index, window, cx);
+                        })),
+                ),
+        );
+        let item = attach_tab_drag(
+            item,
+            TabDrag {
+                index,
+                from_split: true,
+                label: label.into(),
+                dirty,
+            },
+            cx.entity().downgrade(),
+        );
+        let mode = match tab {
+            Tab::Note(note) => Some(self.note_mode_cell(note, "split-note-mode", window, cx)),
+            _ => None,
+        };
+        let mut bar = TabBar::new("split-tabs")
+            .w_full()
+            .max_width(rems(scale::TAB_MAX).to_pixels(window.rem_size()))
+            .h(rems(scale::BAR))
+            .bg(sidebar)
+            .selected_index(0)
+            .child(item);
+        if let Some(mode) = mode {
+            bar = bar.suffix(div().flex().items_center().child(mode));
+        }
+        let shell = cx.entity().downgrade();
+        div()
+            .id("split-tab-strip")
+            .test_support()
+            .relative()
+            .w_full()
+            .flex()
+            .items_center()
+            .child(bar)
+            .context_menu(move |menu, _, _| {
+                let move_shell = shell.clone();
+                let window_shell = shell.clone();
+                menu.item(
+                    PopupMenuItem::new("Move to main pane").on_click(move |_, window, cx| {
+                        let _ = move_shell.update(cx, |this, cx| {
+                            this.unsplit(window, cx);
+                        });
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("Open in new window").on_click(move |_, window, cx| {
+                        let _ = window_shell.update(cx, |this, cx| {
+                            if let Some(split) = this.split {
+                                this.tear_off_tab_by_index(split.tab, true, window, cx);
+                            }
+                        });
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn note_mode_cell(
+        &self,
+        note: &NoteView,
+        id: &'static str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let hover = theme.list_hover;
+        let foreground = theme.foreground;
+        let muted = theme.muted_foreground;
+        let border = theme.border;
+        let mode = if note.preview {
+            PREVIEW_MODE
+        } else if note.live {
+            LIVE_MODE
+        } else {
+            SOURCE_MODE
+        };
+        let rem = window.rem_size();
+        let _ = rem;
+        div()
+            .id(id)
+            .role(Role::Button)
+            .test_support()
+            .aria_label(mode)
+            .flex()
+            .items_center()
+            // Same height as the bar and the right panel's header, so the
+            // divider never overshoots and the two headers line up.
+            .h(rems(scale::BAR))
+            .px_3()
+            .border_l_1()
+            .border_color(border)
+            .text_sm()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |button| button.bg(hover).text_color(foreground))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.toggle_preview(&TogglePreview, window, cx);
+            }))
+            .child(mode)
             .into_any_element()
     }
 }

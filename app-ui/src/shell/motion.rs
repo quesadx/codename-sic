@@ -49,6 +49,20 @@ pub(super) fn width_enter<E: Styled + IntoElement + 'static>(
     })
 }
 
+/// Fade a surface in or out on the one figure, for surfaces that do not move.
+///
+/// `closing` runs the same curve backwards so a drop preview leaves as softly as
+/// it arrived.
+pub(super) fn fade_enter<E: Styled + IntoElement + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    closing: bool,
+) -> impl IntoElement {
+    element.with_animation(id, enter(), move |element, delta| {
+        element.opacity(if closing { 1.0 - delta } else { delta })
+    })
+}
+
 /// Fade an overlay in while it settles down from `travel` above `rest`.
 ///
 /// `rest` is the top inset the surface lays out at: the absolute offset of a

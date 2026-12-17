@@ -223,6 +223,7 @@ anything. Drawing screenshots are under [Screenshots](#screenshots).
 - PDFs are view-only: no text selection or search, and encrypted PDFs show an error
   instead of asking for a password.
 - No screen-reader text in the note editor, editor splits, graph view, plugins or mobile app.
+- Split view is one fixed half-pane per window; torn-off windows are not restored on restart.
 
 ## Development
 

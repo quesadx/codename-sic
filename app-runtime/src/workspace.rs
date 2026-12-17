@@ -47,6 +47,23 @@ pub enum ViewEntry {
     Unknown,
 }
 
+/// Which edge of the content area holds the split pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SplitSide {
+    Left,
+    #[default]
+    Right,
+}
+
+/// The one split pane: the tab it shows and which side it sits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitEntry {
+    pub tab: TabEntry,
+    #[serde(default)]
+    pub side: SplitSide,
+}
+
 /// One vault's saved workspace.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -56,6 +73,9 @@ pub struct Workspace {
     /// The selected tab; None when no tab was open.
     #[serde(default)]
     pub active: Option<TabEntry>,
+    /// The split pane, when one is open, with its tab and edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub split: Option<SplitEntry>,
     /// Folded folders, vault-relative paths.
     #[serde(default)]
     pub collapsed: BTreeSet<String>,
@@ -137,10 +157,24 @@ mod tests {
                 TabEntry::View(ViewEntry::Garden),
             ],
             active: Some(TabEntry::View(ViewEntry::Garden)),
+            split: Some(SplitEntry {
+                tab: TabEntry::note("split.md"),
+                side: SplitSide::Left,
+            }),
             collapsed: BTreeSet::from(["folder".to_owned()]),
         };
         workspace.save(root).expect("save");
         assert_eq!(Workspace::load(root), workspace);
+
+        // A workspace from before splits loads with no split pane.
+        fs::write(
+            Workspace::path(root),
+            r#"{"tabs":["a.md"],"active":"a.md"}"#,
+        )
+        .expect("write old workspace");
+        let old = Workspace::load(root);
+        assert_eq!(old.split, None);
+        assert_eq!(old.tabs, [TabEntry::note("a.md")]);
 
         fs::write(Workspace::path(root), "{ not json").expect("write garbage");
         assert_eq!(Workspace::load(root), Workspace::default());

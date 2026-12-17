@@ -19,7 +19,7 @@ use app_calendar::{
 };
 use app_core::index::{Index, Resolver, SearchHit};
 use app_core::vault::{NoteContent, Vault, VaultError};
-use app_runtime::workspace::{TabEntry, ViewEntry, Workspace};
+use app_runtime::workspace::{SplitEntry, SplitSide, TabEntry, ViewEntry, Workspace};
 use app_runtime::{AppPaths, Keymap};
 use gpui_kit::base::{HandleEdge, InteractiveElementExt as _, Selectable, resize_handle};
 use gpui_kit::component::button::{Button, ButtonCustomVariant, ButtonVariants};
@@ -36,11 +36,12 @@ use gpui_kit::component::{
     ActiveTheme, Icon, IconName, IndexPath, Sizable, WindowExt as _, status_bar::StatusBar,
 };
 use gpui_kit::{
-    Action, Animation, AnimationExt as _, AnyElement, App, AppContext, Axis, ClickEvent, Context,
-    DragMoveEvent, Entity, FocusHandle, Focusable, Hsla, IntoElement, KeyBinding, KeyDownEvent,
-    Keystroke, ParentElement, Pixels, Point, Render, Role, ScrollEvent, ScrollHandle, SharedString,
-    Styled, Subscription, TestSupportExt, UniformListScrollHandle, WeakEntity, Window, div, point,
-    prelude::*, px, relative, rems, uniform_list,
+    Action, Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App, AppContext, Axis,
+    Bounds, ClickEvent, Context, CursorStyle, DragMoveEvent, Entity, FocusHandle, Focusable,
+    Global, Hsla, IntoElement, KeyBinding, KeyDownEvent, Keystroke, ParentElement, Pixels, Point,
+    Render, Role, ScrollEvent, ScrollHandle, SharedString, Styled, Subscription, TestSupportExt,
+    UniformListScrollHandle, WeakEntity, Window, div, point, prelude::*, px, relative, rems, size,
+    uniform_list,
 };
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -222,6 +223,9 @@ const NOTICE_DURATION: Duration = Duration::from_secs(4);
 const WATCH_POLL: Duration = Duration::from_millis(250);
 
 pub fn init(cx: &mut App, keymap: &Keymap) {
+    if !cx.has_global::<ShellWindows>() {
+        cx.set_global(ShellWindows::default());
+    }
     // The editor's own editing keys, scoped to its key context so the app's
     // shortcuts below still win inside a note.
     zorite_editor::bind_keys(cx);
@@ -458,16 +462,39 @@ pub struct Shell {
     menu_bar_open: bool,
     /// A press on the client-decorated top bar is waiting to turn into a window move.
     window_drag: bool,
-    /// Every open tab in strip order: notes and views (D-0045).
+    /// Every open tab: notes and views (D-0045). The split pane's tab stays in
+    /// this list too, hidden from the main strip.
     tabs: Vec<Tab>,
     /// PDF viewer state keyed by vault path, and its page caches.
     pdf: pdf::Pdfs,
-    /// The tab on the content surface; any kind.
+    /// The main pane's tab on the content surface; any kind.
     selected: Option<usize>,
-    /// The note tab you are in. It stays put while a view is selected, because
+    /// The main pane's note tab. It stays put while a view is selected, because
     /// links and the File menu keep acting on it; when a note is selected it is
     /// that note.
     active: Option<usize>,
+    /// The one split pane, when one is open: its tab lives in `tabs` and sits on
+    /// `side` of the main pane.
+    split: Option<SplitPane>,
+    /// Keyboard focus and active-tab actions belong to the split pane.
+    split_focused: bool,
+    /// The tab being dragged, for source dimming and drop matching.
+    tab_drag: Option<TabDrag>,
+    /// The drop target under the pointer during a tab drag.
+    tab_drop: Option<TabDrop>,
+    /// A drop target fading back out after the drag left it.
+    tab_drop_closing: Option<TabDrop>,
+    /// Bumped per drop-target change so the overlay entrance replays.
+    tab_drop_seq: u64,
+    /// Bumped per tab drag so each drag preview's entrance replays.
+    tab_drag_seq: u64,
+    /// Sequence of the closing drop overlay timer.
+    tab_drop_close_seq: u64,
+    /// A window close from the frame is waiting on the dirty prompt, not a quit.
+    quit_closes_window: bool,
+    /// Whether this window writes the vault's disposable workspace.json. Torn-off
+    /// windows share the file but do not overwrite the original window's state.
+    owns_workspace: bool,
     /// A dirty active tab waiting on Save / Discard / Cancel before a replace.
     pending_replace: Option<PendingReplace>,
     /// Vault-relative path of the dirty tab whose close dialog is open.
@@ -586,6 +613,56 @@ pub struct Shell {
     link_complete: Option<link_complete::LinkComplete>,
     link_dismissed: Option<usize>,
     _link_keys: Subscription,
+}
+
+/// Which pane owns keyboard focus and active-tab actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PaneId {
+    Main,
+    Split,
+}
+
+/// The single split pane slot: which tab it shows and which side it sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SplitPane {
+    pub(super) tab: usize,
+    pub(super) side: SplitSide,
+}
+
+/// The tab being dragged from a strip, and where it came from.
+#[derive(Clone)]
+pub(super) struct TabDrag {
+    pub(super) index: usize,
+    pub(super) from_split: bool,
+    pub(super) label: SharedString,
+    pub(super) dirty: bool,
+}
+
+/// Where a dragged tab would land.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TabDrop {
+    /// A new split on the left or right half of the content area.
+    SplitLeft,
+    SplitRight,
+    /// The existing split pane (swap a main tab into it).
+    SplitPane,
+    /// The main pane (merge a dragged split tab back into the strip).
+    MainPane,
+}
+
+/// Live shell windows in this app process, for cross-window close and quit guards.
+#[derive(Default)]
+pub(crate) struct ShellWindows {
+    pub(crate) live: std::cell::RefCell<Vec<(AnyWindowHandle, WeakEntity<Shell>)>>,
+}
+
+impl Global for ShellWindows {}
+
+/// What a torn-off window opens: a moved note with its editor state intact, or an
+/// entry rebuilt from the vault (views, files and drawings).
+pub(super) enum InitialTab {
+    Note(NoteView),
+    Entry(TabEntry),
 }
 
 /// Optional app-state locations. Tests omit them or point them at temp directories.
@@ -742,7 +819,7 @@ impl VaultView {
 }
 
 #[derive(Debug)]
-struct NoteView {
+pub(super) struct NoteView {
     path: String,
     body: NoteBody,
     /// Kept so replacing the view removes the change observers.
@@ -830,6 +907,77 @@ enum Tab {
     File(String),
 }
 
+/// Subscribe a shell to one note editor's events, so a moved tab re-binds to its
+/// new window and shell.
+fn editor_subscriptions(
+    editor: &Entity<EditorState>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Vec<Subscription> {
+    vec![cx.subscribe_in(
+        editor,
+        window,
+        |shell, editor, event: &EditorEvent, window, cx| {
+            match event {
+                EditorEvent::Changed => {
+                    shell.note_changed(editor, cx);
+                    shell.find_buffer_changed(editor, cx);
+                    shell.link_complete_update(editor, cx);
+                }
+                EditorEvent::SelectionChanged => {
+                    shell.note_caret_moved(editor);
+                    shell.link_complete_update(editor, cx);
+                }
+                EditorEvent::OpenWikiLink(target) => {
+                    shell.follow_wikilink(target, OpenMode::Replace, window, cx)
+                }
+                EditorEvent::OpenLink(target) => shell.open_markdown_link(target, window, cx),
+                // A click on a formula opens the math form on it.
+                EditorEvent::EditMath {
+                    range,
+                    source,
+                    inline,
+                    pointer: true,
+                    ..
+                } => {
+                    let target = math_form::MathTarget::Edit {
+                        range: range.clone(),
+                        source: source.to_string(),
+                        inline: *inline,
+                    };
+                    shell.open_math_form(editor.clone(), target, window, cx);
+                }
+                EditorEvent::InsertMath => {
+                    shell.open_math_insert(editor.clone(), window, cx);
+                }
+                EditorEvent::InsertEvent => shell.open_event_picker(window, cx),
+                EditorEvent::MathMenu {
+                    range,
+                    source,
+                    position,
+                } => shell.open_math_menu(
+                    editor.clone(),
+                    range.clone(),
+                    source.clone(),
+                    *position,
+                    window,
+                    cx,
+                ),
+                // The form is modal and the property editor does not exist,
+                // so a caret arriving by arrow or word-jump steps past the
+                // construct in the direction it was moving.
+                EditorEvent::EditMath { range, at_end, .. }
+                | EditorEvent::EditProperties { range, at_end, .. } => {
+                    let offset = if *at_end { range.start } else { range.end };
+                    editor.update(cx, |editor, cx| editor.set_cursor(offset, cx));
+                }
+                _ => return,
+            }
+            cx.notify();
+        },
+    )]
+}
+
 impl NoteView {
     fn loading(path: String, cx: &mut Context<Shell>) -> Self {
         Self {
@@ -884,70 +1032,7 @@ impl NoteView {
                     let style = crate::theme::syntax_style(cx);
                     editor.update(cx, |editor, cx| editor.set_markdown_style(style, cx));
                 }
-                let events = vec![cx.subscribe_in(
-                    &editor,
-                    window,
-                    |shell, editor, event: &EditorEvent, window, cx| {
-                        match event {
-                            EditorEvent::Changed => {
-                                shell.note_changed(editor, cx);
-                                shell.find_buffer_changed(editor, cx);
-                                shell.link_complete_update(editor, cx);
-                            }
-                            EditorEvent::SelectionChanged => {
-                                shell.note_caret_moved(editor);
-                                shell.link_complete_update(editor, cx);
-                            }
-                            EditorEvent::OpenWikiLink(target) => {
-                                shell.follow_wikilink(target, OpenMode::Replace, window, cx)
-                            }
-                            EditorEvent::OpenLink(target) => {
-                                shell.open_markdown_link(target, window, cx)
-                            }
-                            // A click on a formula opens the math form on it.
-                            EditorEvent::EditMath {
-                                range,
-                                source,
-                                inline,
-                                pointer: true,
-                                ..
-                            } => {
-                                let target = math_form::MathTarget::Edit {
-                                    range: range.clone(),
-                                    source: source.to_string(),
-                                    inline: *inline,
-                                };
-                                shell.open_math_form(editor.clone(), target, window, cx);
-                            }
-                            EditorEvent::InsertMath => {
-                                shell.open_math_insert(editor.clone(), window, cx);
-                            }
-                            EditorEvent::InsertEvent => shell.open_event_picker(window, cx),
-                            EditorEvent::MathMenu {
-                                range,
-                                source,
-                                position,
-                            } => shell.open_math_menu(
-                                editor.clone(),
-                                range.clone(),
-                                source.clone(),
-                                *position,
-                                window,
-                                cx,
-                            ),
-                            // The form is modal and the property editor does not exist,
-                            // so a caret arriving by arrow or word-jump steps past the
-                            // construct in the direction it was moving.
-                            EditorEvent::EditMath { range, at_end, .. }
-                            | EditorEvent::EditProperties { range, at_end, .. } => {
-                                let offset = if *at_end { range.start } else { range.end };
-                                editor.update(cx, |editor, cx| editor.set_cursor(offset, cx));
-                            }
-                            _ => return,
-                        }
-                        cx.notify();
-                    },
-                )];
+                let events = editor_subscriptions(&editor, window, cx);
                 // Only a tab in reading mode renders the preview, and switching to
                 // it re-syncs from the editor, so opening a note parses no Markdown.
                 if self.preview {
@@ -1104,6 +1189,28 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::new_inner(vault, paths, None, window, cx)
+    }
+
+    /// Build a torn-off window with one initial tab, skipping workspace restore.
+    pub(super) fn new_with_tab(
+        vault: Option<PathBuf>,
+        paths: ShellPaths,
+        start: InitialTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_inner(vault, paths, Some(start), window, cx)
+    }
+
+    fn new_inner(
+        vault: Option<PathBuf>,
+        paths: ShellPaths,
+        start: Option<InitialTab>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let fresh = start.is_some();
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let ShellPaths {
@@ -1146,10 +1253,14 @@ impl Shell {
             theme.mono_font_size = px(editor_font_size as f32 * zoom);
         });
         window.set_rem_size(px(BASE_FONT_SIZE * zoom));
-        let workspace = vault
-            .as_ref()
-            .map(|view| Workspace::load(view.vault.root()))
-            .unwrap_or_default();
+        let workspace = if fresh {
+            Workspace::default()
+        } else {
+            vault
+                .as_ref()
+                .map(|view| Workspace::load(view.vault.root()))
+                .unwrap_or_default()
+        };
         let collapsed = vault.as_ref().map_or_else(BTreeSet::new, |view| {
             workspace
                 .collapsed
@@ -1158,9 +1269,27 @@ impl Shell {
                 .cloned()
                 .collect()
         });
-        let mut restored = vault.as_ref().map_or_else(Restored::default, |view| {
-            restore_tabs(view, &workspace, window, cx)
-        });
+        let mut restored = match start {
+            Some(InitialTab::Note(mut note)) => {
+                if let NoteBody::Loaded { editor, .. } = &note.body {
+                    note._editor_events = editor_subscriptions(editor, window, cx);
+                }
+                Restored {
+                    tabs: vec![Tab::Note(note)],
+                    selected: Some(0),
+                    active: Some(0),
+                    split: None,
+                }
+            }
+            Some(InitialTab::Entry(entry)) => {
+                vault.as_ref().map_or_else(Restored::default, |view| {
+                    restore_one(&entry, view, window, cx)
+                })
+            }
+            None => vault.as_ref().map_or_else(Restored::default, |view| {
+                restore_tabs(view, &workspace, window, cx)
+            }),
+        };
         if restored.tabs.is_empty()
             && let Some(view) = vault.as_ref()
         {
@@ -1170,6 +1299,7 @@ impl Shell {
             tabs,
             selected,
             active,
+            split,
         } = restored;
         if let Some(view) = vault.as_mut() {
             view.selected = active
@@ -1199,6 +1329,16 @@ impl Shell {
             pdf: pdf::Pdfs::default(),
             selected,
             active,
+            split,
+            split_focused: false,
+            tab_drag: None,
+            tab_drop: None,
+            tab_drop_closing: None,
+            tab_drop_seq: 0,
+            tab_drag_seq: 0,
+            tab_drop_close_seq: 0,
+            quit_closes_window: false,
+            owns_workspace: !fresh,
             pending_replace: None,
             close_prompt: None,
             quit_prompt_open: false,
@@ -1264,12 +1404,17 @@ impl Shell {
             link_dismissed: None,
             _link_keys: Self::link_complete_intercept(cx),
         };
+        shell.register_window(window, cx);
         // An unreadable settings or keymap file keeps defaults; say so where it is seen.
         if let Some(notice) = config_notice {
             shell.show_notice(notice, cx);
         }
         // A restored view tab loads its data like any other entry into it.
         shell.enter_selected_view(window, cx);
+        shell.prime_split_view(window, cx);
+        if fresh {
+            shell.focus_active_note(window, cx);
+        }
         shell.start_watch(window, cx);
         shell.start_daylight_tick(cx);
         if welcome {
@@ -1390,23 +1535,36 @@ impl Shell {
         self.vault.as_ref().map(|view| view.vault.root())
     }
 
-    /// The note you are in: the selected note, or the one kept behind a selected view.
-    fn active_tab(&self) -> Option<&NoteView> {
+    /// The main pane's note: the selected note, or the one kept behind a selected view.
+    fn main_active_tab(&self) -> Option<&NoteView> {
         self.note(self.active?)
     }
 
     /// Persist open tabs, the selected tab and folded folders in the vault's
     /// `.ksic/workspace.json`. A failed save is logged: it costs state, not notes.
     fn save_workspace(&self) {
+        // shortcut: torn-off windows share workspace.json but only the original
+        // window writes it; upgrade when multi-window restore lands.
+        if !self.owns_workspace {
+            return;
+        }
         let Some(view) = self.vault.as_ref() else {
             return;
         };
+        let split = self.split.and_then(|split| {
+            let tab = self.tabs.get(split.tab)?.entry()?;
+            Some(SplitEntry {
+                tab,
+                side: split.side,
+            })
+        });
         let workspace = Workspace {
             tabs: self.tabs.iter().filter_map(Tab::entry).collect(),
             active: self
                 .selected
                 .and_then(|index| self.tabs.get(index))
                 .and_then(Tab::entry),
+            split,
             collapsed: self.collapsed.clone(),
         };
         if let Err(error) = workspace.save(view.vault.root()) {
@@ -1415,7 +1573,7 @@ impl Shell {
     }
 
     fn active_tab_mut(&mut self) -> Option<&mut NoteView> {
-        let index = self.active?;
+        let index = self.focused_active_index()?;
         self.note_mut(index)
     }
 
@@ -1465,7 +1623,7 @@ impl Shell {
         note.words = WordCount::new(text);
     }
 
-    /// Point the sidebar highlight at the active tab, when its note is listed.
+    /// Point the sidebar highlight at the focused note, when it is listed.
     fn sync_selection(&mut self) {
         let Some(path) = self.active_tab().map(|tab| tab.path.clone()) else {
             return;
@@ -1504,6 +1662,7 @@ struct Restored {
     tabs: Vec<Tab>,
     selected: Option<usize>,
     active: Option<usize>,
+    split: Option<SplitPane>,
 }
 
 /// Reopen the saved tabs in order, skipping notes that are gone, repeated entries
@@ -1530,34 +1689,36 @@ fn restore_tabs(
             entries.push(entry);
         }
     }
+    let split_index = workspace.split.as_ref().and_then(|split| {
+        entries
+            .iter()
+            .position(|entry| **entry == split.tab)
+            .map(|index| {
+                (
+                    index,
+                    workspace
+                        .split
+                        .as_ref()
+                        .map_or(SplitSide::Right, |split| split.side),
+                )
+            })
+    });
     let selected = workspace
         .active
         .as_ref()
         .and_then(|active| entries.iter().position(|entry| *entry == active))
-        .or_else(|| (!entries.is_empty()).then_some(0));
+        .filter(|index| split_index.is_none_or(|(split, _)| *index != split))
+        .or_else(|| {
+            entries
+                .iter()
+                .enumerate()
+                .position(|(index, _)| split_index.is_none_or(|(split, _)| index != split))
+        });
     // shortcut: restored tabs read on the UI thread like the startup note; upgrade
     // if a large workspace of big notes makes startup visible.
     let tabs: Vec<Tab> = entries
         .into_iter()
-        .filter_map(|entry| match entry {
-            TabEntry::Note(path) => Some(Tab::Note(NoteView::new(
-                path.clone(),
-                view.vault.read_note(path),
-                window,
-                cx,
-            ))),
-            TabEntry::View(ViewEntry::Calendar) => Some(Tab::Calendar(CalendarView::new(
-                jiff::ZonedDateTime::now().date(),
-            ))),
-            TabEntry::View(ViewEntry::Home) => Some(Tab::Home),
-            TabEntry::View(ViewEntry::Garden) => Some(Tab::Garden(GardenView::default())),
-            TabEntry::View(ViewEntry::Drawing { path }) => {
-                Some(Tab::Drawing(DrawingTab::read(path.clone(), &view.vault)))
-            }
-            TabEntry::View(ViewEntry::File { path }) => Some(Tab::File(path.clone())),
-            // Filtered above; kept total so a new kind cannot panic here.
-            TabEntry::View(ViewEntry::Unknown) => None,
-        })
+        .filter_map(|entry| tab_from_entry(entry, view, window, cx))
         .collect();
     // The note you are in is the selected note, else the last note before it, else
     // the first note: a restored view has no remembered note to sit on.
@@ -1567,13 +1728,73 @@ fn restore_tabs(
             let from = selected.unwrap_or(0);
             tabs[..from]
                 .iter()
-                .rposition(|tab| matches!(tab, Tab::Note(_)))
-                .or_else(|| tabs.iter().position(|tab| matches!(tab, Tab::Note(_))))
+                .enumerate()
+                .rev()
+                .find_map(|(index, tab)| {
+                    (matches!(tab, Tab::Note(_))
+                        && split_index.is_none_or(|(split, _)| index != split))
+                    .then_some(index)
+                })
+                .or_else(|| {
+                    tabs.iter().enumerate().find_map(|(index, tab)| {
+                        (matches!(tab, Tab::Note(_))
+                            && split_index.is_none_or(|(split, _)| index != split))
+                        .then_some(index)
+                    })
+                })
         });
+    let split = split_index.map(|(tab, side)| SplitPane { tab, side });
     Restored {
         tabs,
         selected,
         active,
+        split,
+    }
+}
+
+/// Rebuild one tab from its saved entry, if its file is still in the vault.
+fn tab_from_entry(
+    entry: &TabEntry,
+    view: &VaultView,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Option<Tab> {
+    Some(match entry {
+        TabEntry::Note(path) => Tab::Note(NoteView::new(
+            path.clone(),
+            view.vault.read_note(path),
+            window,
+            cx,
+        )),
+        TabEntry::View(ViewEntry::Calendar) => {
+            Tab::Calendar(CalendarView::new(jiff::ZonedDateTime::now().date()))
+        }
+        TabEntry::View(ViewEntry::Home) => Tab::Home,
+        TabEntry::View(ViewEntry::Garden) => Tab::Garden(GardenView::default()),
+        TabEntry::View(ViewEntry::Drawing { path }) => {
+            Tab::Drawing(DrawingTab::read(path.clone(), &view.vault))
+        }
+        TabEntry::View(ViewEntry::File { path }) => Tab::File(path.clone()),
+        TabEntry::View(ViewEntry::Unknown) => return None,
+    })
+}
+
+/// A fresh window's one initial entry tab, selected.
+fn restore_one(
+    entry: &TabEntry,
+    view: &VaultView,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Restored {
+    let Some(tab) = tab_from_entry(entry, view, window, cx) else {
+        return Restored::default();
+    };
+    let is_note = matches!(tab, Tab::Note(_));
+    Restored {
+        tabs: vec![tab],
+        selected: Some(0),
+        active: is_note.then_some(0),
+        split: None,
     }
 }
 
@@ -1593,6 +1814,7 @@ fn opening_tabs(view: &VaultView, window: &mut Window, cx: &mut Context<Shell>) 
                 ))],
                 selected: Some(0),
                 active: Some(0),
+                split: None,
             },
             None => Restored::default(),
         };
@@ -1608,6 +1830,7 @@ impl Restored {
             tabs: vec![Tab::Home],
             selected: Some(0),
             active: None,
+            split: None,
         }
     }
 }
@@ -1657,6 +1880,7 @@ mod pdf;
 mod render;
 mod rows;
 mod sidebar;
+mod split;
 mod status_bar;
 mod tabs;
 #[cfg(test)]
@@ -1674,4 +1898,5 @@ use garden::GardenView;
 use item_row::*;
 use layout::*;
 use rows::*;
+use split::attach_tab_drag;
 use tree::*;

@@ -48,6 +48,12 @@ impl Shell {
     fn view_tab_index(&self) -> Option<usize> {
         self.tabs.iter().position(|tab| tab.as_note().is_none())
     }
+    /// Strip index of a file tab by path.
+    fn tab_index_file(&self, path: &str) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|tab| matches!(tab, Tab::File(open) if open == path))
+    }
 }
 
 fn open_shell(vault: Option<PathBuf>, cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Shell>) {
@@ -467,6 +473,7 @@ mod note_tabs;
 mod notes;
 mod palette_search;
 mod pdf;
+mod split_windows;
 mod tab_model;
 mod vault_tree;
 mod welcome;

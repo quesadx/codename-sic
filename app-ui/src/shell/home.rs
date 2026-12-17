@@ -38,14 +38,14 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
-        self.open_home_tab();
+        self.open_home_tab(window, cx);
         window.focus(&self.focus, cx);
         self.load_calendar(window, cx);
         self.load_recent_notes(window, cx);
         cx.notify();
     }
 
-    fn load_recent_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn load_recent_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((root, notes)) = self
             .vault
             .as_ref()

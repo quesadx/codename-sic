@@ -527,15 +527,15 @@ impl Shell {
             .position(|tab| matches!(tab, Tab::Drawing(d) if d.path == path))
     }
 
-    /// A drawing is the tab on the content surface.
+    /// A drawing is the tab on the focused content surface.
     pub(super) fn drawing_selected(&self) -> bool {
-        self.selected
+        self.focused_tab_index()
             .and_then(|index| self.drawing_at(index))
             .is_some()
     }
 
     fn selected_open(&mut self) -> Option<&mut OpenDrawing> {
-        let index = self.selected?;
+        let index = self.focused_tab_index()?;
         self.drawing_at_mut(index)?.open_mut()
     }
 
@@ -577,7 +577,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_split_tab(index) {
+            self.focus_split(window, cx);
+            return;
+        }
         self.select_tab(index);
+        self.enter_drawing(index, window, cx);
+    }
+
+    /// Read, fit and focus a drawing already in the focused pane.
+    pub(super) fn enter_drawing(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Opening a drawing settles its inspector in the remembered state; only
         // the button or palette toggle animates it.
         self.props_motion = None;
@@ -620,7 +634,7 @@ impl Shell {
                 {
                     tab.set_loaded(result);
                 }
-                if shell.selected == Some(at) {
+                if shell.focused_tab_index() == Some(at) {
                     shell.sync_drawing_slider(window, cx);
                 }
                 cx.notify();
@@ -714,6 +728,21 @@ impl Shell {
         true
     }
 
+    /// Flush every drawing in this window without opening a notice or tab; used
+    /// when another window asks the app to quit.
+    pub(super) fn flush_drawings_quiet(&mut self, cx: &mut Context<Self>) -> bool {
+        let indexes: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, tab)| matches!(tab, Tab::Drawing(_)))
+            .map(|(index, _)| index)
+            .collect();
+        indexes
+            .into_iter()
+            .all(|index| self.flush_drawing(index, cx))
+    }
+
     /// Close a drawing tab, saving first. A failed save keeps the tab and says why;
     /// closing again discards.
     pub(super) fn close_drawing(
@@ -781,7 +810,7 @@ impl Shell {
         };
         let theme_bg = cx.theme().background;
         let renderer = cx.svg_renderer();
-        let Some(index) = self.selected else {
+        let Some(index) = self.focused_tab_index() else {
             return;
         };
         let Some(tab) = self.drawing_at(index) else {
@@ -871,16 +900,21 @@ impl Shell {
 
     /// Ctrl-S on a drawing: write at once.
     pub(super) fn save_selected_drawing(&mut self, cx: &mut Context<Self>) {
-        if let Some(index) = self.selected {
+        if let Some(index) = self.focused_tab_index() {
             self.flush_drawing(index, cx);
         }
     }
 
-    /// Something changed in the selected drawing: write it after a pause.
+    /// Something changed in the focused drawing: write it after a pause.
     pub(super) fn drawing_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.selected else {
+        let Some(index) = self.focused_tab_index() else {
             return;
         };
+        self.schedule_drawing_save(index, window, cx);
+    }
+
+    /// Schedule one drawing's delayed write; focusing it is not required.
+    fn schedule_drawing_save(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.drawing_at(index).map(|tab| tab.path.clone()) else {
             return;
         };
@@ -919,10 +953,7 @@ impl Shell {
         }
         if open.editor.busy() {
             // A drag or a text box is open: try again after another pause.
-            let selected = self.selected;
-            self.selected = Some(index);
-            self.drawing_changed(window, cx);
-            self.selected = selected;
+            self.schedule_drawing_save(index, window, cx);
             return;
         }
         let _ = self.save_drawing(index, false);
@@ -932,7 +963,7 @@ impl Shell {
     /// Pan, zoom and drag switch to the smaller outline budget; full detail returns
     /// 120 ms after the last interaction.
     fn drawing_interacted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.selected else {
+        let Some(index) = self.focused_tab_index() else {
             return;
         };
         let Some(open) = self.drawing_at_mut(index).and_then(DrawingTab::open_mut) else {
@@ -1011,7 +1042,7 @@ impl Shell {
             let result = vault.read_note(&tab.path);
             tab.set_loaded(result);
         }
-        if self.selected == Some(index) {
+        if self.focused_tab_index() == Some(index) {
             self.sync_drawing_slider(window, cx);
         }
         cx.notify();
@@ -1053,7 +1084,7 @@ impl Shell {
     // ---- text ---------------------------------------------------------------
 
     fn begin_drawing_text(&mut self, id: DrawId, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.selected else {
+        let Some(index) = self.focused_tab_index() else {
             return;
         };
         let current = self
@@ -1083,7 +1114,7 @@ impl Shell {
             |shell, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift, .. } = event
                     && !shift
-                    && let Some(index) = shell.selected
+                    && let Some(index) = shell.focused_tab_index()
                 {
                     shell.commit_drawing_text(index, cx);
                     shell.drawing_changed(window, cx);
@@ -1159,7 +1190,13 @@ impl Shell {
     }
 
     fn fit_drawing(&mut self) {
-        if let Some(open) = self.selected_open()
+        if let Some(index) = self.focused_tab_index() {
+            self.fit_drawing_at(index);
+        }
+    }
+
+    fn fit_drawing_at(&mut self, index: usize) {
+        if let Some(open) = self.drawing_at_mut(index).and_then(DrawingTab::open_mut)
             && let Some(bounds) = open.canvas.get()
         {
             open.editor.fit(Pt::new(
@@ -1172,21 +1209,33 @@ impl Shell {
 
     /// Fit a freshly opened drawing once its canvas has a size, then top up tiles.
     pub(super) fn settle_drawing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.selected_open()
-            && !open.placed
-            && open.canvas.get().is_some()
+        let mut indexes = Vec::new();
+        if let Some(index) = self.focused_tab_index()
+            && self.drawing_at(index).is_some()
         {
-            self.fit_drawing();
+            indexes.push(index);
         }
-        self.prepare_drawing_tiles(window, cx);
+        if let Some(index) = self.split.map(|split| split.tab)
+            && self.drawing_at(index).is_some()
+            && !indexes.contains(&index)
+        {
+            indexes.push(index);
+        }
+        for index in indexes {
+            if self
+                .drawing_at_mut(index)
+                .and_then(DrawingTab::open_mut)
+                .is_some_and(|open| !open.placed && open.canvas.get().is_some())
+            {
+                self.fit_drawing_at(index);
+            }
+            self.prepare_drawing_tiles(index, window, cx);
+        }
     }
 
     /// Invalidate stale tiles and launch background renders for missing visible ones,
     /// at most `MAX_IN_FLIGHT` at once, nearest to the view centre first.
-    fn prepare_drawing_tiles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.selected else {
-            return;
-        };
+    fn prepare_drawing_tiles(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let (theme_bg, theme_fg) = (cx.theme().background, cx.theme().foreground);
         let page = self
             .drawing_at(index)
@@ -1381,7 +1430,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
-        let Some(index) = self.selected else {
+        let Some(index) = self.focused_tab_index() else {
             return;
         };
         // Clicking away from a text box confirms it.
@@ -1560,12 +1609,13 @@ impl Shell {
 
     pub(super) fn drawing_content(
         &self,
+        index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let Some(tab) = self.selected.and_then(|index| self.drawing_at(index)) else {
+        let Some(tab) = self.drawing_at(index) else {
             return div().into_any_element();
         };
         let open = match &tab.body {
@@ -1574,11 +1624,14 @@ impl Shell {
                     .into_any_element();
             }
             DrawingBody::Error(error) => {
-                return view_error("drawing-error", error.clone(), cx, |this, window, cx| {
-                    if let Some(index) = this.selected {
+                return view_error(
+                    "drawing-error",
+                    error.clone(),
+                    cx,
+                    move |this, window, cx| {
                         this.start_drawing_load(index, window, cx);
-                    }
-                });
+                    },
+                );
             }
             DrawingBody::Open(open) => open,
         };
@@ -2895,7 +2948,7 @@ impl Shell {
                         .when(conflict == Conflict::Disk, |row| {
                             row.child(banner_button("drawing-reload", "Reload").on_click(
                                 cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    if let Some(index) = this.selected {
+                                    if let Some(index) = this.focused_tab_index() {
                                         this.reload_drawing(index, window, cx);
                                     }
                                 }),
@@ -2904,7 +2957,7 @@ impl Shell {
                         .child(
                             banner_button("drawing-copy", "Save as copy").on_click(cx.listener(
                                 |this, _: &ClickEvent, window, cx| {
-                                    if let Some(index) = this.selected {
+                                    if let Some(index) = this.focused_tab_index() {
                                         this.save_drawing_copy(index, window, cx);
                                     }
                                 },
@@ -2912,7 +2965,7 @@ impl Shell {
                         )
                         .child(banner_button("drawing-overwrite", "Overwrite").on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| {
-                                if let Some(index) = this.selected {
+                                if let Some(index) = this.focused_tab_index() {
                                     let _ = this.save_drawing(index, true);
                                     cx.notify();
                                 }
@@ -3867,7 +3920,10 @@ impl Shell {
     }
 
     pub(super) fn drawing_conflict(&self) -> Option<&'static str> {
-        let open = self.selected.and_then(|i| self.drawing_at(i))?.open()?;
+        let open = self
+            .focused_tab_index()
+            .and_then(|i| self.drawing_at(i))?
+            .open()?;
         open.conflict.map(|conflict| match conflict {
             Conflict::Outside => "outside",
             Conflict::Disk => "disk",
@@ -3875,7 +3931,7 @@ impl Shell {
     }
 
     pub(super) fn drawing_dirty(&self) -> bool {
-        self.selected
+        self.focused_tab_index()
             .and_then(|i| self.drawing_at(i))
             .and_then(DrawingTab::open)
             .is_some_and(OpenDrawing::dirty)

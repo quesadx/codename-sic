@@ -122,6 +122,21 @@ so zoom scales the whole app.
   already open selects its tab; the strip keeps the order tabs were opened in, and the
   open tabs, their order and the selected tab persist in `.ksic/workspace.json`. Closing
   a tab returns to the note you were in, else the nearest tab.
+- Splits and tab drag: dragging a tab lifts a tab-shaped popover-fill preview (square,
+  1px hairline, same label and unsaved dot) on the shared entrance figure; dimming the
+  source is not painted. The content area is the drop target: dragging a main tab over
+  the left or right third of the content area (30% each side; the middle cancels)
+  outlines that half as a square `list_active`-ish fill with a 1px accent border and
+  dropping opens one split pane there, leaving the tab out of the main strip. One split
+  pane exists at a time; it is half the content width, on the chosen side, separated by
+  one full-height 1px hairline, and has its own 32px single-tab strip (label, unsaved
+  dot, close, drag handle, mode cell) aligned with the main strip. With a split open,
+  dropping a main tab on the split swaps the two tabs, and dropping the split tab on
+  the main pane returns it to the main strip. Dragging any tab outside the window tears
+  it off into a new window at the drop point (same size, clamped to the display),
+  preserving an unsaved note buffer and focusing it. The tab strip context menu also
+  offers Split left, Split right, Move to split pane, Move to main pane and Open in new
+  window, so the actions do not need a pointer drag. There is no resizable divider.
 - Sidebar 248px by default, resized by dragging the edge between pane and content
   (clamped to 160-480px, double-click the edge to reset). It is the Notes tree only: a
   flush 24px-row list, folders before notes at every level, 12px of indent per level, a
@@ -384,7 +399,11 @@ when the platform asks for reduced motion.
   backdrop fades with its panel (top-bar menus have no backdrop). Opening a folder in
   the Notes tree drops its rows in from the same 0.5 rem; folding is instant. A tree
   drag preview fades in while settling 0.5 rem from above on the same figure; dimming
-  the source row and outlining a drop target are instant. A notice
+  the source row and outlining a drop target are instant. A tab drag preview enters the
+  same way as a tree drag preview. The split drop overlay fades in on the same figure
+  and fades back out on it when the pointer leaves the target or the drag ends; the
+  split layout itself appears and disappears instantly at the drop, never animating
+  layout during the drag. A notice
   settles 0.5 rem down into the bottom corner; its time bar drains linearly over the
   four seconds it is readable (a refusal stays until the next action and has no bar).
 - **Reversible toggles.** Only a user toggle animates a panel out again. The drawing
@@ -422,7 +441,7 @@ extends it instead of restating it:
 | Panes / snapped surfaces | `Shell::panel_surface` for width-animated panes; docked panels flush to the pane edge with hairlines only on open sides; widths from `scale.rs` |
 | Action results | `format::Notice` via `show_notice`/`inline_notice`; info drains the 4s bar, danger stays until the next action |
 | States | `centered_message` / `centered_hint_message` / `view_error` centred in view tabs; `empty_state_hint` / `sidebar_error` / `empty_state` top-left in narrow panes; `Role::Alert` on errors, `Role::Status` on info and confirmations |
-| Motion | `motion.rs` only (`enter`, `overlay_enter`, `width_enter`, `edge_enter`, `row_enter`, `smooth_wheel`, `smooth_wheel_when`); update the Motion section for every new animated surface |
+| Motion | `motion.rs` only (`enter`, `fade_enter`, `overlay_enter`, `width_enter`, `edge_enter`, `row_enter`, `smooth_wheel`, `smooth_wheel_when`); update the Motion section for every new animated surface |
 
 Before a new surface is done: it has loading, empty and error states that match the
 state table; every control has a role and accessible label (plus selected/expanded

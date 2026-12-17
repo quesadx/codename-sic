@@ -648,13 +648,28 @@ impl Shell {
     /// Recompute layout/visible pages and start one background batch for the
     /// visible pages still missing at the current zoom level.
     pub(super) fn settle_pdf(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_pdf_path() else {
-            return;
-        };
+        let mut paths = Vec::new();
+        if let Some(Tab::File(path)) = self.selected.and_then(|index| self.tabs.get(index))
+            && is_pdf(path)
+        {
+            paths.push(path.clone());
+        }
+        if let Some(Tab::File(path)) = self.split.and_then(|split| self.tabs.get(split.tab))
+            && is_pdf(path)
+            && !paths.contains(path)
+        {
+            paths.push(path.clone());
+        }
+        for path in paths {
+            self.settle_pdf_path(&path, window, cx);
+        }
+    }
+
+    fn settle_pdf_path(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let rem = f32::from(window.rem_size());
         let dpr = window.scale_factor();
         let job = {
-            let Some(doc) = self.pdf.get_mut(&path) else {
+            let Some(doc) = self.pdf.get_mut(path) else {
                 return;
             };
             let PdfDoc {
@@ -747,12 +762,15 @@ impl Shell {
         .detach();
     }
 
-    fn pdf_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_pdf_path() else {
-            return;
-        };
+    fn pdf_scroll(
+        &mut self,
+        event: &ScrollEvent,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let zoom = event.modifiers.control || event.modifiers.platform;
-        let Some(doc) = self.pdf.get_mut(&path) else {
+        let Some(doc) = self.pdf.get_mut(path) else {
             return;
         };
         if zoom {
@@ -850,11 +868,14 @@ impl Shell {
         cx.notify();
     }
 
-    fn pdf_set_zoom(&mut self, zoom: f32, _window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_pdf_path() else {
-            return;
-        };
-        let Some(doc) = self.pdf.get_mut(&path) else {
+    fn pdf_set_zoom_for(
+        &mut self,
+        path: &str,
+        zoom: f32,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self.pdf.get_mut(path) else {
             return;
         };
         let viewport_h = f32::from(doc.scroll.bounds().size.height);
@@ -862,7 +883,12 @@ impl Shell {
         cx.notify();
     }
 
-    pub(super) fn pdf_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn pdf_content_for(
+        &self,
+        path: &str,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let (muted, border, background, popover) = {
             let theme = cx.theme();
             (
@@ -872,10 +898,7 @@ impl Shell {
                 theme.popover,
             )
         };
-        let Some(path) = self.selected_pdf_path() else {
-            return div().into_any_element();
-        };
-        let Some(doc) = self.pdf.get(&path) else {
+        let Some(doc) = self.pdf.get(path) else {
             return centered_message("pdf-loading", "Loading PDF…".to_owned(), muted)
                 .into_any_element();
         };
@@ -884,10 +907,9 @@ impl Shell {
                 centered_message("pdf-loading", "Loading PDF…".to_owned(), muted).into_any_element()
             }
             PdfStatus::Error(error) => {
-                view_error("pdf-error", error.clone(), cx, |this, window, cx| {
-                    if let Some(path) = this.selected_pdf_path() {
-                        this.retry_pdf(&path, window, cx);
-                    }
+                let retry_path = path.to_owned();
+                view_error("pdf-error", error.clone(), cx, move |this, window, cx| {
+                    this.retry_pdf(&retry_path, window, cx);
                 })
             }
             PdfStatus::Ready(meta) if meta.pages.is_empty() => centered_hint_message(
@@ -907,110 +929,105 @@ impl Shell {
                 let page_label = format!("Page {current_page} of {total_pages}");
                 let fit = (doc.zoom - 1.0).abs() < 0.005;
 
-                let toolbar = div()
-                    .id("pdf-toolbar")
-                    .test_support()
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .h(rems(scale::BAR))
-                    .px_2()
-                    .bg(background)
-                    .border_b_1()
-                    .border_color(border)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .h_full()
-                            .px_1()
-                            .child(
-                                Button::new("pdf-zoom-out")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::default().path("icons/minus.svg"))
-                                    .tooltip("Zoom out")
-                                    .accessibility_label("Zoom out")
-                                    .disabled(doc.zoom <= ZOOM_MIN + 0.001)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        let Some(path) = this.selected_pdf_path() else {
-                                            return;
-                                        };
-                                        if let Some(doc) = this.pdf.get_mut(&path) {
-                                            let zoom = doc.zoom / ZOOM_STEP;
-                                            let viewport_h =
-                                                f32::from(doc.scroll.bounds().size.height);
-                                            doc.set_zoom_around(zoom, viewport_h * 0.5);
-                                        }
-                                        window.focus(&this.focus, cx);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("pdf-zoom")
-                                    .test_support()
-                                    .aria_label(zoom_percent.clone())
-                                    .w(rems(scale::X10))
-                                    .flex()
-                                    .justify_center()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(zoom_percent),
-                            )
-                            .child(
-                                Button::new("pdf-zoom-in")
-                                    .ghost()
-                                    .small()
-                                    .icon(Icon::default().path("icons/plus.svg"))
-                                    .tooltip("Zoom in")
-                                    .accessibility_label("Zoom in")
-                                    .disabled(doc.zoom >= ZOOM_MAX - 0.001)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        let Some(path) = this.selected_pdf_path() else {
-                                            return;
-                                        };
-                                        if let Some(doc) = this.pdf.get_mut(&path) {
-                                            let zoom = doc.zoom * ZOOM_STEP;
-                                            let viewport_h =
-                                                f32::from(doc.scroll.bounds().size.height);
-                                            doc.set_zoom_around(zoom, viewport_h * 0.5);
-                                        }
-                                        window.focus(&this.focus, cx);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .child(divider(cx))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h_full()
-                            .flex_shrink_0()
-                            .child(text_button(
-                                "pdf-zoom-fit",
-                                "Fit width",
-                                fit,
-                                cx,
-                                |this, window, cx| this.pdf_set_zoom(1.0, window, cx),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .id("pdf-page-indicator")
-                            .test_support()
-                            .aria_label(page_label.clone())
-                            .ml_auto()
-                            .h_full()
-                            .flex()
-                            .items_center()
-                            .px_3()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(page_label),
-                    );
+                let toolbar =
+                    div()
+                        .id("pdf-toolbar")
+                        .test_support()
+                        .flex()
+                        .flex_shrink_0()
+                        .items_center()
+                        .h(rems(scale::BAR))
+                        .px_2()
+                        .bg(background)
+                        .border_b_1()
+                        .border_color(border)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .h_full()
+                                .px_1()
+                                .child(
+                                    Button::new("pdf-zoom-out")
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::default().path("icons/minus.svg"))
+                                        .tooltip("Zoom out")
+                                        .accessibility_label("Zoom out")
+                                        .disabled(doc.zoom <= ZOOM_MIN + 0.001)
+                                        .on_click(cx.listener({
+                                            let path = path.to_owned();
+                                            move |this, _: &ClickEvent, window, cx| {
+                                                if let Some(doc) = this.pdf.get_mut(&path) {
+                                                    let zoom = doc.zoom / ZOOM_STEP;
+                                                    let viewport_h =
+                                                        f32::from(doc.scroll.bounds().size.height);
+                                                    doc.set_zoom_around(zoom, viewport_h * 0.5);
+                                                }
+                                                window.focus(&this.focus, cx);
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                                .child(
+                                    div()
+                                        .id("pdf-zoom")
+                                        .test_support()
+                                        .aria_label(zoom_percent.clone())
+                                        .w(rems(scale::X10))
+                                        .flex()
+                                        .justify_center()
+                                        .text_xs()
+                                        .text_color(muted)
+                                        .child(zoom_percent),
+                                )
+                                .child(
+                                    Button::new("pdf-zoom-in")
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::default().path("icons/plus.svg"))
+                                        .tooltip("Zoom in")
+                                        .accessibility_label("Zoom in")
+                                        .disabled(doc.zoom >= ZOOM_MAX - 0.001)
+                                        .on_click(cx.listener({
+                                            let path = path.to_owned();
+                                            move |this, _: &ClickEvent, window, cx| {
+                                                if let Some(doc) = this.pdf.get_mut(&path) {
+                                                    let zoom = doc.zoom * ZOOM_STEP;
+                                                    let viewport_h =
+                                                        f32::from(doc.scroll.bounds().size.height);
+                                                    doc.set_zoom_around(zoom, viewport_h * 0.5);
+                                                }
+                                                window.focus(&this.focus, cx);
+                                                cx.notify();
+                                            }
+                                        })),
+                                ),
+                        )
+                        .child(divider(cx))
+                        .child(div().flex().items_center().h_full().flex_shrink_0().child(
+                            text_button("pdf-zoom-fit", "Fit width", fit, cx, {
+                                let path = path.to_owned();
+                                move |this, window, cx| {
+                                    this.pdf_set_zoom_for(&path, 1.0, window, cx)
+                                }
+                            }),
+                        ))
+                        .child(
+                            div()
+                                .id("pdf-page-indicator")
+                                .test_support()
+                                .aria_label(page_label.clone())
+                                .ml_auto()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .px_3()
+                                .text_xs()
+                                .text_color(muted)
+                                .child(page_label),
+                        );
 
                 let mut scroll_area = div()
                     .id("pdf-scroll")
@@ -1021,8 +1038,11 @@ impl Shell {
                     .w_full()
                     .overflow_scroll()
                     .track_scroll(&scroll)
-                    .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
-                        this.pdf_scroll(event, window, cx);
+                    .on_scroll(cx.listener({
+                        let path = path.to_owned();
+                        move |this, event: &ScrollEvent, window, cx| {
+                            this.pdf_scroll(event, &path, window, cx);
+                        }
                     }));
                 scroll_area = motion::smooth_wheel_when(
                     scroll_area,

@@ -48,7 +48,7 @@ app-draw, app-calendar, app-sync: no workspace deps
     settings.json        optional per-vault settings (JSONC)
     keymap.json          optional per-vault keymap (JSONC)
     garden.json          where each Garden bed stands: folder -> [u, v] tile cell; durable, commits with the vault
-    workspace.json       open tabs, folded folders — the only disposable file here
+    workspace.json       open tabs, split pane, folded folders — the only disposable file here
     .gitignore           written once, ignores workspace.json
   .obsidian/             preserved, ignored
 
@@ -94,6 +94,19 @@ index, links and sync read `notes`.
   scaled while the exact level renders. Fit-width layout is virtualised to visible rows
   plus spacers; Ctrl/Cmd+wheel zooms around the pointer and `-`/`=`/`0` zoom from the
   keyboard (D-0068).
+- **Split view and windows.** A tab dragged to the left or right side of the content
+  area becomes the one split pane's tab; the tab stays in `Shell::tabs` so workspace
+  saves, watcher refreshes and quit checks still see it, while the main strip skips it.
+  The focused pane (`split_focused`) owns active-tab actions and the status bar. Drag
+  moves compute the drop target and repaint only when it changes; layout changes once
+  on drop. Dropping a tab outside the window opens a new GPUI window with
+  `Shell::new_with_tab`: a note moves as its live `NoteView` (editor entity, undo
+  history, unsaved text) and is re-subscribed to the new shell; views and drawings
+  rebuild from their saved entry after a drawing flush. Shells register in an app
+  registry, so quit checks dirty tabs and events across every window and window close
+  guards only its own; torn-off windows share the vault but only the original window
+  writes `workspace.json`.
+
 - **Math.** Zorite asks `app-ui/src/shell/math.rs` for each formula's raster: `ratex`
   parses and lays the LaTeX out as SVG with embedded KaTeX outlines, gpui's `resvg`
   rasterises it at 2×, and one cache keyed by source serves every editor and the form
@@ -107,7 +120,8 @@ index, links and sync read `notes`.
 ## Where things are in `app-ui`
 
 `src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
-`tabs.rs` and `content.rs` (tab model and content area), `editor.rs` (zorite Live/Source
+`tabs.rs`, `content.rs` and `split.rs` (tab model, pane layout, split/tab drag and
+torn-off windows), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
 (`home.rs`, `calendar.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
@@ -174,6 +188,8 @@ logged in [PERFORMANCE.md](PERFORMANCE.md) and [RAM.md](RAM.md).
 - Reminders fire only while the app is running.
 - The PDF viewer is read-only and has no text selection or search; encrypted PDFs report
   an error rather than prompting for a password.
+- Split view is one split pane per window with an equal, fixed divider; torn-off windows
+  are not reopened on restart, and only the original window saves `workspace.json`.
 - The web build exposes nothing to screen readers, like the editors, has no git, file
   watcher or reminder pop-ups, and is tested in Chromium only (Firefox and Safari: unchecked).
 - macOS and Windows are not built or tested in CI and are not used by anyone yet.

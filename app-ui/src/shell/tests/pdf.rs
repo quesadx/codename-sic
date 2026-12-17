@@ -1,7 +1,7 @@
 use super::*;
 
 /// A valid PDF with simple vector and Helvetica text on `pages` pages.
-fn sample_pdf(pages: usize) -> Vec<u8> {
+pub(super) fn sample_pdf(pages: usize) -> Vec<u8> {
     let page_ids: Vec<usize> = (0..pages).map(|index| 4 + index * 2).collect();
     let stream_ids: Vec<usize> = (0..pages).map(|index| 5 + index * 2).collect();
     let mut objects: Vec<(usize, Vec<u8>)> = Vec::new();
