@@ -6,7 +6,7 @@ use hashbrown::hash_map::Entry;
 
 // ksic patch: was 16. GPUI records one or two command buffers per frame, and RADV
 // keeps about 160 KB per allocated buffer. See PATCH.md.
-const ALLOCATION_GRANULARITY: u32 = 2;
+const ALLOCATION_GRANULARITY: u32 = 1;
 const DST_IMAGE_LAYOUT: vk::ImageLayout = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
 
 impl super::Texture {
