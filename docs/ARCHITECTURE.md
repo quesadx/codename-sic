@@ -85,9 +85,9 @@ index, links and sync read `notes`.
   it (D-0042) and event links that follow it (D-0052). Moving from the tree's drag and
   drop reuses the same background pass; entries land in a folder or the vault root.
 - **PDF viewer.** A `.pdf` file tab (`Tab::File`) has a viewer in `app-ui/src/shell/pdf.rs`.
-  Opening reads and parses the file off the UI thread with `hayro` once per document and
-  collects page sizes; only pages intersecting the viewport are requested, in one
-  background batch at a time per document that reuses the parsed `Pdf` and shares one
+  Opening reads and parses the file off the UI thread with `hayro` once per document,
+  keeping the parsed `Pdf` for the tab; only pages intersecting the viewport are
+  requested, in one background batch at a time per document that shares one
   `RenderCache` across its pages. Page images are rasterised at 1.5× scale buckets
   (capped by page pixels/dimensions) and kept in a 64 MB / 32-page LRU keyed by page and
   level; a stale job result is dropped by token, and a page from a nearby level paints
