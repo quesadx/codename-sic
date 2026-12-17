@@ -160,6 +160,13 @@ impl Shell {
         })
     }
 
+    /// A vault file (note, drawing, other file) is on the focused content surface, so the
+    /// rail's Notes cell is lit; sidebar visibility is the toggle's job, not Notes'.
+    pub(super) fn notes_selected(&self) -> bool {
+        self.focused_tab()
+            .is_some_and(|tab| matches!(tab, Tab::Note(_) | Tab::Drawing(_) | Tab::File(_)))
+    }
+
     pub(super) fn garden_selected(&self) -> bool {
         self.focused_tab()
             .is_some_and(|tab| matches!(tab, Tab::Garden(_)))

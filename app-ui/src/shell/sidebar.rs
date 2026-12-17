@@ -435,7 +435,7 @@ impl Shell {
                 "Notes",
                 Icon::default().path("icons/file-text.svg"),
                 "Notes - The notes tree".to_owned(),
-                Some(self.layout.sidebar),
+                Some(self.notes_selected()),
                 cx,
                 |this, window, cx| {
                     if !this.layout.sidebar {

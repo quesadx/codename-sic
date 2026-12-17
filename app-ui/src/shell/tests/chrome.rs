@@ -468,6 +468,23 @@ fn dragging_the_sidebar_edge_resizes_and_clamps(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_notes_cell_follows_the_front_tab_not_the_sidebar(cx: &mut TestAppContext) {
+    let temp = palette_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("tab-calendar", cx);
+        window.render_frame(cx);
+        assert!(shell.read(cx).layout.sidebar, "sidebar stays open");
+        assert_eq!(window.find("tab-notes").selected(), Some(false));
+        assert_eq!(window.find("tab-calendar").selected(), Some(true));
+    })
+    .expect("render calendar tab");
+}
+
+#[gpui_kit::test]
 fn the_rail_is_four_views_then_the_sidebar_toggle_and_create_actions(cx: &mut TestAppContext) {
     let temp = palette_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

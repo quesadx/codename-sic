@@ -111,7 +111,9 @@ so zoom scales the whole app.
   the top: Home, then Notes (reveals and focuses the tree), Calendar and Garden (which
   open their tabs), then, pinned to the bottom behind hairlines,
   Hide/Show sidebar, New note, New folder and New drawing (D-0049). A view cell is
-  filled while its view is in front and reports a selected state; the bottom four are
+  filled while its view is in front and reports a selected state (Notes is in front for a
+  note, drawing or other file tab, never for Home, Calendar or Garden, and not merely
+  because the sidebar is open); the bottom four are
   actions and never do. Every cell has a tooltip
   in the form `Name - description`. Garden is also reachable from the palette and Home
   (M32-005). The rail shares the sidebar fill and its inner edge is a hairline; the
