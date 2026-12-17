@@ -5,6 +5,13 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Cached shaping - 2026-12-17 (task M52-002)
+
+The cross-frame shaping cache (PERFORMANCE.md Run 12) holds a copy of a note's per-row slots.
+Stored densely it cost +9.4 MiB on a 1 MB note (+18%); stored sparsely and sharing the shaped
+lines it costs nothing measurable (1 MB open +51,144 KiB against +51,172 KiB, 200 KB +10,604
+against +10,784 KiB; `open_note_memory`, two runs each). Documents under 400 rows are not cached.
+
 ## GPU blocks and the note's second copy - 2026-12-17 (task M52-001)
 
 Host as Run 2. Release (LTO off, 16 codegen units), `MALLOC_ARENA_MAX=1`.

@@ -873,7 +873,7 @@ pub struct EditorState {
     /// Last paint's wrapped lines (one per logical line) and each line's top
     /// offset relative to the editor's top — both used for hit-testing and
     /// cursor/IME positioning.
-    wrapped: Vec<WrappedLine>,
+    wrapped: std::rc::Rc<Vec<WrappedLine>>,
     line_tops: Vec<Pixels>,
     /// Per-logical-line wrap-row count (from the last paint). Geometry reads
     /// this, not `wrapped[i].wrap_boundaries()` — a windowed-out line's entry
@@ -978,7 +978,7 @@ pub struct EditorState {
     suggest: Option<SuggestFn>,
     /// Resolves a standalone image line's `src` to a decoded image for inline
     /// rendering (W4); set by the host via [`Self::set_block_image_provider`].
-    block_image: Option<BlockImageFn>,
+    block_image: Option<std::rc::Rc<dyn Fn(&str) -> Option<Arc<RenderImage>>>>,
     /// Classifies an `![](src)` as a file chip (e.g. a PDF) + its label; set by
     /// the host via [`Self::set_block_chip_provider`].
     block_chip: Option<BlockChipFn>,
@@ -988,7 +988,7 @@ pub struct EditorState {
     block_mermaid: Option<BlockMermaidFn>,
     /// Resolves a `$$…$$` block's LaTeX to a typeset equation; set by the host via
     /// [`Self::set_block_math_provider`].
-    block_math: Option<BlockMathFn>,
+    block_math: Option<std::rc::Rc<dyn Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)>>>,
     /// Fenced-code syntax highlighter, see [`CodeHighlightFn`].
     code_highlight: Option<CodeHighlightFn>,
     /// Host auto-replace hook, see [`Self::set_auto_replace`].
@@ -1200,7 +1200,7 @@ impl EditorState {
             marked_range: None,
             clipboard_writer: None,
             search: None,
-            wrapped: Vec::new(),
+            wrapped: Default::default(),
             line_tops: Vec::new(),
             line_heights: Vec::new(),
             wrap_rows: Vec::new(),
@@ -1375,6 +1375,7 @@ impl EditorState {
         // Diagnostics feed the per-row run keys (they underline spans) — drop
         // the memo so the next shape re-keys affected lines.
         *self.shape_caches.row_keys.borrow_mut() = (None, Vec::new());
+        *self.shape_caches.doc.borrow_mut() = None;
         cx.notify();
     }
 
@@ -1415,6 +1416,7 @@ impl EditorState {
     /// keys include the hover, so the memo is dropped like for diagnostics.
     fn restyle_hovered_link(&mut self, cx: &mut Context<Self>) {
         *self.shape_caches.row_keys.borrow_mut() = (None, Vec::new());
+        *self.shape_caches.doc.borrow_mut() = None;
         cx.notify();
     }
 
@@ -1440,6 +1442,7 @@ impl EditorState {
 
     pub fn set_markdown_style(&mut self, style: SyntaxStyle, cx: &mut Context<Self>) {
         self.markdown_style = Some(style);
+        *self.shape_caches.doc.borrow_mut() = None;
         cx.notify();
     }
 
@@ -1475,7 +1478,8 @@ impl EditorState {
         &mut self,
         provider: impl Fn(&str) -> Option<Arc<RenderImage>> + 'static,
     ) {
-        self.block_image = Some(Box::new(provider));
+        self.block_image = Some(std::rc::Rc::new(provider));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// Install the provider that classifies an `![](src)` reference as a file chip
@@ -1487,6 +1491,7 @@ impl EditorState {
         provider: impl Fn(&str) -> Option<SharedString> + 'static,
     ) {
         self.block_chip = Some(Box::new(provider));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// Install the provider that resolves a standalone `![[target]]` line to a
@@ -1498,6 +1503,7 @@ impl EditorState {
         provider: impl Fn(&str) -> Option<(gpui::AnyView, Pixels)> + 'static,
     ) {
         self.embed_view = Some(Box::new(provider));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// Install the provider that resolves a ` ```mermaid ` block's source to a
@@ -1511,6 +1517,7 @@ impl EditorState {
         provider: impl Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)> + 'static,
     ) {
         self.block_mermaid = Some(Box::new(provider));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// Install the provider that resolves a `$$…$$` block's LaTeX to a typeset
@@ -1552,7 +1559,8 @@ impl EditorState {
         &mut self,
         provider: impl Fn(&str) -> Option<(Arc<RenderImage>, f32, f32)> + 'static,
     ) {
-        self.block_math = Some(Box::new(provider));
+        self.block_math = Some(std::rc::Rc::new(provider));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// Declare the em the `block_math` provider rasterizes at (e.g. the host's display-math
@@ -1569,6 +1577,7 @@ impl EditorState {
         f: impl Fn(&str, &str) -> Vec<(Range<usize>, HighlightStyle)> + 'static,
     ) {
         self.code_highlight = Some(Box::new(f));
+        *self.shape_caches.doc.borrow_mut() = None;
     }
 
     /// The text the most recent keystroke edit replaced (its selection), if
@@ -2170,6 +2179,12 @@ impl EditorState {
                 }
             }
         });
+    }
+
+    /// sic patch: how many frames reused the previous frame's shaping instead of shaping
+    /// the document again (only documents of 400+ rows are cached). For tests and probes.
+    pub fn shape_reuse_count(&self) -> u64 {
+        self.shape_caches.reused.get()
     }
 
     /// sic patch: whether the caret is in its visible blink phase.
@@ -7159,7 +7174,7 @@ impl LineMark {
 /// the only writers, so the lockstep invariant lives here.
 #[derive(Default)]
 struct ShapedDoc {
-    wrapped: Vec<WrappedLine>,
+    wrapped: std::rc::Rc<Vec<WrappedLine>>,
     heights: Vec<Pixels>,
     widgets: Vec<Option<Box<Block>>>,
     backgrounds: Vec<Option<CodeBg>>,
@@ -7184,12 +7199,48 @@ struct ShapedDoc {
 }
 
 impl ShapedDoc {
+    /// The lines under construction (the `Rc` is unshared until shaping returns).
+    fn wrapped_mut(&mut self) -> &mut Vec<WrappedLine> {
+        std::rc::Rc::get_mut(&mut self.wrapped).expect("wrapped lines are unshared while shaping")
+    }
+
+    /// The cross-frame cache's copy: the shaped lines are shared and the per-row slots, nearly
+    /// all `None`, keep only their occupied rows (a dense copy cost +9 MiB on a 1 MB note).
+    /// `None` when a row reads right-to-left (its bidi rows are not cloneable).
+    fn pack(&self) -> Option<PackedDoc> {
+        fn sparse<T: Clone>(slots: &[Option<T>]) -> Vec<(usize, T)> {
+            slots
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| s.clone().map(|s| (i, s)))
+                .collect()
+        }
+        self.rtl_rows.iter().all(Option::is_none).then(|| PackedDoc {
+            rows: self.heights.len(),
+            wrapped: self.wrapped.clone(),
+            heights: self.heights.clone(),
+            wrap_rows: self.wrap_rows.clone(),
+            widgets: sparse(&self.widgets),
+            backgrounds: sparse(&self.backgrounds),
+            tables: sparse(&self.tables),
+            maps: sparse(&self.maps),
+            marks: sparse(&self.marks),
+            inline_maths: self
+                .inline_maths
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| !m.is_empty())
+                .map(|(i, m)| (i, m.clone()))
+                .collect(),
+        })
+    }
+
     /// Room for `n` rows in every channel up front. The row count is known, and growing by
     /// doubling left a 66,000-row note holding slots for 131,072 rows (about 450 bytes a slot).
     /// ksic patch.
     fn with_capacity(n: usize) -> Self {
         Self {
-            wrapped: Vec::with_capacity(n),
+            wrapped: std::rc::Rc::new(Vec::with_capacity(n)),
             heights: Vec::with_capacity(n),
             widgets: Vec::with_capacity(n),
             backgrounds: Vec::with_capacity(n),
@@ -7226,7 +7277,7 @@ impl ShapedDoc {
         .into_iter()
         .next()
         .expect("a line always shapes to one wrapped line");
-        self.wrapped.push(wl);
+        self.wrapped_mut().push(wl);
         self.heights.push(h);
         self.widgets.push(widget.map(Box::new));
         self.backgrounds.push(None);
@@ -7244,7 +7295,7 @@ impl ShapedDoc {
     /// geometry reads `heights`/`wrap_rows`. ksic patch: shaping the empty line cost
     /// about 1,300 instructions per row, a tenth of a large note's frame.
     fn push_offscreen(&mut self, h: Pixels, mark: Option<LineMark>, rows: usize) {
-        self.wrapped.push(WrappedLine::default());
+        self.wrapped_mut().push(WrappedLine::default());
         self.heights.push(h);
         self.widgets.push(None);
         self.backgrounds.push(None);
@@ -7590,7 +7641,116 @@ struct ShapeCaches {
     /// hashes three u64s per line instead of every line's bytes. Diagnostics
     /// changes invalidate explicitly (see `set_diagnostics`).
     row_keys: std::cell::RefCell<RowKeys>,
+    /// ksic patch: the last whole-document shaping, reused by a frame whose inputs are
+    /// identical (caret blink, scroll within the band, hover elsewhere). See `shape_for`.
+    doc: std::cell::RefCell<Option<DocCache>>,
+    /// Frames that reused `doc` (see [`EditorState::shape_reuse_count`]).
+    reused: std::cell::Cell<u64>,
 }
+
+/// Everything `shape_document` reads that is not a provider. Compared by value, so a
+/// change to any input misses the cache by construction; the fields the setters touch
+/// (diagnostics, markdown style, providers) clear the cache instead.
+#[derive(PartialEq)]
+struct DocKey {
+    content_gen: u64,
+    wrap_width: Option<Pixels>,
+    caret_row: Option<usize>,
+    selection: (usize, usize),
+    font_size: Pixels,
+    scale_bits: u32,
+    epoch: u64,
+    color: [u32; 4],
+    tab_indent: usize,
+    math_em_bits: Option<u32>,
+    band: Option<(Pixels, Pixels)>,
+    link_hover: Option<(Range<usize>, LinkHoverStyle)>,
+    diagnostic_style: DiagnosticStyle,
+    folded: std::collections::HashSet<String>,
+}
+
+/// One provider call made while shaping, with what it returned. A cache hit replays
+/// every call: a decode or typeset that finished since (or a file that changed)
+/// returns a different result and drops the cache.
+enum Probe {
+    Image(String, Option<Arc<RenderImage>>),
+    Math(String, Option<(Arc<RenderImage>, f32, f32)>),
+}
+
+impl Probe {
+    fn still_valid(&self, editor: &EditorState) -> bool {
+        match self {
+            Probe::Image(src, was) => {
+                let now = editor.block_image.as_ref().and_then(|f| f(src));
+                match (was, now) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(a, &b),
+                    _ => false,
+                }
+            }
+            Probe::Math(latex, was) => {
+                let now = editor.block_math.as_ref().and_then(|f| f(latex));
+                match (was, now) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && a.2 == b.2,
+                    _ => false,
+                }
+            }
+        }
+    }
+}
+
+struct DocCache {
+    key: DocKey,
+    probes: Vec<Probe>,
+    shaped: PackedDoc,
+}
+
+/// A [`ShapedDoc`] with its mostly-empty per-row slots stored sparsely.
+struct PackedDoc {
+    rows: usize,
+    wrapped: std::rc::Rc<Vec<WrappedLine>>,
+    heights: Vec<Pixels>,
+    wrap_rows: Vec<usize>,
+    widgets: Vec<(usize, Box<Block>)>,
+    backgrounds: Vec<(usize, CodeBg)>,
+    tables: Vec<(usize, Box<TableRow>)>,
+    maps: Vec<(usize, std::rc::Rc<Vec<usize>>)>,
+    marks: Vec<(usize, LineMark)>,
+    inline_maths: Vec<(usize, Vec<InlineMath>)>,
+}
+
+impl PackedDoc {
+    fn unpack(&self) -> ShapedDoc {
+        fn dense<T: Clone>(rows: usize, sparse: &[(usize, T)]) -> Vec<Option<T>> {
+            let mut out = vec![None; rows];
+            for (i, v) in sparse {
+                out[*i] = Some(v.clone());
+            }
+            out
+        }
+        let mut inline_maths = vec![Vec::new(); self.rows];
+        for (i, m) in &self.inline_maths {
+            inline_maths[*i] = m.clone();
+        }
+        ShapedDoc {
+            wrapped: self.wrapped.clone(),
+            heights: self.heights.clone(),
+            widgets: dense(self.rows, &self.widgets),
+            backgrounds: dense(self.rows, &self.backgrounds),
+            tables: dense(self.rows, &self.tables),
+            maps: dense(self.rows, &self.maps),
+            marks: dense(self.rows, &self.marks),
+            inline_maths,
+            wrap_rows: self.wrap_rows.clone(),
+            rtl_rows: (0..self.rows).map(|_| None).collect(),
+        }
+    }
+}
+
+/// Rows below which a document is cheap enough to reshape each frame (a 2 KB note is about
+/// 130 rows; the cached copy is sparse, so it costs no measurable memory above this).
+const DOC_CACHE_MIN_ROWS: usize = 400;
 
 /// A hash of the inputs shared by every line's run build (font + palette) —
 /// part of the per-line cache key, so a theme or font change misses cleanly.

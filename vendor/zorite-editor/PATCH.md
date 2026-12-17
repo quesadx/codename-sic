@@ -59,3 +59,17 @@ https://github.com/packetThrower/zorite-editor
   row pays 8 bytes instead of 152, 104 and 112. Sites read them with `Option::as_deref`;
   `push` boxes. Re-apply with the other deltas on a zorite bump.
 
+- **Shaping reuse across frames (M52-002).** `src/element.rs`: `shape_for` / `shape_with` replace
+  the two `shape_document` call sites (measure and prepaint). A frame whose `DocKey`
+  (`src/lib.rs`: content generation, wrap width, caret row, selection, font size, scale,
+  run epoch, text colour, tab indent, math em, shaping band, link hover, diagnostic style,
+  folded headings) equals the last shaping's, and whose recorded image and math provider
+  calls return the same results, reuses it. Documents under 400 rows, with a chip, embed,
+  mermaid or code-highlight provider, a resize drag or a block edit, or with a
+  right-to-left row opt out. `src/lib.rs`: `ShapeCaches::doc` (cleared by
+  `set_diagnostics`, `set_markdown_style`, `restyle_hovered_link` and every provider
+  setter), `ShapedDoc::wrapped` and `EditorState::wrapped` become `Rc<Vec<WrappedLine>>`
+  (`WrappedLine` is not `Clone`), `PackedDoc` keeps the per-row slots sparsely, and
+  `EditorState::shape_reuse_count()` is public for tests and probes. The block image and
+  math providers are stored as `Rc` so a frame can wrap them with a recorder. Re-apply
+  with the other deltas on a zorite bump.

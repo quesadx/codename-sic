@@ -478,6 +478,7 @@ mod open_perf;
 mod palette_search;
 mod pdf;
 mod perf_m49;
+mod shape_reuse;
 mod split_windows;
 mod tab_model;
 mod tab_motion;

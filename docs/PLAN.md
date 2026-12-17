@@ -42,7 +42,9 @@ M51-001 measures opening and repainting a note and trims the work that grew with
 a 1 MB note's frame drops about a quarter (200 KB: -26%, 20 KB: -16%); start time and idle
 RAM are unchanged (PERFORMANCE.md Run 10).
 M52-001 drops the per-tab second copy of a note (1 MB open -3.0 MiB) and
-cuts 4.1 MB of idle GPU memory (D-0069) (44.6 -> 40.5 MB).
+cuts 4.1 MB of idle GPU memory (D-0069) (44.6 -> 40.5 MB). M52-002 reuses a note's
+shaping across frames: a 1 MB note's steady frame 31 -> 7.7 ms, 200 KB 6.6 -> 1.9 ms, 20 KB
+1.5 -> 0.94 ms, memory unchanged (PERFORMANCE.md Run 12).
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar

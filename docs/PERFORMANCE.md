@@ -22,6 +22,48 @@ the README's Performance table too.
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
 
+## Run 12 - 2026-12-17 (task M52-002): reuse a note's shaping across frames
+
+Same host, fixture, profile and probe as Run 10 (release, LTO off, 16 codegen units, headless
+`#[gpui_kit::test]` harness, mixed Markdown at about 66 rows per KB). Temporary timing marks
+(not committed) around `shape_document` showed the share of a steady frame: one shaping a
+frame, 21.5 ms of 31 ms at 1 MB (69%) and 4.2 of 6.6 ms at 200 KB (64%). Every repaint
+shaped the whole document again: a caret blink, a scroll inside the shaping band, a hover.
+A frame whose inputs equal the last shaping's now reuses it (`shape_for` in the vendored
+editor, key and rules in `vendor/zorite-editor/PATCH.md`). Medians of two invocations, each
+the median of 5 opens:
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 KSIC_BENCH_SIZES=2000,20000,200000,1000000 \
+  nix develop -c cargo test --release -p app-ui --lib open_note_cost -- --ignored --nocapture --test-threads=1
+```
+
+| Note | Steady frame before | after |
+|---:|---:|---:|
+| 2 KB | 0.95 ms | 0.97 ms (below the 400-row threshold, unchanged) |
+| 20 KB | 1.50 ms | 0.94 ms (-37%) |
+| 200 KB | 6.6 ms | 1.9 ms (-71%) |
+| 1 MB | 31.1 ms | 7.7 ms (-75%) |
+
+First frame (a miss that also stores the copy): 1 MB 48.7 -> 45.8-49 ms, 200 KB about 9.8 ms,
+both within noise of before. 20 KB's steady frame now sits at the shell's own 0.94-0.97 ms
+floor.
+
+Memory: the cached copy keeps the per-row slots sparsely and shares the shaped lines. A dense
+copy cost +9.4 MiB at 1 MB (+18%); sparse costs 0: a 1 MB open is +51,144 KiB against
++51,172 KiB before, 200 KB +10,604 against +10,784 KiB (`open_note_memory`, two runs each).
+
+Correctness: tests `shape_reuse` (idle frames reuse; an edit shapes again and the new row is
+laid out; an image provider that changes between frames, with no setter call, shapes again).
+Both fail when the key ignores the content generation or the provider replay is skipped
+(checked by breaking each in turn). The whole `app-ui` suite passes (497).
+
+Not cached, by design: documents under 400 rows, a chip, embed, mermaid or code-highlight
+provider (ksic installs none of them), a resize drag or block edit, and right-to-left rows.
+`shortcut: image and math providers only, upgrade when ksic installs another provider.`
+Typing still shapes the whole document per keystroke (the content generation changes); that
+cost is the next lever, via the per-row run cache.
+
 ## Run 11 - 2026-12-17 (task M52-001): shaping loop checked, not changed
 
 Checking the M51-001 claim that the per-row loop in `shape_document` is the main cost left

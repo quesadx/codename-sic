@@ -11,7 +11,7 @@ pub(crate) struct EditorElement {
 }
 
 pub(crate) struct PrepaintState {
-    wrapped: Vec<WrappedLine>,
+    wrapped: std::rc::Rc<Vec<WrappedLine>>,
     /// Per-line wrap-row count (see [`EditorState::wrap_rows`]).
     wrap_rows: Vec<usize>,
     /// The hovered line's gutter drag grip (line, rect) + its cursor hitbox.
@@ -170,42 +170,15 @@ impl Element for EditorElement {
                     (usize::MAX, usize::MAX)
                 };
                 let sf = window.scale_factor();
-                let scan = editor.scan_data();
-                let shaped = shape_document(
+                let shaped = shape_for(
+                    editor,
                     window,
-                    &editor.content,
                     &text_style.font(),
                     text_style.color,
                     font_size,
-                    &editor.diagnostics,
-                    &editor.diagnostic_style,
-                    editor.link_hover(),
-                    editor.markdown_style.as_ref(),
                     wrap_width,
                     caret_row,
-                    editor.block_image.as_ref(),
-                    editor.block_chip.as_ref(),
-                    editor.embed_view.as_ref(),
-                    editor.block_mermaid.as_ref(),
-                    editor.block_math.as_ref(),
-                    editor.code_highlight.as_ref(),
-                    editor.tab_indent,
-                    editor.block_math_em,
-                    editor.editing_block.as_ref().map(|eb| {
-                        let sr = editor.row_col(eb.range.start).0;
-                        let er = editor
-                            .row_col(eb.range.end.saturating_sub(1).max(eb.range.start))
-                            .0;
-                        (sr, er, eb.height)
-                    }),
-                    sf,
                     selection,
-                    editor.image_resize,
-                    editor.table_col_resize,
-                    &scan,
-                    &editor.shape_caches,
-                    editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
-                    &editor.folded_headings,
                 );
                 // Mirror prepaint's `line_tops` walk exactly (same `line_pads`),
                 // or the element lays out shorter than it paints.
@@ -352,7 +325,6 @@ impl Element for EditorElement {
         } else {
             (usize::MAX, usize::MAX)
         };
-        let sf = window.scale_factor();
         // The measure pass already shaped these exact inputs this frame — use
         // its result instead of shaping the whole document a second time.
         let memo = editor.shape_memo.borrow_mut().take().filter(|m| {
@@ -386,7 +358,7 @@ impl Element for EditorElement {
             let n = w.len();
             let rows: Vec<usize> = w.iter().map(|l| l.wrap_boundaries().len() + 1).collect();
             ShapedDoc {
-                wrapped: w,
+                wrapped: std::rc::Rc::new(w),
                 heights: vec![base_lh; n],
                 widgets: vec![None; n],
                 backgrounds: vec![None; n],
@@ -399,41 +371,15 @@ impl Element for EditorElement {
                 rtl_rows: (0..n).map(|_| None).collect(),
             }
         } else {
-            shape_document(
+            shape_for(
+                editor,
                 window,
-                &editor.content,
                 &font,
                 text_color,
                 font_size,
-                &editor.diagnostics,
-                &editor.diagnostic_style,
-                editor.link_hover(),
-                editor.markdown_style.as_ref(),
                 wrap_width,
                 caret_row,
-                editor.block_image.as_ref(),
-                editor.block_chip.as_ref(),
-                editor.embed_view.as_ref(),
-                editor.block_mermaid.as_ref(),
-                editor.block_math.as_ref(),
-                editor.code_highlight.as_ref(),
-                editor.tab_indent,
-                editor.block_math_em,
-                editor.editing_block.as_ref().map(|eb| {
-                    let sr = editor.row_col(eb.range.start).0;
-                    let er = editor
-                        .row_col(eb.range.end.saturating_sub(1).max(eb.range.start))
-                        .0;
-                    (sr, er, eb.height)
-                }),
-                sf,
                 selection,
-                editor.image_resize,
-                editor.table_col_resize,
-                &editor.scan_data(),
-                &editor.shape_caches,
-                editor.shape_band.get().map(|(a, b)| (px(a), px(b))),
-                &editor.folded_headings,
             )
         };
 
@@ -2756,6 +2702,164 @@ fn shape_inline_images(
     (nd, nr, nm, inline)
 }
 
+/// Shape the document for this frame. A frame whose inputs equal the last shaping's (a caret
+/// blink, a scroll inside the shaping band, a hover elsewhere) reuses it: shaping was 21 of
+/// a 1 MB note's 31 ms frame. ksic patch.
+///
+/// Reuse needs equal [`DocKey`] values and every recorded provider call to return what it did
+/// (image and math only; any other provider, a resize drag or a block edit opts out, as does a
+/// short document). Setters that change inputs not in the key clear the cache.
+#[allow(clippy::too_many_arguments)]
+fn shape_for(
+    editor: &EditorState,
+    window: &mut Window,
+    font: &Font,
+    color: Hsla,
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    caret_row: Option<usize>,
+    selection: (usize, usize),
+) -> ShapedDoc {
+    let sf = window.scale_factor();
+    let scan = editor.scan_data();
+    let cacheable = editor.block_chip.is_none()
+        && editor.embed_view.is_none()
+        && editor.block_mermaid.is_none()
+        && editor.code_highlight.is_none()
+        && editor.editing_block.is_none()
+        && editor.image_resize.is_none()
+        && editor.table_col_resize.is_none()
+        && editor.line_starts().len() >= DOC_CACHE_MIN_ROWS;
+    let band = editor.shape_band.get().map(|(a, b)| (px(a), px(b)));
+    let key = cacheable.then(|| DocKey {
+        content_gen: editor.content_gen,
+        wrap_width,
+        caret_row,
+        selection,
+        font_size,
+        scale_bits: sf.to_bits(),
+        epoch: line_run_epoch(font, editor.markdown_style.as_ref(), &editor.diagnostic_style),
+        color: [color.h, color.s, color.l, color.a].map(f32::to_bits),
+        tab_indent: editor.tab_indent,
+        math_em_bits: editor.block_math_em.map(f32::to_bits),
+        band,
+        link_hover: editor.link_hover().map(|(r, st)| (r.clone(), *st)),
+        diagnostic_style: editor.diagnostic_style,
+        folded: editor.folded_headings.clone(),
+    });
+    let caches = &editor.shape_caches;
+    let Some(key) = key else {
+        *caches.doc.borrow_mut() = None;
+        return shape_with(
+            editor, window, font, color, font_size, wrap_width, caret_row, selection, sf, &scan,
+            band, None,
+        );
+    };
+    if let Some(hit) = caches
+        .doc
+        .borrow()
+        .as_ref()
+        .filter(|c| c.key == key && c.probes.iter().all(|p| p.still_valid(editor)))
+    {
+        caches.reused.set(caches.reused.get() + 1);
+        return hit.shaped.unpack();
+    }
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let shaped = shape_with(
+        editor, window, font, color, font_size, wrap_width, caret_row, selection, sf, &scan, band,
+        Some(&log),
+    );
+    let probes = std::mem::take(&mut *log.borrow_mut());
+    if let Some(copy) = shaped.pack() {
+        *caches.doc.borrow_mut() = Some(DocCache {
+            key,
+            probes,
+            shaped: copy,
+        });
+    } else {
+        *caches.doc.borrow_mut() = None;
+    }
+    shaped
+}
+
+/// The shaping call itself; with a `log`, the image and math providers record each call.
+#[allow(clippy::too_many_arguments)]
+fn shape_with(
+    editor: &EditorState,
+    window: &mut Window,
+    font: &Font,
+    color: Hsla,
+    font_size: Pixels,
+    wrap_width: Option<Pixels>,
+    caret_row: Option<usize>,
+    selection: (usize, usize),
+    sf: f32,
+    scan: &ScanData,
+    band: Option<(Pixels, Pixels)>,
+    log: Option<&std::rc::Rc<std::cell::RefCell<Vec<Probe>>>>,
+) -> ShapedDoc {
+    let rec_image: Option<BlockImageFn> = match (log, editor.block_image.clone()) {
+        (Some(log), Some(f)) => {
+            let log = log.clone();
+            Some(Box::new(move |src: &str| {
+                let r = f(src);
+                log.borrow_mut().push(Probe::Image(src.to_owned(), r.clone()));
+                r
+            }))
+        }
+        (None, Some(f)) => Some(Box::new(move |src: &str| f(src))),
+        _ => None,
+    };
+    let rec_math: Option<BlockMathFn> = match (log, editor.block_math.clone()) {
+        (Some(log), Some(f)) => {
+            let log = log.clone();
+            Some(Box::new(move |latex: &str| {
+                let r = f(latex);
+                log.borrow_mut().push(Probe::Math(latex.to_owned(), r.clone()));
+                r
+            }))
+        }
+        (None, Some(f)) => Some(Box::new(move |latex: &str| f(latex))),
+        _ => None,
+    };
+    shape_document(
+        window,
+        &editor.content,
+        font,
+        color,
+        font_size,
+        &editor.diagnostics,
+        &editor.diagnostic_style,
+        editor.link_hover(),
+        editor.markdown_style.as_ref(),
+        wrap_width,
+        caret_row,
+        rec_image.as_ref(),
+        editor.block_chip.as_ref(),
+        editor.embed_view.as_ref(),
+        editor.block_mermaid.as_ref(),
+        rec_math.as_ref(),
+        editor.code_highlight.as_ref(),
+        editor.tab_indent,
+        editor.block_math_em,
+        editor.editing_block.as_ref().map(|eb| {
+            let sr = editor.row_col(eb.range.start).0;
+            let er = editor
+                .row_col(eb.range.end.saturating_sub(1).max(eb.range.start))
+                .0;
+            (sr, er, eb.height)
+        }),
+        sf,
+        selection,
+        editor.image_resize,
+        editor.table_col_resize,
+        scan,
+        &editor.shape_caches,
+        band,
+        &editor.folded_headings,
+    )
+}
+
 /// The WYSIWYG layout pass: shape `content` line-by-line so each logical line
 /// can use its own font size (headings are larger — W2) and a standalone image
 /// line can render as the image (W4). Returns, per logical line: the shaped
@@ -4026,7 +4130,7 @@ fn shape_document(
             }
             out.wrap_rows.push(span);
             out.rtl_rows.push(rtl_rows.map(|rows| (line_rtl, rows)));
-            out.wrapped.push(wl);
+            out.wrapped_mut().push(wl);
             out.heights.push(h);
             out.widgets.push(widget.map(Box::new));
             out.backgrounds.push(bg);
