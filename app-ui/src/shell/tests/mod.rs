@@ -366,6 +366,8 @@ fn open_calendar(handle: AnyWindowHandle, cx: &mut TestAppContext) {
     })
     .expect("open calendar");
     cx.run_until_parked();
+    // The new tab fades in on the strip's figure; let it land before tests click it.
+    cx.executor().advance_clock(motion::ENTER);
 }
 
 /// Two open tasks and one done task due today, one open tomorrow, plus two
@@ -476,5 +478,6 @@ mod pdf;
 mod perf_m49;
 mod split_windows;
 mod tab_model;
+mod tab_motion;
 mod vault_tree;
 mod welcome;

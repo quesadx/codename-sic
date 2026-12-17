@@ -187,6 +187,10 @@ fn dragging_between_panes_swaps_and_merges_tabs(cx: &mut TestAppContext) {
         assert_eq!(shell.selected, Some(0));
     });
 
+    // The swap leaves the split pane on the figure; let it settle before grabbing it.
+    cx.executor().advance_clock(motion::ENTER);
+    cx.run_until_parked();
+
     // Dropping the split tab on the main pane merges it back into the strip.
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -201,6 +205,8 @@ fn dragging_between_panes_swaps_and_merges_tabs(cx: &mut TestAppContext) {
         window.render_frame(cx);
     })
     .expect("merge split back");
+    cx.run_until_parked();
+    cx.executor().advance_clock(motion::ENTER);
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell.read(cx);
@@ -231,6 +237,7 @@ fn the_focused_split_pane_edits_and_saves_its_own_note(cx: &mut TestAppContext) 
     })
     .expect("split zeta");
     cx.run_until_parked();
+    cx.executor().advance_clock(motion::ENTER);
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -411,7 +418,6 @@ fn the_drop_overlay_tracks_the_side(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         shell.update(cx, |shell, cx| {
             shell.tab_drop = Some(TabDrop::SplitRight);
-            shell.tab_drop_seq = shell.tab_drop_seq.wrapping_add(1);
             cx.notify();
         });
         window.render_frame(cx);
@@ -442,10 +448,16 @@ fn closing_the_split_tab_merges_back_and_ctrl_w_closes_the_focused_pane(cx: &mut
             assert!(shell.split_tab(1, SplitSide::Right, window, cx));
         });
         window.render_frame(cx);
+    })
+    .expect("split zeta");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
         window.click("split-tab-close", cx);
         window.render_frame(cx);
     })
     .expect("close split tab");
+    cx.executor().advance_clock(motion::ENTER);
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell.read(cx);
@@ -462,10 +474,15 @@ fn closing_the_split_tab_merges_back_and_ctrl_w_closes_the_focused_pane(cx: &mut
             assert!(shell.split_tab(zeta, SplitSide::Left, window, cx));
         });
         window.render_frame(cx);
+    })
+    .expect("split zeta left");
+    cx.executor().advance_clock(motion::ENTER);
+    cx.update_window(handle, |_, window, cx| {
         window.press("ctrl-w", cx);
         window.render_frame(cx);
     })
     .expect("ctrl-w on split");
+    cx.executor().advance_clock(motion::ENTER);
     cx.run_until_parked();
     cx.update(|cx| {
         let shell = shell.read(cx);

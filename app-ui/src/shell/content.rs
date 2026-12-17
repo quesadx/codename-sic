@@ -1,6 +1,7 @@
 //! The content pane: note editor, preview and view-tab dispatch, with one
 //! optional split pane beside the main pane.
 
+use super::split::SPLIT_SHARE;
 use super::*;
 
 impl Shell {
@@ -39,6 +40,8 @@ impl Shell {
         }
 
         let split = self.split;
+        let share = self.split_share(cx);
+        let side = split.map(|split| split.side);
         let main = div()
             .id("pane-main")
             .test_support()
@@ -50,34 +53,46 @@ impl Shell {
             .when(split.is_some(), |pane| {
                 pane.capture_any_mouse_down(cx.listener(Self::focus_main_on_press))
             })
+            // The split pane floats over its share of the content area, so the main
+            // pane gives that share back as a margin on the split's side.
+            .when(side == Some(SplitSide::Right), |pane| {
+                pane.mr(relative(share))
+            })
+            .when(side == Some(SplitSide::Left), |pane| {
+                pane.ml(relative(share))
+            })
             .child(self.pane_surface(self.selected, PaneId::Main, window, cx));
 
-        let panes: Vec<AnyElement> = match split {
-            None => vec![main.into_any_element()],
-            Some(split) => {
-                let split_pane = div()
-                    .id("pane-split")
-                    .test_support()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .flex_col()
-                    .capture_any_mouse_down(cx.listener(Self::focus_split_on_press))
-                    .child(self.pane_surface(Some(split.tab), PaneId::Split, window, cx))
-                    .into_any_element();
-                let seam = div()
-                    .flex_shrink_0()
-                    .w(px(scale::HAIRLINE_PX))
-                    .h_full()
-                    .bg(border)
-                    .into_any_element();
-                match split.side {
-                    SplitSide::Left => vec![split_pane, seam, main.into_any_element()],
-                    SplitSide::Right => vec![main.into_any_element(), seam, split_pane],
-                }
-            }
-        };
+        let mut panes: Vec<AnyElement> = vec![main.into_any_element()];
+        if let Some(split) = split {
+            // The split pane is laid out at its full half width and only slides in
+            // or out of view, so its content does not reflow during the figure.
+            let (pane_left, seam_left) = match split.side {
+                SplitSide::Right => (1. - share, 1. - share),
+                SplitSide::Left => (share - SPLIT_SHARE, share),
+            };
+            let split_pane = div()
+                .id("pane-split")
+                .test_support()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(pane_left))
+                .w(relative(SPLIT_SHARE))
+                .flex()
+                .flex_col()
+                .capture_any_mouse_down(cx.listener(Self::focus_split_on_press))
+                .child(self.pane_surface(Some(split.tab), PaneId::Split, window, cx));
+            let seam = div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(seam_left))
+                .w(px(scale::HAIRLINE_PX))
+                .bg(border);
+            panes.push(split_pane.into_any_element());
+            panes.push(seam.into_any_element());
+        }
 
         div()
             .id("content-pane")
@@ -92,6 +107,8 @@ impl Shell {
                     .id("content-panes")
                     .test_support()
                     .relative()
+                    // Clips the split pane while it slides in or out of its share.
+                    .overflow_hidden()
                     .flex()
                     .flex_1()
                     .min_w_0()

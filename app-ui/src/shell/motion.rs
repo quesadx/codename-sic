@@ -9,6 +9,7 @@
 //! next keystroke matters more than the last click. GPUI renders the settled
 //! frame when the platform asks for reduced motion.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,8 +18,8 @@ use web_time::Instant;
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, ElementId, InteractiveElement, IntoElement, Pixels, Rems,
-    ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
+    Animation, AnimationExt as _, App, ElementId, EntityId, InteractiveElement, IntoElement,
+    Pixels, Rems, ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
 };
 
 /// The app's one entrance timing: the kit's dropdown duration, long enough to
@@ -31,6 +32,66 @@ pub(super) const SETTLE_REMS: f32 = 0.5;
 /// The one entrance animation, so no surface picks its own speed or curve.
 pub(super) fn enter() -> Animation {
     Animation::new(ENTER).with_easing(ease_out_cubic)
+}
+
+/// A figure driven by a state machine rather than an element: the tab strip's
+/// slots and the split pane. It runs on the executor's clock, so tests step it
+/// with the rest of the app's motion, and it eases on the same curve as [`enter`].
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Tween {
+    /// Already done: reduced motion, or a figure that needs no frames.
+    Settled,
+    /// Started at this instant on the executor's clock.
+    From(Instant),
+}
+
+impl Tween {
+    /// A figure starting now, or settled already under reduced motion.
+    pub(super) fn start(cx: &App) -> Self {
+        if cx.reduce_motion() {
+            Self::Settled
+        } else {
+            Self::From(cx.background_executor().now())
+        }
+    }
+
+    /// The eased share done at `now`: 0 at the start, 1 once [`ENTER`] has passed.
+    pub(super) fn eased(self, now: Instant) -> f32 {
+        match self {
+            Self::Settled => 1.,
+            Self::From(start) => {
+                let t = now.saturating_duration_since(start).as_secs_f32();
+                ease_out_cubic(t / ENTER.as_secs_f32())
+            }
+        }
+    }
+
+    /// Whether the figure still changes what is drawn at `now`.
+    pub(super) fn running(self, now: Instant) -> bool {
+        match self {
+            Self::Settled => false,
+            Self::From(start) => now.saturating_duration_since(start) < ENTER,
+        }
+    }
+}
+
+/// Asks for one more frame while a figure runs. At most one request is pending,
+/// so renders that happen inside a frame do not stack repaints.
+#[derive(Default)]
+pub(super) struct Repaint(Rc<Cell<bool>>);
+
+impl Repaint {
+    /// Repaint `view` on the next frame unless a repaint is already pending.
+    pub(super) fn request(&self, view: EntityId, window: &mut Window) {
+        if self.0.replace(true) {
+            return;
+        }
+        let pending = self.0.clone();
+        window.on_next_frame(move |_, cx| {
+            pending.set(false);
+            cx.notify(view);
+        });
+    }
 }
 
 /// Open or close a horizontal panel by its width, on the one figure.
@@ -46,20 +107,6 @@ pub(super) fn width_enter<E: Styled + IntoElement + 'static>(
     element.with_animation(id, enter(), move |element, delta| {
         let open = if closing { 1.0 - delta } else { delta };
         element.w(rems(width.0 * open))
-    })
-}
-
-/// Fade a surface in or out on the one figure, for surfaces that do not move.
-///
-/// `closing` runs the same curve backwards so a drop preview leaves as softly as
-/// it arrived.
-pub(super) fn fade_enter<E: Styled + IntoElement + 'static>(
-    element: E,
-    id: impl Into<ElementId>,
-    closing: bool,
-) -> impl IntoElement {
-    element.with_animation(id, enter(), move |element, delta| {
-        element.opacity(if closing { 1.0 - delta } else { delta })
     })
 }
 

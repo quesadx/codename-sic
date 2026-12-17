@@ -1,11 +1,31 @@
 //! Split view, tab dragging and torn-off windows.
 
-use super::motion::{ENTER, SETTLE_REMS, fade_enter, overlay_enter};
+use super::motion::{ENTER, SETTLE_REMS, Tween, overlay_enter};
 use super::*;
 use gpui_kit::MouseUpEvent;
 
 /// The share of the content width on each side that starts a new split.
 const SPLIT_DROP_EDGE: f32 = 0.3;
+
+/// The share of the content width a split pane takes when it is open.
+pub(super) const SPLIT_SHARE: f32 = 0.5;
+
+/// What a split pane's exit does once its figure settles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SplitExitAction {
+    /// The tab moves back into the main strip.
+    Unsplit,
+    /// The tab closes.
+    Close,
+}
+
+/// A split pane closing. It keeps its tab on screen while the figure runs.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SplitExit {
+    pub(super) action: SplitExitAction,
+    pub(super) tween: Tween,
+    pub(super) seq: u64,
+}
 
 /// A tab chip that follows the pointer while a tab is dragged.
 struct TabDragPreview {
@@ -80,8 +100,6 @@ where
                 this.tab_drag_seq = this.tab_drag_seq.wrapping_add(1);
                 this.tab_drag = Some(drag.clone());
                 this.tab_drop = None;
-                this.tab_drop_closing = None;
-                this.tab_drop_close_seq = this.tab_drop_close_seq.wrapping_add(1);
                 cx.notify();
                 this.tab_drag_seq
             })
@@ -195,6 +213,8 @@ impl Shell {
         if index >= self.tabs.len() {
             return false;
         }
+        // An exit still running belongs to the split this move replaces.
+        self.split_exit = None;
         if let Some(split) = self.split.as_mut()
             && split.tab == index
         {
@@ -208,6 +228,7 @@ impl Shell {
             return self.swap_with_split(index, window, cx);
         }
         self.split = Some(SplitPane { tab: index, side });
+        self.split_enter = Some(Tween::start(cx));
         if self.selected == Some(index) {
             self.selected = self.next_main_tab(index, index);
         }
@@ -254,8 +275,17 @@ impl Shell {
         true
     }
 
-    /// Merge the split pane's tab back into the main strip and focus it.
+    /// Move the split pane's tab back into the main strip and focus it. The pane
+    /// closes on the figure first, with its tab still on screen.
     pub(super) fn unsplit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.split.is_none() {
+            return;
+        }
+        self.begin_split_exit(SplitExitAction::Unsplit, window, cx);
+    }
+
+    /// Merge the split pane's tab back into the main strip and focus it.
+    fn unsplit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(split) = self.split.take() else {
             return;
         };
@@ -263,6 +293,87 @@ impl Shell {
         self.activate_tab(split.tab, window, cx);
         self.save_workspace(cx);
         cx.notify();
+    }
+
+    /// Start a split pane's exit. The pane keeps its content while it closes on
+    /// the figure, and only then does `action` run. Reduced motion runs it at once.
+    pub(super) fn begin_split_exit(
+        &mut self,
+        action: SplitExitAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.split.is_none() {
+            return;
+        }
+        self.split_enter = None;
+        if cx.reduce_motion() {
+            self.split_exit = None;
+            self.run_split_exit(action, window, cx);
+            return;
+        }
+        self.split_exit_seq = self.split_exit_seq.wrapping_add(1);
+        let seq = self.split_exit_seq;
+        self.split_exit = Some(SplitExit {
+            action,
+            tween: Tween::start(cx),
+            seq,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(ENTER).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_split_exit(seq, window, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Run the pending exit whose timer just fired, unless a newer one replaced it.
+    fn finish_split_exit(&mut self, seq: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(exit) = self.split_exit else {
+            return;
+        };
+        if exit.seq != seq {
+            return;
+        }
+        self.split_exit = None;
+        self.run_split_exit(exit.action, window, cx);
+    }
+
+    fn run_split_exit(
+        &mut self,
+        action: SplitExitAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            SplitExitAction::Unsplit => self.unsplit_now(window, cx),
+            SplitExitAction::Close => self.close_split_now(window, cx),
+        }
+    }
+
+    /// Close the tab the split pane shows, through the close path its kind takes.
+    pub(super) fn close_split_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.split.map(|split| split.tab) else {
+            return;
+        };
+        if self.note(index).is_some() {
+            self.remove_tab_now(index, window, cx);
+        } else {
+            self.close_view_tab_now(index, window, cx);
+        }
+    }
+
+    /// The split pane's share of the content width on the one figure. It opens
+    /// from nothing, closes back to nothing, and rests at [`SPLIT_SHARE`].
+    pub(super) fn split_share(&self, cx: &App) -> f32 {
+        let now = cx.background_executor().now();
+        match (self.split_exit, self.split_enter) {
+            (Some(exit), _) => SPLIT_SHARE * (1. - exit.tween.eased(now)),
+            (None, Some(enter)) => SPLIT_SHARE * enter.eased(now),
+            (None, None) => SPLIT_SHARE,
+        }
     }
 
     /// Focus whichever tab is in the split pane.
@@ -431,47 +542,16 @@ impl Shell {
         if cx.active_drag_cursor_style() != Some(CursorStyle::ClosedHand) {
             cx.set_active_drag_cursor_style(CursorStyle::ClosedHand, window);
         }
-        match target {
-            Some(zone) => {
-                if self.tab_drop == Some(zone) {
-                    return;
-                }
-                self.tab_drop = Some(zone);
-                self.tab_drop_closing = None;
-                self.tab_drop_seq = self.tab_drop_seq.wrapping_add(1);
-                self.tab_drop_close_seq = self.tab_drop_close_seq.wrapping_add(1);
-                cx.notify();
-            }
-            None => {
-                let Some(old) = self.tab_drop.take() else {
-                    return;
-                };
-                self.tab_drop_closing = Some(old);
-                self.tab_drop_close_seq = self.tab_drop_close_seq.wrapping_add(1);
-                let seq = self.tab_drop_close_seq;
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(ENTER).await;
-                    this.update(cx, |this, cx| {
-                        if this.tab_drop_close_seq == seq {
-                            this.tab_drop_closing = None;
-                            cx.notify();
-                        }
-                    })
-                    .ok();
-                })
-                .detach();
-                cx.notify();
-            }
+        if self.tab_drop != target {
+            self.tab_drop = target;
+            cx.notify();
         }
     }
 
-    /// The drop-target overlay, easing in and back out on the app's one figure.
+    /// The drop target highlight. It is instant, like the notes tree's folder
+    /// targets, and uses the same fill and accent outline.
     pub(super) fn tab_drop_overlay(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (zone, closing, seq) = match (self.tab_drop, self.tab_drop_closing) {
-            (Some(zone), _) => (zone, false, self.tab_drop_seq),
-            (None, Some(zone)) => (zone, true, self.tab_drop_close_seq),
-            _ => return None,
-        };
+        let zone = self.tab_drop?;
         let theme = cx.theme();
         let accent = crate::theme::accent(theme);
         let on_left = match zone {
@@ -493,10 +573,10 @@ impl Shell {
             .when(on_left, |zone| zone.left_0())
             .when(!on_left, |zone| zone.right_0())
             .w(relative(0.5))
-            .bg(theme.tab_active.opacity(0.55))
+            .bg(theme.list_active)
             .border_1()
             .border_color(accent);
-        Some(fade_enter(overlay, ("tab-drop-enter", seq), closing).into_any_element())
+        Some(overlay.into_any_element())
     }
 
     /// Apply the drop target under a released tab.
@@ -507,8 +587,6 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let target = self.tab_drop.take();
-        self.tab_drop_closing = None;
-        self.tab_drop_close_seq = self.tab_drop_close_seq.wrapping_add(1);
         self.tab_drag = None;
         match target {
             Some(TabDrop::SplitLeft) if !drag.from_split => {
@@ -536,7 +614,7 @@ impl Shell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tab_drag.is_some() || self.tab_drop.is_some() || self.tab_drop_closing.is_some() {
+        if self.tab_drag.is_some() || self.tab_drop.is_some() {
             self.clear_tab_drag();
             cx.notify();
         }
@@ -553,8 +631,6 @@ impl Shell {
             return;
         };
         self.tab_drop = None;
-        self.tab_drop_closing = None;
-        self.tab_drop_close_seq = self.tab_drop_close_seq.wrapping_add(1);
         let origin = window.bounds().origin;
         let screen = point(origin.x + event.position.x, origin.y + event.position.y);
         self.tear_off_tab(drag, screen, window, cx);
@@ -565,8 +641,6 @@ impl Shell {
     pub(super) fn clear_tab_drag(&mut self) {
         self.tab_drag = None;
         self.tab_drop = None;
-        self.tab_drop_closing = None;
-        self.tab_drop_close_seq = self.tab_drop_close_seq.wrapping_add(1);
     }
 }
 

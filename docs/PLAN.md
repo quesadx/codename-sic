@@ -34,6 +34,10 @@ M49-001 optimizes the M47 PDF viewer and M48 tab drags: streamed per-page raster
 with closest-first ordering and stale-result drops, visible-only page caches, PDF state
 and vault listings carried into torn-off windows, and background coalesced workspace
 saves.
+M50-001 (blocked on the M39-002 test in the gate, branch not merged) moves the tab strip and split pane on the same figure: a tab that leaves the
+strip collapses its slot and the tabs after it slide over, a tab that rejoins grows back,
+a split pane slides open and shut with its content, and the split drop zone matches the
+notes tree's drop target.
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
@@ -62,6 +66,7 @@ Backlog, unscheduled (each needs a task file before work starts):
 - A time-zone picker for new events.
 - Screen-reader text for the editors.
 - Exports (HTML, PDF, DOCX, CSV), an updater, AppImage and platform installers.
+- Split tear-off and tab swap on the strip figure: [M50-002](tasks/M50-002-split-tearoff-swap-motion.md).
 - Google Drive and CalDAV sync: post-v1, decide keep or delete (Nextcloud is M34).
 - Markdown span highlighter instead of syntect:
   [proposal](archive/spikes/markdown-highlighter.md) (needs an ADR).

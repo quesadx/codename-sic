@@ -1,6 +1,8 @@
 //! Tabs: the `Tab` enum's accessors and selection rules, note lifecycle, save
 //! prompts and the tab strip.
 
+use super::split::SplitExitAction;
+use super::strip::Slot;
 use super::*;
 
 impl Tab {
@@ -259,6 +261,8 @@ impl Shell {
             Some(split) if split.tab == index => {
                 self.split = None;
                 self.split_focused = false;
+                self.split_exit = None;
+                self.split_enter = None;
             }
             Some(split) if split.tab > index => split.tab -= 1,
             _ => {}
@@ -726,8 +730,26 @@ impl Shell {
     }
 
     /// Remove a note tab, activating its right neighbour note, else the left. With
-    /// no note left, a selected tab gives way to the nearest view.
-    fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// no note left, a selected tab gives way to the nearest view. A split pane's
+    /// tab closes on the pane's figure first.
+    pub(super) fn remove_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.note(index).is_none() {
+            return;
+        }
+        if self.is_split_tab(index) {
+            self.begin_split_exit(SplitExitAction::Close, window, cx);
+            return;
+        }
+        self.remove_tab_now(index, window, cx);
+    }
+
+    /// Remove a note tab now, without the split pane's figure.
+    pub(super) fn remove_tab_now(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.note(index) else {
             return;
         };
@@ -777,7 +799,8 @@ impl Shell {
     }
 
     /// Close a view tab. When it was selected the surface returns
-    /// to the note you are in, else to the nearest tab.
+    /// to the note you are in, else to the nearest tab. A split pane's view closes
+    /// on the pane's figure first.
     pub(super) fn close_view_tab(
         &mut self,
         index: usize,
@@ -788,6 +811,20 @@ impl Shell {
             self.refuse_editor_switch(cx);
             return;
         }
+        if self.is_split_tab(index) {
+            self.begin_split_exit(SplitExitAction::Close, window, cx);
+            return;
+        }
+        self.close_view_tab_now(index, window, cx);
+    }
+
+    /// Close a view tab now, without the split pane's figure.
+    pub(super) fn close_view_tab_now(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let was_split = self.is_split_tab(index);
         let Some(closed_selected) = self.drop_view_tab(index, cx) else {
             return;
@@ -919,7 +956,7 @@ impl Shell {
     }
 
     /// A view tab's title and the stable key its element ids hang on.
-    fn view_tab_identity(&self, tab: &Tab) -> Option<(String, String)> {
+    pub(super) fn view_tab_identity(&self, tab: &Tab) -> Option<(String, String)> {
         match tab {
             Tab::Note(_) => None,
             Tab::Home => Some(("Home".to_owned(), "view:home".to_owned())),
@@ -967,52 +1004,106 @@ impl Shell {
         let accent = crate::theme::accent(theme);
         let sidebar = theme.sidebar;
         let tab_active = theme.tokens.tab_active;
-        let paths: Vec<&str> = self.notes().map(|tab| tab.path.as_str()).collect();
-        let labels = tab_labels(&paths);
         let selected = self.selected;
         let shell = cx.entity().downgrade();
-        let mut note_ordinal = 0;
-        let mut strip_indices: Vec<usize> = Vec::with_capacity(self.tabs.len());
-        let mut tabs: Vec<TabItem> = Vec::with_capacity(self.tabs.len());
-        for (index, tab) in self.tabs.iter().enumerate() {
-            let Tab::Note(tab) = tab else {
-                if self.is_split_tab(index) {
+        let now = cx.background_executor().now();
+        let rem = f32::from(window.rem_size());
+        // The plan holds every child in order, collapsing slots included, so a
+        // child's index is its position in the plan.
+        let mut strip_indices: Vec<Option<usize>> =
+            Vec::with_capacity(self.strip_motion.plan.len());
+        let mut tabs: Vec<TabItem> = Vec::with_capacity(self.strip_motion.plan.len());
+        for slot in &self.strip_motion.plan {
+            let (index, label, enter) = match slot {
+                Slot::Ghost {
+                    label,
+                    width,
+                    tween,
+                } => {
+                    // Inert: a collapsing slot takes no click, drag or key.
+                    tabs.push(
+                        TabItem::new()
+                            .min_h(rems(scale::BAR))
+                            .label(label.clone())
+                            .w(px(*width * rem * (1. - tween.eased(now))))
+                            .flex_shrink_0()
+                            .overflow_hidden(),
+                    );
+                    strip_indices.push(None);
                     continue;
                 }
-                let Some((label, key)) = self.view_tab_identity(&self.tabs[index]) else {
-                    continue;
-                };
-                let group = format!("tab-hover:{key}");
-                let close_label = format!("Close {label}");
-                let item = TabItem::new()
-                    .min_h(rems(scale::BAR))
-                    .label(label.clone())
-                    .group(group.clone())
-                    .aria_label(label.clone())
-                    .selected(selected == Some(index))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.activate_tab(index, window, cx);
-                    }))
-                    .on_mouse_down(
-                        gpui_kit::MouseButton::Right,
-                        cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
-                            if this.selected != Some(index) {
-                                this.activate_tab(index, window, cx);
-                            }
-                        }),
-                    )
-                    .suffix(
+                Slot::Tab {
+                    index,
+                    label,
+                    enter,
+                    ..
+                } => (*index, label.clone(), *enter),
+            };
+            let Some(tab) = self.tabs.get(index) else {
+                continue;
+            };
+            let item = match tab {
+                Tab::Note(tab) => {
+                    // `settle_strip` already applied the display name.
+                    let dirty = tab.dirty;
+                    let group = format!("tab-hover:{}", tab.path);
+                    let mut item = TabItem::new()
+                        .min_h(rems(scale::BAR))
+                        .label(label.clone())
+                        .group(group.clone())
+                        .aria_label(format!(
+                            "{}{}",
+                            tab.path,
+                            if dirty { " (unsaved)" } else { "" }
+                        ))
+                        .selected(Some(index) == selected)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.activate_tab(index, window, cx);
+                        }))
+                        // The strip's one menu acts on the selected tab, so a right-click
+                        // selects the tab under the pointer first.
+                        .on_mouse_down(
+                            gpui_kit::MouseButton::Right,
+                            cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                                if this.selected != Some(index) {
+                                    this.activate_tab(index, window, cx);
+                                }
+                            }),
+                        );
+                    if dirty {
+                        // The kit pads the label 12px inside; pull it back so the dot
+                        // sits beside the title instead of hanging off the tab's edge.
+                        item = item.prefix(
+                            div()
+                                .id(format!("tab-dirty:{}", tab.path))
+                                .test_support()
+                                .aria_label("unsaved")
+                                .ml(rems(scale::MARK))
+                                .mr(-rems(scale::X2))
+                                .size(rems(scale::MARK))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(accent),
+                        );
+                    }
+                    let closing = item.suffix(
+                        // Mirror the dirty dot's inset so the hover background keeps
+                        // the same breathing room from the tab's right edge.
                         div()
                             .opacity(0.)
                             .mr(rems(scale::MARK))
                             .group_hover(group, |this| this.opacity(1.))
                             .child(
-                                Button::new(format!("tab-close:{key}"))
+                                Button::new(format!("tab-close:{}", tab.path))
                                     .ghost()
                                     .small()
                                     .icon(Icon::new(IconName::Close))
                                     .tooltip("Close tab")
-                                    .accessibility_label(close_label)
+                                    .accessibility_label(format!(
+                                        "Close {}{}",
+                                        tab.path,
+                                        if dirty { " (unsaved)" } else { "" }
+                                    ))
                                     .on_click(cx.listener(
                                         move |this, _: &ClickEvent, window, cx| {
                                             cx.stop_propagation();
@@ -1021,115 +1112,97 @@ impl Shell {
                                     )),
                             ),
                     );
-                let item = attach_tab_drag(
-                    item,
-                    TabDrag {
-                        index,
-                        from_split: false,
-                        label: label.into(),
-                        dirty: false,
-                    },
-                    shell.clone(),
-                );
-                strip_indices.push(index);
-                tabs.push(item);
-                continue;
-            };
-            // `refresh_word_counts` settles `dirty` at frame start; calling
-            // `is_dirty` here would repeat its rope compare for every dirty tab.
-            let dirty = tab.dirty;
-            let label = labels[note_ordinal].clone();
-            note_ordinal += 1;
-            if self.is_split_tab(index) {
-                continue;
-            }
-            let group = format!("tab-hover:{}", tab.path);
-            // The tree, Home and search hide the Markdown suffix unless it is asked
-            // for; a tab says the same.
-            let mut item = TabItem::new()
-                .min_h(rems(scale::BAR))
-                .label(display_name(&label, self.layout.show_extensions).to_owned())
-                .group(group.clone())
-                .aria_label(format!(
-                    "{}{}",
-                    tab.path,
-                    if dirty { " (unsaved)" } else { "" }
-                ))
-                .selected(Some(index) == selected)
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.activate_tab(index, window, cx);
-                }))
-                // The strip's one menu acts on the selected tab, so a right-click
-                // selects the tab under the pointer first.
-                .on_mouse_down(
-                    gpui_kit::MouseButton::Right,
-                    cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
-                        if this.selected != Some(index) {
+                    attach_tab_drag(
+                        closing,
+                        TabDrag {
+                            index,
+                            from_split: false,
+                            label: label.into(),
+                            dirty,
+                        },
+                        shell.clone(),
+                    )
+                }
+                _ => {
+                    let Some((view_label, key)) = self.view_tab_identity(tab) else {
+                        continue;
+                    };
+                    let group = format!("tab-hover:{key}");
+                    let close_label = format!("Close {view_label}");
+                    let item = TabItem::new()
+                        .min_h(rems(scale::BAR))
+                        .label(view_label.clone())
+                        .group(group.clone())
+                        .aria_label(view_label.clone())
+                        .selected(selected == Some(index))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.activate_tab(index, window, cx);
-                        }
-                    }),
-                );
-            if dirty {
-                // The kit pads the label 12px inside; pull it back so the dot
-                // sits beside the title instead of hanging off the tab's edge.
-                item = item.prefix(
-                    div()
-                        .id(format!("tab-dirty:{}", tab.path))
-                        .test_support()
-                        .aria_label("unsaved")
-                        .ml(rems(scale::MARK))
-                        .mr(-rems(scale::X2))
-                        .size(rems(scale::MARK))
-                        .flex_shrink_0()
-                        .rounded_full()
-                        .bg(accent),
-                );
-            }
-            let closing = item.suffix(
-                // Mirror the dirty dot's inset so the hover background keeps
-                // the same breathing room from the tab's right edge.
-                div()
-                    .opacity(0.)
-                    .mr(rems(scale::MARK))
-                    .group_hover(group, |this| this.opacity(1.))
-                    .child(
-                        Button::new(format!("tab-close:{}", tab.path))
-                            .ghost()
-                            .small()
-                            .icon(Icon::new(IconName::Close))
-                            .tooltip("Close tab")
-                            .accessibility_label(format!(
-                                "Close {}{}",
-                                tab.path,
-                                if dirty { " (unsaved)" } else { "" }
-                            ))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(index, window, cx);
-                            })),
-                    ),
-            );
-            let closing = attach_tab_drag(
-                closing,
-                TabDrag {
-                    index,
-                    from_split: false,
-                    label: label.into(),
-                    dirty,
-                },
-                shell.clone(),
-            );
-            strip_indices.push(index);
-            tabs.push(closing);
+                        }))
+                        .on_mouse_down(
+                            gpui_kit::MouseButton::Right,
+                            cx.listener(move |this, _: &gpui_kit::MouseDownEvent, window, cx| {
+                                if this.selected != Some(index) {
+                                    this.activate_tab(index, window, cx);
+                                }
+                            }),
+                        )
+                        .suffix(
+                            div()
+                                .opacity(0.)
+                                .mr(rems(scale::MARK))
+                                .group_hover(group, |this| this.opacity(1.))
+                                .child(
+                                    Button::new(format!("tab-close:{key}"))
+                                        .ghost()
+                                        .small()
+                                        .icon(Icon::new(IconName::Close))
+                                        .tooltip("Close tab")
+                                        .accessibility_label(close_label)
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_tab(index, window, cx);
+                                            },
+                                        )),
+                                ),
+                        );
+                    attach_tab_drag(
+                        item,
+                        TabDrag {
+                            index,
+                            from_split: false,
+                            label: view_label.into(),
+                            dirty: false,
+                        },
+                        shell.clone(),
+                    )
+                }
+            };
+            let item = match enter {
+                Some(enter) => {
+                    let eased = enter.tween.eased(now);
+                    match enter.grow {
+                        // Grows from nothing; its label is clipped until it is full width.
+                        Some(width) => item
+                            .w(px(width * rem * eased))
+                            .flex_shrink_0()
+                            .overflow_hidden(),
+                        None => item.opacity(eased),
+                    }
+                }
+                None => item,
+            };
+            strip_indices.push(Some(index));
+            tabs.push(item);
         }
         let selected_strip =
-            selected.and_then(|index| strip_indices.iter().position(|&at| at == index));
+            selected.and_then(|index| strip_indices.iter().position(|&at| at == Some(index)));
         let mode = self
             .main_active_tab()
             .filter(|_| !self.main_view_selected())
             .map(|note| self.note_mode_cell(note, "note-mode", window, cx));
         // An empty bar would open a menu with nothing in it.
-        let has_tabs = !tabs.is_empty();
+        let has_tabs = strip_indices.iter().any(Option::is_some);
         let mut bar = TabBar::new("note-tabs")
             .w_full()
             .menu(has_tabs)

@@ -9,6 +9,7 @@ impl Render for Shell {
         static FIRST: std::sync::Once = std::sync::Once::new();
         FIRST.call_once(|| tracing::info!("first shell render"));
         self.refresh_word_counts(cx);
+        self.settle_strip(window, cx);
         // The platform clears an active drag on mouse up; drop the visual tree
         // drag state with it when the drop was not over the list.
         if !cx.has_active_drag() {

@@ -482,14 +482,18 @@ pub struct Shell {
     tab_drag: Option<TabDrag>,
     /// The drop target under the pointer during a tab drag.
     tab_drop: Option<TabDrop>,
-    /// A drop target fading back out after the drag left it.
-    tab_drop_closing: Option<TabDrop>,
-    /// Bumped per drop-target change so the overlay entrance replays.
-    tab_drop_seq: u64,
     /// Bumped per tab drag so each drag preview's entrance replays.
     tab_drag_seq: u64,
-    /// Sequence of the closing drop overlay timer.
-    tab_drop_close_seq: u64,
+    /// The strip's frame plan and the widths it remembers between frames.
+    strip_motion: strip::StripMotion,
+    /// Repaints the strip while a slot or the split pane is still moving.
+    strip_repaint: motion::Repaint,
+    /// The split pane opening, from nothing to its share of the content width.
+    split_enter: Option<motion::Tween>,
+    /// The split pane closing; it keeps its tab until the figure settles.
+    split_exit: Option<split::SplitExit>,
+    /// Sequence of the split exit timer, so a stale one does nothing.
+    split_exit_seq: u64,
     /// Latest workspace state waiting for its background write, coalescing bursts.
     workspace_pending: std::cell::RefCell<Option<(PathBuf, Workspace)>>,
     /// A background workspace write is in flight.
@@ -1357,10 +1361,12 @@ impl Shell {
             split_focused: false,
             tab_drag: None,
             tab_drop: None,
-            tab_drop_closing: None,
-            tab_drop_seq: 0,
             tab_drag_seq: 0,
-            tab_drop_close_seq: 0,
+            strip_motion: strip::StripMotion::default(),
+            strip_repaint: motion::Repaint::default(),
+            split_enter: None,
+            split_exit: None,
+            split_exit_seq: 0,
             workspace_pending: std::cell::RefCell::new(None),
             workspace_saving: std::cell::Cell::new(false),
             quit_closes_window: false,
@@ -1935,6 +1941,7 @@ mod rows;
 mod sidebar;
 mod split;
 mod status_bar;
+mod strip;
 mod tabs;
 #[cfg(test)]
 mod tests;

@@ -124,8 +124,9 @@ index, links and sync read `notes`.
 ## Where things are in `app-ui`
 
 `src/shell/` is the app: `mod.rs` (the `Shell` state), `layout.rs`/`render.rs` (frame),
-`tabs.rs`, `content.rs` and `split.rs` (tab model, pane layout, split/tab drag and
-torn-off windows), `editor.rs` (zorite Live/Source
+`tabs.rs`, `strip.rs` (the strip's frame plan: slots that collapse, grow and fade on
+the motion figure), `content.rs` and `split.rs` (tab model, pane layout, split/tab drag,
+split exits and torn-off windows), `editor.rs` (zorite Live/Source
 editors), `palette.rs` and `commands.rs` (palette and actions), one file per view
 (`home.rs`, `calendar.rs`, `garden.rs`, `daylight.rs`: the Garden's time-of-day colour grade), `math.rs`,
 `math_form.rs`, `math_palette.rs` and `math_tree.rs` (typeset formulas, the math form
