@@ -2,7 +2,7 @@
 id: M49-001
 title: PDF viewer and tab drag performance pass
 phase: M49
-status: doing
+status: done
 depends_on: []
 branch: task/M49-001-pdf-tab-drag-perf
 ---
