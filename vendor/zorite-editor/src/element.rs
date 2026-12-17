@@ -22,18 +22,18 @@ pub(crate) struct PrepaintState {
     /// Per-logical-line wrap-row height (variable for headings + images).
     line_heights: Vec<Pixels>,
     /// `Some` for a line painted as an inline image instead of its source text.
-    widgets: Vec<Option<Block>>,
+    widgets: Vec<Option<Box<Block>>>,
     /// Per-line fenced-code-block background (rounded full-width box).
     backgrounds: Vec<Option<CodeBg>>,
     /// `Some` for a line painted as a table-grid row instead of source.
-    tables: Vec<Option<TableRow>>,
+    tables: Vec<Option<Box<TableRow>>>,
     /// Per-line display→source byte map for marker-hidden rows (W6).
     maps: Vec<Option<std::rc::Rc<Vec<usize>>>>,
     /// Per-line gutter decoration (blockquote / list / checkbox).
     marks: Vec<Option<LineMark>>,
     /// Per-line right-to-left geometry (#66); `None` on LTR rows. Committed to
     /// [`EditorState::rtl_rows`] in paint, like `line_insets`.
-    rtl: Vec<Option<RtlRow>>,
+    rtl: Vec<Option<Box<RtlRow>>>,
     /// Per-line inline `$…$` formulas (image + display offset + source range), painted over
     /// their spacers in the shaped text.
     inline_maths: Vec<Vec<InlineMath>>,
@@ -219,7 +219,7 @@ impl Element for EditorElement {
                 let mut needed = px(0.);
                 let mut new_tops: Vec<Pixels> = Vec::with_capacity(heights.len());
                 for (i, h) in heights.iter().enumerate() {
-                    let tbl = tables.get(i).and_then(Option::as_ref);
+                    let tbl = tables.get(i).and_then(Option::as_deref);
                     let (top, bot) = line_pads(backgrounds[i], tbl);
                     y += top;
                     new_tops.push(y);
@@ -462,7 +462,7 @@ impl Element for EditorElement {
             // and neither table affordance overlaps the adjacent line.
             let (top_pad, bot_pad) = line_pads(
                 backgrounds.get(idx).copied().flatten(),
-                tables.get(idx).and_then(Option::as_ref),
+                tables.get(idx).and_then(Option::as_deref),
             );
             y += top_pad;
             line_tops.push(y);
@@ -480,7 +480,7 @@ impl Element for EditorElement {
         // had to be decided), turned into per-row right-align shifts. Rows are
         // shifted individually: a short last row sits further right than a full
         // one, which is what right-aligned text means.
-        let rtl: Vec<Option<RtlRow>> = rtl_layout
+        let rtl: Vec<Option<Box<RtlRow>>> = rtl_layout
             .into_iter()
             .enumerate()
             .map(|(i, entry)| {
@@ -500,11 +500,11 @@ impl Element for EditorElement {
                         }
                     })
                     .collect();
-                Some(RtlRow {
+                Some(Box::new(RtlRow {
                     rows,
                     shifts,
                     base_rtl,
-                })
+                }))
             })
             .collect();
         // Row text origin, this frame: the row's inset plus its RTL shift.
@@ -520,7 +520,7 @@ impl Element for EditorElement {
                 .and_then(|r| r.shifts.first().copied())
                 .unwrap_or(px(0.))
         };
-        let bidi = |row: usize| rtl.get(row).and_then(Option::as_ref);
+        let bidi = |row: usize| rtl.get(row).and_then(Option::as_deref);
 
         // Corner-grip hitboxes for each inline image, in `widgets` order (matching
         // the order paint walks them) — hitboxes must be inserted during prepaint,
@@ -530,7 +530,7 @@ impl Element for EditorElement {
         // past their bullet).
         let mut image_grips = Vec::new();
         for (i, w) in widgets.iter().enumerate() {
-            if let Some(Block::Image(img)) = w
+            if let Some(Block::Image(img)) = w.as_deref()
                 && img.resizable
             {
                 let inset = row_inset(
@@ -590,7 +590,7 @@ impl Element for EditorElement {
                 alert_fold_grips.push((i, window.insert_hitbox(hit, HitboxBehavior::Normal)));
             }
             if matches!(
-                widgets.get(i).and_then(Option::as_ref),
+                widgets.get(i).and_then(Option::as_deref),
                 Some(Block::Chip { .. })
             ) {
                 let hit = Bounds::new(
@@ -786,9 +786,9 @@ impl Element for EditorElement {
                 .skip(first)
                 .take(last.saturating_sub(first))
             {
-                if widgets.get(i).and_then(Option::as_ref).is_some()
+                if widgets.get(i).and_then(Option::as_deref).is_some()
                     || backgrounds.get(i).and_then(Option::as_ref).is_some()
-                    || tables.get(i).and_then(Option::as_ref).is_some()
+                    || tables.get(i).and_then(Option::as_deref).is_some()
                 {
                     continue;
                 }
@@ -883,7 +883,7 @@ impl Element for EditorElement {
         // uses) and insert a hitbox — the cursor is set during paint.
         let mut prop_pill_grips = Vec::new();
         for (i, w) in widgets.iter().enumerate() {
-            if let Some(Block::Properties(p)) = w.as_ref() {
+            if let Some(Block::Properties(p)) = w.as_deref() {
                 let origin = point(bounds.origin.x, bounds.origin.y + line_tops[i]);
                 for b in prop_pill_bounds(p, origin, &font, font_size, window) {
                     prop_pill_grips.push(window.insert_hitbox(b, HitboxBehavior::Normal));
@@ -1015,7 +1015,7 @@ impl Element for EditorElement {
                 if let Some((crow, ccell, _)) = caret_pos
                     && crow >= tbl_header
                     && crow <= i
-                    && let Some(rt) = tables.get(crow).and_then(Option::as_ref)
+                    && let Some(rt) = tables.get(crow).and_then(Option::as_deref)
                     && !rt.col_widths.is_empty()
                 {
                     let cc = ccell.min(rt.col_widths.len() - 1);
@@ -1061,7 +1061,7 @@ impl Element for EditorElement {
                     // gutter, not over the note column's edge.
                     let pill_x = if t.rtl { left + width } else { left };
                     for line in tbl_header..=i {
-                        let Some(rt) = tables.get(line).and_then(Option::as_ref) else {
+                        let Some(rt) = tables.get(line).and_then(Option::as_deref) else {
                             continue;
                         };
                         if rt.is_separator || rt.is_header {
@@ -1173,7 +1173,7 @@ impl Element for EditorElement {
                     let b = e.min(editor.line_end(row)) - line_start;
                     // Table row: highlight between the cell positions of the selection
                     // ends (not raw-source geometry).
-                    if let Some(t) = tables.get(row).and_then(Option::as_ref) {
+                    if let Some(t) = tables.get(row).and_then(Option::as_deref) {
                         let table_w: Pixels = t.col_widths.iter().copied().sum();
                         let tleft = editor.table_left(t, row, &bounds);
                         // Endpoint x's: inside a cell, the exact caret x; at
@@ -1390,7 +1390,7 @@ impl Element for EditorElement {
             // atomic object), so paint an image-height caret parked at its edge
             // — before the picture at the line's start, after it anywhere else —
             // instead of a text caret placed by the hidden source glyphs.
-            if let Some(Block::Image(img)) = widgets.get(row).and_then(Option::as_ref) {
+            if let Some(Block::Image(img)) = widgets.get(row).and_then(Option::as_deref) {
                 let inset = row_x(row);
                 let (img_w, img_h) = image_display_size(img, image_resize, row);
                 let x = bounds.left() + inset + if col == 0 { px(-3.) } else { img_w + px(3.) };
@@ -1402,7 +1402,7 @@ impl Element for EditorElement {
                     text_color,
                 );
                 (Some(c), Vec::new())
-            } else if let Some(t) = tables.get(row).and_then(Option::as_ref)
+            } else if let Some(t) = tables.get(row).and_then(Option::as_deref)
                 && let Some((x, y_off, _, _)) = table_caret_pos(
                     t,
                     col,
@@ -1599,7 +1599,7 @@ impl Element for EditorElement {
             let rtl = prepaint
                 .rtl
                 .get(i)
-                .and_then(Option::as_ref)
+                .and_then(Option::as_deref)
                 .filter(|r| r.base_rtl);
             // Row 0's shift: the gutter decorations mirror against the line as
             // a whole, and the per-row shifts only move the text.
@@ -1923,7 +1923,7 @@ impl Element for EditorElement {
                     }
                 }
             }
-            if let Some(t) = prepaint.tables.get(i).and_then(Option::as_ref) {
+            if let Some(t) = prepaint.tables.get(i).and_then(Option::as_deref) {
                 // A wide table keeps natural columns, scrolled by sx and
                 // clipped to the viewport — rows paint shifted under a mask.
                 let table_w: Pixels = t.col_widths.iter().copied().sum();
@@ -1943,7 +1943,7 @@ impl Element for EditorElement {
                 if t.is_header && matches!(t.style, markdown_syntax::TableStyle::Grid) {
                     let mut total_h = px(0.);
                     for j in i..prepaint.tables.len() {
-                        match prepaint.tables[j].as_ref() {
+                        match prepaint.tables[j].as_deref() {
                             Some(tr) => {
                                 total_h += prepaint.line_heights[j];
                                 if tr.is_last {
@@ -1986,7 +1986,7 @@ impl Element for EditorElement {
                         cx,
                     );
                 });
-            } else if let Some(Block::Image(w)) = prepaint.widgets.get(i).and_then(Option::as_ref) {
+            } else if let Some(Block::Image(w)) = prepaint.widgets.get(i).and_then(Option::as_deref) {
                 // Inline image (W4a): paint the decoded image instead of source,
                 // inset to the row's gutter so a list-item image sits past its
                 // bullet (painted above, like any list row).
@@ -2038,7 +2038,7 @@ impl Element for EditorElement {
                 bg,
                 border,
                 ..
-            }) = prepaint.widgets.get(i).and_then(Option::as_ref)
+            }) = prepaint.widgets.get(i).and_then(Option::as_deref)
             {
                 // File chip (e.g. a PDF embed): a rounded button with the label.
                 paint_chip(
@@ -2052,7 +2052,7 @@ impl Element for EditorElement {
                     window.set_cursor_style(CursorStyle::PointingHand, hb);
                 }
             } else if let Some(Block::Properties(p)) =
-                prepaint.widgets.get(i).and_then(Option::as_ref)
+                prepaint.widgets.get(i).and_then(Option::as_deref)
             {
                 paint_prop_panel(
                     p,
@@ -2380,7 +2380,7 @@ impl Element for EditorElement {
         let chip_rows: Vec<Option<(SharedString, bool)>> = prepaint
             .widgets
             .iter()
-            .map(|w| match w {
+            .map(|w| match w.as_deref() {
                 Some(Block::Chip { src, wiki, .. }) => Some((src.clone(), *wiki)),
                 _ => None,
             })
@@ -2813,8 +2813,8 @@ fn shape_document(
     // height 0 like a folded callout's body.
     folded_headings: &std::collections::HashSet<String>,
 ) -> ShapedDoc {
-    let mut out = ShapedDoc::default();
     let lines: Vec<&str> = content.split('\n').collect();
+    let mut out = ShapedDoc::with_capacity(lines.len());
     // Ordered items paint their computed CommonMark position, not their
     // literal source digits (the reader renumbers the same way).
     let ordered_nums = &scan.ordered;
@@ -3106,7 +3106,7 @@ fn shape_document(
         // Running top of this line — mirrors the prepaint `line_tops` walk
         // (including `line_pads`) so the band test is exact.
         if idx > 0 {
-            let (tp, bp) = line_pads(out.backgrounds[idx - 1], out.tables[idx - 1].as_ref());
+            let (tp, bp) = line_pads(out.backgrounds[idx - 1], out.tables[idx - 1].as_deref());
             y_acc += tp + bp + out.heights[idx - 1] * out.wrap_rows[idx - 1] as f32;
         }
 
@@ -4028,9 +4028,9 @@ fn shape_document(
             out.rtl_rows.push(rtl_rows.map(|rows| (line_rtl, rows)));
             out.wrapped.push(wl);
             out.heights.push(h);
-            out.widgets.push(widget);
+            out.widgets.push(widget.map(Box::new));
             out.backgrounds.push(bg);
-            out.tables.push(table);
+            out.tables.push(table.map(Box::new));
             out.maps.push(map);
             out.marks.push(mark);
             out.inline_maths.push(line_inline_math);

@@ -53,4 +53,9 @@ https://github.com/packetThrower/zorite-editor
   regions each call. `src/lib.rs` also adds `EditorState::content_generation()` (the
   existing `content_gen`) so the host can skip per-frame scans of an unchanged buffer.
   Re-apply all four on a zorite bump.
+- **Per-row memory (M51-002).** `src/element.rs` / `src/lib.rs`: `ShapedDoc::with_capacity`
+  reserves every per-row vector at the line count instead of doubling; `tables`,
+  `widgets` (and the editor's saved `table_rows`) and `rtl` hold `Option<Box<..>>` so a plain
+  row pays 8 bytes instead of 152, 104 and 112. Sites read them with `Option::as_deref`;
+  `push` boxes. Re-apply with the other deltas on a zorite bump.
 

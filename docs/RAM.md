@@ -5,6 +5,32 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Large-note memory - 2026-12-16 (task M51-002)
+
+Release (LTO off, 16 codegen units), `MALLOC_ARENA_MAX=1`, headless `#[gpui_kit::test]` harness
+in one process, `RssAnon` before opening a note and after four frames; the same mixed-Markdown
+fixture as PERFORMANCE.md Run 10 (about 66 rows per KB, so row-heavy). Probe:
+`KSIC_BENCH_SIZES=200000,1000000 cargo test --release -p app-ui --lib open_note_memory -- --ignored --nocapture`.
+Two runs agree to the KiB.
+
+| Step | 200 KB note | 1 MB note |
+|---|---:|---:|
+| Before | +20.9 MiB | +114 to +122 MiB |
+| `ShapedDoc` reserved at the line count (no doubling) | +16.5 MiB | +72.7 MiB |
+| `Option<Box<TableRow>>` | +12.8 MiB | +53.0 MiB |
+| `Option<Box<RtlRow>>`, `Option<Box<Block>>` | +11.6 MiB | +40.7 MiB |
+
+1 MB: -65% (about 118 to 41 B per source byte). massif's peak heap on the 1 MB open went from
+133 MB to 60 MB; before, 66% was the editor's per-row vectors. Why: each row held a slot for a
+table row (152 B), a widget (104 B), a gutter mark (48 B) and a bidi layout (112 B) although
+nearly every row has none, and the vectors grew by doubling, so 66,000 rows held 131,072 slots.
+Now the slot is a pointer and the vectors are exact. The same change took a 1 MB note's steady
+frame from 47.9 to 30.3 ms (fewer bytes to fill and copy).
+
+Left: `WrappedLine` slots, the offscreen placeholder layout (about 50 B a row), decoration runs for
+code rows, `saved: String`. Notes under 200 KB were not measured separately (the 200 KB row
+above is the smallest); idle RAM and start are unchanged, so the README table is too.
+
 ## Open note copies - 2026-12-16 (task M51-001, finding only)
 
 No RAM was changed or measured this run. Reading the open path: `NoteBody::Loaded` keeps

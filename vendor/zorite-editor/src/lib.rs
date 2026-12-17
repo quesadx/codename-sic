@@ -885,7 +885,7 @@ pub struct EditorState {
     line_heights: Vec<Pixels>,
     /// Per-logical-line table-grid row (from the last paint), so a click /
     /// Tab / caret hit-tests against cells instead of the raw source line.
-    table_rows: Vec<Option<TableRow>>,
+    table_rows: Vec<Option<Box<TableRow>>>,
     /// Hover-revealed "+" add-row / add-column strips for each table (issue #16),
     /// each paired with the table row to seat the caret in before inserting. From
     /// the last paint, committed only while the table is hovered; hit-tested on
@@ -920,7 +920,7 @@ pub struct EditorState {
     line_insets: Vec<Pixels>,
     /// Per-logical-line right-to-left geometry (#66), `None` on every LTR row
     /// so an LTR document pays nothing. From the last paint. See [`RtlRow`].
-    rtl_rows: Vec<Option<RtlRow>>,
+    rtl_rows: Vec<Option<Box<RtlRow>>>,
     last_bounds: Option<Bounds<Pixels>>,
     line_height: Pixels,
     /// Font size from the last paint. Hit-testing that runs during event
@@ -2003,7 +2003,7 @@ impl EditorState {
     fn rtl_shift(&self, row: usize) -> Pixels {
         self.rtl_rows
             .get(row)
-            .and_then(Option::as_ref)
+            .and_then(Option::as_deref)
             .and_then(|r| r.shifts.first().copied())
             .unwrap_or(px(0.))
     }
@@ -2037,7 +2037,7 @@ impl EditorState {
         let (row, _) = self.row_col(self.cursor_offset());
         self.rtl_rows
             .get(row)
-            .and_then(Option::as_ref)
+            .and_then(Option::as_deref)
             .is_some_and(|r| r.base_rtl)
     }
 
@@ -2116,7 +2116,7 @@ impl EditorState {
 
     /// The RTL layout for `row`, if it has one (see [`RtlRow`]).
     fn bidi_map(&self, row: usize) -> Option<&RtlRow> {
-        self.rtl_rows.get(row).and_then(Option::as_ref)
+        self.rtl_rows.get(row).and_then(Option::as_deref)
     }
 
     /// Window-space bounds of the caret at `offset`, from the last paint's
@@ -7161,9 +7161,9 @@ impl LineMark {
 struct ShapedDoc {
     wrapped: Vec<WrappedLine>,
     heights: Vec<Pixels>,
-    widgets: Vec<Option<Block>>,
+    widgets: Vec<Option<Box<Block>>>,
     backgrounds: Vec<Option<CodeBg>>,
-    tables: Vec<Option<TableRow>>,
+    tables: Vec<Option<Box<TableRow>>>,
     /// Per-line display→source byte map for lines with markers hidden (W6);
     /// `None` when the displayed text equals the source. Shared with the
     /// line-run cache (a hit re-uses the same allocation across frames).
@@ -7184,6 +7184,24 @@ struct ShapedDoc {
 }
 
 impl ShapedDoc {
+    /// Room for `n` rows in every channel up front. The row count is known, and growing by
+    /// doubling left a 66,000-row note holding slots for 131,072 rows (about 450 bytes a slot).
+    /// ksic patch.
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            wrapped: Vec::with_capacity(n),
+            heights: Vec::with_capacity(n),
+            widgets: Vec::with_capacity(n),
+            backgrounds: Vec::with_capacity(n),
+            tables: Vec::with_capacity(n),
+            maps: Vec::with_capacity(n),
+            marks: Vec::with_capacity(n),
+            inline_maths: Vec::with_capacity(n),
+            wrap_rows: Vec::with_capacity(n),
+            rtl_rows: Vec::with_capacity(n),
+        }
+    }
+
     /// Push one line that renders as something other than shaped text — a
     /// widget/collapsed/windowed-out line: an empty placeholder `WrappedLine`,
     /// the given height/widget/mark, and `rows` wrap rows.
@@ -7210,7 +7228,7 @@ impl ShapedDoc {
         .expect("a line always shapes to one wrapped line");
         self.wrapped.push(wl);
         self.heights.push(h);
-        self.widgets.push(widget);
+        self.widgets.push(widget.map(Box::new));
         self.backgrounds.push(None);
         self.tables.push(None);
         self.maps.push(None);

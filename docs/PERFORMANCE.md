@@ -94,6 +94,11 @@ and the three changes together are a clear step.
 
 Start time and idle RSS were not touched; the README table is unchanged.
 
+**Addendum (task M51-002):** shrinking the editor's per-row vectors (RAM.md "Large-note
+memory") also moved the same probe: 1 MB steady frame 47.9 -> 30.3 ms, 200 KB 8.1 -> 6.9 ms,
+20 KB 1.50 -> 1.5 ms (noise), 2 KB unchanged; callgrind 5,835 M -> 5,472 M instructions. From
+the Run 10 start in total: 1 MB steady 62.5 -> 30.3 ms (-52%), 200 KB 11.0 -> 6.9 ms (-37%).
+
 ## Run 7 - 2026-12-16 (tasks M42-001, M42-002): start in 65 ms
 
 Release (fat LTO), AMD Radeon (RADV), headless sway, warm Mesa shader cache, 5-note vault,

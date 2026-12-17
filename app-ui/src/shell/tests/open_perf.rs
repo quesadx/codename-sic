@@ -75,3 +75,64 @@ fn open_note_cost(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Private resident memory of this process in KiB.
+fn rss_anon_kib() -> usize {
+    app_core::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|l| l.strip_prefix("RssAnon:"))
+                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse().ok())
+        })
+        .unwrap_or(0)
+}
+
+/// Memory held by one open note. Linux only; run with `MALLOC_ARENA_MAX=1` for stable numbers:
+/// `cargo test --release -p app-ui --lib open_note_memory -- --ignored --nocapture`
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn open_note_memory(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let sizes: Vec<usize> = std::env::var("KSIC_BENCH_SIZES")
+        .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_else(|_| vec![20_000, 200_000, 1_000_000]);
+    for &size in &sizes {
+        write(&temp.path().join(format!("n{size}.md")), &markdown(size));
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    for &size in &sizes {
+        let path = format!("n{size}.md");
+        let before = rss_anon_kib();
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.open_note(path.clone(), OpenMode::NewTab, window, cx);
+            });
+        })
+        .expect("open");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| {
+            for _ in 0..4 {
+                window.render_frame(cx);
+            }
+        })
+        .expect("frames");
+        let open = rss_anon_kib();
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                if let Some(index) = shell.tab_index(&path) {
+                    shell.remove_tab(index, window, cx);
+                }
+            });
+        })
+        .expect("close");
+        cx.run_until_parked();
+        println!(
+            "{size:>8} B: open +{} KiB ({:.1} B per byte), after close +{} KiB",
+            open.saturating_sub(before),
+            open.saturating_sub(before) as f64 * 1024.0 / size as f64,
+            rss_anon_kib().saturating_sub(before)
+        );
+    }
+}
