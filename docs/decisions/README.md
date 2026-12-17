@@ -76,3 +76,5 @@ names the newer one.
 | [D-0067](0067-precompiled-shaders.md) | One shader module, precompiled to SPIR-V at build time | accepted |
 | [D-0068](0068-pdf-rendering.md) | PDFs render in-process with hayro | accepted |
 | [D-0069](0069-smaller-gpu-blocks.md) | Smaller GPU memory blocks, atlases and instance buffer | accepted |
+| [D-0070](0070-fixed-address-executable.md) | Link the desktop binary at a fixed address | proposed |
+| [D-0071](0071-cap-background-workers.md) | Cap GPUI's background workers at four | proposed |

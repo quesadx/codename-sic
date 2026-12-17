@@ -8,6 +8,8 @@ members = ["app-draw", "app-core", "app-cli", "app-runtime", "app-ui", "app-cale
 zorite-editor = { path = "vendor/zorite-editor" }
 # ksic patch: Vulkan-only wgpu instance unless Vulkan is missing. See vendor/gpui-pre-wgpu/PATCH.md.
 gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# ksic patch: at most 4 background worker threads. See vendor/gpui-pre-linux/PATCH.md.
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 # ksic patch: Vulkan command buffers in batches of 2, not 16. See vendor/wgpu-hal/PATCH.md.
 wgpu-hal = { path = "vendor/wgpu-hal" }
 
