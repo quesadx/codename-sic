@@ -69,7 +69,7 @@ impl VaultWatcher {
     ) -> Result<Self, WatchError> {
         let index = Index::open(index_path)?;
         let (sender, receiver) = mpsc::channel();
-        let mut debouncer = new_debouncer(debounce, None, sender)?;
+        let mut debouncer = new_debouncer(debounce, Some(debounce), sender)?;
         debouncer
             .watch(vault.root(), RecursiveMode::Recursive)
             .map_err(|source| WatchError::Watch {

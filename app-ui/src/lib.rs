@@ -11,6 +11,7 @@ mod scale;
 mod shell;
 mod theme;
 mod vulkan_pin;
+mod wake;
 #[cfg(target_family = "wasm")]
 pub mod web;
 mod window_chrome;

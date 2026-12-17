@@ -7,8 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::calendar_view::{self, CALENDAR_DIR, CalendarData};
@@ -550,7 +548,7 @@ pub struct Shell {
     /// A rescan is in flight; another request is ignored.
     index_rescanning: bool,
     /// Keeps the vault watcher alive; the flag is set when files changed outside.
-    watch: Option<(app_runtime::VaultWatcher, Arc<AtomicBool>)>,
+    watch: Option<app_runtime::VaultWatcher>,
     /// Incremented per watcher start so a stale background start is dropped.
     watch_id: u64,
     /// Incremented per search query so a stale result cannot win.
@@ -1565,9 +1563,7 @@ impl Shell {
     }
 
     /// Watch the open vault and reload when files change outside the app. Replacing
-    /// `self.watch` drops the old watcher and ends its poll loop.
-    // shortcut: a 250 ms poll of one flag instead of a channel wake-up, upgrade when
-    // the idle wake-ups show in a power profile.
+    /// `self.watch` drops the old watcher, which closes its channel and ends the loop.
     fn start_watch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.watch = None;
         self.watch_id += 1;
@@ -1576,16 +1572,14 @@ impl Shell {
             return;
         };
         let (vault, index_path) = (view.vault.clone(), index_path.clone());
-        let changed = Arc::new(AtomicBool::new(false));
-        let flag = changed.clone();
-        let weak = Arc::downgrade(&changed);
+        let (changed, wake) = crate::wake::channel();
         cx.spawn_in(window, async move |this, cx| {
             // Arming walks every folder and opens the index: about 100 ms on a
             // 5,000-note vault, so it stays off the first frame.
             let started = cx
                 .background_spawn(async move {
                     app_runtime::VaultWatcher::start_notify(&vault, &index_path, move || {
-                        flag.store(true, Ordering::Release);
+                        changed.send();
                     })
                 })
                 .await;
@@ -1597,21 +1591,21 @@ impl Shell {
                 }
             };
             let current = this.update(cx, |shell, _| {
-                (shell.watch_id == id).then(|| shell.watch = Some((watcher, changed)))
+                (shell.watch_id == id).then(|| shell.watch = Some(watcher))
             });
             if !matches!(current, Ok(Some(()))) {
                 return;
             }
-            // The weak flag dies with the watcher, which ends the loop.
-            while let Some(flag) = weak.upgrade() {
+            // Sleeps until the watcher reports a change; dropping the watcher ends it.
+            while wake.recv().await {
+                // Let a burst of events land, then reload once for all of them.
                 cx.background_executor().timer(WATCH_POLL).await;
-                if flag.swap(false, Ordering::Acquire) {
-                    let ok = this.update_in(cx, |shell, window, cx| {
-                        shell.external_change(window, cx);
-                    });
-                    if ok.is_err() {
-                        break;
-                    }
+                wake.clear();
+                let ok = this.update_in(cx, |shell, window, cx| {
+                    shell.external_change(window, cx);
+                });
+                if ok.is_err() {
+                    break;
                 }
             }
         })

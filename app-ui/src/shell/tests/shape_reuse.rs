@@ -3,6 +3,7 @@
 
 use super::*;
 use gpui_kit::RenderImage;
+use std::sync::Arc;
 
 fn note_text() -> String {
     let mut text = String::new();
