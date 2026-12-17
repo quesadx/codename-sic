@@ -1314,6 +1314,12 @@ impl EditorState {
         &self.content
     }
 
+    /// Changes whenever the text does, undo and redo included (every write to `content`
+    /// bumps it first). ksic patch: lets a host skip per-frame scans of an unchanged buffer.
+    pub fn content_generation(&self) -> u64 {
+        self.content_gen
+    }
+
     /// Replace byte `range` with `text` as ONE recorded (undoable) edit, leaving the caret
     /// after the inserted text. Unlike [`Self::set_text`] this preserves — and extends — the
     /// undo history, so a host writing back a structural edit (e.g. a committed `$$…$$`
@@ -7205,6 +7211,24 @@ impl ShapedDoc {
         self.wrapped.push(wl);
         self.heights.push(h);
         self.widgets.push(widget);
+        self.backgrounds.push(None);
+        self.tables.push(None);
+        self.maps.push(None);
+        self.marks.push(mark);
+        self.inline_maths.push(Vec::new());
+        self.wrap_rows.push(rows);
+        self.rtl_rows.push(None);
+    }
+
+    /// [`push_placeholder`](Self::push_placeholder) for a windowed-out line, with a
+    /// default `WrappedLine` instead of shaping an empty string through the text
+    /// system. Paint culls the same band, so the line is never drawn, and its
+    /// geometry reads `heights`/`wrap_rows`. ksic patch: shaping the empty line cost
+    /// about 1,300 instructions per row, a tenth of a large note's frame.
+    fn push_offscreen(&mut self, h: Pixels, mark: Option<LineMark>, rows: usize) {
+        self.wrapped.push(WrappedLine::default());
+        self.heights.push(h);
+        self.widgets.push(None);
         self.backgrounds.push(None);
         self.tables.push(None);
         self.maps.push(None);

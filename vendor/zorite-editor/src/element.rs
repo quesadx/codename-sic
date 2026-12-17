@@ -769,7 +769,23 @@ impl Element for EditorElement {
         let mut inline_image_grips = Vec::new();
         if editor.markdown_style.is_some() && !editor.content.is_empty() {
             let starts = editor.line_starts();
-            for (i, line_shaped) in wrapped.iter().enumerate() {
+            // ksic patch: only rows within a viewport of the visible area get link
+            // hitboxes. Nothing offscreen can be hovered, and rows beyond the shaping
+            // band are unshaped placeholders. Scanning every row of a large note for
+            // links cost about a sixth of its frame. `line_tops` is ascending, so the
+            // range is two binary searches; the row that straddles the band's top
+            // edge stays in.
+            let vh = f32::from(window.viewport_size().height).max(1.);
+            let top = -f32::from(bounds.origin.y);
+            let (lo, hi) = (px(top - vh), px(top + 2. * vh));
+            let first = line_tops.partition_point(|t| *t < lo).saturating_sub(1);
+            let last = line_tops.partition_point(|t| *t <= hi);
+            for (i, line_shaped) in wrapped
+                .iter()
+                .enumerate()
+                .skip(first)
+                .take(last.saturating_sub(first))
+            {
                 if widgets.get(i).and_then(Option::as_ref).is_some()
                     || backgrounds.get(i).and_then(Option::as_ref).is_some()
                     || tables.get(i).and_then(Option::as_ref).is_some()
@@ -3726,15 +3742,7 @@ fn shape_document(
                     if y_acc > hi || y_acc + total < lo {
                         // The REAL mark: paint's nesting-guide bookkeeping
                         // walks offscreen ancestors' marks.
-                        out.push_placeholder(
-                            window,
-                            base_font_size,
-                            wrap_width,
-                            lh_c,
-                            None,
-                            mark,
-                            wr_c,
-                        );
+                        out.push_offscreen(lh_c, mark, wr_c);
                         line_start = line_end + 1;
                         continue;
                     }

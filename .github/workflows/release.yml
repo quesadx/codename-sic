@@ -26,6 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # Only the newest section: RELEASE.md keeps older notes below it.
+          awk 'NR>1 && /^# /{exit} {print}' docs/RELEASE.md > /tmp/notes.md
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$GITHUB_REF_NAME" --notes-file docs/RELEASE.md
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$GITHUB_REF_NAME" --notes-file /tmp/notes.md
           gh release upload "$GITHUB_REF_NAME" ksic-x86_64.flatpak --repo "$GITHUB_REPOSITORY" --clobber

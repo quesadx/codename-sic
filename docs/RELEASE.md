@@ -5,7 +5,13 @@
 - The rail's Notes cell follows the front tab, not the sidebar.
 - Fix: concurrent first opens of a vault no longer race the index's WAL switch.
 
-Same install and caveats as 0.1.0-preview below.
+## Install
+
+- **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
+- **No Nix:** download `ksic-x86_64.flatpak` below, then
+  `flatpak install --user ./ksic-x86_64.flatpak`.
+
+Still a raw preview: back up your vault. Not included: sync, an updater.
 
 # Release note — 0.1.0-preview
 
