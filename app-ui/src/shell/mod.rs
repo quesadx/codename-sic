@@ -839,10 +839,6 @@ pub(super) struct NoteView {
     words: WordCount,
     /// Cached dirty state, settled at the frame that paints the tab.
     dirty: bool,
-    /// What `words` and `dirty` were last settled against: the editor's content
-    /// generation plus the saved text's address and length (a save or reload swaps the
-    /// `String`). Unchanged means the frame skips the whole-buffer scans.
-    counted: Option<(u64, usize, usize)>,
     /// Set when the on-disk bytes changed under us; save asks the user to choose.
     conflict: bool,
     /// A background save is writing; a second save waits for it.
@@ -1001,7 +997,6 @@ impl NoteView {
             _editor_events: Vec::new(),
             words: WordCount::default(),
             dirty: false,
-            counted: None,
             conflict: false,
             saving: false,
             message: None,
@@ -1085,7 +1080,6 @@ impl NoteView {
         self._editor_events = editor_events;
         self.words = words;
         self.dirty = false;
-        self.counted = None;
         self.conflict = false;
         self.message = preview_refused;
     }
@@ -1674,9 +1668,8 @@ impl Shell {
 
     /// Settle the active tab's buffer: dirty, word and character counts for this frame.
     ///
-    /// The scans (compare with the saved text, word and char counts) run only when the
-    /// editor's content generation or the saved text changed; an idle frame costs nothing.
-    /// Before, they ran every painted frame: about 1.6 ms for a 1 MB note.
+    /// The counts rescan the buffer on every painted frame: measured 0.52 ms p95 at
+    /// 400 KB in release (M23-005), 100x under the 50 ms gate, so no revision counter.
     fn refresh_word_counts(&mut self, cx: &App) {
         let Some(note) = self.active_tab_mut() else {
             return;
@@ -1684,19 +1677,9 @@ impl Shell {
         let NoteBody::Loaded { saved, editor, .. } = &note.body else {
             return;
         };
-        let editor = editor.read(cx);
-        let key = (
-            editor.content_generation(),
-            saved.as_ptr() as usize,
-            saved.len(),
-        );
-        if note.counted == Some(key) {
-            return;
-        }
-        let text = editor.text();
+        let text = editor.read(cx).text();
         note.dirty = text != saved.as_str();
         note.words = WordCount::new(text);
-        note.counted = Some(key);
     }
 
     /// Point the sidebar highlight at the focused note, when it is listed.
