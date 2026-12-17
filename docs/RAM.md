@@ -5,6 +5,15 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Open note copies - 2026-12-16 (task M51-001, finding only)
+
+No RAM was changed or measured this run. Reading the open path: `NoteBody::Loaded` keeps
+`saved: String` beside the editor's own buffer (`editor.text().to_owned()`), so a clean tab holds
+its note twice. PERF-009's shared-rope saving no longer applies because `EditorState::text()` is
+a `&str`. Cost is one note size per open tab (about 1 MB for a 1 MB note), small beside the
+editor's 22 B per source byte. Option when it matters: keep a hash and length and compare on
+save. Not done; see PERFORMANCE.md Run 10.
+
 ## Math rendering - 2026-12-15 (task M33-001)
 
 Release (fat LTO) builds of `main` before and after M33-001, same build directory, under

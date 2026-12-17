@@ -1,0 +1,77 @@
+//! Measurement, not a gate: how long opening a Markdown note takes.
+//! `cargo test --release -p app-ui --lib open_note_cost -- --ignored --nocapture`
+
+use super::*;
+use std::time::Instant;
+
+/// Mixed Markdown (headings, prose, lists, a fence, links, emphasis) of about `bytes`.
+fn markdown(bytes: usize) -> String {
+    let block = "## Section\n\nSome **bold** and *italic* prose with a [[link]] and `code`, \
+                 enough words to wrap across a line or two of the editor.\n\n\
+                 - one\n- [ ] two\n- three\n\n```rust\nfn main() {}\n```\n\n";
+    block.repeat(bytes / block.len() + 1)[..bytes].to_owned()
+}
+
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn open_note_cost(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    // `KSIC_BENCH_SIZES=1000000,2000` narrows the run, `KSIC_BENCH_RUNS=2` shortens it.
+    let sizes: Vec<usize> = std::env::var("KSIC_BENCH_SIZES")
+        .map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect())
+        .unwrap_or_else(|_| vec![2_000, 20_000, 200_000, 1_000_000]);
+    let runs: usize = std::env::var("KSIC_BENCH_RUNS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(5);
+    for &size in &sizes {
+        write(&temp.path().join(format!("n{size}.md")), &markdown(size));
+    }
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    for &size in &sizes {
+        let mut load = Vec::new();
+        let mut first = Vec::new();
+        let mut steady = Vec::new();
+        for _ in 0..runs {
+            let path = format!("n{size}.md");
+            let t = Instant::now();
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.open_note(path.clone(), OpenMode::NewTab, window, cx);
+                });
+            })
+            .expect("open");
+            cx.run_until_parked();
+            load.push(t.elapsed());
+            cx.update_window(handle, |_, window, cx| {
+                let t = Instant::now();
+                window.render_frame(cx);
+                first.push(t.elapsed());
+                window.render_frame(cx);
+                let t = Instant::now();
+                for _ in 0..5 {
+                    window.render_frame(cx);
+                }
+                steady.push(t.elapsed() / 5);
+                shell.update(cx, |shell, cx| {
+                    if let Some(index) = shell.tab_index(&path) {
+                        shell.remove_tab(index, window, cx);
+                    }
+                });
+            })
+            .expect("measure");
+            cx.run_until_parked();
+        }
+        let median = |mut v: Vec<std::time::Duration>| {
+            v.sort();
+            v[v.len() / 2]
+        };
+        println!(
+            "{size:>8} B: load+editor {:?}  first frame {:?}  steady frame {:?}",
+            median(load),
+            median(first),
+            median(steady)
+        );
+    }
+}

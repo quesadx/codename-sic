@@ -176,6 +176,41 @@ fn word_count_follows_edits_and_undo(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_idle_frame_does_not_rescan_the_buffer(cx: &mut TestAppContext) {
+    let temp = note_fixture();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        // A planted count survives a frame while the buffer and saved text are unchanged.
+        shell.update(cx, |shell, _| {
+            let note = shell.active_tab_mut().expect("active note");
+            assert!(note.counted.is_some(), "the first frame settles the counts");
+            note.words = WordCount {
+                count: 999,
+                chars: 999,
+            };
+        });
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("999 words"), "status was {status:?}");
+    })
+    .expect("idle frames");
+
+    // An edit changes the content generation, so the next frame counts for real.
+    append_to_editor(handle, " more", cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        let status = window.find("status-vault");
+        let status = status.label().expect("status label");
+        assert!(status.contains("7 words"), "status was {status:?}");
+    })
+    .expect("edit frame");
+}
+
+#[gpui_kit::test]
 fn deleting_typed_text_clears_the_dirty_state(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);

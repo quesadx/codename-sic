@@ -473,6 +473,7 @@ mod links;
 mod math;
 mod note_tabs;
 mod notes;
+mod open_perf;
 mod palette_search;
 mod pdf;
 mod perf_m49;

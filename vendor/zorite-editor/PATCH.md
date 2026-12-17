@@ -43,3 +43,14 @@ its `Cargo.toml` and the workspace `Cargo.lock` beside it. Remove this vendor di
 the `[patch.crates-io]` entry in the workspace `Cargo.toml` when upstream covers
 all of them:
 https://github.com/packetThrower/zorite-editor
+- **Large-note frames (M51-001).** Three changes that cut a 1 MB note's frame by about a
+  quarter (instructions -30%), none altering what is painted:
+  `src/element.rs` `prepaint` builds link hitboxes only for rows within a viewport of the
+  visible area (two binary searches on `line_tops`), not for every row of the document;
+  `src/lib.rs` `ShapedDoc::push_offscreen` pushes `WrappedLine::default()` for a
+  windowed-out row instead of shaping an empty string, and `shape_document`'s band skip
+  uses it; `shape_document` reads the cached `scan.math` instead of re-parsing math
+  regions each call. `src/lib.rs` also adds `EditorState::content_generation()` (the
+  existing `content_gen`) so the host can skip per-frame scans of an unchanged buffer.
+  Re-apply all four on a zorite bump.
+

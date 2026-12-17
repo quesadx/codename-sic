@@ -38,6 +38,9 @@ M50-001 moves the tab strip and split pane on the same figure: a tab that leaves
 strip collapses its slot and the tabs after it slide over, a tab that rejoins grows back,
 a split pane slides open and shut with its content, and the split drop zone matches the
 notes tree's drop target. The M39-002 index-open flake that left its gate red is fixed.
+M51-001 measures opening and repainting a note and trims the work that grew with its size:
+a 1 MB note's frame drops about a quarter (200 KB: -26%, 20 KB: -16%); start time and idle
+RAM are unchanged (PERFORMANCE.md Run 10).
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
