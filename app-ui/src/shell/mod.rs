@@ -1572,6 +1572,12 @@ impl Shell {
             return;
         };
         let (vault, index_path) = (view.vault.clone(), index_path.clone());
+        // The test scheduler rejects a task woken from another thread, which is what the
+        // watcher's thread does. The reload is tested through `external_change` and the
+        // channel through `wake`'s own test.
+        if cfg!(test) {
+            return;
+        }
         let (changed, wake) = crate::wake::channel();
         cx.spawn_in(window, async move |this, cx| {
             // Arming walks every folder and opens the index: about 100 ms on a
