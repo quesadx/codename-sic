@@ -213,13 +213,14 @@ fn tab_dirty(window: &Window, shell: &Shell, _cx: &App) -> bool {
     active_path(shell).is_some_and(|path| window.try_find(format!("tab-dirty:{path}")).is_some())
 }
 
-fn loaded_note(shell: &Shell) -> (String, NoteContent) {
+fn loaded_note(shell: &Shell, cx: &App) -> (String, NoteContent) {
     let note = active_note(shell);
     match &note.body {
-        NoteBody::Loaded { saved, hash, .. } => (
+        // The tab keeps no second copy of the text; a clean tab's editor holds it.
+        NoteBody::Loaded { editor, hash, .. } => (
             note.path.clone(),
             NoteContent {
-                text: saved.to_string(),
+                text: editor.read(cx).text().to_string(),
                 hash: *hash,
             },
         ),

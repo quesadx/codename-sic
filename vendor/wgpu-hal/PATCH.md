@@ -10,8 +10,11 @@ Delta:
   two per frame, and RADV keeps about 160 KB of heap per allocated buffer. Idle private
   memory 18.0 → 16.3 MB (`docs/RAM.md` Run 2, D-0057). A frame that needs more buffers
   allocates another batch of 2.
+- `src/lib.rs`, `AllocationSizes::from_memory_hints`: `MemoryHints::MemoryUsage` uses device
+  blocks of 4-32 MB and host blocks of 4-16 MB, from 8-64 and 4-32. With the smaller
+  atlases below, idle VRAM 44.6 -> 40.5 MB (`docs/RAM.md`, D-0069).
 
 Updating `gpui-kit`: if the new `gpui-pre-wgpu` depends on another `wgpu-hal`, copy that
-registry source over this directory, re-apply the one-line delta, and update the
+registry source over this directory, re-apply the deltas, and update the
 `[patch.crates-io]` entry. Drop the vendor when upstream makes the batch size
 configurable or smaller.

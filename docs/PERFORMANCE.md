@@ -22,6 +22,19 @@ the README's Performance table too.
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
 
+## Run 11 - 2026-12-17 (task M52-001): shaping loop checked, not changed
+
+Checking the M51-001 claim that the per-row loop in `shape_document` is the main cost left
+in a large note's frame. Callgrind of the same 1 MB probe (release, LTO off, whole test
+process, 5,476 M instructions): `shape_document` itself 13%, SipHash 7.5%, `memcmp` 3.3%,
+`malloc`/`free` about 7%, `memchr` 3.2% (the `split('\n')` collect), `contains_rtl` 2.4%,
+`trim`/`list_prefix`/`starts_with` about 6%. No single cost over 13%, so a hasher swap would
+be worth about 7% of the 1 MB frame (30 ms) and nothing at typical sizes (20 KB: 1.5 ms).
+The real lever is not reshaping the unchanged document on a caret-blink frame (it reshapes
+every frame today), which needs a key over every input the providers read (images, math,
+folds, diagnostics) and the editor's tests around it. Not done; a task of its own.
+Memory and GPU results of this task: RAM.md "GPU blocks and the note's second copy".
+
 ## Run 10 - 2026-12-16 (task M51-001): opening and repainting a note
 
 Same host as above. Release, LTO off and 16 codegen units for build time

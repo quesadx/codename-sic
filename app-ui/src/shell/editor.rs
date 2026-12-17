@@ -561,7 +561,10 @@ impl Shell {
         }
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
-                let saved = editor.read(cx).text().to_owned();
+                let saved = SavedText {
+                    len: text.len(),
+                    hash,
+                };
                 note.body = NoteBody::Loaded {
                     saved,
                     hash,
@@ -651,7 +654,10 @@ impl Shell {
         };
         match vault.write_note(&note.path, &text) {
             Ok(hash) => {
-                let saved = editor.read(cx).text().to_owned();
+                let saved = SavedText {
+                    len: text.len(),
+                    hash,
+                };
                 note.body = NoteBody::Loaded {
                     saved,
                     hash,

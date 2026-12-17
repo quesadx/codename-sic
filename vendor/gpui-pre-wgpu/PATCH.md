@@ -24,3 +24,6 @@ set configurable or lazy.
   (build-dependency `=30.0.2`, same version as wgpu's). On Vulkan devices that offer
   `PASSTHROUGH_SHADERS` (requested in `create_device`), `create_pipelines` loads that
   module instead of parsing WGSL; the WGSL path stays as the fallback.
+- `src/wgpu_atlas.rs` `DEFAULT_ATLAS_SIZE` is 512x512 (was 1024x1024; the subpixel atlas
+  went from 4 MB to 1 MB), and `src/wgpu_renderer.rs` starts the instance buffer or texture at
+  512 KB (was 2 MB). Both grow on demand through the existing paths (D-0069).

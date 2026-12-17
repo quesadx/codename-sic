@@ -436,7 +436,7 @@ fn search_enter_opens_the_note_at_the_first_match(cx: &mut TestAppContext) {
 
     let (path, text, selected) = cx.update(|cx| {
         let shell = shell.read(cx);
-        let (path, content) = loaded_note(shell);
+        let (path, content) = loaded_note(shell, cx);
         let editor = active_editor(shell);
         (path, content.text, editor.read(cx).cursor())
     });
@@ -461,7 +461,7 @@ fn search_enter_opens_the_note_at_the_first_match(cx: &mut TestAppContext) {
 
     let (path, text, selected) = cx.update(|cx| {
         let shell = shell.read(cx);
-        let (path, content) = loaded_note(shell);
+        let (path, content) = loaded_note(shell, cx);
         let editor = active_editor(shell);
         (path, content.text, editor.read(cx).cursor())
     });
@@ -638,7 +638,7 @@ fn search_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext)
     .expect("replace prompt");
     cx.update(|cx| {
         let shell = shell.read(cx);
-        assert_eq!(loaded_note(shell).0, "alpha.md");
+        assert_eq!(loaded_note(shell, cx).0, "alpha.md");
         assert!(shell.pending_replace.is_some());
         assert!(shell.palette.is_none());
     });
@@ -653,7 +653,7 @@ fn search_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext)
 
     let (path, text, selected) = cx.update(|cx| {
         let shell = shell.read(cx);
-        let (path, content) = loaded_note(shell);
+        let (path, content) = loaded_note(shell, cx);
         let editor = active_editor(shell);
         (path, content.text, editor.read(cx).cursor())
     });

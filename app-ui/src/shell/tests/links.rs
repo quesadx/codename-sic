@@ -13,7 +13,7 @@ fn ctrl_enter_opens_a_wikilink_with_alias_and_heading(cx: &mut TestAppContext) {
     set_caret(&shell, alias, cx);
     press_ctrl_enter(handle, cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "folder/beta.md"
     );
 
@@ -27,7 +27,7 @@ fn ctrl_enter_opens_a_wikilink_with_alias_and_heading(cx: &mut TestAppContext) {
     set_caret(&shell, heading, cx);
     press_ctrl_enter(handle, cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "folder/beta.md"
     );
 }
@@ -53,7 +53,7 @@ fn ctrl_enter_creates_a_missing_wikilink_once(cx: &mut TestAppContext) {
     set_caret(&shell, offset, cx);
     press_ctrl_enter(handle, cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "Fresh Note.md"
     );
     assert_eq!(fs::read(&created).expect("created note"), b"");
@@ -68,7 +68,7 @@ fn ctrl_enter_creates_a_missing_wikilink_once(cx: &mut TestAppContext) {
     set_caret(&shell, offset, cx);
     press_ctrl_enter(handle, cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "Fresh Note.md"
     );
     assert_eq!(fs::read(&created).expect("created note"), b"");
@@ -97,7 +97,10 @@ fn ctrl_enter_outside_a_link_shows_a_notice(cx: &mut TestAppContext) {
         );
     })
     .expect("render notice");
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "alpha.md"
+    );
 }
 
 #[gpui_kit::test]
@@ -111,7 +114,7 @@ fn a_live_wikilink_click_opens_the_resolved_note(cx: &mut TestAppContext) {
 
     emit_editor_event(&shell, EditorEvent::OpenWikiLink("folder/beta".into()), cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "folder/beta.md"
     );
 }
@@ -140,7 +143,7 @@ fn ctrl_enter_follows_a_wikilink_in_source_mode(cx: &mut TestAppContext) {
     set_caret(&shell, offset, cx);
     press_ctrl_enter(handle, cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "folder/beta.md"
     );
 }
@@ -156,7 +159,7 @@ fn a_live_markdown_link_opens_a_local_note_and_refuses_other_schemes(cx: &mut Te
 
     emit_editor_event(&shell, EditorEvent::OpenLink("folder/beta.md".into()), cx);
     assert_eq!(
-        cx.update(|cx| loaded_note(shell.read(cx)).0),
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
         "folder/beta.md"
     );
 
@@ -179,7 +182,10 @@ fn a_live_markdown_link_opens_a_local_note_and_refuses_other_schemes(cx: &mut Te
         );
     })
     .expect("unsupported link notice");
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "alpha.md"
+    );
 }
 
 #[gpui_kit::test]
@@ -204,7 +210,10 @@ fn a_link_replace_starts_the_new_note_at_the_top(cx: &mut TestAppContext) {
     );
 
     emit_editor_event(&shell, EditorEvent::OpenLink("short.md".into()), cx);
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "short.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "short.md"
+    );
     assert_eq!(
         cx.update(|cx| shell.read(cx).note_at(0).scroll.offset().y),
         px(0.),
@@ -237,7 +246,7 @@ fn ctrl_enter_prompts_before_replacing_a_dirty_buffer(cx: &mut TestAppContext) {
     .expect("replace prompt");
     cx.update(|cx| {
         let shell = shell.read(cx);
-        assert_eq!(loaded_note(shell).0, "alpha.md");
+        assert_eq!(loaded_note(shell, cx).0, "alpha.md");
         assert!(shell.pending_replace.is_some());
     });
     assert_eq!(fs::read_to_string(&alpha).expect("alpha"), on_disk);
@@ -267,7 +276,10 @@ fn the_panel_lists_backlinks_and_opens_one(cx: &mut TestAppContext) {
     })
     .expect("open backlink by click");
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "alpha.md"
+    );
 
     // The panel follows the note you are in: alpha has no backlinks from beta... it
     // does (beta links back), so the list names beta now.
@@ -398,7 +410,10 @@ fn a_backlink_opens_when_the_vault_listing_missed_it(cx: &mut TestAppContext) {
     .expect("open a backlink missing from the listing");
     cx.run_until_parked();
 
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "alpha.md"
+    );
 }
 
 #[gpui_kit::test]
@@ -522,7 +537,10 @@ fn a_stale_backlink_context_menu_opens_the_note_it_shows(cx: &mut TestAppContext
     })
     .expect("open from stale menu");
     cx.run_until_parked();
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "alpha.md");
+    assert_eq!(
+        cx.update(|cx| loaded_note(shell.read(cx), cx).0),
+        "alpha.md"
+    );
 }
 
 #[gpui_kit::test]
@@ -567,7 +585,10 @@ fn a_heading_link_opens_the_note_with_the_caret_on_the_heading(cx: &mut TestAppC
 
     let (path, caret) = cx.update(|cx| {
         let shell = shell.read(cx);
-        (loaded_note(shell).0, active_editor(shell).read(cx).cursor())
+        (
+            loaded_note(shell, cx).0,
+            active_editor(shell).read(cx).cursor(),
+        )
     });
     assert_eq!(path, "folder/beta.md");
     assert!(caret >= "Intro line\n\n".len(), "caret at {caret}");

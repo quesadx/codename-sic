@@ -78,7 +78,7 @@ fn selecting_a_note_loads_text_hash_and_counts(cx: &mut TestAppContext) {
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
 
-    let (path, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+    let (path, content) = cx.update(|cx| loaded_note(shell.read(cx), cx));
     assert_eq!(path, "alpha.md");
     assert_eq!(content.text, "# Alpha\n\n- one\n- two");
     assert_eq!(
@@ -236,7 +236,7 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
     let temp = note_fixture();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
-    let first = cx.update(|cx| loaded_note(shell.read(cx)));
+    let first = cx.update(|cx| loaded_note(shell.read(cx), cx));
 
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
@@ -246,7 +246,7 @@ fn switching_notes_replaces_text_and_hash(cx: &mut TestAppContext) {
     .expect("open selected note");
     cx.run_until_parked();
 
-    let (path, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+    let (path, content) = cx.update(|cx| loaded_note(shell.read(cx), cx));
     assert_eq!(path, "folder/beta.md");
     assert_eq!(content.text, "Beta body\n");
     assert_ne!(content.hash, first.1.hash);
@@ -347,7 +347,7 @@ fn deleted_note_shows_an_error_and_stays_usable(cx: &mut TestAppContext) {
             Some("folder/beta.md")
         );
         assert!(window.try_find("note-editor").is_some());
-        let (_, content) = loaded_note(shell.read(cx));
+        let (_, content) = loaded_note(shell.read(cx), cx);
         assert_eq!(content.text, "Beta body\n");
     })
     .expect("recover from deleted note");
@@ -409,7 +409,7 @@ fn editing_then_ctrl_s_writes_the_exact_buffer(cx: &mut TestAppContext) {
         assert!(!status.contains("unsaved"), "status was {status:?}");
     })
     .expect("clean after save");
-    let (_, content) = cx.update(|cx| loaded_note(shell.read(cx)));
+    let (_, content) = cx.update(|cx| loaded_note(shell.read(cx), cx));
     assert_eq!(
         content,
         Vault::open(temp.path())

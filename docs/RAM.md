@@ -5,6 +5,49 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## GPU blocks and the note's second copy - 2026-12-17 (task M52-001)
+
+Host as Run 2. Release (LTO off, 16 codegen units), `MALLOC_ARENA_MAX=1`.
+
+**GPU (idle, 1280x720 window, private headless sway, real RADV GPU, 2 runs each, both agree to the KiB).**
+`drm-total-vram` from `/proc/<pid>/fdinfo`; `RssAnon` unchanged (16.6 MB):
+
+| Step | VRAM |
+|---|---:|
+| Before | 44,640 KiB |
+| 4 MB blocks only (the 4 MB subpixel atlas needed its own block) | 48,736 KiB |
+| 512x512 atlases and 512 KB instance buffer only (8 MB blocks hid it) | 44,636 KiB |
+| Both ([D-0069](decisions/0069-smaller-gpu-blocks.md), `proposed`) | 40,536 KiB (-4.1 MB, -9%) |
+
+A screenshot of the first frame (grim, same sway) renders correctly. Command:
+`nix develop -c ./run.sh target/release/app-ui` where the script starts
+`WLR_BACKENDS=headless sway`, launches the binary with clean `XDG_*` and reads
+`/proc/<pid>/status` and `fdinfo` after 9 s.
+
+Tried and rejected: `Depth16Unorm` (VRAM 40.5 -> 32.4 MB) because depth is the primitive
+index scaled to 0..1, so a frame over 65,535 primitives (every glyph is one) would
+z-fight. `desired_maximum_frame_latency` 1: VRAM identical (the driver keeps its minimum image
+count). The rest of the 40 MB is the driver (three swapchain images, shader binaries,
+rings) and sits at its floor.
+
+**Second copy of a note.** `saved: String` held every open clean tab's text beside the
+editor's buffer (the agent's finding in M51-001 was right). It is now the length and the
+BLAKE3 hash (`SavedText`); dirty is "length differs, or the hash of the buffer differs"
+(about 0.3 ms per MB, only when the length matches). 1 MB note, probe
+`KSIC_BENCH_SIZES=1000000 cargo test --release -p app-ui --lib open_note_memory -- --ignored --nocapture`,
+two runs each:
+
+| | Open |
+|---|---:|
+| Before | +54,220 KiB |
+| After | +51,172 KiB (-3.0 MiB, -5.6%) |
+
+Saves one note size per open tab (and the `to_owned` peak on open and on every save).
+
+Found: after closing a 1 MB note the process keeps +33 to +51 MiB (glibc keeps the freed
+small blocks; reopening reuses them, +2 to +9 MiB, so it is retention and not a leak).
+Returning it needs `malloc_trim` (`unsafe`, forbidden); not done.
+
 ## Large-note memory - 2026-12-16 (task M51-002)
 
 Release (LTO off, 16 codegen units), `MALLOC_ARENA_MAX=1`, headless `#[gpui_kit::test]` harness

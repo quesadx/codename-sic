@@ -17,8 +17,8 @@ use std::{
 use crate::WgpuContext;
 
 const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
-    width: DevicePixels(1024),
-    height: DevicePixels(1024),
+    width: DevicePixels(512),
+    height: DevicePixels(512),
 };
 
 const DEDICATED_TEXTURE_THRESHOLD: i32 = 512;

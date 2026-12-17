@@ -449,10 +449,10 @@ impl AllocationSizes {
                 max_host_memblock_size: 128 * MB,
             },
             wgt::MemoryHints::MemoryUsage => Self {
-                min_device_memblock_size: 8 * MB,
-                max_device_memblock_size: 64 * MB,
+                min_device_memblock_size: 4 * MB,
+                max_device_memblock_size: 32 * MB,
                 min_host_memblock_size: 4 * MB,
-                max_host_memblock_size: 32 * MB,
+                max_host_memblock_size: 16 * MB,
             },
             wgt::MemoryHints::Manual {
                 suballocated_device_memory_block_size,

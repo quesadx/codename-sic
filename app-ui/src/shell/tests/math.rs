@@ -19,7 +19,7 @@ fn open_math_note(
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .expect("first frame");
-    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx)).0), "math.md");
+    assert_eq!(cx.update(|cx| loaded_note(shell.read(cx), cx).0), "math.md");
     (temp, handle, shell)
 }
 

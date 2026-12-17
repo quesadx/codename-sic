@@ -1064,7 +1064,7 @@ impl NoteView {
                     }
                 }
                 let words = WordCount::new(editor.read(cx).text());
-                let saved = editor.read(cx).text().to_owned();
+                let saved = SavedText::of(editor.read(cx).text());
                 (
                     NoteBody::Loaded {
                         saved,
@@ -1102,7 +1102,10 @@ impl NoteView {
             return;
         };
         self.dirty = editor.read(cx).text() != snapshot;
-        *saved = snapshot;
+        *saved = SavedText {
+            len: snapshot.len(),
+            hash,
+        };
         *loaded_hash = hash;
         self.message = None;
     }
@@ -1114,10 +1117,7 @@ impl NoteView {
         match &self.body {
             // A different length is dirty without a buffer pass; deleting back to
             // the saved length needs the compare.
-            NoteBody::Loaded { saved, editor, .. } => {
-                let text = editor.read(cx).text();
-                text.len() != saved.len() || text != saved.as_str()
-            }
+            NoteBody::Loaded { saved, editor, .. } => !saved.matches(editor.read(cx).text()),
             _ => false,
         }
     }
@@ -1132,12 +1132,55 @@ impl NoteView {
     }
 }
 
+/// Length and BLAKE3 of a note's last saved text. Keeping the hash instead of a second
+/// copy of the text saves one note size per open tab; a compare costs one hash pass
+/// (about 0.3 ms per MB) and only when the length matches.
+#[derive(Clone, Copy, Debug)]
+struct SavedText {
+    len: usize,
+    hash: blake3::Hash,
+}
+
+impl SavedText {
+    fn of(text: &str) -> Self {
+        Self {
+            len: text.len(),
+            hash: blake3::hash(text.as_bytes()),
+        }
+    }
+
+    fn matches(&self, text: &str) -> bool {
+        text.len() == self.len && blake3::hash(text.as_bytes()) == self.hash
+    }
+
+    /// A cheap stand-in for "the saved text changed", for frame caches.
+    fn key(&self) -> (usize, usize) {
+        let head = self.hash.as_bytes()[..8].try_into().unwrap_or([0; 8]);
+        (self.len, u64::from_le_bytes(head) as usize)
+    }
+}
+
+#[cfg(test)]
+mod saved_text_tests {
+    use super::SavedText;
+
+    #[test]
+    fn matches_only_the_exact_text() {
+        let saved = SavedText::of("hello\n");
+        assert!(saved.matches("hello\n"));
+        assert!(!saved.matches("hello"), "different length");
+        assert!(!saved.matches("jello\n"), "same length, different bytes");
+        assert!(SavedText::of("").matches(""));
+    }
+}
+
 #[derive(Clone, Debug)]
 enum NoteBody {
     Loading,
     Loaded {
-        /// The text last read or written; compared against the editor buffer.
-        saved: String,
+        /// The text last read or written, as length and hash; the editor holds the
+        /// only copy of the text.
+        saved: SavedText,
         hash: blake3::Hash,
         editor: Entity<EditorState>,
     },
@@ -1659,7 +1702,7 @@ impl Shell {
             note.reveal_caret = true;
             if let NoteBody::Loaded { saved, editor, .. } = &note.body {
                 let text = editor.read(cx).text();
-                note.dirty = text != saved.as_str();
+                note.dirty = !saved.matches(text);
                 note.words = WordCount::new(text);
             }
         }
@@ -1685,16 +1728,13 @@ impl Shell {
             return;
         };
         let editor = editor.read(cx);
-        let key = (
-            editor.content_generation(),
-            saved.as_ptr() as usize,
-            saved.len(),
-        );
+        let (len, head) = saved.key();
+        let key = (editor.content_generation(), len, head);
         if note.counted == Some(key) {
             return;
         }
         let text = editor.text();
-        note.dirty = text != saved.as_str();
+        note.dirty = !saved.matches(text);
         note.words = WordCount::new(text);
         note.counted = Some(key);
     }

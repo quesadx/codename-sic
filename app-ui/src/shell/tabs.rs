@@ -894,7 +894,7 @@ impl Shell {
         {
             editor.update(cx, |state, cx| state.set_text(text.clone(), cx));
             let current = editor.read(cx).text().to_owned();
-            *saved = current.clone();
+            *saved = SavedText::of(&current);
             *loaded_hash = hash;
             tab.words = WordCount::new(&current);
             tab.dirty = false;

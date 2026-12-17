@@ -41,6 +41,8 @@ notes tree's drop target. The M39-002 index-open flake that left its gate red is
 M51-001 measures opening and repainting a note and trims the work that grew with its size:
 a 1 MB note's frame drops about a quarter (200 KB: -26%, 20 KB: -16%); start time and idle
 RAM are unchanged (PERFORMANCE.md Run 10).
+M52-001 drops the per-tab second copy of a note (1 MB open -3.0 MiB) and, pending D-0069's
+sign-off, 4.1 MB of idle GPU memory (44.6 -> 40.5 MB).
 
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
