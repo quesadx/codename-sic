@@ -6,7 +6,7 @@
 
 <p align="center">
   A local-first desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
-  First frame in 65 ms, 13 MB of memory at idle. Native Rust on <a href="https://www.gpui.rs">GPUI</a>:
+  First frame in 58 ms, 10 MB of memory at idle. Native Rust on <a href="https://www.gpui.rs">GPUI</a>:
   no web view, no account, no telemetry.
 </p>
 
@@ -29,15 +29,15 @@
 ## Fast to open
 
 ksic is built to be open before you have finished reaching for the key. The window renders
-its first frame **65 ms** after launch, and it idles at **13.4 MB** of private memory.
+its first frame **58 ms** after launch, and it idles at **9.8 MB** of private memory.
 
 | Idle, 5-note vault | Before | Now |
 |---|---:|---:|
-| Launch to first frame | 137 ms | **65 ms** (-53%) |
-| Private memory (`RssAnon`) | 16.8 MB | **13.4 MB** (-20%) |
-| Total resident, private plus file-backed | about 95 MB | **about 88 MB** |
-| CPU to start (first 6 s) | 190-240 ms | **110 ms** |
-| CPU at idle | under 0.2% | **under 0.1%** |
+| Launch to first frame | 137 ms | **58 ms** (-58%) |
+| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB** (-42%) |
+| Total resident, private plus file-backed | about 95 MB | **about 83 MB** |
+| CPU to start (first 6 s) | 190-240 ms | **90 ms** |
+| CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
 | Stripped binary | 53.5 MB | 53.6 MB |
 
 Big notes stay quick too: a 1 MB note repaints in 7.7 ms (62 ms in 0.1.1) and a keystroke
@@ -139,12 +139,12 @@ for a vault on first start, then remembers it.
 
 - **Files first.** Notes are plain `.md`, events are `.ics`,
   drawings are `.svg`. The SQLite index is disposable.
-- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 65 ms,
-  under 0.1% idle CPU, 13 MB private memory on a small vault
+- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 58 ms,
+  under 0.1% idle CPU, 10 MB private memory on a small vault
   ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
 - **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
   goal is to type them super quickly, with no LaTeX to memorise (coming soon).
-- **Focused on performance.** The first frame lands in 65 ms and idle memory is 13 MB,
+- **Focused on performance.** The first frame lands in 58 ms and idle memory is 10 MB,
   and every change is measured against that before it ships. Shortcuts are in [Keys](#keys).
 
 ## Keys

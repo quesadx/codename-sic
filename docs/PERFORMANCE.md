@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 13 is the
+Append-only record of measured performance work, the newest runs first (Run 14 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,48 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 14 - 2026-12-17 (task M53-001): an idle window wakes six times a second, not thirty-two
+
+Same host and harness as RAM.md Run 14 (private headless sway, real GPU, release fat LTO, welcome
+guide dismissed). Idle means the Home tab open, no input, counted over 20 s after 8 s of settling
+from `voluntary_ctxt_switches + nonvoluntary_ctxt_switches` of every thread in
+`/proc/<pid>/task/*/status`:
+
+| Thread | `main` | M53-001 |
+|---|---:|---:|
+| UI thread | 4.2 /s | 0 |
+| GPUI timer thread | 8.0 /s | 0 |
+| 12 GPUI workers | 0.7 /s each (8.4) | 0 |
+| `notify-rs` debouncer | 8.1 /s | 2.0 /s |
+| 2 `blocking` pool threads | 2.0 /s each | 2.0 /s each |
+| **Total** | **32.6 /s** | **6.0 /s (-82%)** |
+
+CPU over the 20 s: 0 to 2 ticks (10 ms each) both ways, so the saving is wake-ups, not busy time.
+`cargo test --release typing_frame_cost` is unchanged (see RAM.md Run 14 for the numbers).
+
+Applied:
+
+- **Vault watcher wakes the UI by channel.** `Shell::start_watch` polled an `AtomicBool` every 250 ms
+  (marked `shortcut: ... upgrade when the idle wake-ups show in a power profile`). Each poll woke
+  the timer thread, a worker and the UI thread. `app-ui/src/wake.rs` is a 60-line waker-based
+  one-slot channel (a `Mutex`, no dependency); the task sleeps until the watcher's callback sends,
+  waits `WATCH_POLL` once to let a burst of events land, clears what arrived meanwhile and reloads
+  once. Dropping the watcher drops the sender, which ends the task. Test: send/wake/collapse/clear/
+  close order with a counting waker. Live check under headless sway: a second program appended a
+  line to the open note and it appeared in the window within 4 s (screenshot with `grim`).
+- **Debouncer tick = its timeout.** `notify-debouncer-full` ticks at a quarter of the debounce
+  (125 ms for 500 ms) unless told otherwise. `new_debouncer(debounce, Some(debounce), ..)` ticks at
+  500 ms. An external change reaches the index and the window up to 375 ms later (worst case
+  about 1.25 s after the write instead of 0.9 s); nothing reads the delay.
+- **Start time** moved 63 -> 58 ms (7 runs each, exec to the `first shell render` log line) and CPU
+  in the first 6 s 90-100 -> 80-90 ms. No startup work was removed on purpose; the fixed-address
+  link removes the loader's relocation pass over 3.7 MB, and four worker threads start instead of
+  twelve. Both are within a few ms of each other in isolation and were not separated.
+
+Found, not changed: the two `blocking` threads wake every 500 ms forever (the `blocking` crate's
+idle timeout loop). They are started by the power-mode D-Bus listener inside `gpui-pre-linux`,
+whose battery-saver frame throttling is worth more than the 4 wake-ups a second.
 
 ## Run 13 - 2026-12-17 (task M52-003): the typing path, and every provider replayed
 

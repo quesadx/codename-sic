@@ -5,6 +5,81 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 14 - 2026-12-17 (task M53-001): single-digit idle memory
+
+Host as Run 2 (Ryzen 5 7530U, RADV, Linux 7.3.6). Private headless sway 1280x720, real GPU,
+clean `XDG_*` directories with the welcome guide already dismissed (a first run holds the guide
+and reads about 0.5 MB higher), 5-note vault, `MALLOC_ARENA_MAX=1`, `RssAnon` 9 s after launch.
+Headline pair is the fat-LTO release build (`cargo build --release -p app-ui`; a build that also
+names `-p app-cli` unifies features and starts a 12-thread tokio runtime, so build `app-ui` alone),
+`main` at 1c8f0a2 against this branch, 5 alternating runs each:
+
+| Idle, 5-note vault | `main` | M53-001 | Change |
+|---|---:|---:|---:|
+| `RssAnon` | 13,204 KiB (13.2 MB) | **9,812 KiB (9.8 MB)** | **-3.39 MB (-26%)** |
+| `RssFile` (clean, shared) | 76.2 MB | 73.7 MB | -2.5 MB |
+| Total resident | 89.4 MB | 83.5 MB | -5.9 MB |
+| Threads | 29 | 21 | -8 |
+| Idle context switches | 32.6 /s | 6.0 /s | -82% |
+| Start to first render (7 runs) | 63 ms | 58 ms | -8% |
+| CPU in the first 6 s (5 runs) | 90-100 ms | 80-90 ms | -10% |
+| Stripped binary | 60.09 MB | 57.01 MB | -3.1 MB |
+
+Spread over the 5 runs is 9,792 to 10,000 KiB (new) and 13,176 to 13,240 KiB (`main`). It is
+driven by one thread: the AccessKit AT-SPI thread's stack high-water mark varies between about 60
+and 500 KB from run to run. A desktop with a live accessibility bus may read differently.
+
+Where the 3.4 MB went. Non-LTO builds (LTO off, 16 codegen units, faster to build), 5 alternating
+runs each unless stated, medians:
+
+| Step | `RssAnon` | Step change |
+|---|---:|---:|
+| `main` (PIE) | 14,198 KiB (2 runs) | |
+| Fixed-address link, `app-ui/build.rs` ([D-0070](decisions/0070-fixed-address-executable.md)) | 10,792 KiB (2 runs) | -3.4 MB |
+| One Vulkan command buffer per batch, not 2 (`vendor/wgpu-hal`) | 10,568 vs 10,660 KiB | -92 KiB |
+| Vault watcher wake by channel, debouncer tick = timeout | 10,552 KiB | within noise |
+| At most 4 GPUI background workers ([D-0071](decisions/0071-cap-background-workers.md)) | 10,192 vs 10,552 KiB | -360 KiB |
+| glibc tcache 2 chunks, 256 B max, set by the existing re-exec | 10,004 vs 10,216 KiB | -212 KiB |
+
+**Fixed-address link.** A PIE is patched by the loader at every start; each patched page of
+`.data.rel.ro` (vtables, `&str` constants) is private. `smaps` showed 3.65 MB of `Anonymous` in the
+read-only-after-relocation mapping of `app-ui`. `-no-pie` resolves them at link time; the same
+pages are now clean file pages. Linking only the final binary is enough (a whole-tree
+`-C relocation-model=static` build read 11.2 MB against 11.3 MB for the link flag alone, first-run mode).
+This reverses a rejection in Run 2 and trades ASLR of the main image for the memory; it is a
+proposed decision, with `KSIC_PIE=1` to keep a PIE build.
+
+**Workers.** Pinning the same binary to 12, 4 and 2 CPUs read 10.55, 10.19 and 10.08 MB: about
+41 KB per idle thread. `vendor/gpui-pre-linux` caps the pool at 4 (`KSIC_WORKERS` overrides).
+
+**tcache.** Each thread keeps up to 7 freed chunks in each of 64 size classes. Two chunks up to
+256 B kept the allocation speed (typing probe, 3 rounds, 2 KB / 20 KB / 200 KB / 1 MB: 1.0 / 1.57 /
+7.6-7.9 / 34-35.6 ms with the default and 1.0 / 1.56-1.57 / 7.5-7.9 / 34.2-34.5 ms with the
+tunables, same noise) and took most of what disabling it takes.
+
+Tried and rejected, with the measurement:
+
+| Idea | Result | Why not |
+|---|---|---|
+| `glibc.malloc.tcache_count=0` | -0.29 MB, keystroke +4% (20 KB, 200 KB), +6% (1 MB) | `tcache_count=2:tcache_max=256` is -0.23 MB for no measurable cost |
+| Fixed `mmap_threshold`/`trim_threshold`/`top_pad` | -0.10 to -0.13 MB | Every 128 KB+ buffer would mmap and fault on each growth of a large note |
+| `MALLOC_ARENA_MAX=1` set in code | 10.20 vs 10.20 MB idle | Idle shows no difference (the wrapper still sets it for the in-use case of Run 2) |
+| `jiff` without `tzdb-zoneinfo` (no 600-file zone walk, 110 KB) | not built | `gpui-base` depends on `jiff` with default features, so the feature stays on |
+| Smaller SQLite page cache bulk (2 connections x 87 KB) | not built | the 20-page bulk is allocated by the first statement, before `PRAGMA cache_size` can run |
+| Drop the power-mode D-Bus listener and AccessKit | about 0.4 MB (2 `blocking` + 3 `zbus` + 1 AT-SPI threads and heap) | battery-saver frame throttling and screen-reader support are product features |
+| Mono-font probe in `gpui_component` (32 faces, 108 KB) | not changed | runs inside `gpui_component::init` before ksic's theme can set its own family |
+
+What is left (LTO `smaps` read after the link step and before the worker and tcache steps, so heap and
+stacks are about 0.5 MB smaller now): heap 4.9 MB (GPUI scene and layout vectors grown by
+doubling on the first frame 1.5, fonts 0.5, RADV 0.7, SQLite 0.35, loader and `dlopen` 0.35, the
+rest small); the 824 KB touched part of GPUI's 1 MB element arena; thread stacks 1.4 MB;
+`libLLVM` relocations 2.1 MB and `libvulkan_radeon` 0.44 MB, which only a driver change removes.
+
+Reproduce: the harness scripts are not in the tree. The method is `WLR_BACKENDS=headless sway` with a
+short `XDG_RUNTIME_DIR`, `unset DISPLAY VK_ICD_FILENAMES` (a set `VK_ICD_FILENAMES` skips the
+Vulkan pin and reads 1 MB higher), `env MALLOC_ARENA_MAX=1 <binary> <vault>`, then
+`grep -E 'RssAnon|RssFile' /proc/<pid>/status` after 9 s and `smaps` for the split.
+
 ## Cached shaping - 2026-12-17 (task M52-002)
 
 The cross-frame shaping cache (PERFORMANCE.md Run 12) holds a copy of a note's per-row slots.

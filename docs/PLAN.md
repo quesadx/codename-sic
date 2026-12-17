@@ -47,6 +47,10 @@ shaping across frames: a 1 MB note's steady frame 31 -> 7.7 ms, 200 KB 6.6 -> 1.
 1.5 -> 0.94 ms, memory unchanged (PERFORMANCE.md Run 12). M52-003 cuts a 1 MB note's
 keystroke 47 -> 35 ms (200 KB 9.9 -> 7.9 ms) and replays every provider in that cache (Run 13).
 
+**M53-001 is open** on an unmerged branch `task/M53-001-ultra-lightweight` (it waits for the user's
+sign-off on D-0070 and D-0071): idle `RssAnon` 13.2 -> 9.8 MB, idle wake-ups 32.6 -> 6.0 a second, first
+render 63 -> 58 ms (RAM.md and PERFORMANCE.md Run 14).
+
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
 whose events link to notes, and the Garden; the branch waits for the user's review.
