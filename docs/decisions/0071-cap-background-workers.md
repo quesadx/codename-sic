@@ -1,6 +1,6 @@
 # D-0071: Cap GPUI's background workers at four
 
-- Status: proposed (needs the user's sign-off before it reaches `main`; adds `vendor/gpui-pre-linux`)
+- Status: accepted (approved by the user, 2026-12-17)
 - Date: 2026-12-17
 - Task: M53-001
 

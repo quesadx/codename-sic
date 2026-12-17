@@ -1,6 +1,6 @@
 # D-0070: Link the desktop binary at a fixed address
 
-- Status: proposed (needs the user's sign-off before it reaches `main`)
+- Status: accepted (approved by the user, 2026-12-17)
 - Date: 2026-12-17
 - Task: M53-001
 
