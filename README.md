@@ -5,15 +5,15 @@
 <h1 align="center">ksic</h1>
 
 <p align="center">
-  A local-first desktop workspace for Markdown notes, a plain .ics calendar and the Garden.<br>
-  First frame in 58 ms, 10 MB of memory at idle. Native Rust on <a href="https://www.gpui.rs">GPUI</a>:
-  no web view, no account, no telemetry.
+  A fast, light, GPU-accelerated desktop workspace for Markdown notes, a plain .ics calendar,<br>
+  SVG drawings and the Garden. Native Rust on <a href="https://www.gpui.rs">GPUI</a>.
+  No web view, no account, no telemetry.
 </p>
 
 <p align="center">
-  <a href="#fast-to-open">Fast to open</a> ·
-  <a href="#coming-soon-ksic-in-your-browser">In the browser</a> ·
+  <a href="#key-points">Key points</a> ·
   <a href="#install">Install</a> ·
+  <a href="#performance">Performance</a> ·
   <a href="#drawings">Drawings</a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
@@ -26,31 +26,6 @@
   <img src="docs/screenshots/home.png" alt="ksic home: today's events and recent notes beside the note tree" width="900">
 </p>
 
-## Fast to open
-
-ksic is built to be open before you have finished reaching for the key. The window renders
-its first frame **58 ms** after launch, and it idles at **9.8 MB** of private memory.
-
-| Idle, 5-note vault | Before | Now |
-|---|---:|---:|
-| Launch to first frame | 137 ms | **58 ms** (-58%) |
-| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB** (-42%) |
-| Total resident, private plus file-backed | about 95 MB | **about 83 MB** |
-| CPU to start (first 6 s) | 190-240 ms | **90 ms** |
-| CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
-| Stripped binary | 53.5 MB | 53.6 MB |
-
-Big notes stay quick too: a 1 MB note repaints in 7.7 ms (62 ms in 0.1.1) and a keystroke
-in it takes 35 ms; an ordinary 20 KB note repaints in under 1 ms
-([PERFORMANCE.md](docs/PERFORMANCE.md), Runs 10 to 13).
-
-It starts fast because it does less: one GPU instance, only the installed GPU's Vulkan
-driver, and shaders compiled at build time, not at launch. Measured on an AMD GPU with
-Vulkan on Linux, warm shader cache, release build, 5 runs for time and 3 for memory.
-A cold shader cache makes the first launch slower (about 120 ms). Other GPUs and operating
-systems are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
-[RAM.md](docs/RAM.md).
-
 > [!WARNING]
 > **Raw preview.** ksic is early, unfinished and rough. It is careful with your files
 > (atomic writes, deletes go to `.trash/`, read-only files are left alone), but back up
@@ -59,16 +34,18 @@ systems are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMA
 > **Built with AI.** Large parts of the code were written with AI coding assistants,
 > directed and reviewed by the author. Every change is recorded in `docs/tasks/`.
 
-## Coming soon: ksic in your browser
+## Key points
 
-The same app, running as WebAssembly. No server renders it and no web UI is rewritten: the
-Rust and GPUI code is compiled to `wasm32-unknown-unknown`, bound with `wasm-bindgen`, and
-drawn on one `<canvas>` through WebGPU (WebGL2 fallback). Your vault opens over WebDAV from
-your own Nextcloud. Work in progress: a sample vault today (see [Web build](#web-build)).
-
-<p align="center">
-  <img src="docs/screenshots/web.png" alt="ksic running in Chromium at localhost:8765, compiled to WebAssembly" width="900">
-</p>
+- **GPU-accelerated.** The whole interface is drawn on the GPU through Vulkan by GPUI. No
+  Electron, no browser engine.
+- **Light.** Idles at **9.8 MB** of private memory and under 0.1% CPU, with 6 wake-ups a second.
+- **Fast.** The first frame is on screen **58 ms** after launch. Every change is measured
+  against these numbers before it ships ([Performance](#performance)).
+- **Files first.** Notes are plain `.md`, events are `.ics`, drawings are `.svg`. The SQLite
+  index is disposable and your vault is never locked in.
+- **Drawings in SVG.** Sketch diagrams next to your notes. A drawing is an ordinary `.svg`
+  file that opens anywhere and stays editable in ksic ([Drawings](#drawings)).
+- **Private.** No account, no telemetry. Your notes stay on your machine.
 
 ## Install
 
@@ -135,17 +112,37 @@ nix run .# -- ~/notes           # or build and launch straight from the flake
 macOS and Windows are untested. The vault argument is optional; without it ksic asks
 for a vault on first start, then remembers it.
 
-## Why
+## Performance
 
-- **Files first.** Notes are plain `.md`, events are `.ics`,
-  drawings are `.svg`. The SQLite index is disposable.
-- **GPUI.** One native GPU-rendered UI, no Electron. Launch to first frame in 58 ms,
-  under 0.1% idle CPU, 10 MB private memory on a small vault
-  ([measurements](docs/PERFORMANCE.md), [RAM](docs/RAM.md)).
-- **Math at the speed of typing.** Formulas are typeset live and edited visually, and the
-  goal is to type them super quickly, with no LaTeX to memorise (coming soon).
-- **Focused on performance.** The first frame lands in 58 ms and idle memory is 10 MB,
-  and every change is measured against that before it ships. Shortcuts are in [Keys](#keys).
+Idle, 5-note vault, fat-LTO release build, Linux on an AMD GPU (Vulkan), warm shader cache:
+
+| | Before | Now |
+|---|---:|---:|
+| Launch to first frame | 137 ms | **58 ms** (-58%) |
+| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB** (-42%) |
+| Total resident, private plus file-backed | about 95 MB | **about 83 MB** |
+| CPU to start (first 6 s) | 190-240 ms | **90 ms** |
+| CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
+
+Big notes stay quick: a 1 MB note repaints in 7.7 ms and a keystroke in it takes 35 ms; an
+ordinary 20 KB note repaints in under 1 ms.
+
+It is light because it does less: one GPU instance, only the installed GPU's Vulkan driver,
+shaders compiled at build time, a fixed-address binary and four background threads. A cold
+shader cache makes the first launch slower (about 120 ms). Other GPUs and operating systems
+are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
+[RAM.md](docs/RAM.md).
+
+## Coming soon: ksic in your browser
+
+The same app, running as WebAssembly. No server renders it and no web UI is rewritten: the
+Rust and GPUI code is compiled to `wasm32-unknown-unknown`, bound with `wasm-bindgen`, and
+drawn on one `<canvas>` through WebGPU (WebGL2 fallback). Your vault opens over WebDAV from
+your own Nextcloud. Work in progress: a sample vault today (see [Web build](#web-build)).
+
+<p align="center">
+  <img src="docs/screenshots/web.png" alt="ksic running in Chromium at localhost:8765, compiled to WebAssembly" width="900">
+</p>
 
 ## Keys
 
