@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 17 is the
+Append-only record of measured performance work, the newest runs first (Run 18 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,94 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 18 - 2026-12-17 (task M37-012): the Garden opens at once, and a zoom step costs 0.6 ms, not 543
+
+Host and fixture as above (5,000 notes in 100 folders, two links each, the vault of Runs 15 to
+17). This run needs release-like numbers, so the app-ui tests were built with
+`CARGO_PROFILE_TEST_OPT_LEVEL=3 CARGO_PROFILE_DEV_OPT_LEVEL=3 CARGO_PROFILE_TEST_DEBUG=0
+CARGO_PROFILE_DEV_DEBUG=0` into a separate `CARGO_TARGET_DIR` (fat LTO is not used): "opt" below.
+Runs 14 to 17 used the plain test profile, which is 10 to 25 times slower here, so the two
+profiles are never mixed in one column. Every opt figure is a median of 5 unless a run count
+is given; one-off probes are `#[ignore]` tests (`garden_load_phases` in `garden.rs`,
+`garden_open_cost` and `garden_frame_cost` in `tests/garden_perf.rs`).
+
+**Where a Garden load went** (opt, `garden_load_phases`, before any change):
+
+| Phase | Time |
+|---|---:|
+| `Index::open` (existing file) | 0.27 ms |
+| `vault.list_notes` (the walk) | 3.9 ms |
+| `index.rescan`, nothing changed | 22.7 ms |
+| `note_summaries` + `link_edges` | 1.8 + 2.0 ms |
+| `Garden::build` | 11.1 ms |
+| **`Layout::compute` (rem 14)** | **543 ms** |
+
+The load's index work is about 40 ms. The layout was the cost, and it ran on the UI thread on
+the first frame after every load, and again for every zoom step (`garden_zoom` recomputed the
+whole world). Inside it the search for each unsaved bed's cell was 534 ms (`place`); the wood
+was 8 ms. The search scanned about 1 million candidate cells (19,000 for the last bed), each
+against every placed bed.
+
+**What changed, and what each step bought** (opt, `Layout::compute`, 100 folders):
+
+| Step | `Layout::compute` | Zoom step |
+|---|---:|---:|
+| before | 543 ms | 543 ms |
+| cells under a placed bed's claim or reach are skipped (BTreeSet), newest bed tested first | 131.6 ms | - |
+| the skip flags live in a vector beside the cell list | 34.7 ms | 34.7 ms |
+| a zoom keeps the cells (`Layout::rescaled`) | 34.7 ms | 8.4 ms |
+| and scales the wood instead of growing it again | 34.4 ms | **0.59 ms** |
+
+The skip is exact: a bed's claim and reach both contain its own top corner, so a cell under
+another bed's claim, or whose top corner is inside its reach, overlaps it for every later bed
+with no saved cell. `the_fast_placement_picks_the_cells_the_plain_search_does` keeps the old
+search as `place_reference` and compares 30 random gardens (3 to 72 folders, a third saved,
+some onto each other); widening the skip by 400 px makes it fail on round 8, so it can see a
+wrong cell. A zoom scales every length by the rem ratio, so the same cells and trees stand at
+any zoom; the cells are searched again only when the saved cells moved.
+
+**Where the Garden is met** (opt, `garden_open_cost`: the test scheduler runs background work
+inline, so a figure is the sum of the background load and the first draw, not a UI-thread
+freeze; the UI-thread share before was the 543 ms layout):
+
+| Moment | before | after |
+|---|---:|---:|
+| first open, cold index | 1,210 ms | 719 ms |
+| return to the Garden tab | 565 ms | 2.9 ms |
+| reload in place (a save while it is open) | 564 ms | 81 ms |
+| drag the tab out into a new window: window built | 574 ms | 9.7 ms |
+| first frame after any of these | 2.0 ms | 1.9 ms |
+
+A return to the tab read the whole vault again every time (`pane_index` opens the index and
+rescans, then summaries, edges, build, layout); it now reads only when something moved. A
+torn-off window started from a fresh `GardenView` and showed "Loading garden..." while it did
+all of it again; it now takes the live view (world, layout, pan, zoom, selection) as a note
+takes its editor. The first open still pays the cold index (a 623 ms index build here) and one
+background load; its layout no longer lands on the UI thread.
+
+In the plain test profile, before (quiet host, `garden_open_cost`, one run): first open
+15.8 s, return 12.55 s, reload 12.54 s, tear-off 12.59 s. The after run in that profile was
+taken while an opt build used every core, so it is not quoted.
+
+**Frame cost** (opt, `garden_frame_cost`, 60 frames, two runs): idle 1.63 and 1.60 ms, pan
+1.61 and 1.58 ms, windy 1.61 and 1.59 ms, Home (shell baseline) 0.96 and 0.95 ms. A Garden frame
+is 1.6 ms of which 0.95 ms is the shell and 0.65 ms the Garden, with 5,000 notes; a windy day
+repaints 20 a second, so about 3% of a core for the frame-building CPU (GPU work not measured).
+
+Tried and rejected, with the reason:
+
+| Idea | Verdict |
+|---|---|
+| The Garden as its own cached view entity so the wind skips the shell (M37-011) | Not pursued. The shell's share of a release frame is 0.95 ms, 1.9% of a core at 20 a second. `gpui-kit`'s `Root` holds `Shell` as an uncached child and GPUI renders an uncached view on every draw (`gpui-pre` `view.rs`, `request_layout_view`), so a Garden entity could only skip its cached siblings' prepaint and paint, not `Shell::render`. Recommend closing M37-011. |
+| Skip the vault rescan inside `pane_index` for later loads | Rejected. It is 22.7 ms of the background load, the watcher does not catch up at start, and a save's index update can lag the reload that follows it. The epoch already removes the repeated loads. |
+| Skip dead cells with a `BTreeSet` lookup per cell | Kept only as the first step: 829,536 lookups left `Layout::compute` at 131.6 ms; flags in a vector beside the cell list took it to 34.7 ms. |
+| Reload the visible Garden on every watcher batch | Not done: our own saves fire the watcher too, so a save would read the vault twice. The batch only moves the epoch. |
+
+Still open: `Layout::compute` is 34.7 ms at 100 folders (26 ms of it `place`, 160,000 tests of
+cells that are blocked but not dead); carrying a bed in Arrange relays out once per cell step
+([M37-013](tasks/M37-013-garden-arrange-relayout.md)). Not measured: a real GPU, the Xephyr
+app, memory (the layout gained one `Vec<Cell>` of 100 entries and a map of the saved cells).
 
 ## Run 17 - 2026-12-17 (task M37-010): the wind adds nothing to a frame and a windy day repaints twenty a second
 

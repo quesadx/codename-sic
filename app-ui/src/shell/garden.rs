@@ -523,6 +523,11 @@ fn clear(a: &[i32; 4], b: &[i32; 4]) -> bool {
 /// contain its top corner, so it would overlap. Testing only the rest against the placed
 /// beds, newest first, finds exactly the cell the plain search does (`place_reference`
 /// in the tests) in time that grows with the beds, not with the cells they cover.
+///
+/// shortcut: the cells that are blocked but not dead (they only clash with a bed's
+/// margin) are still tested against every placed bed, about 160,000 tests and 26 ms for
+/// 100 folders; upgrade to a spatial grid over the placed reaches when a vault of
+/// several hundred folders shows it.
 fn place(garden: &Garden, sizes: &[(usize, usize)], reach: &[Rect], dx: f32, dy: f32) -> Vec<Cell> {
     let mut order: Vec<usize> = (0..garden.beds.len()).collect();
     order.sort_by_key(|&i| !garden.positions.contains_key(&garden.beds[i].folder));
@@ -2862,8 +2867,8 @@ mod tests {
         let n = 5000;
         for i in 0..n {
             let path = temp.path().join(format!("f{}/n{i}.md", i % 100));
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-            std::fs::write(
+            app_core::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            app_core::fs::write(
                 path,
                 format!(
                     "# n{i}\n\n[[n{}]] [[n{}]]\n{}",

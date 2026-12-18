@@ -22,7 +22,12 @@ name. M37-008 turns the Garden's Legend into an illustrated key: nine rows, each
 the world's own plant, tree and bed pieces, docked flush in the corner, with no key list. M37-009 redraws the flowers as one family: a
 silhouette, a lit part and an eye, tapered stems and pointed leaves. M37-010 gives the Garden a wind
 that follows the date and the clock (still days and windy ones; View > Garden wind switches it off);
-[M37-011](tasks/M37-011-garden-canvas-view.md) would make it repaint only the canvas. M41-001 gives
+[M37-011](tasks/M37-011-garden-canvas-view.md) would make it repaint only the canvas (measured
+since: the shell is 1.9% of a core on a windy day, so it is likely to close). M37-012 makes the
+Garden open at once: a return to its tab, a split pane and a window the tab is dragged into read
+nothing again (a vault epoch decides; the live view travels with a torn-off tab), the world is laid
+out in the background, a layout drops from 543 to 35 ms and a zoom step from 543 to 0.6 ms for
+5,000 notes (PERFORMANCE.md Run 18), and Escape no longer closes the Garden tab. M41-001 gives
 the Notes tree type icons for notes, drawings and other vault files, and opens
 unsupported files on a quiet tab that says the type is not supported; M41-002 adds
 View > Show file extensions (and the `Toggle file extensions` palette command).

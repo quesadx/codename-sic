@@ -513,7 +513,7 @@ fn a_current_garden_is_not_read_again_until_the_vault_changes(cx: &mut TestAppCo
     );
 
     // A save, rename, delete or change on disk all move the one epoch.
-    cx.update(|cx| Shell::garden_changed(cx));
+    cx.update(Shell::garden_changed);
     assert_eq!(
         visit(cx),
         first + 1,

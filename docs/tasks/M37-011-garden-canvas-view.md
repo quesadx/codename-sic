@@ -50,6 +50,12 @@ nix develop -c ./scripts/check.sh
 ## Log
 
 - 2026-12-17 agent: filed by M37-010.
+- 2026-12-17 agent (M37-012): measured in an optimised build, a Garden frame with 5,000 notes is
+  1.6 ms and the shell is 0.95 ms of it (1.9% of a core at 20 frames a second; PERFORMANCE.md
+  Run 18). `gpui-kit`'s `Root` holds `Shell` as an uncached child and GPUI renders an uncached
+  view on every draw, so a Garden entity would skip only cached siblings' prepaint and paint,
+  never `Shell::render`. The 113% of a core in Run 17 was a debug build on a software Vulkan
+  device. Recommend closing this task unless a real-GPU run shows the wind costing more.
 
 ## Result
 
