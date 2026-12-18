@@ -2,7 +2,7 @@
 id: M37-008
 title: Garden legend as an illustrated key
 phase: M37
-status: doing
+status: done
 depends_on: [M37-007]
 branch: task/M37-008-garden-legend
 ---
