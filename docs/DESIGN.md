@@ -237,17 +237,23 @@ so zoom scales the whole app.
   rename grows another). Resting plants carry no text, so nothing paints over a plant;
   the hovered or selected plant gets one name chip (popover fill, hairline) above its
   tip, as wide as the pane allows around it. The stem scales with note length on a log
-  curve (capped at 3rem), leaves are flat diamonds along the stem (a lily's long and
-  slim, a sunflower's broad) and count incoming references (at most 12, fewer on short
-  stems). The head on the tip is a star polygon of 0.26 to 0.36 rem radius: a rose's
-  puffy five points round a small hollow heart, a lily's slim six points, a sunflower's
-  spiky eight points round a hollow dark centre (the ground shows through a heart);
-  three references open the bud half as big again, and below 3 px (zoomed far out) every
-  head is a plain diamond. Heads take the theme's red (rose), light magenta (lily) and
-  light yellow (sunflower). The colour fades from success green to muted gray over 30
-  days without an edit, and a head fades from its own flower colour to the same gray, so
-  a stale garden is gray whatever grew in it; stems and leaves batch into eight age
-  buckets per frame, heads into three kinds by four ages, so at most 24 more calls. A
+  curve (capped at 3rem) and is a tapered shape, 0.11 rem wide at the foot and 0.064 at
+  the tip, so it grows with the world's zoom. Leaves are pointed ovals that rise from it,
+  alternating sides (a lily's long, slim and steep, a sunflower's broad and low), those on
+  the left in a lighter green, and count incoming references (at most 12, fewer on short
+  stems). One construction makes every head, lit from the upper left like the trees: a
+  silhouette, a lighter copy of it (or, on a star, the petals that face the light) and a
+  dark eye, in tones of the kind's own colour. A rose is five rounded lobes round a small
+  eye, a lily a slim six-point star with a tiny one, a sunflower ten spiky petals round a
+  big dark disc (a seed head's brown). A head is 0.36 to 0.46 rem in radius; three
+  references open the bud half as big again; under 5.4 px (zoomed out) it sheds the lit
+  copy, and under 3.2 px it is a plain diamond. Heads take the theme's red (rose), light
+  magenta (lily) and light yellow (sunflower). The colour fades from success green to
+  muted gray over 30 days without an edit, and a head fades from its own flower colour to
+  the same gray, so a stale garden is gray whatever grew in it. Stems and leaves batch into
+  16 age buckets of two paths per frame, heads into 24 kinds by four ages (dimmed or not)
+  of three tones, plus the selected plant's five, so a frame paints at most 109 plant
+  paths however many notes there are. A
   bed carries one grass tuft per note,
   placed by the bed's hash so it never shuffles. The garden
   opens undimmed; hover, or the first arrow key, draws accent roots along the plot
@@ -273,7 +279,7 @@ so zoom scales the whole app.
   itself and never a swatch that could drift. The card is 16rem wide, folds to the bar
   alone, scrolls its rows in a short window, and presses on it never reach the world.
   It lists no keys: shortcuts stay in tooltips and the keymap. The garden uses only theme colours;
-  slab lines are 1px and stems 1.5px.
+  slab lines are 1px.
 - Garden daylight: the world takes the time of day (M37-006, repainted by M37-007). Each
   hour is a light filter of three tones (shade, mid, light). A mark takes the tone that
   matches its own brightness, multiplies it in, and is brought back to its own

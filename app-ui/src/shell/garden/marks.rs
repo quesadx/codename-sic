@@ -4,6 +4,7 @@
 //! The world and the Legend's pictures both stamp these pieces, so a picture in the key
 //! is the mark itself, never a drawing of it that could drift.
 
+use super::flowers::{self, HeadPaths, lit_leaf_tone, paint_head};
 use super::*;
 
 /// A slightly lumpy ellipse of `n` corners, at most 10: a canopy is not compass-drawn.
@@ -370,31 +371,53 @@ pub(super) struct Stand {
     pub(super) selected: bool,
 }
 
-/// The plants of a frame, batched by quantized age (x dimmed), so the paint-call count
-/// is a property of the code, not of the vault size. The selected plant is kept apart
-/// and painted last, in the accent. Heads batch by kind and four steps of age (x
-/// dimmed): at most 24 more calls, however many plants there are.
-pub(super) struct Plants {
-    stems: BTreeMap<usize, PathBuilder>,
-    leaves: BTreeMap<usize, PathBuilder>,
-    heads: BTreeMap<usize, PathBuilder>,
-    selected_stem: PathBuilder,
-    selected_leaves: PathBuilder,
+/// What grows green on a plant, in two batches: stems and the leaves in the shade (one
+/// colour), and the leaves that stand on the lit side.
+struct Foliage {
+    green: PathBuilder,
+    lit: PathBuilder,
 }
 
-impl Plants {
-    /// Stems are plants, not UI lines, so they are a touch heavier than a hairline.
-    fn stem_width() -> Pixels {
-        px(scale::HAIRLINE_PX * 1.5)
+impl Foliage {
+    fn new() -> Self {
+        Self {
+            green: PathBuilder::fill(),
+            lit: PathBuilder::fill(),
+        }
     }
 
+    fn paint(self, color: Hsla, window: &mut Window) {
+        for (path, color) in [(self.green, color), (self.lit, lit_leaf_tone(color))] {
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+    }
+}
+
+/// The plants of a frame, batched by quantized age (x dimmed), so the paint-call count
+/// is a property of the code, not of the vault size: at most 16 foliage batches of
+/// two, and 24 heads (three kinds by four steps of age, dimmed or not) of three, plus
+/// the selected plant's five. The selected plant is kept apart and painted last, in the
+/// accent.
+pub(super) struct Plants {
+    foliage: BTreeMap<usize, Foliage>,
+    heads: BTreeMap<usize, HeadPaths>,
+    selected: Foliage,
+    selected_head: HeadPaths,
+}
+
+/// A stem's half width at its foot and at its tip, in rem: it scales with the world,
+/// and a tree's trunk (0.07) is thicker than any stem.
+const STEM: (f32, f32) = (0.055, 0.032);
+
+impl Plants {
     pub(super) fn new() -> Self {
         Self {
-            stems: BTreeMap::new(),
-            leaves: BTreeMap::new(),
+            foliage: BTreeMap::new(),
             heads: BTreeMap::new(),
-            selected_stem: PathBuilder::stroke(Self::stem_width()),
-            selected_leaves: PathBuilder::fill(),
+            selected: Foliage::new(),
+            selected_head: HeadPaths::new(),
         }
     }
 
@@ -411,95 +434,85 @@ impl Plants {
             bucket,
             selected,
         } = *stand;
-        let stem = if selected {
-            &mut self.selected_stem
+        let foliage = if selected {
+            &mut self.selected
         } else {
-            self.stems
-                .entry(bucket)
-                .or_insert_with(|| PathBuilder::stroke(Self::stem_width()))
+            self.foliage.entry(bucket).or_insert_with(Foliage::new)
         };
         let height = base - top;
-        let top_x = x + lean;
-
-        stem.move_to(p(x, base));
-        stem.curve_to(p(top_x, top), p(x + lean * 0.4, (base + top) * 0.5));
+        flowers::stem(
+            &mut foliage.green,
+            (x, base),
+            top,
+            lean,
+            (rem * STEM.0, rem * STEM.1),
+            p,
+        );
 
         // shortcut: drawn leaves cap at stem spacing so short stems stay readable,
         // upgrade when leaf count on tiny plants needs to stay exact.
         let leaf_count = in_refs
             .min(12)
             .min(((height / (rem * 0.5)) as usize).max(1));
-        let leaf_path = if selected {
-            &mut self.selected_leaves
-        } else {
-            self.leaves.entry(bucket).or_insert_with(PathBuilder::fill)
-        };
         // A lily's leaves are long and slim, a sunflower's broad.
-        let (long, broad) = kind.leaf();
+        let (long, broad, rise) = kind.leaf();
         for leaf in 0..leaf_count {
             let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
             // Follow the stem's curve so leaves sit on it, not beside it.
-            let attach_x = x + lean * (0.8 * t * (1. - t) + t * t);
-            let attach_y = base - height * t;
-            // Flat diamonds along the plot axes, alternating sides up the stem.
-            let (axis_x, axis_y) = if leaf % 2 == 0 { (1., 0.5) } else { (-1., 0.5) };
+            let attach = (x + lean * (0.8 * t * (1. - t) + t * t), base - height * t);
+            // Alternating sides up the stem; the left ones catch the light.
+            let side = if leaf % 2 == 0 { 1. } else { -1. };
             // Leaves alternate sides, so one may reach past the next attachment.
             let spacing = height / (leaf_count + 1) as f32;
             let length = (spacing * 1.6).clamp(rem * 0.3, rem * 0.8)
                 * (0.85 + jitter(seed, leaf as u32 + 9) * 0.2)
                 * long;
-            let width = (length * 0.3).clamp(rem * 0.08, rem * 0.2) * broad;
-            let (mid_x, mid_y) = (
-                attach_x + axis_x * length * 0.5,
-                attach_y + axis_y * length * 0.5,
-            );
-            polygon(
-                leaf_path,
-                &[
-                    p(attach_x, attach_y),
-                    p(mid_x - axis_y * width, mid_y + axis_x * width),
-                    p(attach_x + axis_x * length, attach_y + axis_y * length),
-                    p(mid_x + axis_y * width, mid_y - axis_x * width),
-                ],
-            );
+            let width = (length * 0.22).clamp(rem * 0.07, rem * 0.14) * broad;
+            let path = if side < 0. {
+                &mut foliage.lit
+            } else {
+                &mut foliage.green
+            };
+            flowers::leaf(path, attach, side, (length, width), rise, p);
         }
         // The head sits on the stem's tip: a bud, which three references open to half
         // as big again. The selected plant's is part of it, in the accent.
         let radius =
-            (height * 0.12).clamp(rem * 0.26, rem * 0.36) * if in_refs >= 3 { 1.5 } else { 1. };
+            (height * 0.14).clamp(rem * 0.36, rem * 0.46) * if in_refs >= 3 { 1.45 } else { 1. };
         let head = if selected {
-            &mut self.selected_leaves
+            &mut self.selected_head
         } else {
             self.heads
                 .entry(head_key(kind, bucket))
-                .or_insert_with(PathBuilder::fill)
+                .or_insert_with(HeadPaths::new)
         };
-        paint_head(head, kind, (top_x, top - radius * 0.55), radius, p);
+        paint_head(head, kind, (x + lean, top - radius * 0.55), radius, p);
     }
 
     pub(super) fn paint(self, colors: PlantColors, selected: bool, window: &mut Window) {
-        for (bucket, path) in self.stems {
-            if let Ok(path) = path.build() {
-                window.paint_path(path, bucket_color(bucket, colors));
-            }
+        for (bucket, foliage) in self.foliage {
+            foliage.paint(bucket_color(bucket, colors), window);
         }
-        for (bucket, path) in self.leaves {
-            if let Ok(path) = path.build() {
-                window.paint_path(path, bucket_color(bucket, colors));
-            }
-        }
-        for (key, path) in self.heads {
-            if let Ok(path) = path.build() {
-                window.paint_path(path, head_color(key, colors));
+        for (key, head) in self.heads {
+            for (path, color) in head.tones(head_color(key, colors)) {
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
             }
         }
         if selected {
-            if let Ok(path) = self.selected_stem.build() {
-                window.paint_path(path, colors.accent);
-            }
-            if let Ok(path) = self.selected_leaves.build() {
-                window.paint_path(path, colors.accent);
+            self.selected.paint(colors.accent, window);
+            for (path, color) in self.selected_head.tones(colors.accent) {
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
             }
         }
+    }
+
+    /// How many paths a frame of these plants paints, for the bound the tests pin.
+    #[cfg(test)]
+    pub(super) fn batches(&self) -> usize {
+        2 * self.foliage.len() + 3 * self.heads.len() + 5
     }
 }

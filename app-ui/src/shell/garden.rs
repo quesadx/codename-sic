@@ -18,6 +18,7 @@ use gpui_kit::{
 pub(super) use legend::Specimen;
 use marks::{Plants, Shadows, Soil, Stand, Wood};
 
+mod flowers;
 mod legend;
 mod marks;
 
@@ -64,26 +65,13 @@ impl Kind {
         Self::ALL[(name_seed(stem) % Self::ALL.len() as u64) as usize]
     }
 
-    /// The head as a star polygon: `(points, valley, heart)`. A valley is how deep
-    /// between two tips the outline dips, as a share of the radius (1 is a circle);
-    /// a heart is a hollow centre, as a share of the radius, where the ground shows.
-    /// A rose is puffy with a small heart, a lily a slim star, a sunflower a spiky
-    /// ring round a dark centre.
-    fn head(self) -> (usize, f32, f32) {
+    /// Leaf length and width against a plain leaf, and how steeply it rises from the
+    /// stem in radians: a lily's are long, slim and steep, a sunflower's broad and low.
+    fn leaf(self) -> (f32, f32, f32) {
         match self {
-            Self::Rose => (5, 0.78, 0.3),
-            Self::Lily => (6, 0.38, 0.),
-            Self::Sunflower => (8, 0.6, 0.38),
-        }
-    }
-
-    /// Leaf length and width against a plain leaf: a lily's are long and slim, a
-    /// sunflower's broad.
-    fn leaf(self) -> (f32, f32) {
-        match self {
-            Self::Rose => (1., 1.),
-            Self::Lily => (1.5, 0.55),
-            Self::Sunflower => (1.05, 1.8),
+            Self::Rose => (1., 1., 0.62),
+            Self::Lily => (1.5, 0.6, 0.85),
+            Self::Sunflower => (1.05, 1.5, 0.5),
         }
     }
 }
@@ -2594,42 +2582,6 @@ fn polygon(path: &mut PathBuilder, points: &[Point<Pixels>]) {
     path.close();
 }
 
-/// A flower head of radius `r` centred on `at`: the kind's star polygon, with a hollow
-/// heart where it has one. Too small to show a shape (zoomed far out) it is a plain
-/// diamond. Path commands, not polygons, so a head allocates nothing, and the heart
-/// runs against the outline so it is empty under either fill rule.
-fn paint_head(
-    path: &mut PathBuilder,
-    kind: Kind,
-    (x, y): (f32, f32),
-    r: f32,
-    p: &impl Fn(f32, f32) -> Point<Pixels>,
-) {
-    use std::f32::consts::{FRAC_PI_2, TAU};
-    // Walk `n` corners round the centre, starting at the top, `turn` +1 clockwise.
-    let mut ring = |n: usize, turn: f32, radius: &dyn Fn(usize) -> f32| {
-        for i in 0..n {
-            let angle = turn * i as f32 * TAU / n as f32 - FRAC_PI_2;
-            let corner = p(x + radius(i) * angle.cos(), y + radius(i) * angle.sin());
-            if i == 0 {
-                path.move_to(corner);
-            } else {
-                path.line_to(corner);
-            }
-        }
-        path.close();
-    };
-    if r < 3.2 {
-        ring(4, 1., &|_| r);
-        return;
-    }
-    let (points, valley, heart) = kind.head();
-    ring(points * 2, 1., &|i| if i % 2 == 0 { r } else { r * valley });
-    if heart > 0. {
-        ring(points.max(6), -1., &|_| r * heart);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3193,19 +3145,31 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_has_its_own_head_and_a_heart_that_fits_inside_it() {
-        let heads: BTreeSet<String> = Kind::ALL
-            .iter()
-            .map(|kind| format!("{:?}", kind.head()))
-            .collect();
-        assert_eq!(heads.len(), 3, "three shapes");
+    fn a_frame_of_plants_paints_a_bounded_number_of_paths() {
+        // Every kind at every age, dimmed or not, with and without leaves or a bloom: the
+        // path count is a property of the code. 16 foliage batches of two paths, 24 heads
+        // of three, and the selected plant's five.
+        let p = |x: f32, y: f32| point(px(x), px(y));
+        let mut plants = Plants::new();
         for kind in Kind::ALL {
-            let (points, valley, heart) = kind.head();
-            assert!(points >= 5, "{kind:?} has the points of a flower");
-            // The heart's corners must stay clear of the outline's valleys, or it
-            // would cut the outline instead of hollowing it.
-            assert!(heart < valley * 0.9, "{kind:?}");
+            for bucket in 0..16 {
+                for in_refs in [0, 1, 3, 12] {
+                    let stand = Stand {
+                        x: 10.,
+                        base: 100.,
+                        top: 60.,
+                        lean: 1.,
+                        seed: bucket as u64,
+                        kind,
+                        in_refs,
+                        bucket,
+                        selected: false,
+                    };
+                    plants.add(&stand, 16., &p);
+                }
+            }
         }
+        assert_eq!(plants.batches(), 2 * 16 + 3 * 24 + 5);
     }
 
     #[test]
@@ -3246,6 +3210,37 @@ mod tests {
             assert!(near(stale.h, flower.h) && near(stale.s, 0.05) && near(stale.l, 0.65));
             assert_eq!(dimmed.a, 0.35);
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_fresh_head_never_reads_as_a_gray_one_at_any_hour_on_either_theme(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            for mode in [app_runtime::Theme::Dark, app_runtime::Theme::Light] {
+                crate::theme::init(cx, mode);
+                for minutes in (0..1440).step_by(30) {
+                    let colors = PlantColors::of(
+                        gpui_kit::component::Theme::global(cx),
+                        Daylight::at(minutes, 100),
+                    )
+                    .graded();
+                    for kind in Kind::ALL {
+                        let fresh = head_color(head_key(kind, 0), colors);
+                        let stale = head_color(head_key(kind, 14), colors);
+                        // A month on, a head is the gray: paler and a different lightness.
+                        // At golden hour the hour tints the gray itself, so the gap is
+                        // narrowest there; it never closes below a seventh of the scale.
+                        let gap = (fresh.s - stale.s).hypot(fresh.l - stale.l);
+                        assert!(
+                            gap > 0.15,
+                            "{kind:?} at {minutes}: fresh {fresh:?} against stale {stale:?}"
+                        );
+                    }
+                }
+            }
+        });
     }
 
     #[test]
