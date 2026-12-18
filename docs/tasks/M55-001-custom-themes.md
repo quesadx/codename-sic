@@ -83,6 +83,11 @@ scripts/ui.sh up; key ctrl+shift+p; type "choose theme"; ...
   High Contrast on a note; welcome step 4; Create a theme dialog. `settings.json` held
   `"theme": "dracula"` after Enter. (`ui.sh up` recopies the example vault, so a restart
   through it cannot show persistence; the unit test does.)
+- 2026-12-18 agent: follow-ups from review: the Garden Legend list starts 16px below its
+  bar (the first flower head rose into the hairline); the welcome and Create a theme
+  dialogs read their fill every frame, so a theme chosen inside the guide repaints the
+  dialog (it kept the dark fill of the theme it opened in). Checked in Xephyr with
+  Rosé Pine Dawn.
 
 ## Result
 

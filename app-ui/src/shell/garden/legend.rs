@@ -339,7 +339,10 @@ impl Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .px(px(rem * scale::X3))
-                    .py(px(rem * scale::X2))
+                    // The first picture's flower head rises above its row, so the list
+                    // starts a step lower than it ends.
+                    .pt(px(rem * scale::X4))
+                    .pb(px(rem * scale::X2))
                     .children(rows),
             )
             // The wind is the day's weather, not a mark: one quiet line under the rows,

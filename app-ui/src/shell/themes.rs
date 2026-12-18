@@ -404,12 +404,17 @@ impl Shell {
     pub(super) fn open_theme_guide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let width = window.rem_size() * scale::DIALOG;
         let top = rems(scale::PANEL_TOP).to_pixels(window.rem_size());
-        let popover = cx.theme().popover;
         let shell = cx.entity().downgrade();
         let can_write = self.app_paths.is_some();
         window.open_dialog(cx, move |dialog, _, cx| {
             let theme = cx.theme();
-            let (foreground, muted, border) = (theme.foreground, theme.muted_foreground, theme.border);
+            // Read each frame, so a theme chosen behind the dialog repaints it.
+            let (foreground, muted, border, popover) = (
+                theme.foreground,
+                theme.muted_foreground,
+                theme.border,
+                theme.popover,
+            );
             let start = shell.clone();
             let folder = shell.clone();
             let confirm = shell.clone();

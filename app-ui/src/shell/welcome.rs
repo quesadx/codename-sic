@@ -849,7 +849,6 @@ impl Shell {
         let shell_close = cx.entity().downgrade();
         let width = window.rem_size() * scale::DIALOG;
         let top = rems(scale::PANEL_TOP).to_pixels(window.rem_size());
-        let popover = cx.theme().popover;
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
@@ -858,6 +857,8 @@ impl Shell {
             }
             let guide_weak = guide_weak.clone();
             let shell_close = shell_close.clone();
+            // Read each frame: the guide's own Themes step changes it while it is open.
+            let popover = cx.theme().popover;
             dialog
                 .w(width)
                 .margin_top(top)
