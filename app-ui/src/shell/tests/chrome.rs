@@ -769,6 +769,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Reading view",
                 "Readable line width",
                 "Smooth scrolling",
+                "Garden wind",
                 "Show file extensions",
                 "Backlinks, outline and events",
                 "Sidebar",
