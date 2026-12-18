@@ -45,6 +45,9 @@
   index is disposable and your vault is never locked in.
 - **Drawings in SVG.** Sketch diagrams next to your notes. A drawing is an ordinary `.svg`
   file that opens anywhere and stays editable in ksic ([Drawings](#drawings)).
+- **375 themes.** Two of ksic's own and 373 base16 schemes, previewed live as you move
+  through the list (View > Theme…). Drop in any base16 file to add your own
+  ([Configuration](#configuration)). The picker takes a frame to open and a step to preview.
 - **Private.** No account, no telemetry. Your notes stay on your machine.
 
 ## Install

@@ -14,7 +14,7 @@ gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
 
 [workspace.package]
-version = "0.1.3-preview"
+version = "0.1.4-preview"
 edition = "2024"
 rust-version = "1.100"
 publish = false

@@ -1,3 +1,30 @@
+# Release note — 0.1.4-preview
+
+**375 themes.** ksic is no longer one dark and one light: pick any of 373 base16 colour
+schemes (Nord, Dracula, Gruvbox, Solarized, Rosé Pine and the rest) or ksic's own two, from
+View > Theme… or the command palette (`Choose theme`).
+
+- **Live preview.** Moving through the list repaints the whole app in that theme. Enter
+  keeps it, Escape puts yours back. The picker opens in about 5 ms and a step costs about
+  2 ms, so holding an arrow key stays smooth.
+- **Readable on every theme.** Each scheme gives eleven colours and ksic derives the rest,
+  nudging any text colour that would be hard to read on its page.
+- **Your own themes.** Any base16 YAML file dropped into your config folder, or a vault's
+  `.ksic/themes`, shows up under Your themes. Help > Create a theme explains the format and
+  starts a file from the theme in use.
+- **A themes step in the welcome guide**, and the Garden, dialogs and menus follow the
+  theme you pick, even while a dialog is open.
+
+No change to your files or settings: an existing `dark` or `light` setting works as before.
+
+## Install
+
+- **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
+- **No Nix:** download `ksic-preview-0.1.4-x86_64.flatpak` below, then
+  `flatpak install --user ./ksic-preview-0.1.4-x86_64.flatpak`.
+
+Still a raw preview: back up your vault. Not included: sync, an updater.
+
 # Release note — 0.1.3-preview
 
 **Lighter and quieter.** Against 0.1.2, idle private memory falls from 13.2 to 9.8 MB

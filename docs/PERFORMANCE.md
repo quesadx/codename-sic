@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 21 is the
+Append-only record of measured performance work, the newest runs first (Run 22 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,25 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 22 - 2026-12-18 (task M57-001): 0.1.4-preview re-measured after the themes
+
+`scripts/perf.sh 5` (Run 14 method, fat LTO, private headless sway), `HEAD` with 373
+bundled themes and the new picker, against Run 20's `HEAD` (0.1.3-preview), medians:
+
+| Idle, 5-note vault | 0.1.3-preview | 0.1.4-preview |
+|---|---:|---:|
+| Launch to first frame | 60 ms | 61 ms (60-63) |
+| `RssAnon` | 9.8 MB | 9.9 MB (9.82-10.0) |
+| `RssFile` | 73.1 MB | 74.3 MB |
+| Threads | 21 | 21 |
+| CPU, first 6 s | 80 ms | 90 ms |
+| Idle wake-ups | 6 /s | 6 /s |
+| Stripped binary | 57.1 MB | 57.4 MB |
+
+Within run-to-run spread for start and private memory (Run 20's own range was 59-93 ms); the
+binary grew 0.3 MB (the 17.7 KB of scheme data, the picker and the guide). The README table
+is unchanged.
 
 ## Run 21 - 2026-12-18 (task M56-001): the theme picker costs one frame, not three
 

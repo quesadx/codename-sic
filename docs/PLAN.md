@@ -73,6 +73,8 @@ contrast is derived and tested.
 **[M56-001](tasks/M56-001-instant-themes.md) (instant themes)**: the theme picker costs one cheap frame
 (a highlight step 17-23 -> 1.7 ms, open 14-19 -> 5 ms; PERFORMANCE.md Run 21). Picker rows lost their swatch strip.
 
+**0.1.4-preview ([M57-001](tasks/M57-001-release-0.1.4.md))** ships the 375 themes and the instant picker; idle start and memory unchanged (61 ms, 9.9 MB, Run 22).
+
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
 whose events link to notes, and the Garden; the branch waits for the user's review.
