@@ -31,8 +31,8 @@
 > (atomic writes, deletes go to `.trash/`, read-only files are left alone), but back up
 > your vault and expect bugs. Please [report what breaks](../../issues/new/choose).
 >
-> **Built with AI.** Large parts of the code were written with AI coding assistants,
-> directed and reviewed by the author. Every change is recorded in `docs/tasks/`.
+> **Built with AI tools.** ksic was developed with AI coding assistants as a tool. The
+> author directs and reviews the work, and every change is recorded in `docs/tasks/`.
 
 ## Key points
 
