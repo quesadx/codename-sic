@@ -555,16 +555,9 @@ impl WelcomeGuide {
             (rem * scale::DIALOG - 32.0 - 2.0).max(1.0),
             (rem * scale::WELCOME_STAGE - 2.0).max(1.0),
         );
-        let colors = PlantColors {
-            green: theme.colors.success,
-            gray: theme.muted_foreground,
-            border: theme.border,
-            accent: crate::theme::accent(theme),
-            // shortcut: the first-run preview stays in plain daylight so the guide
-            // reads the same at any hour; upgrade if the guide should follow the clock.
-            background: theme.background,
-            day: super::daylight::Daylight::off(),
-        };
+        // shortcut: the first-run preview stays in plain daylight so the guide
+        // reads the same at any hour; upgrade if the guide should follow the clock.
+        let colors = PlantColors::of(theme, super::daylight::Daylight::off());
         div()
             .size_full()
             .relative()

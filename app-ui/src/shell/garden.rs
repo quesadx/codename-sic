@@ -36,6 +36,50 @@ pub(super) struct Plant {
     pub mtime_ns: i64,
     created: Option<String>,
     seed: u64,
+    kind: Kind,
+}
+
+/// What a note grows into. The kind is a fact about the name, not the note: it comes
+/// from the file name alone, so a note keeps its kind when it moves to another folder
+/// and grows something else when it is renamed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    Rose,
+    Lily,
+    Sunflower,
+}
+
+impl Kind {
+    const ALL: [Self; 3] = [Self::Rose, Self::Lily, Self::Sunflower];
+
+    /// A hash of the file stem, so neighbours differ and the extension never matters.
+    fn of(name: &str) -> Self {
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        Self::ALL[(name_seed(stem) % Self::ALL.len() as u64) as usize]
+    }
+
+    /// The head as a star polygon: `(points, valley, heart)`. A valley is how deep
+    /// between two tips the outline dips, as a share of the radius (1 is a circle);
+    /// a heart is a hollow centre, as a share of the radius, where the ground shows.
+    /// A rose is puffy with a small heart, a lily a slim star, a sunflower a spiky
+    /// ring round a dark centre.
+    fn head(self) -> (usize, f32, f32) {
+        match self {
+            Self::Rose => (5, 0.78, 0.3),
+            Self::Lily => (6, 0.38, 0.),
+            Self::Sunflower => (8, 0.6, 0.38),
+        }
+    }
+
+    /// Leaf length and width against a plain leaf: a lily's are long and slim, a
+    /// sunflower's broad.
+    fn leaf(self) -> (f32, f32) {
+        match self {
+            Self::Rose => (1., 1.),
+            Self::Lily => (1.5, 0.55),
+            Self::Sunflower => (1.05, 1.8),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -209,6 +253,7 @@ impl Garden {
             folders.entry(folder).or_default().push(Plant {
                 in_refs: in_refs.get(note.path.as_str()).copied().unwrap_or(0),
                 seed: name_seed(&note.path),
+                kind: Kind::of(&name),
                 path: note.path,
                 title: note.title,
                 name,
@@ -885,14 +930,36 @@ pub(super) struct PlantColors {
     pub(super) gray: Hsla,
     pub(super) border: Hsla,
     pub(super) accent: Hsla,
+    /// The flower heads, by [`Kind`]: rose, lily, sunflower.
+    pub(super) bloom: [Hsla; 3],
     /// The pane's own fill; painted under the world only when the day tints it.
     pub(super) background: Hsla,
     pub(super) day: Daylight,
 }
 
 impl PlantColors {
-    /// The same colours as the hour lights them. The ground takes the whole tint,
-    /// what grows takes most of it, the accent a touch.
+    /// The Garden's colours from the theme's roles, in `day`'s light once graded.
+    pub(super) fn of(theme: &gpui_kit::component::Theme, day: Daylight) -> Self {
+        Self {
+            green: theme.colors.success,
+            gray: theme.muted_foreground,
+            border: theme.border,
+            accent: crate::theme::accent(theme),
+            // A rose is red, a lily lilac, a sunflower yellow: the theme's own hues
+            // (the light variants where the plain one is too dark to be sunny).
+            bloom: [
+                theme.colors.red,
+                theme.colors.magenta_light,
+                theme.colors.yellow_light,
+            ],
+            background: theme.background,
+            day,
+        }
+    }
+
+    /// The same colours as the hour lights them. The world takes the hour (beds and
+    /// outlines in full, what grows most of it), the pane under it and the accent
+    /// only a touch.
     pub(super) fn graded(self) -> Self {
         let day = self.day;
         Self {
@@ -900,6 +967,7 @@ impl PlantColors {
             gray: day.grade(self.gray, Role::Foliage),
             border: day.grade(self.border, Role::Soil),
             accent: day.grade(self.accent, Role::Accent),
+            bloom: self.bloom.map(|color| day.grade(color, Role::Foliage)),
             background: day.grade(self.background, Role::Ground),
             day,
         }
@@ -1043,15 +1111,7 @@ impl Shell {
         };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let colors = PlantColors {
-            green: theme.colors.success,
-            gray: theme.muted_foreground,
-            border: theme.border,
-            accent: crate::theme::accent(theme),
-            background: theme.background,
-            day: self.daylight(),
-        }
-        .graded();
+        let colors = PlantColors::of(theme, self.daylight()).graded();
         // `ui_rem` sizes the chrome; `rem` the world, which the garden's zoom scales.
         let ui_rem = f32::from(window.rem_size());
         let rem = ui_rem * view.zoom;
@@ -2089,8 +2149,9 @@ impl Shell {
                     ))
                     .child(section("Plants"))
                     .child(row(Some(green), "Plant", "a note, taller when longer"))
+                    .child(row(None, "Kind", "rose, lily or sunflower, by name"))
                     .child(row(Some(green), "Leaf", "a link in, up to twelve"))
-                    .child(row(Some(green), "Bloom", "three links in"))
+                    .child(row(Some(green), "Bloom", "three links in, a bigger head"))
                     .child(row(Some(fade(1., colors, 1.)), "Gray", "30 days unedited"))
                     .child(row(
                         Some(colors.accent),
@@ -2297,22 +2358,48 @@ fn paint(
             true,
         );
         if tree.pine {
-            // One zigzag outline for three tiers, so the tiers never double the fill.
-            let tiers = [(1.9, 0.5), (1.2, 0.75), (0.5, 1.)];
-            let mut outline = vec![p(x, y - r * 2.8)];
-            for (k, (up, half)) in tiers.iter().enumerate() {
-                outline.push(p(x + r * half, y - r * up));
+            // A toy pine: three chubby tiers in one outline (so the tiers never double
+            // the fill) whose skirts sag a little, with the round tree's patch of
+            // light as a lit left half. Each tier is `(height of its base, half width)`.
+            const TIERS: [(f32, f32); 3] = [(1.85, 0.55), (1.15, 0.85), (0.45, 1.1)];
+            let sag = r * 0.12;
+            pines.move_to(p(x, y - r * 2.6));
+            for (k, (up, half)) in TIERS.iter().enumerate() {
+                pines.line_to(p(x + r * half, y - r * up));
                 if k < 2 {
-                    outline.push(p(x + r * half * 0.5, y - r * up));
+                    // In to the next tier's shoulder, along the skirt's sag.
+                    pines.curve_to(
+                        p(x + r * half * 0.5, y - r * up),
+                        p(x + r * half * 0.75, y - r * up + sag),
+                    );
                 }
             }
-            for (k, (up, half)) in tiers.iter().enumerate().rev() {
-                if k < 2 {
-                    outline.push(p(x - r * half * 0.5, y - r * up));
-                }
-                outline.push(p(x - r * half, y - r * up));
+            // A belly under the last tier, then up the left side the same way.
+            let (foot, spread) = (y - r * TIERS[2].0, r * TIERS[2].1);
+            pines.curve_to(p(x - spread, foot), p(x, foot + sag * 2.));
+            for (up, half) in TIERS.iter().take(2).rev() {
+                pines.line_to(p(x - r * half * 0.5, y - r * up));
+                pines.curve_to(
+                    p(x - r * half, y - r * up),
+                    p(x - r * half * 0.75, y - r * up + sag),
+                );
             }
-            pines.add_polygon(&outline, true);
+            pines.close();
+            // The lit half of each tier: the left, from the axis out. Below the top tier
+            // it starts at the shoulder, where the tier above ends.
+            let mut top = y - r * 2.6;
+            for (k, (up, half)) in TIERS.iter().enumerate() {
+                let base = y - r * up;
+                let shoulder = if k == 0 { 0. } else { TIERS[k - 1].1 * 0.5 };
+                sunlit.move_to(p(x - r * shoulder, top));
+                sunlit.line_to(p(x - r * half, base));
+                sunlit.line_to(p(x, base));
+                if k > 0 {
+                    sunlit.line_to(p(x, top));
+                }
+                sunlit.close();
+                top = base;
+            }
         } else {
             blob(&mut canopies, x, y - r * 1.7, r, r * 0.9, seed);
             blob(
@@ -2469,11 +2556,13 @@ fn paint(
     }
     // Batched by quantized age bucket (x dimmed), so the paint-call count is a
     // property of the code, not of the vault size. The selected plant is kept
-    // apart and painted last, in the accent.
+    // apart and painted last, in the accent. Heads batch by kind and four steps of
+    // age (x dimmed): at most 24 more calls, however many plants there are.
     // Stems are plants, not UI lines, so they are a touch heavier than a hairline.
     let stem_width = px(scale::HAIRLINE_PX * 1.5);
     let mut stems: BTreeMap<usize, PathBuilder> = BTreeMap::new();
     let mut leaves: BTreeMap<usize, PathBuilder> = BTreeMap::new();
+    let mut heads: BTreeMap<usize, PathBuilder> = BTreeMap::new();
     let mut selected_stem = PathBuilder::stroke(stem_width);
     let mut selected_leaves = PathBuilder::fill();
     for &position in &layout.paint_order {
@@ -2544,6 +2633,8 @@ fn paint(
         } else {
             leaves.entry(bucket).or_insert_with(PathBuilder::fill)
         };
+        // A lily's leaves are long and slim, a sunflower's broad.
+        let (long, broad) = plant.kind.leaf();
         for leaf in 0..leaf_count {
             let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
             // Follow the stem's curve so leaves sit on it, not beside it.
@@ -2554,8 +2645,9 @@ fn paint(
             // Leaves alternate sides, so one may reach past the next attachment.
             let spacing = height / (leaf_count + 1) as f32;
             let length = (spacing * 1.6).clamp(rem * 0.3, rem * 0.8)
-                * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2);
-            let width = (length * 0.3).clamp(rem * 0.08, rem * 0.2);
+                * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2)
+                * long;
+            let width = (length * 0.3).clamp(rem * 0.08, rem * 0.2) * broad;
             let (mid_x, mid_y) = (
                 attach_x + axis_x * length * 0.5,
                 attach_y + axis_y * length * 0.5,
@@ -2570,23 +2662,18 @@ fn paint(
                 true,
             );
         }
-        let flower = (height * 0.08).clamp(rem * 0.12, rem * 0.22);
-        let diamond = |path: &mut PathBuilder, x: f32, y: f32, r: f32| {
-            path.add_polygon(&[p(x, y - r), p(x + r, y), p(x, y + r), p(x - r, y)], true);
+        // The head sits on the stem's tip: a bud, which three references open to half
+        // as big again. The selected plant's is part of it, in the accent.
+        let radius = (height * 0.12).clamp(rem * 0.26, rem * 0.36)
+            * if plant.in_refs >= 3 { 1.5 } else { 1. };
+        let head = if is_selected {
+            &mut selected_leaves
+        } else {
+            heads
+                .entry(head_key(plant.kind, bucket))
+                .or_insert_with(PathBuilder::fill)
         };
-        // Three references open the bud into a bloom: four petals round the heart.
-        if plant.in_refs >= 3 {
-            let reach = flower * 1.7;
-            for (ox, oy) in [
-                (reach, 0.),
-                (-reach, 0.),
-                (0., -reach * 0.6),
-                (0., reach * 0.6),
-            ] {
-                diamond(leaf_path, top_x + ox, top_y + oy, flower * 0.8);
-            }
-        }
-        diamond(leaf_path, top_x, top_y, flower);
+        paint_head(head, plant.kind, (top_x, top_y - radius * 0.55), radius, &p);
     }
     for (path, color) in [(ground_halo, halo), (ground_core, shadow)] {
         if day.is_on()
@@ -2603,6 +2690,11 @@ fn paint(
     for (bucket, path) in leaves {
         if let Ok(path) = path.build() {
             window.paint_path(path, bucket_color(bucket, colors));
+        }
+    }
+    for (key, path) in heads {
+        if let Ok(path) = path.build() {
+            window.paint_path(path, head_color(key, colors));
         }
     }
     if selected.is_some() {
@@ -2925,12 +3017,75 @@ fn bucket_color(bucket: usize, colors: PlantColors) -> Hsla {
 /// Keep the green hue and only desaturate: mixing hue toward the blue-gray
 /// muted foreground passes through teal at mid-age.
 fn fade(t: f32, colors: PlantColors, alpha: f32) -> Hsla {
+    fade_from(colors.green, t, colors, alpha)
+}
+
+/// `base` as it ages (`t` 0 fresh, 1 a month stale): its own hue, moving to the gray's
+/// saturation and lightness, so a wilted rose and a wilted sunflower are both gray.
+fn fade_from(base: Hsla, t: f32, colors: PlantColors, alpha: f32) -> Hsla {
     let mix = |a: f32, b: f32| a + (b - a) * t;
     Hsla {
-        h: colors.green.h,
-        s: mix(colors.green.s, colors.gray.s),
-        l: mix(colors.green.l, colors.gray.l),
+        h: base.h,
+        s: mix(base.s, colors.gray.s),
+        l: mix(base.l, colors.gray.l),
         a: alpha,
+    }
+}
+
+/// The batch a head joins: its kind, then four steps of age (a head is a few pixels,
+/// so eight would show nothing more), then dimmed or not. `bucket` is the plant's
+/// age bucket times two, plus one when dimmed.
+fn head_key(kind: Kind, bucket: usize) -> usize {
+    kind as usize * 8 + (bucket / 4) * 2 + bucket % 2
+}
+
+/// The colour of a [`head_key`]'s batch: the kind's flower fading to the muted gray.
+fn head_color(key: usize, colors: PlantColors) -> Hsla {
+    let (kind, step, dimmed) = (key / 8, (key % 8) / 2, key % 2 == 1);
+    fade_from(
+        colors.bloom[kind],
+        step as f32 / 3.,
+        colors,
+        if dimmed { 0.35 } else { 1. },
+    )
+}
+
+/// A flower head of radius `r` centred on `at`: the kind's star polygon, with a hollow
+/// heart where it has one. Too small to show a shape (zoomed far out) it is a plain
+/// diamond. Path commands, not polygons, so a head allocates nothing, and the heart
+/// runs against the outline so it is empty under either fill rule.
+fn paint_head(
+    path: &mut PathBuilder,
+    kind: Kind,
+    (x, y): (f32, f32),
+    r: f32,
+    p: &impl Fn(f32, f32) -> Point<Pixels>,
+) {
+    use std::f32::consts::{FRAC_PI_2, TAU};
+    // Walk `n` corners round the centre, starting at the top, `turn` +1 clockwise.
+    let mut ring = |n: usize, turn: f32, radius: &dyn Fn(usize) -> f32| {
+        for i in 0..n {
+            let angle = turn * i as f32 * TAU / n as f32 - FRAC_PI_2;
+            let corner = p(
+                x + radius(i) * angle.cos(),
+                y + radius(i) * angle.sin(),
+            );
+            if i == 0 {
+                path.move_to(corner);
+            } else {
+                path.line_to(corner);
+            }
+        }
+        path.close();
+    };
+    if r < 2.5 {
+        ring(4, 1., &|_| r);
+        return;
+    }
+    let (points, valley, heart) = kind.head();
+    ring(points * 2, 1., &|i| if i % 2 == 0 { r } else { r * valley });
+    if heart > 0. {
+        ring(points.max(6), -1., &|_| r * heart);
     }
 }
 
@@ -3457,12 +3612,99 @@ mod tests {
             },
             border: Hsla::default(),
             accent: Hsla::default(),
+            bloom: [Hsla::default(); 3],
             background: Hsla::default(),
             day: Daylight::off(),
         };
         let faded = fade(0.5, colors, 1.);
         assert_eq!(faded.h, colors.green.h);
         assert!((colors.gray.s..colors.green.s).contains(&faded.s));
+    }
+
+    #[test]
+    fn a_note_grows_a_rose_a_lily_or_a_sunflower_by_its_file_name_alone() {
+        // The folder and the extension are not part of the name, so moving a note
+        // keeps its kind; renaming it grows something else.
+        let garden = Garden::build(
+            vec![note("a/Plan.md"), note("b/c/Plan.md"), note("Plan.md")],
+            Vec::new(),
+        );
+        let kinds: Vec<Kind> = garden.plants.iter().map(|plant| plant.kind).collect();
+        assert!(kinds.windows(2).all(|pair| pair[0] == pair[1]), "{kinds:?}");
+        assert_eq!(Kind::of("Plan.md"), Kind::of("Plan.txt"));
+        // A hash spreads the kinds, so neighbours differ and no kind is rare.
+        let mut counts = [0usize; 3];
+        for i in 0..300 {
+            counts[Kind::of(&format!("Note {i}.md")) as usize] += 1;
+        }
+        assert!(counts.iter().all(|n| (70..=130).contains(n)), "{counts:?}");
+    }
+
+    #[test]
+    fn the_welcome_garden_shows_more_than_one_kind_of_plant() {
+        let kinds: BTreeSet<usize> = GardenPreview::demo()
+            .garden
+            .plants
+            .iter()
+            .map(|plant| plant.kind as usize)
+            .collect();
+        assert!(kinds.len() >= 2, "{kinds:?}");
+    }
+
+    #[test]
+    fn each_kind_has_its_own_head_and_a_heart_that_fits_inside_it() {
+        let heads: BTreeSet<String> = Kind::ALL
+            .iter()
+            .map(|kind| format!("{:?}", kind.head()))
+            .collect();
+        assert_eq!(heads.len(), 3, "three shapes");
+        for kind in Kind::ALL {
+            let (points, valley, heart) = kind.head();
+            assert!(points >= 5, "{kind:?} has the points of a flower");
+            // The heart's corners must stay clear of the outline's valleys, or it
+            // would cut the outline instead of hollowing it.
+            assert!(heart < valley * 0.9, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn heads_batch_by_kind_and_four_ages_and_fade_to_the_gray() {
+        // The paint-call count is a property of the code: 3 kinds x 4 ages x dimmed.
+        let keys: BTreeSet<usize> = Kind::ALL
+            .iter()
+            .flat_map(|&kind| (0..16).map(move |bucket| head_key(kind, bucket)))
+            .collect();
+        assert_eq!(keys.len(), 24);
+        let hue = |h: f32| Hsla {
+            h,
+            s: 0.8,
+            l: 0.5,
+            a: 1.,
+        };
+        let colors = PlantColors {
+            green: hue(0.38),
+            gray: Hsla {
+                h: 0.6,
+                s: 0.05,
+                l: 0.65,
+                a: 1.,
+            },
+            border: Hsla::default(),
+            accent: Hsla::default(),
+            bloom: [hue(0.), hue(0.8), hue(0.14)],
+            background: Hsla::default(),
+            day: Daylight::off(),
+        };
+        for (kind, flower) in Kind::ALL.iter().zip(colors.bloom) {
+            let fresh = head_color(head_key(*kind, 0), colors);
+            let stale = head_color(head_key(*kind, 14), colors);
+            let dimmed = head_color(head_key(*kind, 1), colors);
+            let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+            assert!(near(fresh.h, flower.h) && near(fresh.s, flower.s) && fresh.a == 1.);
+            // A month without an edit: its own hue, the gray's saturation and lightness.
+            assert!(near(stale.h, flower.h) && near(stale.s, 0.05) && near(stale.l, 0.65));
+            assert_eq!(dimmed.a, 0.35);
+        }
     }
 
     #[test]
