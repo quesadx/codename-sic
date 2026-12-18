@@ -2290,13 +2290,14 @@ fn paint(
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
     // A slightly lumpy ellipse: a canopy is not compass-drawn.
     let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64| {
-        // An array, not a Vec: daylight paints up to four blobs per plant per frame.
+        // An array and `polygon`, not a Vec and `add_polygon`: daylight paints up to
+        // four blobs per plant per frame.
         let ring: [_; 10] = std::array::from_fn(|k| {
             let angle = k as f32 * std::f32::consts::TAU / 10.;
             let lump = 0.9 + jitter(seed, 40 + k as u32) * 0.2;
             p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin())
         });
-        path.add_polygon(&ring, true);
+        polygon(path, &ring);
     };
 
     let day = colors.day;
@@ -2348,14 +2349,14 @@ fn paint(
             );
         }
         let trunk = rem * 0.07;
-        trunks.add_polygon(
+        polygon(
+            &mut trunks,
             &[
                 p(x - trunk, y),
                 p(x + trunk, y),
                 p(x + trunk * 0.7, y - r),
                 p(x - trunk * 0.7, y - r),
             ],
-            true,
         );
         if tree.pine {
             // A toy pine: three chubby tiers in one outline (so the tiers never double
@@ -2454,24 +2455,24 @@ fn paint(
         }
         let corners = plot.corners(dx, dy);
         let [top, right, bottom, left] = corners;
-        tops.add_polygon(&corners.map(|(x, y)| p(x, y)), true);
-        left_faces.add_polygon(
+        polygon(&mut tops, &corners.map(|(x, y)| p(x, y)));
+        polygon(
+            &mut left_faces,
             &[
                 p(left.0, left.1),
                 p(bottom.0, bottom.1),
                 p(bottom.0, bottom.1 + skirt),
                 p(left.0, left.1 + skirt),
             ],
-            true,
         );
-        right_faces.add_polygon(
+        polygon(
+            &mut right_faces,
             &[
                 p(bottom.0, bottom.1),
                 p(right.0, right.1),
                 p(right.0, right.1 + skirt),
                 p(bottom.0, bottom.1 + skirt),
             ],
-            true,
         );
         if day.is_on() {
             // A strip along the slab's two front edges, so it never lies under the
@@ -2479,7 +2480,8 @@ fn paint(
             let (sx, sy) = day.shadow_offset(rem * 2.);
             for (reach, path) in [(1.8, &mut ground_halo), (1., &mut ground_core)] {
                 let (ox, oy) = (sx * reach, sy * reach + rem * 0.2 * reach);
-                path.add_polygon(
+                polygon(
+                    path,
                     &[
                         p(left.0, left.1 + skirt),
                         p(bottom.0, bottom.1 + skirt),
@@ -2488,7 +2490,6 @@ fn paint(
                         p(bottom.0 + ox, bottom.1 + skirt + oy),
                         p(left.0 + ox, left.1 + skirt + oy),
                     ],
-                    true,
                 );
             }
         }
@@ -2652,14 +2653,14 @@ fn paint(
                 attach_x + axis_x * length * 0.5,
                 attach_y + axis_y * length * 0.5,
             );
-            leaf_path.add_polygon(
+            polygon(
+                leaf_path,
                 &[
                     p(attach_x, attach_y),
                     p(mid_x - axis_y * width, mid_y + axis_x * width),
                     p(attach_x + axis_x * length, attach_y + axis_y * length),
                     p(mid_x + axis_y * width, mid_y - axis_x * width),
                 ],
-                true,
             );
         }
         // The head sits on the stem's tip: a bud, which three references open to half
@@ -3050,6 +3051,20 @@ fn head_color(key: usize, colors: PlantColors) -> Hsla {
     )
 }
 
+/// A closed polygon by path commands. `PathBuilder::add_polygon` collects its points
+/// into a fresh `Vec` on every call, and a frame paints thousands of blobs, leaves,
+/// trunks and faces.
+fn polygon(path: &mut PathBuilder, points: &[Point<Pixels>]) {
+    let Some((first, rest)) = points.split_first() else {
+        return;
+    };
+    path.move_to(*first);
+    for &point in rest {
+        path.line_to(point);
+    }
+    path.close();
+}
+
 /// A flower head of radius `r` centred on `at`: the kind's star polygon, with a hollow
 /// heart where it has one. Too small to show a shape (zoomed far out) it is a plain
 /// diamond. Path commands, not polygons, so a head allocates nothing, and the heart
@@ -3066,10 +3081,7 @@ fn paint_head(
     let mut ring = |n: usize, turn: f32, radius: &dyn Fn(usize) -> f32| {
         for i in 0..n {
             let angle = turn * i as f32 * TAU / n as f32 - FRAC_PI_2;
-            let corner = p(
-                x + radius(i) * angle.cos(),
-                y + radius(i) * angle.sin(),
-            );
+            let corner = p(x + radius(i) * angle.cos(), y + radius(i) * angle.sin());
             if i == 0 {
                 path.move_to(corner);
             } else {

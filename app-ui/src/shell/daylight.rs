@@ -142,7 +142,16 @@ const MIDNIGHT: Key = Key { hour: 24., ..NIGHT };
 
 /// The day, midnight to midnight; the last key is the first, so the curve wraps.
 const KEYS: [Key; 10] = [
-    NIGHT, SMALL_HOURS, DAWN, MORNING, DAY, AFTERNOON, GOLDEN, DUSK, LATE, MIDNIGHT,
+    NIGHT,
+    SMALL_HOURS,
+    DAWN,
+    MORNING,
+    DAY,
+    AFTERNOON,
+    GOLDEN,
+    DUSK,
+    LATE,
+    MIDNIGHT,
 ];
 
 /// The grade for one moment: what [`grade`](Self::grade) and the shadows read.
@@ -358,12 +367,18 @@ mod tests {
             for base in [hsla(0.62, 0.12, 0.16, 1.), hsla(0.62, 0.05, 0.99, 1.)] {
                 let ground = shift(day, base, Role::Ground);
                 assert!(ground < 0.1, "{minutes} {ground}");
-                assert!(ground * 4. <= shift(day, base, Role::Soil) + 1e-4, "{minutes}");
+                assert!(
+                    ground * 4. <= shift(day, base, Role::Soil) + 1e-4,
+                    "{minutes}"
+                );
             }
         }
         let golden = Daylight::at(18 * 60, 100);
         let dark = hsla(0.62, 0.12, 0.16, 1.);
-        assert!(shift(golden, dark, Role::Soil) > 0.4, "a bed is plainly orange");
+        assert!(
+            shift(golden, dark, Role::Soil) > 0.4,
+            "a bed is plainly orange"
+        );
     }
 
     #[test]
@@ -371,13 +386,16 @@ mod tests {
         // What the eye sees is a bed's darkest face (65% of its colour) over the
         // ground. On a light theme that is a hint of colour at golden hour, dusk and
         // night, never a fill; a dark theme's takes at least as much.
-        let spread = |c: [f32; 3]| c.iter().copied().fold(0., f32::max) - c.iter().copied().fold(1., f32::min);
+        let spread = |c: [f32; 3]| {
+            c.iter().copied().fold(0., f32::max) - c.iter().copied().fold(1., f32::min)
+        };
         let face = |day: Daylight, bed: Hsla, ground: Hsla| {
             let (bed, ground) = (
                 Rgba::from(day.grade(bed, Role::Soil)),
                 Rgba::from(day.grade(ground, Role::Ground)),
             );
-            [(bed.r, ground.r), (bed.g, ground.g), (bed.b, ground.b)].map(|(b, g)| g + (b - g) * 0.65)
+            [(bed.r, ground.r), (bed.g, ground.g), (bed.b, ground.b)]
+                .map(|(b, g)| g + (b - g) * 0.65)
         };
         let light = (hsla(0.62, 0.12, 0.87, 1.), hsla(0.62, 0.05, 0.99, 1.));
         let dark = (hsla(0.62, 0.12, 0.26, 1.), hsla(0.62, 0.12, 0.16, 1.));
@@ -404,7 +422,10 @@ mod tests {
         // magenta and pink; night stays in the blues.
         let golden = Daylight::at(18 * 60, 100).tones;
         let [shade, mid, light] = golden.map(hue);
-        assert!(shade < mid && mid < light && light < 70., "{shade} {mid} {light}");
+        assert!(
+            shade < mid && mid < light && light < 70.,
+            "{shade} {mid} {light}"
+        );
         assert!(shade < 15. || shade > 345.);
         let dusk = Daylight::at(20 * 60, 100).tones;
         assert!((230. ..260.).contains(&hue(dusk[0])), "indigo shade");
@@ -427,10 +448,17 @@ mod tests {
             v
         };
         for minutes in 0..1440u16 {
-            let (a, b, c) = (sample(at(minutes)), sample(at(minutes + 1)), sample(at(minutes + 2)));
+            let (a, b, c) = (
+                sample(at(minutes)),
+                sample(at(minutes + 1)),
+                sample(at(minutes + 2)),
+            );
             for i in 0..a.len() {
                 assert!((b[i] - a[i]).abs() < 0.02, "{minutes} step {i}");
-                assert!(((c[i] - b[i]) - (b[i] - a[i])).abs() < 0.001, "{minutes} bend {i}");
+                assert!(
+                    ((c[i] - b[i]) - (b[i] - a[i])).abs() < 0.001,
+                    "{minutes} bend {i}"
+                );
             }
         }
     }
@@ -447,7 +475,8 @@ mod tests {
             (hsla(0.62, 0.12, 0.16, 1.), Role::Ground),
         ];
         for (color, role) in marks {
-            let rgb = |minutes: u16| Rgba::from(Daylight::at(minutes % 1440, 100).grade(color, role));
+            let rgb =
+                |minutes: u16| Rgba::from(Daylight::at(minutes % 1440, 100).grade(color, role));
             for minutes in 0..1440u16 {
                 let (a, b) = (rgb(minutes), rgb(minutes + 1));
                 for (x, y) in [(a.r, b.r), (a.g, b.g), (a.b, b.b)] {
