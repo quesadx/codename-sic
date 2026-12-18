@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 15 is the
+Append-only record of measured performance work, the newest runs first (Run 16 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,37 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 16 - 2026-12-17 (task M37-009): the redrawn flowers cost 6% of a frame
+
+Same harness, profile and clock as Run 15 (5,000 notes in 100 folders, two links each, 60 idle
+and 60 pan frames, test profile, golden hour so daylight is on). A flower is now a tapered stem,
+pointed leaves and a head of three tones (petals, a lit copy, an eye): about 36 to 44 corners
+where the old star had 10 to 24 and a stroked curve.
+
+| Measure | M37-007 (Run 15) | first cut | final |
+|---|---:|---:|---:|
+| Garden idle frame | 14.36, 14.32 ms | 15.14 to 15.82 ms (6 runs) | 15.15 to 15.28 ms (4 runs) |
+| Home frame (shell baseline) | 9.73, 9.68 ms | 9.34 to 10.08 ms | 9.62 to 9.74 ms |
+
+The Garden's own share (idle minus Home) went from 4.63 ms to about 5.5 ms; a whole frame is
+6% longer. The host drifts by 0.3 ms between runs (the Home baseline moved from 9.3 to 10.1), so
+only the shape of this is firm.
+
+Where it goes (taken out again; three runs each, final code): no head painted at all, 13.9 ms,
+so heads are now 1.3 ms of the frame (0.77 ms in Run 15); no lit copy, 14.87 ms, so the lit
+copy is 0.33 ms of that; the rest of the Garden is 4.0 ms against 3.9 ms. Cost follows
+vertices again.
+
+Applied: head corners come from per-kind tables built once (no trigonometry per head per frame,
+-0.1 ms); stems and the shaded leaves share one path, so an age bucket paints two paths, not
+three (a frame paints at most 109 plant paths, pinned by a test); a rose's lit rosette has
+10 corners and a star's lit petals are one fan; a head under 5.4 px sheds its lit copy and
+one under 3.2 px is a plain diamond, so the zoomed-out garden, where most plants are on
+screen, pays little.
+
+Not measured: a release build on a real GPU. The harness's frame is mostly the shell (Home is
+9.7 ms of 15.2); the change is a debug-profile cost on a 5,000-note stress vault.
 
 ## Run 15 - 2026-12-17 (task M37-007): the Garden's new light, pines and plant kinds cost 1.3% of a frame
 
