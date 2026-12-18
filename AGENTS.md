@@ -92,10 +92,12 @@ CI runs the same check on Ubuntu only (macOS and Windows are off for now). Keep 
 
 UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are
 blocked. Run the app under a private nested Xephyr display, one per session, so parallel
-agents never share window focus or screenshots; the recipe is in
-[README.md](README.md#ui-testing). If it will not start after a couple of tries, do not
-block: keep polishing with tests and logs and record the skipped UI evidence. Wayland
-runs are verified by process liveness and logs. Details: `docs/archive/spikes/gpui-smoke.md`.
+agents never share window focus or screenshots: `scripts/ui.sh up`, `key`, `shot`, `down`
+(see [README.md](README.md#ui-testing)). A change that alters a README screenshot reruns
+`scripts/screenshots.sh` and commits the new PNGs. If it will not start after a couple of
+tries, do not block: keep polishing with tests and logs and record the skipped UI
+evidence. Wayland runs are verified by process liveness and logs. Details:
+`docs/archive/spikes/gpui-smoke.md`.
 
 ## Task workflow (every session)
 

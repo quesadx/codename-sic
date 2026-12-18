@@ -5,6 +5,13 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 15 - 2026-12-17 (task M54-001): re-measured for 0.1.3-preview
+
+No memory change. `scripts/perf.sh` (the Run 14 method) gives `RssAnon` 9.8 MB (9,792 to 9,856 KiB over
+5 runs), `RssFile` 73.1 MB, 21 threads, for both the Run 14 commit and `HEAD`: the README's "about
+10 MB" is this number. Shells that export `VK_ICD_FILENAMES` read 10.7 MB, because the Vulkan loader
+then opens every driver (the pin in D-0066 is skipped); see PERFORMANCE.md Run 20.
+
 ## Run 14 - 2026-12-17 (task M53-001): single-digit idle memory
 
 Host as Run 2 (Ryzen 5 7530U, RADV, Linux 7.3.6). Private headless sway 1280x720, real GPU,

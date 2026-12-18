@@ -38,8 +38,8 @@
 
 - **GPU-accelerated.** The whole interface is drawn on the GPU through Vulkan by GPUI. No
   Electron, no browser engine.
-- **Light.** Idles at **9.8 MB** of private memory and under 0.1% CPU, with 6 wake-ups a second.
-- **Fast.** The first frame is on screen **58 ms** after launch. Every change is measured
+- **Light.** Idles at about **10 MB** of private memory and under 0.1% CPU, with 6 wake-ups a second.
+- **Fast.** The first frame is on screen **60 ms** after launch. Every change is measured
   against these numbers before it ships ([Performance](#performance)).
 - **Files first.** Notes are plain `.md`, events are `.ics`, drawings are `.svg`. The SQLite
   index is disposable and your vault is never locked in.
@@ -114,24 +114,66 @@ for a vault on first start, then remembers it.
 
 ## Performance
 
-Idle, 5-note vault, fat-LTO release build, Linux on an AMD GPU (Vulkan), warm shader cache:
+Speed and memory are the first feature, not a later pass. Every number below is measured on
+the release build by [`scripts/perf.sh`](scripts/perf.sh) (idle, 5-note vault, fat-LTO build,
+private headless Wayland session on an AMD GPU with Vulkan, warm shader cache, median of 5 runs):
 
-| | Before | Now |
+| | First build measured | Now |
 |---|---:|---:|
-| Launch to first frame | 137 ms | **58 ms** (-58%) |
-| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB** (-42%) |
+| Launch to first frame | 137 ms | **60 ms** (-56%) |
+| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB**, about 10 MB (-42%) |
 | Total resident, private plus file-backed | about 95 MB | **about 83 MB** |
-| CPU to start (first 6 s) | 190-240 ms | **90 ms** |
+| CPU to start (first 6 s) | 190-240 ms | **80 ms** |
 | CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
 
-Big notes stay quick: a 1 MB note repaints in 7.7 ms and a keystroke in it takes 35 ms; an
-ordinary 20 KB note repaints in under 1 ms.
+Big notes and big vaults stay quick (release, steady frame and one typed character):
 
-It is light because it does less: one GPU instance, only the installed GPU's Vulkan driver,
-shaders compiled at build time, a fixed-address binary and four background threads. A cold
-shader cache makes the first launch slower (about 120 ms). Other GPUs and operating systems
-are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
+| Note | Repaint | Keystroke |
+|---:|---:|---:|
+| 20 KB | 1.0 ms | 1.6 ms |
+| 200 KB | 1.8 ms | 7.0 ms |
+| 1 MB | 7.2 ms | 33 ms |
+
+The Garden lays out 5,000 notes in 35 ms (it was 543 ms), off the UI thread, and a zoom step
+costs 0.6 ms. A cold shader cache makes the first launch slower (about 120 ms). Other GPUs and
+operating systems are not measured yet. Method and history: [PERFORMANCE.md](docs/PERFORMANCE.md),
 [RAM.md](docs/RAM.md).
+
+### How it got this fast
+
+Most of it is deleting work, not adding cleverness. The tricks, each recorded with its
+measurement and a decision record:
+
+- **One GPU instance, one driver.** The app used to build a throwaway Vulkan instance just
+  to count adapters, and the loader opened all 13 installed drivers to list devices. Now it
+  builds one instance and pins the loader to the installed GPU's driver: 137 to 77 ms
+  ([D-0066](docs/decisions/0066-faster-gpu-start.md)).
+- **Shaders compiled at build time.** One shader module instead of two, translated to SPIR-V
+  by `build.rs`, so start-up no longer parses and validates 58 KB of WGSL: 77 to 65 ms
+  ([D-0067](docs/decisions/0067-precompiled-shaders.md)).
+- **A fixed-address binary.** A position-independent executable is patched by the loader at
+  every start, and each patched page becomes private memory. Linking at a fixed address made
+  those pages clean file pages: -3.4 MB of private memory
+  ([D-0070](docs/decisions/0070-fixed-address-executable.md)).
+- **Fewer threads, one allocator arena.** At most four background workers instead of one per
+  CPU (about 41 KB each), a single glibc malloc arena and two-chunk tcache bins
+  ([D-0071](docs/decisions/0071-cap-background-workers.md),
+  [D-0056](docs/decisions/0056-one-malloc-arena.md)).
+- **Nothing polls.** The vault watcher wakes the UI through a channel instead of a 250 ms
+  poll, and the debouncer ticks at its timeout: idle wake-ups fell from 32 to 6 a second.
+- **A small GPU footprint.** 4 MB memory blocks, smaller texture atlases and one Vulkan
+  command buffer per batch took about 4 MB off idle GPU memory
+  ([D-0069](docs/decisions/0069-smaller-gpu-blocks.md),
+  [D-0057](docs/decisions/0057-vendored-wgpu-hal.md)).
+- **Notes shape once.** An open tab keeps no second copy of its text, and text shaping is
+  reused across frames, so a caret blink or a scroll stops re-laying-out the whole note
+  (a 1 MB note's frame went from 31 to 7 ms). Scans that cannot match are skipped.
+- **The Garden thinks off-thread.** Placement skips cells no bed can use, the world is laid
+  out in the background, and a zoom step reuses the layout instead of recomputing it.
+- **Measure first.** Each change above started as a profile (`perf`, `heaptrack`,
+  `callgrind`), not a guess, and a rejected idea is logged with its number too.
+
+To reproduce the table: `cargo build --release -p app-ui && scripts/perf.sh` (needs `sway`).
 
 ## Coming soon: ksic in your browser
 
@@ -264,29 +306,39 @@ logged. Without Nix: `scripts/build-web.sh` then `scripts/dev-serve.py`.
 ### UI testing
 
 <details>
-<summary>Nested Xephyr recipe for agents</summary>
+<summary>Driving the app and taking screenshots (agents and the README)</summary>
 
-Agents run the app under Xephyr, a nested X server on a private display, so parallel
-sessions never fight over window focus, input or screenshots. Start one per shell and
-point the app and every X11 tool at it:
+`scripts/ui.sh` runs the real app on its own nested Xephyr display, so parallel sessions
+never fight over focus, input or screenshots (the GNOME session blocks them on the real
+display). It builds the app, opens a scratch copy of `examples/vault`, and needs nothing
+but Nix:
 
 ```sh
-export DISPLAY=:$(( 100 + $$ % 100 ))   # private display, derived from this shell
-DISPLAY=:0 nix shell nixpkgs#xorg-server -c Xephyr "$DISPLAY" -screen 1440x900 -ac -noreset &
-env -u WAYLAND_DISPLAY nix develop -c cargo run -p app-ui -- /tmp/opencode/vault &
-WID=$(xdotool search --sync --name 'ksic$')   # title: <tab> - <vault> - ksic
-xdotool windowfocus --sync "$WID"       # Xephyr has no window manager
-xdotool mousemove 900 700 click 1     # focus, then type without --window
-xdotool key ctrl+p
-nix shell nixpkgs#imagemagick -c import -window "$WID" /tmp/opencode/ksic.png
+scripts/ui.sh up                 # build, start Xephyr + app (about 2 s once built)
+scripts/ui.sh key ctrl+shift+p   # press keys, then wait for the screen to settle
+scripts/ui.sh type "garden"
+scripts/ui.sh shot garden.png    # a 1920x1080 PNG; the path is printed
+scripts/ui.sh down
 ```
 
-Xephyr nests inside the host's XWayland (`DISPLAY=:0`), so `xdotool` and ImageMagick
-work even though the GNOME session blocks screenshots and key injection on the real
-display. Kill the app and its Xephyr when the test is done. Running `cargo run -p
-app-ui` on the host display is only for a human watching the real desktop. If Xephyr
-still will not start after a couple of tries, do not block: keep polishing with tests
-and logs, and record that UI evidence was skipped.
+`click`, `drag`, `scroll`, `status` and `log` exist too, and `batch` runs one command per
+stdin line. Run `scripts/ui.sh` with no arguments for the options (`UI_SIZE`, `UI_ZOOM`,
+`UI_PROFILE`, `UI_SESSION`). If Xephyr will not start after a couple of tries, do not
+block: keep polishing with tests and logs, and record that UI evidence was skipped.
+
+**Refreshing the README screenshots** is one command, about 40 seconds:
+
+```sh
+scripts/screenshots.sh           # every shot in docs/screenshots/, 1920x1080
+scripts/screenshots.sh garden    # only some scenes: home math calendar drawing garden
+```
+
+Each scene starts a fresh app on a scratch copy of the example vault with a fixed tab
+strip, zoom and Garden hour, so two runs give the same pictures. Files are replaced only
+after every scene worked, and a step that did nothing (a shot identical to the previous
+one) fails the run. Look at the result before committing. `web.png` is a browser capture
+and is not part of it. When the UI changes, the places to touch are the scenes and the
+`CLICK_*` constants at the top of the script.
 
 </details>
 

@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 19 is the
+Append-only record of measured performance work, the newest runs first (Run 20 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,49 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 20 - 2026-12-17 (task M54-001): the release re-measured, and one harness trap
+
+Release 0.1.3-preview. `scripts/perf.sh` now holds the Run 14 method (private headless sway, real
+GPU, fat LTO, welcome guide dismissed, 5-note vault, `MALLOC_ARENA_MAX=1`; `RssAnon`, threads and
+`RssFile` read 9 s after launch, wake-ups counted over the next 20 s, start is exec to the
+`first shell render` log line). A/B of the Run 14 commit (`ecd2f59`) against `HEAD`, both built
+with `cargo build --release -p app-ui`, 5 runs each, medians:
+
+| Idle, 5-note vault | `ecd2f59` | `HEAD` |
+|---|---:|---:|
+| Launch to first frame | 60 ms (58-73) | 60 ms (59-93) |
+| `RssAnon` | 9.8 MB | 9.8 MB |
+| `RssFile` | 73.5 MB | 73.1 MB |
+| Total resident | 83.3 MB | 82.9 MB |
+| Threads | 21 | 21 |
+| CPU, first 6 s | 80 ms | 80 ms |
+| Idle wake-ups | 6 /s | 6 /s |
+| Stripped binary | 57.0 MB | 57.1 MB |
+
+No regression across the Garden work (M37-007 to M37-014). The first run of a batch is sometimes 15 to 30 ms slow (a cold file cache), hence medians.
+
+**The trap.** The first pass of this run read 79-83 ms and 10.7-10.9 MB, 20 ms and 0.9 MB worse than
+the table above, with the same binary. The shell had `VK_ICD_FILENAMES` exported (NixOS shells set
+it to every installed driver), which skips the app's one-vendor Vulkan pin (D-0066), so the loader
+opens all 13 drivers again. The harness now runs the app with `env -u VK_ICD_FILENAMES -u DISPLAY`.
+M53-001's log already recorded this; it is now in the script instead of in a log. A user whose
+environment sets that variable gets the slower start, nothing else changes.
+
+Large notes, release with LTO off and 16 codegen units (the Run 12 and 13 probes, one invocation):
+
+| Note | Steady frame | Keystroke | Load + editor | First frame |
+|---:|---:|---:|---:|---:|
+| 2 KB | 0.94 ms | 1.02 ms | 2.9 ms | 0.97 ms |
+| 20 KB | 1.02 ms | 1.58 ms | 4.0 ms | 1.5 ms |
+| 200 KB | 1.81 ms | 6.96 ms | 14.8 ms | 8.2 ms |
+| 1 MB | 7.17 ms | 32.95 ms | 61.9 ms | 38.7 ms |
+
+Run 12 and 13 recorded 7.7 ms and 35 ms at 1 MB; the difference is within the run-to-run spread, not
+a change. The Garden figures (5,000 notes: layout 35 ms, zoom step 0.6 ms) are Run 18 and 19's and
+were not re-measured: the Garden code has only had a paint-order fix since.
+
+README Performance table and the release note use these numbers.
 
 ## Run 19 - 2026-12-17 (task M37-014): the placement rewrite costs nothing
 

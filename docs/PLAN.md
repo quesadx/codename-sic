@@ -63,6 +63,8 @@ keystroke 47 -> 35 ms (200 KB 9.9 -> 7.9 ms) and replays every provider in that 
 **M53-001 is done** (D-0070 and D-0071 accepted): idle `RssAnon` 13.2 -> 9.8 MB, idle wake-ups
 32.6 -> 6.0 a second, first render 63 -> 58 ms (RAM.md and PERFORMANCE.md Run 14).
 
+**0.1.3-preview ([M54-001](tasks/M54-001-release-0.1.3.md))** re-measured the release (60 ms to first frame, 9.8 MB idle, 6 wake-ups a second, unchanged from M53-001), regenerates the README screenshots with `scripts/screenshots.sh` and the Performance table with `scripts/perf.sh`.
+
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
 whose events link to notes, and the Garden; the branch waits for the user's review.
