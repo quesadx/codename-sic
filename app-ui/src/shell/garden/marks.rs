@@ -485,8 +485,8 @@ impl Plants {
         let (long, broad, rise) = kind.leaf();
         for leaf in 0..leaf_count {
             let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
-            // Follow the stem's curve so leaves sit on it, not beside it.
-            let attach = (x + lean * (0.8 * t * (1. - t) + t * t), base - height * t);
+            // Follow the stem's bent curve so leaves sit on it, not beside it.
+            let attach = flowers::stem_point((x, base), top, lean, bend, t);
             // Alternating sides up the stem; the left ones catch the light.
             let side = if leaf % 2 == 0 { 1. } else { -1. };
             // Leaves alternate sides, so one may reach past the next attachment.

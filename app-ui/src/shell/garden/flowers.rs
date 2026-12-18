@@ -312,23 +312,35 @@ fn corners(
     path.close();
 }
 
+/// The point `t` of the way up a stem (0 at the foot, 1 at the tip): its lean's curve and
+/// the wind's bend. Leaves hang from this same point, so they move with the stem.
+pub(super) fn stem_point(
+    (x, base): (f32, f32),
+    top: f32,
+    lean: f32,
+    bend: (f32, f32),
+    t: f32,
+) -> (f32, f32) {
+    (
+        x + lean * (0.8 * t * (1. - t) + t * t) + bend.0 * t * t,
+        base + (top - base) * t + bend.1 * t * t,
+    )
+}
+
 /// The six corners of a tapered stem: the old lean's curve sampled at its foot, middle and
 /// tip, each as wide as `half_base` to `half_tip` allows. Up the left side, down the right.
 /// `bend` is the wind's push on the tip, sideways and down; it grows with the square of the
 /// way up, so the foot stays rooted and the tip moves most.
 pub(super) fn stem_corners(
-    (x, base): (f32, f32),
+    foot: (f32, f32),
     top: f32,
     lean: f32,
     bend: (f32, f32),
     (half_base, half_tip): (f32, f32),
 ) -> [(f32, f32); 6] {
     let at = |t: f32| {
-        (
-            x + lean * (0.8 * t * (1. - t) + t * t) + bend.0 * t * t,
-            base + (top - base) * t + bend.1 * t * t,
-            half_base + (half_tip - half_base) * t,
-        )
+        let (x, y) = stem_point(foot, top, lean, bend, t);
+        (x, y, half_base + (half_tip - half_base) * t)
     };
     let [a, b, c] = [at(0.), at(0.5), at(1.)];
     [
@@ -511,6 +523,14 @@ mod tests {
         assert!(tip.1 > 0., "and the tip sinks as it bends");
         assert_eq!(moved(3), tip);
         assert_eq!(moved(5), (0., 0.));
+    }
+
+    #[test]
+    fn a_leaf_hangs_on_the_bent_stem_not_the_straight_one() {
+        let (foot, bend) = ((50., 100.), (10., 2.));
+        // The tip of the bent stem is where the whole bend and lean put it.
+        assert_eq!(stem_point(foot, 60., 8., bend, 1.), (68., 62.));
+        assert_eq!(stem_point(foot, 60., 8., bend, 0.), (50., 100.));
     }
 
     #[test]
