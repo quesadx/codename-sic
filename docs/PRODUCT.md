@@ -79,7 +79,8 @@ captured under X11.
   files. Read-only; no text selection/search or password prompt yet.
 - **Garden:** the vault as a garden: each note grows a plant in its folder's bed (a
   rose, a lily or a sunflower, by its name), links are leaves and edits are colour, with
-  a time-of-day light (`garden_time`).
+  a time-of-day light (`garden_time`) and a wind that follows the date (still days,
+  windy days; View > Garden wind turns it off).
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
   folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events, and a note can reference an event
   from the right-click menu (`Insert event reference`).

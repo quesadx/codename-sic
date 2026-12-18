@@ -278,7 +278,8 @@ so zoom scales the whole app.
   the world's own plant, tree and bed pieces, graded by the same hour, so it is the mark
   itself and never a swatch that could drift. The card is 16rem wide, folds to the bar
   alone, scrolls its rows in a short window, and presses on it never reach the world.
-  It lists no keys: shortcuts stay in tooltips and the keymap. The garden uses only theme colours;
+  Under the rows one muted 24px line names the wind (`Wind - Windy`). It lists no keys:
+  shortcuts stay in tooltips and the keymap. The garden uses only theme colours;
   slab lines are 1px.
 - Garden daylight: the world takes the time of day (M37-006, repainted by M37-007). Each
   hour is a light filter of three tones (shade, mid, light). A mark takes the tone that
@@ -308,6 +309,23 @@ so zoom scales the whole app.
   and `garden_daylight` (0 to 100, 0 off); the command `Cycle time of day` steps the
   preset. `auto` repaints once a minute while the Garden is in front; a pinned time
   never ticks. The first-run welcome preview stays in plain daylight.
+- Garden wind (M37-010): the world has weather, and it carries no data. The wind is a pure
+  function of the local date and the time of day, so the same moment has the same wind in
+  every window and on every launch. A day's character is a hash of its date, squared: most
+  days are light, about one in four is windy and one in six is nearly still. Through the day
+  it follows an afternoon peak (0.4 of its strength at 3:00, all of it at 15:00) and a drift
+  of its own every three hours, eased between those knots and joined to the next day's, so
+  it never steps at midnight. Over that level three gust waves (2.9, 4.7 and 7.3 seconds)
+  cross the world along the day's heading at 8 rem a second, so a bed sways in waves, and
+  each flower flutters round its lean (every 1.6 seconds) a little out of step with its
+  neighbours. A stem bends with the square of the way up: its tip moves by at most 0.3 of
+  the plant's height and sinks as the stem arcs, and its leaves and head ride it. Trees lean
+  a fifth of their radius with the gusts and do not flutter, a pine's higher tiers more;
+  grass tufts lean with their bed. Hover and click keep a plant's rest position. A still
+  day, View > Garden wind switched off (saved in the layout file; the command `Toggle garden
+  wind`) and reduced motion all draw the world exactly as before. The welcome preview and
+  the Legend's pictures stand in dead air; the Legend's last line names the wind now
+  (`Still`, `Light`, `Breezy`, `Windy`, or `Off`).
 - Every view header (the Calendar's) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the
@@ -454,6 +472,12 @@ when the platform asks for reduced motion.
 - **Instant.** Selecting a tab, dialogs (`DialogEntrance::None`), the anchored `[[` completion
   list, the find bar, docked export/help popovers and every overlay dismissal appear
   and disappear at once, so the editor answers the next keystroke, not the last click.
+- **Ambient.** The Garden's wind is the one figure with no end. While the Garden is
+  rendered in a window someone is using and the day's wind moves, each render asks for one
+  more repaint 50 ms later (20 frames a second on a timer, not the display's rate: a slow
+  sway reads as smooth at that pace and every frame is a whole window). A still day, an
+  inactive window, another tab, View > Garden wind off and reduced motion ask for nothing,
+  so the loop ends by itself and a quiet app keeps its few wake-ups a second.
 - **Glides.** Mouse-wheel line steps are taken back from GPUI and replayed over 150 ms
   ease-out, and steps add up; touchpad pixel scrolling passes through. The Garden's pan
   eases after its target on the same figure (95% of the gap in 150 ms), and a tree drag

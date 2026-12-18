@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 16 is the
+Append-only record of measured performance work, the newest runs first (Run 17 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,40 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 17 - 2026-12-17 (task M37-010): the wind adds nothing to a frame and a windy day repaints twenty a second
+
+Same harness as Runs 15 and 16 plus a fourth measure: the same idle frame with a steady wind of
+0.6 blowing (`TestWind`), so every visible stem, tree and tuft sways. Test profile, 5,000 notes,
+host without the Xephyr app running.
+
+| Measure | idle (dead air) | windy (0.6) |
+|---|---:|---:|
+| Garden frame | 15.22 to 15.67 ms (4 runs) | 15.25 to 15.41 ms |
+| Home frame (shell baseline) | 9.70 to 9.92 ms | same run |
+
+No measurable difference: a plant's sway is four sines and a few multiplications, against
+hundreds of vertices painted. (An earlier set of runs read 17 ms both ways while the Xephyr app
+sat on a windy day in the background: the host, not the code.)
+
+What does cost is the loop. A windy day repaints the window 20 times a second, and a frame is
+the whole shell (9.7 of the 15.2 ms above is the Home baseline). Measured on the real app,
+a debug build under a private Xephyr with a software Vulkan device (so the GPU work runs on the
+CPU too, a pessimistic setup), `utime + stime` over 6 s:
+
+| Garden state | CPU |
+|---|---:|
+| a still day, window active | 1% of a core |
+| a windy day, loop at 30 frames a second (first cut) | 142% |
+| a windy day, loop at 20 frames a second (shipped) | 113% |
+
+The loop is capped by a timer (50 ms), runs only while the Garden is rendered in an active window
+and the wind moves, and ends by itself otherwise; a still day, another tab, an inactive window,
+reduced motion and View > Garden wind off add nothing. The real fix, the Garden as its own cached
+view so a wind frame repaints the canvas and not the shell, is filed as
+[M37-011](tasks/M37-011-garden-canvas-view.md).
+
+Not measured: a release build on a real GPU, where a frame is a fraction of this one.
 
 ## Run 16 - 2026-12-17 (task M37-009): the redrawn flowers cost 6% of a frame
 
