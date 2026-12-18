@@ -30,4 +30,8 @@ jobs:
           awk 'NR>1 && /^# /{exit} {print}' docs/RELEASE.md > /tmp/notes.md
           gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --prerelease --title "$GITHUB_REF_NAME" --notes-file /tmp/notes.md
-          gh release upload "$GITHUB_REF_NAME" ksic-x86_64.flatpak --repo "$GITHUB_REPOSITORY" --clobber
+          # Versioned name so each download keeps its own file: tag v0.1.2-preview -> ksic-preview-0.1.2-x86_64.flatpak
+          version="${GITHUB_REF_NAME#v}"
+          version="${version%-preview}"
+          mv ksic-x86_64.flatpak "ksic-preview-${version}-x86_64.flatpak"
+          gh release upload "$GITHUB_REF_NAME" "ksic-preview-${version}-x86_64.flatpak" --repo "$GITHUB_REPOSITORY" --clobber

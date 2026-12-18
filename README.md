@@ -89,11 +89,11 @@ nix run --impure github:nix-community/nixGL -- nix run github:quesadx/ksic
 
 ### Flatpak
 
-No Nix needed. Download `ksic-x86_64.flatpak` from the
+No Nix needed. Download `ksic-preview-<version>-x86_64.flatpak` from the
 [latest release](https://github.com/quesadx/ksic/releases), then:
 
 ```sh
-flatpak install --user ./ksic-x86_64.flatpak
+flatpak install --user ./ksic-preview-<version>-x86_64.flatpak
 flatpak run io.github.quesadx.ksic
 ```
 

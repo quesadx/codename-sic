@@ -10,8 +10,8 @@
 ## Install
 
 - **Nix:** `nix run github:quesadx/ksic`, or `nix run github:quesadx/ksic#gl` off NixOS.
-- **No Nix:** download `ksic-x86_64.flatpak` below, then
-  `flatpak install --user ./ksic-x86_64.flatpak`.
+- **No Nix:** download `ksic-preview-0.1.2-x86_64.flatpak` below, then
+  `flatpak install --user ./ksic-preview-0.1.2-x86_64.flatpak`.
 
 Still a raw preview: back up your vault. Not included: sync, an updater.
 
