@@ -130,10 +130,8 @@ impl Shell {
                     }),
             )
             .when(self.vault.is_some(), |bar| {
-                // A quiet field, not bare text: the bar's one navigation
-                // control should read as a control before it is hovered.
+                // No fill at rest, like the menu labels: the tint appears on hover only.
                 let jump = ButtonCustomVariant::new(cx)
-                    .color(border)
                     .foreground(cx.theme().foreground)
                     .hover(cx.theme().list_hover)
                     .active(cx.theme().list_active);

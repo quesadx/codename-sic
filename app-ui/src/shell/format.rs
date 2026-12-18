@@ -440,6 +440,34 @@ pub(super) fn divider(cx: &App) -> impl IntoElement {
         .bg(cx.theme().border)
 }
 
+/// The logo's raised edge, lit from above: a 1px ring all round in the side tone,
+/// a light top edge and a dark bottom edge. Each is a one-sided border on the
+/// same rounded box, so it tapers round the corners (the bottom reads as a soft
+/// shadow) instead of ending in a stub. It overlays the control's own border,
+/// so heights stay on the 4px rhythm.
+fn bevel_edge(theme: &gpui_kit::component::Theme) -> impl IntoElement {
+    let radius = px(scale::BUTTON_RADIUS_PX);
+    let (light, side, dark) = crate::theme::bevel(theme);
+    let layer = move || div().absolute().inset_0().rounded(radius);
+    div()
+        .absolute()
+        .inset_0()
+        .child(layer().border_1().border_color(side))
+        .child(layer().border_t_1().border_color(light))
+        .child(layer().border_b_1().border_color(dark))
+}
+
+/// A filled (`primary` or `danger`) button with the raised edge and
+/// `BUTTON_RADIUS_PX` corners. A disabled button stays flat.
+pub(crate) fn raised(button: Button, disabled: bool, cx: &App) -> AnyElement {
+    div()
+        .relative()
+        .flex_none()
+        .child(button.rounded(px(scale::BUTTON_RADIUS_PX)))
+        .when(!disabled, |wrap| wrap.child(bevel_edge(cx.theme())))
+        .into_any_element()
+}
+
 pub(super) fn text_button(
     id: &'static str,
     label: &'static str,
@@ -473,8 +501,11 @@ fn text_button_sized(
     let active_background = theme.list_active;
     let foreground = theme.foreground;
     let hover = theme.list_hover;
+    let edge = bevel_edge(theme);
+    let radius = px(scale::BUTTON_RADIUS_PX);
     div()
         .id(id)
+        .relative()
         .role(Role::Button)
         .test_support()
         .aria_label(label)
@@ -487,7 +518,11 @@ fn text_button_sized(
         .cursor_pointer()
         .text_sm()
         .when(active, move |button| {
-            button.bg(active_background).text_color(foreground)
+            button
+                .bg(active_background)
+                .text_color(foreground)
+                .rounded(radius)
+                .child(edge)
         })
         // A selected toggle keeps its fill under the pointer, as the kit's
         // selected buttons and the list rows do.

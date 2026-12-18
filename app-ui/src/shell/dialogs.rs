@@ -79,7 +79,7 @@ impl Shell {
         let save = shell.clone();
         let confirm = shell.clone();
         let closed = shell.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let cancel = cancel.clone();
             let discard = discard.clone();
             let save = save.clone();
@@ -110,7 +110,7 @@ impl Shell {
                         .child(question),
                 )
                 .footer(dialog_footer(
-                    Some(
+                    Some(format::raised(
                         Button::new(format!("{prefix}-discard"))
                             .label("Discard")
                             .danger()
@@ -124,9 +124,10 @@ impl Shell {
                                         cx,
                                     );
                                 });
-                            })
-                            .into_any_element(),
-                    ),
+                            }),
+                        false,
+                        cx,
+                    )),
                     Button::new(format!("{prefix}-cancel"))
                         .label("Cancel")
                         .ghost()
@@ -136,7 +137,7 @@ impl Shell {
                                 shell.resolve_unsaved(prompt, UnsavedChoice::Cancel, window, cx);
                             });
                         }),
-                    Some(
+                    Some(format::raised(
                         Button::new(format!("{prefix}-save"))
                             .label("Save")
                             .primary()
@@ -145,9 +146,10 @@ impl Shell {
                                 let _ = save.update(cx, |shell, cx| {
                                     shell.resolve_unsaved(prompt, UnsavedChoice::Save, window, cx);
                                 });
-                            })
-                            .into_any_element(),
-                    ),
+                            }),
+                        false,
+                        cx,
+                    )),
                 ))
                 .on_close(move |_, window, cx| {
                     // Escape and the backdrop cancel. A Save/Discard button takes the
@@ -239,7 +241,7 @@ impl Shell {
         let body = "Every occurrence goes to the vault trash. To drop one day, use Skip this one.";
         let (name, uid) = (name.to_owned(), uid.to_owned());
         let shell = cx.entity().downgrade();
-        window.open_dialog(cx, move |dialog, _, _| {
+        window.open_dialog(cx, move |dialog, _, cx| {
             let shell = shell.clone();
             let (name, uid) = (name.clone(), uid.clone());
             dialog
@@ -258,7 +260,7 @@ impl Shell {
                         .child(body),
                 )
                 .footer(dialog_footer(
-                    Some(
+                    Some(format::raised(
                         Button::new("delete-series-confirm")
                             .label("Delete")
                             .danger()
@@ -267,9 +269,10 @@ impl Shell {
                                 let _ = shell.update(cx, |shell, cx| {
                                     shell.delete_calendar_item(&name, &uid, window, cx);
                                 });
-                            })
-                            .into_any_element(),
-                    ),
+                            }),
+                        false,
+                        cx,
+                    )),
                     Button::new("delete-series-cancel")
                         .label("Cancel")
                         .ghost()

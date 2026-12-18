@@ -2792,7 +2792,7 @@ impl Shell {
                                 this.export_drawing_copy(cx);
                             })),
                     )
-                    .child(
+                    .child(format::raised(
                         Button::new("export-save")
                             .primary()
                             .small()
@@ -2800,7 +2800,9 @@ impl Shell {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.export_drawing_save(cx);
                             })),
-                    )
+                        false,
+                        cx,
+                    ))
                     .into_any_element(),
             ];
             let body = div()

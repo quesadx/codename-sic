@@ -852,13 +852,13 @@ impl Shell {
             );
 
         let destructive = editing.then(|| {
-            Button::new("math-form-delete")
+            let delete = Button::new("math-form-delete")
                 .label("Delete")
                 .danger()
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.delete_math_formula(window, cx);
-                }))
-                .into_any_element()
+                }));
+            format::raised(delete, false, cx)
         });
         let footer = dialog_footer(
             destructive,
@@ -868,7 +868,7 @@ impl Shell {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_math_form(window, cx);
                 })),
-            Some(
+            Some(format::raised(
                 Button::new("math-form-save")
                     .label(if editing { "Save" } else { "Insert" })
                     .primary()
@@ -876,9 +876,10 @@ impl Shell {
                     .tooltip(commit_key)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.commit_math_form(window, cx);
-                    }))
-                    .into_any_element(),
-            ),
+                    })),
+                empty,
+                cx,
+            )),
         );
 
         overlay_enter(

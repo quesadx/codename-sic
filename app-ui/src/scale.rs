@@ -36,6 +36,9 @@ pub(crate) const ISO_DY: f32 = X6;
 // A device hairline is one physical pixel, so it never thickens with zoom.
 pub(crate) const HAIRLINE_PX: f32 = 1.0;
 
+/// The only rounded corner in the app: a raised button's, as the logo's tile.
+pub(crate) const BUTTON_RADIUS_PX: f32 = 3.0;
+
 // Panel and content measures.
 pub(crate) const SIDEBAR: f32 = 15.5;
 pub(crate) const SIDEBAR_MIN: f32 = 10.0;

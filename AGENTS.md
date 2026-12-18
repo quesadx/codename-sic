@@ -155,7 +155,10 @@ rules are binding for every `app-ui` module, component and surface:
 - **Tokens and sizes.** Colours come only from `theme.rs` roles (`cx.theme()`,
   `theme::accent(theme)`); dimensions only from `scale.rs` or the kit's 4px helpers.
   Never add literal colours, off-rhythm sizes, radii, shadows, gradients or blur.
-  Controls and panels are square; only state dots are circles. Recurring measures go
+  Controls and panels are square; only state dots are circles. The one exception is
+  the raised button: `.primary()` and `.danger()` buttons go through
+  `format::raised` (3px corners, a 1px edge lit from above, DESIGN's
+  Buttons row); never hand-roll a rounded or bevelled control. Recurring measures go
   in `scale.rs`, not in a widget.
 - **Reuse the shared kit.** Use `format::{divider, sentence, inline_notice,
   centered_message, centered_hint_message, empty_state, empty_state_hint, sidebar_error,

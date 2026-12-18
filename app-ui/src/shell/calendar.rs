@@ -1203,7 +1203,7 @@ impl Shell {
         // A series deletes every occurrence, so it says so and asks first, as its row does.
         let series = editor.recurring;
         let destructive = editor.source.as_ref().map(|_| {
-            Button::new("calendar-editor-delete")
+            let delete = Button::new("calendar-editor-delete")
                 .label(if series { "Delete series…" } else { "Delete" })
                 .danger()
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1212,9 +1212,10 @@ impl Shell {
                     } else {
                         this.delete_calendar_event(window, cx);
                     }
-                }))
-                .into_any_element()
+                }));
+            format::raised(delete, false, cx)
         });
+        let save_disabled = editor.title.read(cx).value().trim().is_empty();
         let footer = dialog_footer(
             destructive,
             Button::new("calendar-editor-cancel")
@@ -1223,16 +1224,17 @@ impl Shell {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.close_calendar_editor(window, cx);
                 })),
-            Some(
+            Some(format::raised(
                 Button::new("calendar-editor-save")
                     .label("Save")
                     .primary()
-                    .disabled(editor.title.read(cx).value().trim().is_empty())
+                    .disabled(save_disabled)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.save_calendar_event(window, cx);
-                    }))
-                    .into_any_element(),
-            ),
+                    })),
+                save_disabled,
+                cx,
+            )),
         );
 
         overlay_enter(

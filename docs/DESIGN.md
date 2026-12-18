@@ -30,8 +30,8 @@ Implemented in `app-ui/src/theme.rs`; values are the dark theme.
 The dark theme is a layered gray, not near-black: content, sidebar and chrome each
 get their own step so panels read as separate surfaces and hairlines stay visible.
 Light mode mirrors the roles (`#fcfcfd` content, `#f2f2f4` chrome, `#d9dbe0` hairline,
-accent `#2b63d9`). Radius is `0` for every control, `radius_lg` included; shadows are
-off; surfaces stay solid. The View menu's checkable **Dark theme** row switches modes
+accent `#2b63d9`). Radius is `0` for every control and surface, `radius_lg` included;
+shadows are off; surfaces stay solid. The one exception is the raised button (below). The View menu's checkable **Dark theme** row switches modes
 at runtime and writes `theme` back to `settings.json`; the app does not follow the OS
 appearance.
 
@@ -465,7 +465,7 @@ extends it instead of restating it:
 | Sizes | `scale.rs` constants and 4px-rem helpers (`scale::X*`, `ROW`, `BAR`, `ICON`, `ICON_SM`, `MARK`); 1px seams `px(scale::HAIRLINE_PX)` |
 | Seam / group divider | `format::divider(cx)`, full-height in its flex row; never a partial stub |
 | Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active` |
-| Buttons | kit `Button` `.primary()` (one result), `.danger()` (destructive), `.ghost()` (usually `.small()` in bars), `.outline()` (form fields); `format::text_button`/`compact_text_button` for toggle cells |
+| Buttons | kit `Button` `.primary()` (one result), `.danger()` (destructive), `.ghost()` (usually `.small()` in bars), `.outline()` (form fields); `format::text_button`/`compact_text_button` for toggle cells. **Raised edge** (the logo's tile): `.primary()` and `.danger()` go through `format::raised(button, disabled, cx)`, and an active `text_button` cell draws the same: 3px corners (`scale::BUTTON_RADIUS_PX`, the only rounded corner in the app) and a 1px edge lit from above (`theme::bevel`): a light top, slightly darkened sides and a dark bottom that tapers up round the bottom corners like a soft shadow. The edge is overlaid on the button's border so heights stay on the rhythm. The primary fill is near-white in dark mode and near-black in light mode, so there only the contrasting edge shows (the shadow, then the highlight); on danger fills both do. A disabled button is flat. Ghost, outline (fields), inputs, panels and overlays stay square and flat |
 | Dialogs / forms | `dialogs::dialog_footer` + the rules in AGENTS.md; the event and math forms share 32 rem width, popover fill, 1px border, `gap_4`/`p_4`, a fixed error line and `Cancel`/primary footer |
 | Overlays | `motion::overlay_enter` for panel and backdrop, popover fill + 1px border; kit dialogs use `DialogEntrance::None` |
 | Panes / snapped surfaces | `Shell::panel_surface` for width-animated panes; docked panels flush to the pane edge with hairlines only on open sides; widths from `scale.rs` |

@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use crate::shell::format::{file_url, sentence};
+use crate::shell::format::{file_url, raised, sentence};
 use crate::window_chrome;
 use app_runtime::AppPaths;
 use gpui_kit::PathPromptOptions;
@@ -377,7 +377,7 @@ impl Onboarding {
                             this.choose_vault(window, cx);
                         })),
                 )
-                .child(
+                .child(raised(
                     Button::new("onboarding-create-button")
                         .label("Create vault")
                         .primary()
@@ -385,7 +385,9 @@ impl Onboarding {
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.create_vault(window, cx);
                         })),
-                ),
+                    name_empty || parent_missing,
+                    cx,
+                )),
         );
         // A refusal sits under the row that caused it, whichever path failed.
         if let Some(message) = &self.create_message {

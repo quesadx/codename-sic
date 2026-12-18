@@ -150,13 +150,14 @@ impl WelcomeGuide {
         dialog_footer(
             Some(leading.into_any_element()),
             back,
-            Some(
+            Some(super::format::raised(
                 Button::new("welcome-next")
                     .label(if self.last() { "Done" } else { "Next" })
                     .primary()
-                    .on_click(cx.listener(|this, _, window, cx| this.next(window, cx)))
-                    .into_any_element(),
-            ),
+                    .on_click(cx.listener(|this, _, window, cx| this.next(window, cx))),
+                false,
+                cx,
+            )),
         )
         .into_any_element()
     }

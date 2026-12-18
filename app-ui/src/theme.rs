@@ -1,6 +1,6 @@
 //! The application theme: Zed-like editor chrome, one accent.
 //!
-//! Everything is square: the pinned design language is a code editor's, where
+//! Everything is square but the raised buttons: the pinned design language is a code editor's, where
 //! panels are flat fills separated by hairlines and chrome never competes with
 //! the text. Surfaces are solid (no blur, no translucency) and the single
 //! accent is reserved for state: focus, unsaved, today, selection text.
@@ -30,6 +30,21 @@ pub(crate) fn accent(theme: &Theme) -> Hsla {
     } else {
         rgb(ACCENT_LIGHT).into()
     }
+}
+
+/// The raised edge of a filled button, as the logo's tile, lit from above:
+/// `(top, sides, bottom)`. Strong enough to read on the accent and danger fills
+/// in both modes.
+pub(crate) fn bevel(theme: &Theme) -> (Hsla, Hsla, Hsla) {
+    // The sides darken a little rather than lighten: the primary fill is near-white
+    // in dark mode, where a white highlight alone would vanish.
+    let (top, side, bottom) = if theme.is_dark() {
+        (0.35, 0.16, 0.38)
+    } else {
+        (0.45, 0.14, 0.30)
+    };
+    let black = |alpha: f32| rgb(0x000000).opacity(alpha).into();
+    (rgb(0xffffff).opacity(top).into(), black(side), black(bottom))
 }
 
 /// The Live editor's Markdown palette, derived from the active theme.
@@ -92,7 +107,7 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
         theme.mono_font_family = "IBM Plex Sans".into();
         // The shell rescales both sizes for zoom and the editor font setting.
         theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
-        // Sharp corners everywhere; a rounded control would break the world.
+        // Sharp corners everywhere; only `format::raised` buttons round, by hand.
         theme.radius = px(0.);
         theme.radius_lg = px(0.);
         theme.window_radius = px(0.);
