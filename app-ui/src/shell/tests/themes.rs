@@ -82,6 +82,37 @@ fn the_picker_previews_a_row_and_escape_puts_the_saved_theme_back(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn the_highlight_starts_on_the_saved_theme_within_two_frames(cx: &mut TestAppContext) {
+    let (handle, shell, _vault, _config) = themed_shell(cx);
+    cx.update(|cx| crate::theme::apply(cx, &named("nord"), None));
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.open_theme_picker(window, cx));
+        // As the platform's frames go: the callback runs before the first draw (no rows
+        // yet, so it tries again), then the draw builds the list, then it lands.
+        // No timer is waited for, so no clock needs to move.
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+        window.simulate_next_frame(cx);
+        window.render_frame(cx);
+    })
+    .expect("open the picker");
+    let nord = row_index(&shell, "nord", cx);
+    cx.update(|cx| {
+        let state = shell
+            .read(cx)
+            .palette
+            .as_ref()
+            .expect("palette")
+            .state
+            .clone();
+        assert_eq!(state.read(cx).selected_index(), Some(nord));
+        // Landing on the saved row is not a preview of it.
+        assert_eq!(crate::theme::active(cx), named("nord"));
+    });
+}
+
+#[gpui_kit::test]
 fn enter_keeps_the_theme_and_saves_it_for_the_next_launch(cx: &mut TestAppContext) {
     let (handle, shell, _vault, config) = themed_shell(cx);
     cx.update_window(handle, |_, window, cx| {
@@ -253,4 +284,169 @@ fn start_from_this_theme_writes_a_file_that_loads_back_and_never_overwrites(
         loaded.schemes[0].colors,
         scheme::find_bundled("nord").expect("nord").colors
     );
+}
+
+fn median(mut samples: Vec<f64>) -> f64 {
+    samples.sort_by(f64::total_cmp);
+    samples[samples.len() / 2]
+}
+
+/// `cargo test --release -p app-ui --lib theme_picker_cost -- --ignored --nocapture`
+///
+/// What the picker costs in a headless frame: opening it, a steady frame, a typed
+/// filter, one highlight step (preview + frame), and the data work under them.
+#[gpui_kit::test]
+#[ignore = "measurement"]
+fn theme_picker_cost(cx: &mut TestAppContext) {
+    use std::time::Instant;
+    let ms = |from: Instant| from.elapsed().as_secs_f64() * 1000.0;
+
+    // Data work, no window.
+    let t = Instant::now();
+    for _ in 0..200 {
+        std::hint::black_box(scheme::bundled().count());
+    }
+    println!("bundled() all 373, per call: {:.3} ms", ms(t) / 200.0);
+    let t = Instant::now();
+    for _ in 0..200 {
+        std::hint::black_box(scheme::find_bundled("zenburn"));
+    }
+    println!("find_bundled(last id), per call: {:.4} ms", ms(t) / 200.0);
+    let nord = scheme::find_bundled("nord").expect("nord");
+    let t = Instant::now();
+    for _ in 0..2000 {
+        std::hint::black_box(scheme::derive(std::hint::black_box(&nord)));
+    }
+    println!("derive(nord), per call: {:.4} ms", ms(t) / 2000.0);
+    let t = Instant::now();
+    for _ in 0..200 {
+        for s in scheme::bundled() {
+            std::hint::black_box(scheme::derive(&s));
+        }
+    }
+    println!("derive(all 373), per pass: {:.3} ms", ms(t) / 200.0);
+
+    {
+        let (handle, shell, _vault, _config) = themed_shell(cx);
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("frame");
+        let (mut open, mut steady, mut step, mut stepframe) = (vec![], vec![], vec![], vec![]);
+        let mut typed: [Vec<f64>; 4] = Default::default();
+        let mut bare = vec![];
+        let mut open_call = vec![];
+        let mut build = vec![];
+        for _ in 0..15 {
+            let t = Instant::now();
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_theme_picker(window, cx));
+                open_call.push(ms(t));
+                window.render_frame(cx);
+            })
+            .expect("open");
+            open.push(ms(t));
+            let _ = &bare;
+            cx.run_until_parked();
+            cx.update(|cx| {
+                shell.update(cx, |shell, cx| {
+                    let state = shell.palette.as_ref().map(|p| p.state.clone());
+                    if let Some(state) = state {
+                        let t = Instant::now();
+                        for _ in 0..20 {
+                            std::hint::black_box(shell.theme_command(&state, cx));
+                        }
+                        build.push(ms(t) / 20.0);
+                    }
+                })
+            });
+            for _ in 0..3 {
+                cx.update_window(handle, |_, window, cx| {
+                    shell.update(cx, |_, cx| cx.notify());
+                    let t = Instant::now();
+                    window.render_frame(cx);
+                    steady.push(ms(t));
+                })
+                .expect("steady");
+            }
+            for (qi, query) in ["n", "nord", "dark", ""].into_iter().enumerate() {
+                cx.update_window(handle, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        if let Some(p) = &shell.palette {
+                            p.state.update(cx, |s, cx| s.set_query(query, window, cx));
+                        }
+                    });
+                    let t = Instant::now();
+                    window.render_frame(cx);
+                    typed[qi].push(ms(t));
+                })
+                .expect("type");
+            }
+            let rows = ["nord", "dracula", "github", "zenburn", "gruvbox-dark-hard"];
+            for id in rows {
+                let at = row_index(&shell, id, cx);
+                let t = Instant::now();
+                cx.update(|cx| shell.update(cx, |shell, cx| shell.preview_theme(at, cx)));
+                step.push(ms(t));
+                cx.update_window(handle, |_, window, cx| {
+                    let t = Instant::now();
+                    window.render_frame(cx);
+                    stepframe.push(ms(t));
+                })
+                .expect("frame");
+            }
+            cx.update_window(handle, |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.close_palette(window, cx));
+                window.render_frame(cx);
+                shell.update(cx, |_, cx| cx.notify());
+                let t = Instant::now();
+                window.render_frame(cx);
+                bare.push(ms(t));
+            })
+            .expect("close");
+        }
+        // The pieces of one preview, each on its own.
+        let ids = [
+            "nord",
+            "dracula",
+            "github",
+            "zenburn",
+            "gruvbox-dark-hard",
+            "monokai",
+        ];
+        cx.update(|cx| {
+            let t = Instant::now();
+            for i in 0..60 {
+                crate::theme::apply(cx, &named(ids[i % ids.len()]), None);
+            }
+            println!("theme::apply (scheme), per call: {:.3} ms", ms(t) / 60.0);
+            let t = Instant::now();
+            for _ in 0..60 {
+                gpui_kit::component::Theme::update(cx, |_| {});
+            }
+            println!("Theme::update(no-op), per call: {:.3} ms", ms(t) / 60.0);
+            let t = Instant::now();
+            for _ in 0..60 {
+                gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+            }
+            println!("Theme::change(same mode), per call: {:.3} ms", ms(t) / 60.0);
+        });
+        println!("theme_command build, median: {:.3} ms", median(build));
+        println!(
+            "open_theme_picker call alone, median: {:.2} ms",
+            median(open_call)
+        );
+        println!("open picker + first frame, median: {:.2} ms", median(open));
+        println!(
+            "steady frame, picker open, median: {:.2} ms",
+            median(steady)
+        );
+        for (query, samples) in ["n", "nord", "dark", ""].into_iter().zip(typed) {
+            println!(
+                "filter {query:?} + frame, median: {:.2} ms",
+                median(samples)
+            );
+        }
+        println!("frame, no palette, median: {:.2} ms", median(bare));
+        println!("preview_theme call, median: {:.3} ms", median(step));
+        println!("frame after a preview, median: {:.2} ms", median(stepframe));
+    }
 }

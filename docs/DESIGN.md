@@ -62,14 +62,15 @@ anatomy never changes, only the colours:
 - Light or dark follows the page's luminance (under 0.179 is dark), so the kit's mode
   and the raised edge always match.
 
-A test holds all of this for every bundled scheme. Swatch strips in the picker and the
-welcome step are the one place literal colours are drawn: they are the data, six flat
+A test holds all of this for every bundled scheme. Swatch strips in the welcome step are
+the one place literal colours are drawn: they are the data, six flat
 12px squares (page, text, red, green, blue, magenta) in a hairline.
 
 **Picker** (`PaletteMode::Themes`, from View > Theme…, the `Choose theme` command and
 the welcome guide's Browse all): the command palette with groups Built in, Your themes,
-Dark, Light; each row is the name, its swatch strip and a 14px Lucide check on the saved
-theme. The highlight starts on the saved theme. Moving it previews that theme at once
+Dark, Light; each row is the name and the kit's check on the saved theme, with no swatch
+(the live preview shows the whole theme, and a custom row child is re-laid-out for all 373
+rows on every redraw: M56-001, PERFORMANCE.md Run 21). The highlight starts on the saved theme. Moving it previews that theme at once
 (the editors' palette follows after 60 ms of stillness); Enter saves it to `theme`;
 Escape or any other way out restores the saved one. Typing filters by name, id, `dark`
 or `light`. Empty: `No themes match.`; theme files that could not be read are named in
@@ -551,7 +552,7 @@ extends it instead of restating it:
 
 | Need | Use |
 |---|---|
-| Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb (the picker's swatch strips are the one exception: they are theme data) |
+| Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb (the welcome step's swatch strips are the one exception: they are theme data) |
 | Sizes | `scale.rs` constants and 4px-rem helpers (`scale::X*`, `ROW`, `BAR`, `ICON`, `ICON_SM`, `MARK`); 1px seams `px(scale::HAIRLINE_PX)` |
 | Seam / group divider | `format::divider(cx)`, full-height in its flex row; never a partial stub |
 | Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active` |

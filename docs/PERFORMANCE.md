@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 20 is the
+Append-only record of measured performance work, the newest runs first (Run 21 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,56 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 21 - 2026-12-18 (task M56-001): the theme picker costs one frame, not three
+
+Host: the one above. Release, LTO off, 16 codegen units; headless `#[gpui_kit::test]`
+frames; picker over a 5-note vault; 15 open/close rounds, medians. Probe (ignored, kept in
+`shell/tests/themes.rs`):
+
+```sh
+CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  nix develop -c cargo test --release -p app-ui --lib theme_picker_cost -- --ignored --nocapture
+```
+
+**Cause.** Every theme row was a `CommandItem` with a custom `.child(...)` (the swatch
+strip). The kit never counts such an item as unchanged (`same_layout`), so every redraw of
+the shell re-filtered the list and laid out all 373 rows (about 10 us each) again, and
+each highlight step is a redraw. `theme::apply` itself is 0.05 ms and was never the cost.
+The picker also rebuilt 373 `CommandItem`s (about 4 allocations each) on every frame.
+
+| Measure (two runs before, two after) | Before | After |
+|---|---:|---:|
+| Steady frame, picker open | 10.1 / 8.0 ms | 1.1 / 1.4 ms |
+| `preview_theme` (a highlight step; the headless call includes its frame) | 13.5 / 10.3 ms | 1.0 / 1.0 ms |
+| Frame after a step | 9.5 / 7.4 ms | 0.7 / 0.7 ms |
+| Open picker + first frame | 18.9 / 14.2 ms | 5.1 / 4.9 ms |
+| Filter change + frame (n, nord, dark, empty) | 11.0 / 8.2 ms (all queries pooled) | 2.4, 0.9, 3.4, 4.4 ms |
+| Frame with no palette open (reference) | | 0.54 ms |
+| `open_theme_picker` call alone | | 0.15 ms |
+| `theme_command` build per frame | | 0.015 ms |
+
+Applied: rows are plain items (name, keywords, the kit's check on the saved theme), built
+once when the picker opens and cloned per frame; the highlight is placed on the first
+frame after the list exists (`on_next_frame`) instead of after a 16 ms timer poll. The
+picker rows lose their swatch strip (the live preview shows the real theme; the welcome
+step keeps its strips). The cost left is the kit measuring every matched row: 4.4 ms for
+all 373, 0.9 ms for a name. Cutting it further needs a windowed list in the kit
+(an ADR), see the rejected table.
+
+Measured and not the cost: `derive` 16 us per scheme (6.9 ms for all 373, a test only),
+`find_bundled` 7 us, `scheme::bundled()` 22 us, `Theme::change` 15 us.
+
+Tried and rejected:
+
+| Idea | Result | Why not |
+|---|---|---|
+| Keep the swatch but cache the built items | Kit re-measures any item with a custom child on every redraw | The swatch itself is the cost; only dropping it fixes the frame |
+| Cap the list to a few rows like the note switcher | Would cut the 4.4 ms | Hides themes that can only be browsed by arrow keys; the cost is already under a frame |
+| Pre-derive all 373 palettes | 6.9 ms of work to save 16 us per step | Pure loss |
+
+Not measured: the real-app picker under Xephyr/GPU (only headless frames); no memory
+change is claimed.
 
 ## Run 20 - 2026-12-17 (task M54-001): the release re-measured, and one harness trap
 

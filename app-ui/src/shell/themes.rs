@@ -33,8 +33,6 @@ const EDITOR_SETTLE: Duration = Duration::from_millis(60);
 pub(super) struct ThemeRow {
     choice: Choice,
     name: SharedString,
-    /// Page, text, red, green, blue and magenta, as the scheme authored them.
-    swatch: [Rgb; 6],
     dark: bool,
     /// A user's own scheme travels with its row; a bundled one is found by id.
     scheme: Option<Scheme>,
@@ -45,7 +43,6 @@ impl ThemeRow {
         Self {
             choice: Choice::Named(scheme.id.clone()),
             name: scheme.name.clone().into(),
-            swatch: swatch(scheme),
             dark: scheme.dark(),
             scheme: keep.then(|| scheme.clone()),
         }
@@ -57,6 +54,22 @@ impl ThemeRow {
         row.name = if dark { "ksic dark" } else { "ksic light" }.into();
         row
     }
+}
+
+/// Move `state`'s highlight to `at` once the list has rows, trying on each coming frame.
+fn place_highlight(state: Entity<CommandState>, at: IndexPath, tries: u8, window: &mut Window) {
+    window.on_next_frame(move |window, cx| {
+        let placed = state.update(cx, |state, cx| {
+            if state.matched_count() == 0 {
+                return false;
+            }
+            state.set_selected_index(Some(at), window, cx);
+            true
+        });
+        if !placed && tries > 1 {
+            place_highlight(state, at, tries - 1, window);
+        }
+    });
 }
 
 /// A scheme's page, text, red, green, blue and magenta: what a row shows of it.
@@ -75,6 +88,9 @@ pub(super) fn swatch(scheme: &Scheme) -> [Rgb; 6] {
 /// The picker's rows, in the groups the palette lists them in.
 pub(super) struct ThemePicker {
     groups: Vec<(&'static str, Vec<ThemeRow>)>,
+    /// `groups` as the palette lists them, built once: the palette is redrawn on every
+    /// highlight step, and rebuilding 373 items each time was most of that frame.
+    items: Vec<CommandGroup>,
     /// One sentence for each theme file that could not be used.
     problems: Vec<String>,
     /// What to put back when the picker closes without a choice; taken when one is made.
@@ -255,9 +271,18 @@ impl Shell {
         ]
         .into_iter()
         .filter(|(_, rows)| !rows.is_empty())
-        .collect();
+        .collect::<Vec<(&'static str, Vec<ThemeRow>)>>();
+        let items = groups
+            .iter()
+            .map(|(heading, rows)| {
+                CommandGroup::new()
+                    .label(*heading)
+                    .items(rows.iter().map(|row| theme_item(row, row.choice == saved)))
+            })
+            .collect();
         ThemePicker {
             groups,
+            items,
             problems: loaded.problems,
             restore: Some((saved.clone(), scheme)),
             saved,
@@ -281,27 +306,9 @@ impl Shell {
             return;
         };
         // The component lists the rows when it first draws, so the highlight can only
-        // move to the saved theme after that; it never fires a preview of itself.
-        cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..30 {
-                cx.background_executor()
-                    .timer(Duration::from_millis(16))
-                    .await;
-                let placed = this.update_in(cx, |_, window, cx| {
-                    state.update(cx, |state, cx| {
-                        if state.matched_count() == 0 {
-                            return false;
-                        }
-                        state.set_selected_index(Some(at), window, cx);
-                        true
-                    })
-                });
-                if placed.unwrap_or(true) {
-                    break;
-                }
-            }
-        })
-        .detach();
+        // move to the saved theme after that; it never fires a preview of itself. Wait
+        // by frames, not by a timer: it lands on the first frame after that draw.
+        place_highlight(state, at, 30, window);
     }
 
     fn theme_row(&self, index: IndexPath) -> Option<ThemeRow> {
@@ -379,13 +386,8 @@ impl Shell {
         let Some(picker) = self.palette.as_ref().and_then(|p| p.themes.as_ref()) else {
             return command;
         };
-        for (heading, rows) in &picker.groups {
-            command = command.group(
-                CommandGroup::new().label(*heading).items(
-                    rows.iter()
-                        .map(|row| theme_item(row, row.choice == picker.saved)),
-                ),
-            );
+        for group in &picker.items {
+            command = command.group(group.clone());
         }
         command
     }
@@ -618,51 +620,16 @@ fn swatch_color(color: Rgb) -> Hsla {
         .into()
 }
 
+/// A plain row: name and the check on the saved theme. A custom child would be laid out
+/// again for every row on every redraw (the kit never counts it as unchanged), and the
+/// live preview already shows the whole theme, so the row carries no swatch.
 fn theme_item(row: &ThemeRow, saved: bool) -> CommandItem {
-    let name = row.name.clone();
-    let swatch = row.swatch;
-    let id = format!("theme-row-{}", row.choice.as_str());
-    let label = format!(
-        "{name}, {}{}",
-        if row.dark { "dark" } else { "light" },
-        if saved { ", current" } else { "" }
-    );
+    // "dark" and "light" find a whole group; the id finds a file by its name.
     CommandItem::new()
         .label(row.name.clone())
-        // "dark" and "light" find a whole group; the id finds a file by its name.
+        .checked(saved)
         .keywords([
-            row.choice.as_str().to_owned(),
-            if row.dark { "dark" } else { "light" }.to_owned(),
+            SharedString::from(row.choice.as_str().to_owned()),
+            SharedString::new_static(if row.dark { "dark" } else { "light" }),
         ])
-        .child(move |_, cx| {
-            let theme = cx.theme();
-            div()
-                .id(id.clone())
-                .test_support()
-                .aria_label(label.clone())
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(theme.foreground)
-                        .child(name.clone()),
-                )
-                .child(swatch_strip(swatch, theme.border))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(rems(scale::ICON))
-                        .text_color(theme.muted_foreground)
-                        .when(saved, |slot| {
-                            slot.child(Icon::new(IconName::Check).size(rems(scale::ICON)))
-                        }),
-                )
-                .into_any_element()
-        })
 }

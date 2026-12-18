@@ -70,6 +70,9 @@ schemes (17.7 KB, read by offset), a user's own base16 files, a live-preview pic
 Theme…, `Choose theme`), a fourth welcome step and Help > Create a theme; every scheme's
 contrast is derived and tested.
 
+**[M56-001](tasks/M56-001-instant-themes.md) (instant themes)**: the theme picker costs one cheap frame
+(a highlight step 17-23 -> 1.7 ms, open 14-19 -> 5 ms; PERFORMANCE.md Run 21). Picker rows lost their swatch strip.
+
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
 whose events link to notes, and the Garden; the branch waits for the user's review.
