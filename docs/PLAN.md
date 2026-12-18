@@ -19,7 +19,8 @@ time of day: a colour grade with soft sun-led shadows, auto or pinned. M37-007 r
 a three-tone palette per hour (golden hour is red, orange and yellow) eased across the day on a pane
 that barely moves, chubby pines with a lit half, and a rose, lily or sunflower for each note by its
 name. M37-008 turns the Garden's Legend into an illustrated key: nine rows, each picture painted by
-the world's own plant, tree and bed pieces, docked flush in the corner, with no key list. M41-001 gives
+the world's own plant, tree and bed pieces, docked flush in the corner, with no key list. M37-009 redraws the flowers as one family: a
+silhouette, a lit part and an eye, tapered stems and pointed leaves. M41-001 gives
 the Notes tree type icons for notes, drawings and other vault files, and opens
 unsupported files on a quiet tab that says the type is not supported; M41-002 adds
 View > Show file extensions (and the `Toggle file extensions` palette command).

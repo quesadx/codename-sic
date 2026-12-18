@@ -2,7 +2,7 @@
 id: M37-009
 title: Garden flowers
 phase: M37
-status: doing
+status: done
 depends_on: [M37-008]
 branch: task/M37-009-garden-flowers
 ---
@@ -83,6 +83,10 @@ UI: Xephyr, both themes, `day`, `golden` and `night`, at 64%, 100% and 250%.
   Heads are 1.3 ms of the frame (0.77 before), the lit copy 0.33 of that. Applied what
   measured: tables, one path for stems and shaded leaves, a coarser lit rosette. Left as is:
   the target was 5% and it is 6%, on a debug-profile stress vault; the art is the task.
+- 2026-12-17 agent: gate on the last code commit: `./scripts/check.sh` green, 907
+  tests run, 907 passed, 16 skipped; the first run stopped at clippy (`manual_is_multiple_of` on
+  a new `i % 2 == 0`), fixed and re-run; the audit's 10 warnings are the existing warn-only
+  advisories (`Cargo.lock` untouched).
 - 2026-12-17 agent: something else was editing `README.md`, `.github/workflows/release.yml`
   and `docs/RELEASE.md` in this tree while this ran (not mine; a `git stash` I used for the
   frame-cost baseline took them and put them back, no conflict). Commits here stage this
@@ -90,4 +94,23 @@ UI: Xephyr, both themes, `day`, `golden` and `night`, at 64%, 100% and 250%.
 
 ## Result
 
-Filled when done.
+The three flowers are one family. A head is a silhouette, a lighter copy of it (or, on a star,
+the petals that face the light) and a dark eye, lit from the upper left like the trees and pines:
+a rose is five rounded lobes round a small eye, a lily a slim six-point star, a sunflower ten
+spiky petals round a seed head's brown disc. Stems are tapered shapes that grow with the world's
+zoom, leaves are pointed ovals that rise from them (the left ones lighter), and heads are 0.36 to
+0.46 rem, a bloom half as big again, shedding their detail as the garden zooms out. The Legend's
+pictures changed with them.
+
+Evidence: 7 new tests (silhouettes with their light and eye inside, a far head's fewer
+corners, stem taper and lean, leaf rise and side, tones, the 109-path bound, fresh against gray
+over 48 hours on both themes), 907 workspace tests, clippy and `./scripts/check.sh` green; Xephyr
+on both themes at 100% and 244% and at dawn-to-night (golden, night, day); frame cost in
+PERFORMANCE.md Run 16.
+
+Limits: the lit side is always the upper left, not the sun's side; the Garden's share of a
+5,000-note debug frame rose from 4.6 to about 5.5 ms (+6% of the frame, against a 5% target);
+at close-up a sunflower's disc shows its eight facets, in keeping with the polygonal world;
+the README's Garden screenshots show the old look; kinds still come from a hash of the name.
+
+Follow-ups: [M37-010](M37-010-garden-wind.md), the wind, is next.
