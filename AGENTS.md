@@ -93,11 +93,45 @@ CI runs the same check on Ubuntu only (macOS and Windows are off for now). Keep 
 UI evidence on this GNOME/Wayland host: `grim` and the Shell screenshot DBus call are
 blocked. Run the app under a private nested Xephyr display, one per session, so parallel
 agents never share window focus or screenshots: `scripts/ui.sh up`, `key`, `shot`, `down`
-(see [README.md](README.md#ui-testing)). A change that alters a README screenshot reruns
+(details in [Driving the app](#driving-the-app-and-screenshots) below). A change that alters a README screenshot reruns
 `scripts/screenshots.sh` and commits the new PNGs. If it will not start after a couple of
 tries, do not block: keep polishing with tests and logs and record the skipped UI
 evidence. Wayland runs are verified by process liveness and logs. Details:
 `docs/archive/spikes/gpui-smoke.md`.
+
+### Driving the app and screenshots
+
+`scripts/ui.sh` runs the real app on its own nested Xephyr display, so parallel sessions
+never fight over focus, input or screenshots (the GNOME session blocks them on the real
+display). It builds the app, opens a scratch copy of `examples/vault`, and needs nothing
+but Nix:
+
+```sh
+scripts/ui.sh up                 # build, start Xephyr + app (about 2 s once built)
+scripts/ui.sh key ctrl+shift+p   # press keys, then wait for the screen to settle
+scripts/ui.sh type "garden"
+scripts/ui.sh shot garden.png    # a 1920x1080 PNG; the path is printed
+scripts/ui.sh down
+```
+
+`click`, `drag`, `scroll`, `status` and `log` exist too, and `batch` runs one command per
+stdin line. Run `scripts/ui.sh` with no arguments for the options (`UI_SIZE`, `UI_ZOOM`,
+`UI_PROFILE`, `UI_SESSION`). If Xephyr will not start after a couple of tries, do not
+block: keep polishing with tests and logs, and record that UI evidence was skipped.
+
+**Refreshing the README screenshots** is one command, about 40 seconds:
+
+```sh
+scripts/screenshots.sh           # every shot in docs/screenshots/, 1920x1080
+scripts/screenshots.sh garden    # only some scenes: home math calendar drawing garden
+```
+
+Each scene starts a fresh app on a scratch copy of the example vault with a fixed tab
+strip, zoom and Garden hour, so two runs give the same pictures. Files are replaced only
+after every scene worked, and a step that did nothing (a shot identical to the previous
+one) fails the run. Look at the result before committing. `web.png` is a browser capture
+and is not part of it. When the UI changes, the places to touch are the scenes and the
+`CLICK_*` constants at the top of the script.
 
 ## Task workflow (every session)
 

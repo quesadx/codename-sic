@@ -305,45 +305,6 @@ KSIC_NEXTCLOUD_URL=https://cloud.example.com run-web   # also forward /dav/ to y
 the site that served the page; credentials pass through in each request and are never
 logged. Without Nix: `scripts/build-web.sh` then `scripts/dev-serve.py`.
 
-### UI testing
-
-<details>
-<summary>Driving the app and taking screenshots (agents and the README)</summary>
-
-`scripts/ui.sh` runs the real app on its own nested Xephyr display, so parallel sessions
-never fight over focus, input or screenshots (the GNOME session blocks them on the real
-display). It builds the app, opens a scratch copy of `examples/vault`, and needs nothing
-but Nix:
-
-```sh
-scripts/ui.sh up                 # build, start Xephyr + app (about 2 s once built)
-scripts/ui.sh key ctrl+shift+p   # press keys, then wait for the screen to settle
-scripts/ui.sh type "garden"
-scripts/ui.sh shot garden.png    # a 1920x1080 PNG; the path is printed
-scripts/ui.sh down
-```
-
-`click`, `drag`, `scroll`, `status` and `log` exist too, and `batch` runs one command per
-stdin line. Run `scripts/ui.sh` with no arguments for the options (`UI_SIZE`, `UI_ZOOM`,
-`UI_PROFILE`, `UI_SESSION`). If Xephyr will not start after a couple of tries, do not
-block: keep polishing with tests and logs, and record that UI evidence was skipped.
-
-**Refreshing the README screenshots** is one command, about 40 seconds:
-
-```sh
-scripts/screenshots.sh           # every shot in docs/screenshots/, 1920x1080
-scripts/screenshots.sh garden    # only some scenes: home math calendar drawing garden
-```
-
-Each scene starts a fresh app on a scratch copy of the example vault with a fixed tab
-strip, zoom and Garden hour, so two runs give the same pictures. Files are replaced only
-after every scene worked, and a step that did nothing (a shot identical to the previous
-one) fails the run. Look at the result before committing. `web.png` is a browser capture
-and is not part of it. When the UI changes, the places to touch are the scenes and the
-`CLICK_*` constants at the top of the script.
-
-</details>
-
 ## Configuration
 
 The desktop app reads optional `settings.json` and `keymap.json` from `<vault>/.ksic/`,
