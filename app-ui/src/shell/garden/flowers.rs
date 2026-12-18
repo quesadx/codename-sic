@@ -57,7 +57,7 @@ impl Outline {
             }
             Self::Star { points, valley } => {
                 let angle = -FRAC_PI_2 + PI * i as f32 / points as f32;
-                (angle, if i % 2 == 0 { 1. } else { valley })
+                (angle, if i.is_multiple_of(2) { 1. } else { valley })
             }
         };
         (r * radius * angle.cos(), r * radius * angle.sin())
