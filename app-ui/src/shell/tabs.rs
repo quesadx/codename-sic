@@ -425,7 +425,7 @@ impl Shell {
             }
             Some(Tab::Garden(_)) => {
                 self.select_tab(index, cx);
-                self.load_garden(window, cx);
+                self.ensure_garden(window, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
             }

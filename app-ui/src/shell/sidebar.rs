@@ -64,6 +64,9 @@ impl Shell {
 
     /// Request an index refresh when the panel is visible, e.g. after a save.
     pub(super) fn reindex_links_if_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Every save, rename and delete passes here; a Garden out of sight reads again on
+        // its next visit.
+        Self::garden_changed(cx);
         if self.panel_visible() {
             self.rescan_index(window, cx);
         }

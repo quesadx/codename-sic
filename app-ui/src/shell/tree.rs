@@ -1545,6 +1545,8 @@ impl Shell {
         let Ok(entries) = view.vault.list_entries() else {
             return;
         };
+        // The listing moved: a new, renamed, moved or removed note.
+        Self::garden_changed(cx);
         // The selected row is a note, not a position: keep it on the same note
         // when a removal or rename shifts the indexes under it.
         let selected = view

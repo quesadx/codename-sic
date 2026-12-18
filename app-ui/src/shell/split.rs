@@ -405,12 +405,7 @@ impl Shell {
                 cx.notify();
             }
             Some(Tab::Garden(_)) => {
-                if matches!(
-                    self.garden_view().map(|view| &view.state),
-                    Some(garden::GardenLoad::Loading)
-                ) {
-                    self.load_garden(window, cx);
-                }
+                self.ensure_garden(window, cx);
                 window.focus(&self.focus, cx);
                 cx.notify();
             }
@@ -441,14 +436,7 @@ impl Shell {
                     self.load_calendar(window, cx);
                 }
             }
-            Some(Tab::Garden(_)) => {
-                if matches!(
-                    self.garden_view().map(|view| &view.state),
-                    Some(garden::GardenLoad::Loading)
-                ) {
-                    self.load_garden(window, cx);
-                }
-            }
+            Some(Tab::Garden(_)) => self.ensure_garden(window, cx),
             Some(Tab::Home) => {
                 self.load_calendar(window, cx);
                 self.load_recent_notes(window, cx);
@@ -763,6 +751,12 @@ impl Shell {
         } else if let Some((path, doc)) = pdf_start {
             let _ = self.take_tab(index);
             InitialTab::Pdf { path, doc }
+        } else if matches!(self.tabs.get(index), Some(Tab::Garden(_))) {
+            // The world is already laid out here: it moves, it is not read again.
+            let Some(Tab::Garden(view)) = self.take_tab(index) else {
+                return;
+            };
+            InitialTab::Garden(Box::new(view))
         } else {
             let Some(entry) = entry else {
                 return;
@@ -911,6 +905,7 @@ impl Shell {
                 self.pdf.insert(path.clone(), doc);
                 Tab::File(path)
             }
+            InitialTab::Garden(view) => Tab::Garden(view.carried()),
             InitialTab::Entry(entry) => {
                 let Some(view) = self.vault.as_ref() else {
                     return;

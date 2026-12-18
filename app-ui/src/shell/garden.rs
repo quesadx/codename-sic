@@ -123,7 +123,19 @@ pub(super) struct GardenView {
     /// How much the world is scaled; the Garden's own, not the window zoom.
     /// shortcut: not saved between sessions, upgrade if people want it kept.
     pub zoom: f32,
+    /// The [`VaultEpoch`] this state was asked for: while it is still the app's, a visit
+    /// or a new window reads nothing again. `None` before the first load and after a
+    /// failed one.
+    epoch: Option<u64>,
 }
+
+/// Counts the changes that could alter what the Garden shows: a save, a rename, a move, a
+/// delete, a new note, a change on disk. One per app, so a save in any window is seen by
+/// every other window's Garden.
+#[derive(Default)]
+struct VaultEpoch(u64);
+
+impl Global for VaultEpoch {}
 
 const ZOOM_MIN: f32 = 0.5;
 const ZOOM_MAX: f32 = 2.5;
@@ -176,6 +188,7 @@ impl Default for GardenView {
             legend_hidden: true,
             wind_loop: motion::Ambient::default(),
             zoom: 1.,
+            epoch: None,
         }
     }
 }
@@ -989,9 +1002,31 @@ impl Shell {
             return;
         }
         self.open_garden_tab(window, cx);
-        self.load_garden(window, cx);
+        self.ensure_garden(window, cx);
         window.focus(&self.focus, cx);
         cx.notify();
+    }
+
+    /// Something the Garden shows may have changed (a save, a rename, a new note, a change
+    /// on disk): every Garden, in any window, reads again the next time it is looked at.
+    pub(super) fn garden_changed(cx: &mut App) {
+        cx.default_global::<VaultEpoch>().0 += 1;
+    }
+
+    fn vault_epoch(cx: &App) -> u64 {
+        cx.try_global::<VaultEpoch>().map_or(0, |epoch| epoch.0)
+    }
+
+    /// Read the Garden only when what it holds is older than the vault; a visit to a
+    /// current one, in a tab, a split or a torn-off window, costs nothing.
+    pub(super) fn ensure_garden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let epoch = Self::vault_epoch(cx);
+        if self
+            .garden_view()
+            .is_some_and(|view| view.epoch != Some(epoch))
+        {
+            self.load_garden(window, cx);
+        }
     }
 
     /// The light the Garden is in: the clock or the pinned time, at the set strength.
@@ -1051,37 +1086,38 @@ impl Shell {
         .detach();
     }
 
-    pub(super) fn close_garden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(index) = self.garden_index() else {
-            return;
-        };
-        self.close_view_tab(index, window, cx);
-    }
-
-    /// Query notes, links and their resolved edges off the UI thread.
+    /// Query notes, links and their resolved edges off the UI thread, and lay the world
+    /// out there too, so the first frame after the load only paints.
     pub(super) fn load_garden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.garden_load_id = self.garden_load_id.wrapping_add(1);
         let load_id = self.garden_load_id;
+        let epoch = Self::vault_epoch(cx);
+        // The rem the render will ask for: the window's, scaled by the Garden's own zoom.
+        let rem = f32::from(window.rem_size()) * self.garden_view().map_or(1., |view| view.zoom);
         let Some((vault, index_path)) = self
             .vault
             .as_ref()
             .map(|view| (view.vault.clone(), self.index_path.clone()))
         else {
             if let Some(view) = self.garden_view_mut() {
-                view.set(Ok(Garden {
+                let garden = Garden {
                     plants: Vec::new(),
                     beds: Vec::new(),
                     adjacency: Vec::new(),
                     positions: BTreeMap::new(),
-                }));
+                };
+                let layout = Layout::compute(&garden, rem, None);
+                view.set(Ok((garden, layout)), epoch);
             }
             cx.notify();
             return;
         };
-        if let Some(view) = self.garden_view_mut()
-            && !matches!(view.state, GardenLoad::Loaded(_))
-        {
-            view.state = GardenLoad::Loading;
+        if let Some(view) = self.garden_view_mut() {
+            // A load for this epoch is on its way: no second one until the vault moves.
+            view.epoch = Some(epoch);
+            if !matches!(view.state, GardenLoad::Loaded(_)) {
+                view.state = GardenLoad::Loading;
+            }
         }
         cx.spawn_in(window, async move |this, cx| {
             let result = cx
@@ -1091,7 +1127,8 @@ impl Shell {
                     let edges = index.link_edges().map_err(|error| error.to_string())?;
                     let mut garden = Garden::build(notes, edges);
                     garden.positions = app_runtime::garden::load(vault.root());
-                    Ok(garden)
+                    let layout = Layout::compute(&garden, rem, None);
+                    Ok((garden, layout))
                 })
                 .await;
             let _ = this.update_in(cx, |shell, _, cx| {
@@ -1099,7 +1136,7 @@ impl Shell {
                     return;
                 }
                 if let Some(view) = shell.garden_view_mut() {
-                    view.set(result);
+                    view.set(result, epoch);
                 }
                 cx.notify();
             });
@@ -1476,21 +1513,19 @@ impl Shell {
             return;
         };
         let GardenLoad::Loaded(garden) = state else {
-            if key == "escape" {
-                self.close_garden(window, cx);
-            }
             return;
         };
         let count = garden.plants.len();
         if key == "escape" {
-            // One step back at a time: the bed in hand, then arranging, then the tab.
+            // One step back at a time: the bed in hand, then arranging. The tab is the
+            // user's to close (its x, Ctrl+W); Escape never takes the Garden away.
             match self.garden_view_mut() {
                 Some(view) if view.bed_drag.is_some() => {
                     view.cancel_carry();
                     cx.notify();
                 }
                 Some(view) if view.arranging => self.garden_toggle_arrange(cx),
-                _ => self.close_garden(window, cx),
+                _ => {}
             }
             return;
         }
@@ -1890,7 +1925,7 @@ impl GardenView {
     /// Take a load result. A reload can renumber plants (a new note, a rename),
     /// so the keyboard selection follows its note's path, not its old index;
     /// the next mouse move finds the hover again. The pan stays where it was.
-    fn set(&mut self, result: Result<Garden, String>) {
+    fn set(&mut self, result: Result<(Garden, Layout), String>, epoch: u64) {
         let focused = match &self.state {
             GardenLoad::Loaded(garden) => self
                 .focus
@@ -1902,15 +1937,33 @@ impl GardenView {
         self.focus = None;
         self.drag = None;
         self.bed_drag = None;
-        self.layout.borrow_mut().rem = None;
         self.state = match result {
-            Ok(garden) => {
+            Ok((garden, layout)) => {
                 self.focus = focused
                     .and_then(|path| garden.plants.iter().position(|plant| plant.path == path));
+                // Laid out with the load; if the zoom moved meanwhile the render's rem no
+                // longer matches and it lays out again.
+                *self.layout.borrow_mut() = layout;
+                self.epoch = Some(epoch);
                 GardenLoad::Loaded(Rc::new(garden))
             }
-            Err(error) => GardenLoad::Error(error),
+            Err(error) => {
+                self.layout.borrow_mut().rem = None;
+                self.epoch = None;
+                GardenLoad::Error(error)
+            }
         };
+    }
+
+    /// This view as a torn-off window takes it: the loaded world, pan, zoom and
+    /// selection travel with it, and only what belongs to the old window's pointer and
+    /// frame loop starts over.
+    pub(super) fn carried(mut self) -> Self {
+        self.hover = None;
+        self.drag = None;
+        self.bed_drag = None;
+        self.wind_loop = motion::Ambient::default();
+        self
     }
 
     /// The pane's size at the last paint.
@@ -2010,6 +2063,11 @@ impl GardenView {
 /// Reads for the shell tests, which cannot see the layout.
 #[cfg(test)]
 impl GardenView {
+    /// Whether the world was laid out by the load, before any frame asked for it.
+    pub(super) fn laid_out(&self) -> bool {
+        self.layout.borrow().rem.is_some()
+    }
+
     /// Every bed's cell, in bed order.
     pub(super) fn cells(&self) -> Vec<Cell> {
         self.layout
@@ -2679,6 +2737,98 @@ mod tests {
         }
     }
 
+    /// Where a Garden load spends its time, phase by phase, on a 5,000-note vault in 100
+    /// folders. Measurement, not a gate:
+    /// `cargo test -p app-ui --lib garden_load_phases -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measurement"]
+    fn garden_load_phases() {
+        use std::time::Instant;
+        let temp = tempfile::tempdir().expect("vault");
+        let state = tempfile::tempdir().expect("state");
+        let n = 5000;
+        for i in 0..n {
+            let path = temp.path().join(format!("f{}/n{i}.md", i % 100));
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(
+                path,
+                format!(
+                    "# n{i}\n\n[[n{}]] [[n{}]]\n{}",
+                    (i * 7 + 1) % n,
+                    (i * 13 + 5) % n,
+                    "x".repeat(i % 3000)
+                ),
+            )
+            .expect("note");
+        }
+        let vault = Vault::open(temp.path()).expect("vault");
+        let index_path = state.path().join("index.db");
+        let time = |what: &str, mut run: Box<dyn FnMut() + '_>| {
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                let t = Instant::now();
+                run();
+                times.push(t.elapsed());
+            }
+            times.sort();
+            println!("{what}: median {:?} (min {:?}, max {:?})", times[2], times[0], times[4]);
+        };
+        let t = Instant::now();
+        let mut index = Index::open(&index_path).expect("open");
+        index.rescan(&vault).expect("cold rescan");
+        println!("cold open + rescan (builds the index): {:?}", t.elapsed());
+        drop(index);
+        time(
+            "Index::open (existing file)",
+            Box::new(|| {
+                std::hint::black_box(Index::open(&index_path).expect("open"));
+            }),
+        );
+        let mut index = Index::open(&index_path).expect("open");
+        time(
+            "vault.list_notes (the walk)",
+            Box::new(|| {
+                std::hint::black_box(vault.list_notes().expect("list"));
+            }),
+        );
+        time(
+            "index.rescan, nothing changed",
+            Box::new(|| {
+                index.rescan(&vault).expect("rescan");
+            }),
+        );
+        let notes = index.note_summaries().expect("summaries");
+        let edges = index.link_edges().expect("edges");
+        time(
+            "note_summaries",
+            Box::new(|| {
+                std::hint::black_box(index.note_summaries().expect("summaries"));
+            }),
+        );
+        time(
+            "link_edges",
+            Box::new(|| {
+                std::hint::black_box(index.link_edges().expect("edges"));
+            }),
+        );
+        time(
+            "Garden::build",
+            Box::new(|| {
+                std::hint::black_box(Garden::build(notes.clone(), edges.clone()));
+            }),
+        );
+        let t = Instant::now();
+        let positions = app_runtime::garden::load(vault.root());
+        println!("positions load: {:?} ({} saved)", t.elapsed(), positions.len());
+        let garden = Garden::build(notes, edges);
+        time(
+            "Layout::compute (rem 14)",
+            Box::new(|| {
+                std::hint::black_box(Layout::compute(&garden, 14., None));
+            }),
+        );
+    }
+
     #[test]
     fn leaves_count_distinct_incoming_links_and_skip_self_and_broken_ones() {
         let garden = Garden::build(
@@ -3322,26 +3472,35 @@ mod tests {
     #[test]
     fn opening_the_garden_selects_nothing_until_the_keyboard_asks() {
         let mut view = GardenView::default();
-        view.set(Ok(Garden::build(vec![note("a.md")], Vec::new())));
+        let garden = Garden::build(vec![note("a.md")], Vec::new());
+        let layout = Layout::compute(&garden, 14., None);
+        view.set(Ok((garden, layout)), 1);
         assert_eq!(view.focus, None);
     }
 
     #[test]
     fn a_reload_keeps_the_selection_on_its_note() {
+        // What a load hands over: the world and its layout.
+        let loaded = |notes| {
+            let garden = Garden::build(notes, Vec::new());
+            let layout = Layout::compute(&garden, 14., None);
+            Ok((garden, layout))
+        };
         let mut view = GardenView::default();
-        view.set(Ok(Garden::build(vec![note("b.md")], Vec::new())));
+        view.set(loaded(vec![note("b.md")]), 1);
         view.focus = Some(0);
         view.hover = Some(0);
         // A new note sorts in front of b.md, so b.md's index moves.
-        view.set(Ok(Garden::build(
-            vec![note("a.md"), note("b.md")],
-            Vec::new(),
-        )));
+        view.set(loaded(vec![note("a.md"), note("b.md")]), 2);
         assert_eq!(view.focus, Some(1));
         assert_eq!(view.hover, None);
+        assert_eq!(view.epoch, Some(2), "the view knows which vault it shows");
         // A note that left the vault takes the selection with it.
-        view.set(Ok(Garden::build(vec![note("a.md")], Vec::new())));
+        view.set(loaded(vec![note("a.md")]), 3);
         assert_eq!(view.focus, None);
+        // A failed read has no epoch, so the next visit tries again.
+        view.set(Err("no index".to_owned()), 4);
+        assert_eq!(view.epoch, None);
     }
 
     #[test]

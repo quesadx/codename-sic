@@ -266,9 +266,13 @@ so zoom scales the whole app.
   the pane stays centred on that axis, and a bigger one can be dragged until its edge
   reaches the pane's middle, so no bed is stuck against the pane edge and none is lost. A
   press that moves under 4px is a click: a click on a plant or its tile, or Enter, opens
-  the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
-  on the same note, and a wheel turn drops the hover so the status bar never names a
-  plant that has left the pointer. The status bar carries the name, reference count
+  the note, and ctrl-click opens it in a new tab. Escape steps back out of a bed in hand
+  and out of Arrange and then does nothing: the tab is closed with its x or Ctrl+W, never
+  by a key a hand reaches for while looking around (M37-012). A reload keeps the keyboard
+  selection on the same note, and a wheel turn drops the hover so the status bar never
+  names a plant that has left the pointer. The world is read and laid out in the
+  background, once per change of the vault: a return to the tab, a split pane and a
+  window the tab is dragged into paint it at once, with its pan, zoom and selection. The status bar carries the name, reference count
   and last edit, and the empty garden offers New note. The Legend docks flush in the
   pane's top-right corner (popover fill, hairlines on its left and bottom, 12px): one
   32px bar with `Arrange` and a `Legend` toggle cut by a full-height hairline, and, open,

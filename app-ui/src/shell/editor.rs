@@ -689,6 +689,8 @@ impl Shell {
         if self.vault.is_none() {
             return;
         }
+        // The index just caught up with the disk, so every Garden is out of date.
+        Self::garden_changed(cx);
         // A clean buffer follows the disk; a dirty one keeps its text and meets the
         // conflict banner on save.
         self.refresh_open_notes(window, cx);

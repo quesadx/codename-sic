@@ -667,11 +667,12 @@ pub(crate) struct ShellWindows {
 impl Global for ShellWindows {}
 
 /// What a torn-off window opens: a moved note with its editor state intact, an
-/// open PDF with its parsed document and page cache, or an entry rebuilt from the
-/// vault (views, files and drawings).
+/// open PDF with its parsed document and page cache, the Garden with its loaded world,
+/// or an entry rebuilt from the vault (views, files and drawings).
 enum InitialTab {
     Note(NoteView),
     Pdf { path: String, doc: pdf::PdfDoc },
+    Garden(Box<GardenView>),
     Entry(TabEntry),
 }
 
@@ -1385,6 +1386,12 @@ impl Shell {
                     split: None,
                 }
             }
+            Some(InitialTab::Garden(view)) => Restored {
+                tabs: vec![Tab::Garden(view.carried())],
+                selected: Some(0),
+                active: None,
+                split: None,
+            },
             Some(InitialTab::Entry(entry)) => {
                 vault.as_ref().map_or_else(Restored::default, |view| {
                     restore_one(&entry, view, window, cx)

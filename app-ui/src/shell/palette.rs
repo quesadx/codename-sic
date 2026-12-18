@@ -148,6 +148,8 @@ impl Shell {
                 shell.index_rescanning = false;
                 // Keep whatever index exists usable even if the refresh failed.
                 shell.index_ready = true;
+                // The rescan may have changed what the index holds.
+                Self::garden_changed(cx);
                 if let Err(error) = result {
                     tracing::warn!(%error, "search index rescan failed");
                 }

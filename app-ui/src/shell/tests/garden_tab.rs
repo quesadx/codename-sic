@@ -12,6 +12,11 @@ fn the_garden_opens_from_its_rail_cell_and_from_the_palette(cx: &mut TestAppCont
         window.click("tab-garden", cx);
         assert!(shell.read(cx).garden_selected(), "the rail cell opens it");
         window.press("escape", cx);
+        assert!(
+            shell.read(cx).garden_selected(),
+            "Escape does not close the garden"
+        );
+        shell.update(cx, |shell, cx| shell.show_home(window, cx));
         assert!(!shell.read(cx).garden_selected());
         window.press("ctrl-shift-p", cx);
         shell.update(cx, |shell, cx| {
@@ -39,7 +44,7 @@ fn the_garden_opens_from_its_rail_cell_and_from_the_palette(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-fn an_empty_garden_ignores_the_arrows_and_escape_still_closes_it(cx: &mut TestAppContext) {
+fn an_empty_garden_ignores_the_arrows_and_escape(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("empty vault");
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -60,8 +65,8 @@ fn an_empty_garden_ignores_the_arrows_and_escape_still_closes_it(cx: &mut TestAp
         );
         window.press("escape", cx);
         assert!(
-            !shell.read(cx).garden_selected(),
-            "Escape closes the garden"
+            shell.read(cx).garden_selected(),
+            "Escape never closes the garden"
         );
     })
     .expect("empty garden keys");
@@ -278,7 +283,7 @@ fn arranging_carries_a_bed_cell_by_cell_and_saves_where_it_lands(cx: &mut TestAp
     assert_eq!(saved.get("").copied(), Some(cells[0]));
     assert_eq!(saved.get("folder").copied(), Some(cells[1]));
 
-    // Escape steps back: first out of arranging, only then closes the garden.
+    // Escape steps back out of arranging and then does nothing: the tab stays open.
     cx.update_window(handle, |_, window, cx| {
         window.press("escape", cx);
         assert!(
@@ -292,7 +297,10 @@ fn arranging_carries_a_bed_cell_by_cell_and_saves_where_it_lands(cx: &mut TestAp
                 .is_some_and(|view| !view.arranging)
         );
         window.press("escape", cx);
-        assert!(!shell.read(cx).garden_selected());
+        assert!(
+            shell.read(cx).garden_selected(),
+            "a second Escape leaves the garden open"
+        );
     })
     .expect("escape");
 }
@@ -471,4 +479,85 @@ fn the_legend_names_the_wind_and_view_and_the_palette_switch_it(cx: &mut TestApp
         assert!(!shell.read(cx).layout.garden_wind);
     })
     .expect("legend wind");
+}
+
+#[gpui_kit::test]
+fn a_current_garden_is_not_read_again_until_the_vault_changes(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    let visit = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.show_home(window, cx));
+            shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+        })
+        .expect("visit the garden");
+        cx.run_until_parked();
+        cx.update(|cx| shell.read(cx).garden_load_id)
+    };
+    let first = visit(cx);
+    assert_eq!(first, 1, "the first visit reads the vault");
+    cx.update(|cx| {
+        let shell = shell.read(cx);
+        let view = shell.garden_view().expect("garden tab");
+        assert!(matches!(view.state, garden::GardenLoad::Loaded(_)));
+        assert!(view.laid_out(), "the load laid the world out, not the first frame");
+    });
+    assert_eq!(visit(cx), first, "a return to a current garden reads nothing");
+
+    // A save, rename, delete or change on disk all move the one epoch.
+    cx.update(|cx| Shell::garden_changed(cx));
+    assert_eq!(visit(cx), first + 1, "a changed vault is read on the next visit");
+    assert_eq!(visit(cx), first + 1, "and only once");
+}
+
+#[gpui_kit::test]
+fn a_torn_off_garden_opens_loaded_with_its_view_and_reads_nothing(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        shell.update(cx, |shell, cx| shell.garden_zoom(1.25, None, window, cx));
+    })
+    .expect("zoom");
+    cx.run_until_parked();
+    let zoom = cx.update(|cx| shell.read(cx).garden_view().map_or(0., |view| view.zoom));
+    assert!(zoom > 1.);
+
+    cx.update_window(handle, |_, window, cx| {
+        let index = shell.read(cx).garden_index().expect("garden tab");
+        shell.update(cx, |shell, cx| {
+            shell.tear_off_tab_by_index(index, false, window, cx);
+        });
+    })
+    .expect("tear off");
+    cx.run_until_parked();
+    let old = shell.entity_id();
+    let (new_handle, new_shell) = cx.update(|cx| {
+        Shell::live_windows(cx)
+            .into_iter()
+            .find(|(_, shell)| shell.entity_id() != old)
+            .expect("torn-off shell")
+    });
+    cx.update_window(new_handle, |_, window, cx| {
+        window.render_frame(cx);
+        let shell = new_shell.read(cx);
+        assert!(shell.garden_selected(), "the new window shows the garden");
+        assert_eq!(shell.garden_load_id, 0, "and read nothing to do it");
+        let view = shell.garden_view().expect("garden tab");
+        assert!(matches!(view.state, garden::GardenLoad::Loaded(_)));
+        assert_eq!(view.zoom, zoom, "the zoom travels with the world");
+        assert!(window.try_find("garden").is_some(), "the first frame paints it");
+    })
+    .expect("torn-off frame");
+    assert!(
+        cx.update(|cx| shell.read(cx).garden_index().is_none()),
+        "the source window no longer holds it"
+    );
 }
