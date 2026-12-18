@@ -2,9 +2,9 @@
 id: M37-010
 title: Garden wind
 phase: M37
-status: todo
+status: doing
 depends_on: [M37-009]
-branch: ""
+branch: task/M37-010-garden-wind
 ---
 
 ## Goal
