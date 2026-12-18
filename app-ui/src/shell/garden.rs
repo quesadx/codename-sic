@@ -14,6 +14,12 @@ use gpui_kit::{
     Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathBuilder, PinchEvent,
     Point, canvas,
 };
+#[cfg(test)]
+pub(super) use legend::Specimen;
+use marks::{Plants, Shadows, Soil, Stand, Wood};
+
+mod legend;
+mod marks;
 
 /// A loaded garden, ordered bed by bed so a plant index is also its display order.
 #[derive(Clone)]
@@ -955,6 +961,11 @@ impl PlantColors {
             background: theme.background,
             day,
         }
+    }
+
+    /// What the hour's shadows are painted in over this ground.
+    pub(super) fn shadow(self) -> Hsla {
+        self.day.shadow(self.background)
     }
 
     /// The same colours as the hour lights them. The world takes the hour (beds and
@@ -2008,173 +2019,6 @@ impl GardenView {
     }
 }
 
-impl Shell {
-    /// What the marks mean and how to move, in the top-right corner; it folds to
-    /// one button.
-    fn garden_legend(
-        &self,
-        hidden: bool,
-        arranging: bool,
-        colors: PlantColors,
-        rem: f32,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let theme = cx.theme();
-        // One icon for both states: the key to the marks, lit while it is open.
-        let toggle = || {
-            Button::new("garden-legend-toggle")
-                .icon(Icon::new(IconName::Info))
-                .xsmall()
-                .ghost()
-                .selected(!hidden)
-                .accessibility_label("Legend")
-                .tooltip(if hidden { "Show legend" } else { "Hide legend" }.to_owned())
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    if let Some(view) = this.garden_view_mut() {
-                        view.legend_hidden = !view.legend_hidden;
-                    }
-                    cx.notify();
-                }))
-        };
-        let card = div()
-            .id("garden-legend")
-            .test_support()
-            .absolute()
-            .right(px(rem * scale::X4))
-            .top(px(rem * scale::X4))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.border)
-            .text_xs()
-            .text_color(theme.muted_foreground)
-            // Presses on the card are not drags or clicks on the world under it.
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-        let arrange = Button::new("garden-arrange")
-            .label(if arranging { "Done" } else { "Arrange" })
-            .xsmall()
-            .ghost()
-            .selected(arranging)
-            .tooltip(
-                if arranging {
-                    "Leave arrange mode"
-                } else {
-                    "Move the beds on the grid (M)"
-                }
-                .to_owned(),
-            )
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.garden_toggle_arrange(cx);
-            }));
-        // The bar is the same folded or open, so nothing jumps when the key opens:
-        // two full-height cells cut by the app's hairline, the icon's one square.
-        let bar_h = px(rem * scale::X8);
-        let bar = div()
-            .flex()
-            .items_stretch()
-            .h(bar_h)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .px(px(rem * scale::X2))
-                    .child(arrange),
-            )
-            .child(divider(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(bar_h)
-                    .child(toggle()),
-            );
-        if hidden {
-            return card.child(bar).into_any_element();
-        }
-        let swatch = |color: Hsla| div().flex_none().size(px(rem * scale::X2)).bg(color);
-        let blank = || div().flex_none().size(px(rem * scale::X2));
-        // A mark's swatch, its name and what it stands for, on aligned columns.
-        let row = |mark: Option<Hsla>, name: &'static str, meaning: &'static str| {
-            div()
-                .flex()
-                .items_center()
-                .h(px(rem * scale::X6))
-                .gap(px(rem * scale::X3))
-                .whitespace_nowrap()
-                .child(mark.map_or_else(blank, swatch))
-                .child(
-                    div()
-                        .w(px(rem * (scale::X18 + scale::X4)))
-                        .flex_none()
-                        .text_color(theme.foreground)
-                        .child(name),
-                )
-                .child(meaning)
-        };
-        let section = |title: &'static str| {
-            div()
-                .pt(px(rem * scale::X3))
-                .pb(px(rem * scale::X1))
-                .text_color(theme.muted_foreground.opacity(0.7))
-                .child(title)
-        };
-        let green = colors.green;
-        card.flex()
-            .flex_col()
-            .child(bar.border_b_1().border_color(theme.border))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .px(px(rem * scale::X3))
-                    .pb(px(rem * scale::X3))
-                    .child(section("Ground"))
-                    .child(row(
-                        Some(colors.border),
-                        "Bed",
-                        "a folder, named underneath",
-                    ))
-                    .child(row(Some(green.opacity(0.55)), "Grass", "one tuft per note"))
-                    .child(row(
-                        Some(green.opacity(0.4)),
-                        "Tree",
-                        "one per three notes, round its bed",
-                    ))
-                    .child(row(
-                        Some(green.opacity(0.5)),
-                        "Pine",
-                        "a folder resting 30 days",
-                    ))
-                    .child(section("Plants"))
-                    .child(row(Some(green), "Plant", "a note, taller when longer"))
-                    .child(row(None, "Kind", "rose, lily or sunflower, by name"))
-                    .child(row(Some(green), "Leaf", "a link in, up to twelve"))
-                    .child(row(Some(green), "Bloom", "three links in, a bigger head"))
-                    .child(row(Some(fade(1., colors, 1.)), "Gray", "30 days unedited"))
-                    .child(row(
-                        Some(colors.accent),
-                        "Roots",
-                        "links of the pointed plant",
-                    ))
-                    .child(section("Moving"))
-                    .child(row(None, "Drag", "or scroll, to look around"))
-                    .child(row(None, "Pinch", "or Ctrl+scroll, to zoom"))
-                    .child(row(None, "+  -  0", "zoom in, out, reset"))
-                    .child(row(None, "Arrows", "walk from plant to plant"))
-                    .child(row(None, "Shift+arrows", "look around"))
-                    .child(row(None, "Enter", "open the plant's note"))
-                    .child(section("Arranging"))
-                    .child(row(None, "M", "or Arrange, to move the beds"))
-                    .child(row(None, "Drag a bed", "it snaps to the grid"))
-                    .child(row(None, "Red tile", "taken: beds never overlap"))
-                    .child(row(None, "Esc", "drop it back, then leave")),
-            )
-            .into_any_element()
-    }
-}
-
 /// The bed's name and count, centred in the label's box, offset by the pan.
 fn bed_label_element(
     label: &BedLabel,
@@ -2288,19 +2132,6 @@ fn paint(
     let dy = rem * scale::ISO_DY;
     let skirt = rem * scale::X2;
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
-    // A slightly lumpy ellipse of `n` corners, at most 10: a canopy is not
-    // compass-drawn. An array and `polygon`, not a Vec and `add_polygon`: daylight
-    // paints up to four blobs per plant per frame, and a plant's pool is a few pixels
-    // across, so it gets fewer corners than a canopy.
-    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64, n: usize| {
-        let mut ring = [point(px(0.), px(0.)); 10];
-        for (k, corner) in ring.iter_mut().enumerate().take(n) {
-            let angle = k as f32 * std::f32::consts::TAU / n as f32;
-            let lump = 0.9 + jitter(seed, 40 + k as u32) * 0.2;
-            *corner = p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin());
-        }
-        polygon(path, &ring[..n]);
-    };
 
     let day = colors.day;
     // The ground under everything, so the whole pane takes the hour and not just the
@@ -2309,144 +2140,23 @@ fn paint(
         let pane = Bounds::from_corners(p(view[0], view[1]), p(view[2], view[3]));
         window.paint_quad(gpui_kit::fill(pane, colors.background));
     }
-    // Soft shadows are two stacked layers: a faint wide halo and a firmer core.
-    let shadow = day.shadow(colors.background);
-    let halo = shadow.opacity(0.5);
 
     if let Some(arrange) = arrange {
         paint_arrange(layout, arrange, colors, rem, &p, &view, window);
     }
 
     // The wood first: it never touches a bed, so the beds need not sort with it.
-    let mut shadows = PathBuilder::fill();
-    let mut tree_halos = PathBuilder::fill();
-    let mut trunks = PathBuilder::fill();
-    let mut canopies = PathBuilder::fill();
-    let mut pines = PathBuilder::fill();
-    let mut sunlit = PathBuilder::fill();
+    let mut wood = Wood::new();
     for (i, tree) in layout.trees.iter().enumerate() {
         let (x, y, r) = (tree.x, tree.y, tree.r);
-        if !overlaps(&[x - r * 1.3, y - r * 3., x + r * 1.3, y + r * 0.5], &view) {
-            continue;
-        }
-        // The index, not the visible count, seeds the lumps: a tree keeps its shape.
-        let seed = i as u64;
-        let (sx, sy) = day.shadow_offset(r * 2.);
-        blob(
-            &mut shadows,
-            x + r * 0.2 + sx,
-            y + sy,
-            r * 0.9,
-            r * 0.32,
-            seed,
-            10,
-        );
-        if day.is_on() {
-            blob(
-                &mut tree_halos,
-                x + r * 0.2 + sx,
-                y + sy,
-                r * 1.25,
-                r * 0.5,
-                seed,
-                10,
-            );
-        }
-        let trunk = rem * 0.07;
-        polygon(
-            &mut trunks,
-            &[
-                p(x - trunk, y),
-                p(x + trunk, y),
-                p(x + trunk * 0.7, y - r),
-                p(x - trunk * 0.7, y - r),
-            ],
-        );
-        if tree.pine {
-            // A toy pine: three chubby tiers in one outline (so the tiers never double
-            // the fill) whose skirts sag a little, with the round tree's patch of
-            // light as a lit left half. Each tier is `(height of its base, half width)`.
-            const TIERS: [(f32, f32); 3] = [(1.85, 0.55), (1.15, 0.85), (0.45, 1.1)];
-            let sag = r * 0.12;
-            pines.move_to(p(x, y - r * 2.6));
-            for (k, (up, half)) in TIERS.iter().enumerate() {
-                pines.line_to(p(x + r * half, y - r * up));
-                if k < 2 {
-                    // In to the next tier's shoulder, along the skirt's sag.
-                    pines.curve_to(
-                        p(x + r * half * 0.5, y - r * up),
-                        p(x + r * half * 0.75, y - r * up + sag),
-                    );
-                }
-            }
-            // A belly under the last tier, then up the left side the same way.
-            let (foot, spread) = (y - r * TIERS[2].0, r * TIERS[2].1);
-            pines.curve_to(p(x - spread, foot), p(x, foot + sag * 2.));
-            for (up, half) in TIERS.iter().take(2).rev() {
-                pines.line_to(p(x - r * half * 0.5, y - r * up));
-                pines.curve_to(
-                    p(x - r * half, y - r * up),
-                    p(x - r * half * 0.75, y - r * up + sag),
-                );
-            }
-            pines.close();
-            // The lit half of each tier: the left, from the axis out. Below the top tier
-            // it starts at the shoulder, where the tier above ends.
-            let mut top = y - r * 2.6;
-            for (k, (up, half)) in TIERS.iter().enumerate() {
-                let base = y - r * up;
-                let shoulder = if k == 0 { 0. } else { TIERS[k - 1].1 * 0.5 };
-                sunlit.move_to(p(x - r * shoulder, top));
-                sunlit.line_to(p(x - r * half, base));
-                sunlit.line_to(p(x, base));
-                if k > 0 {
-                    sunlit.line_to(p(x, top));
-                }
-                sunlit.close();
-                top = base;
-            }
-        } else {
-            blob(&mut canopies, x, y - r * 1.7, r, r * 0.9, seed, 10);
-            blob(
-                &mut sunlit,
-                x - r * 0.3,
-                y - r * 2.0,
-                r * 0.45,
-                r * 0.35,
-                seed ^ 1,
-                10,
-            );
+        if overlaps(&[x - r * 1.3, y - r * 3., x + r * 1.3, y + r * 0.5], &view) {
+            wood.add(tree, i as u64, rem, &day, &p);
         }
     }
-    let tree_shadow = if day.is_on() {
-        shadow
-    } else {
-        colors.border.opacity(0.35)
-    };
-    for (path, color) in [
-        (tree_halos, halo),
-        (shadows, tree_shadow),
-        (trunks, colors.border),
-        (canopies, colors.green.opacity(0.4)),
-        (pines, colors.green.opacity(0.5)),
-        (sunlit, colors.green.opacity(0.35)),
-    ] {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    }
+    wood.paint(colors, window);
 
-    // Soil slabs: three flat steps of the border token, no tile edges (the
-    // outline alone reads cleaner at 1,000 notes).
-    let mut tops = PathBuilder::fill();
-    let mut left_faces = PathBuilder::fill();
-    let mut right_faces = PathBuilder::fill();
-    let mut outlines = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-    // What grows on the soil, batched across every plot: it thickens with the bed.
-    let mut tufts = PathBuilder::stroke(px(scale::HAIRLINE_PX));
-    // Shadows on the ground: beds and plants share two paths.
-    let mut ground_halo = PathBuilder::fill();
-    let mut ground_core = PathBuilder::fill();
+    let mut shadows = Shadows::new();
+    let mut soil = Soil::new();
     for plot in &layout.plots {
         // The slab with its pushed corners, skirt and grass, plus a rem of margin.
         let reach = [
@@ -2455,80 +2165,11 @@ fn paint(
             plot.top_x + plot.cols as f32 * dx + dx * 0.3 + rem,
             plot.top_y + (plot.cols + plot.rows) as f32 * dy + dy * 0.5 + skirt + rem,
         ];
-        if !overlaps(&reach, &view) {
-            continue;
-        }
-        let corners = plot.corners(dx, dy);
-        let [top, right, bottom, left] = corners;
-        polygon(&mut tops, &corners.map(|(x, y)| p(x, y)));
-        polygon(
-            &mut left_faces,
-            &[
-                p(left.0, left.1),
-                p(bottom.0, bottom.1),
-                p(bottom.0, bottom.1 + skirt),
-                p(left.0, left.1 + skirt),
-            ],
-        );
-        polygon(
-            &mut right_faces,
-            &[
-                p(bottom.0, bottom.1),
-                p(right.0, right.1),
-                p(right.0, right.1 + skirt),
-                p(bottom.0, bottom.1 + skirt),
-            ],
-        );
-        if day.is_on() {
-            // A strip along the slab's two front edges, so it never lies under the
-            // slab's see-through faces. It leans away from the sun.
-            let (sx, sy) = day.shadow_offset(rem * 2.);
-            for (reach, path) in [(1.8, &mut ground_halo), (1., &mut ground_core)] {
-                let (ox, oy) = (sx * reach, sy * reach + rem * 0.2 * reach);
-                polygon(
-                    path,
-                    &[
-                        p(left.0, left.1 + skirt),
-                        p(bottom.0, bottom.1 + skirt),
-                        p(right.0, right.1 + skirt),
-                        p(right.0 + ox, right.1 + skirt + oy),
-                        p(bottom.0 + ox, bottom.1 + skirt + oy),
-                        p(left.0 + ox, left.1 + skirt + oy),
-                    ],
-                );
-            }
-        }
-        outlines.move_to(p(top.0, top.1));
-        for corner in [right, bottom, left, top] {
-            outlines.line_to(p(corner.0, corner.1));
-        }
-
-        let (cols, rows) = (plot.cols as f32, plot.rows as f32);
-        let lane = |n: u32| jitter(plot.seed, 100 + n);
-        // Grass: one tuft per note, so a bed's turf is as full as the folder.
-        for i in 0..plot.count as u32 {
-            let (x, y) = plot.at(lane(i * 2) * cols, lane(i * 2 + 1) * rows, dx, dy);
-            for (side, tall) in [(-0.12, 0.6), (0., 1.), (0.12, 0.7)] {
-                tufts.move_to(p(x + side * rem, y));
-                tufts.line_to(p(x + side * rem * 1.5, y - rem * 0.35 * tall));
-            }
+        if overlaps(&reach, &view) {
+            soil.add(plot, rem, &day, &mut shadows, &p);
         }
     }
-    for (path, color) in [
-        (tops, colors.border.opacity(0.25)),
-        (right_faces, colors.border.opacity(0.45)),
-        (left_faces, colors.border.opacity(0.65)),
-    ] {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    }
-    if let Ok(path) = outlines.build() {
-        window.paint_path(path, colors.border);
-    }
-    if let Ok(path) = tufts.build() {
-        window.paint_path(path, colors.green.opacity(0.55));
-    }
+    soil.paint(colors, window);
 
     if let Some(selected) = selected
         && let Some(spot) = layout.spot(selected)
@@ -2560,17 +2201,7 @@ fn paint(
             connected[neighbour] = true;
         }
     }
-    // Batched by quantized age bucket (x dimmed), so the paint-call count is a
-    // property of the code, not of the vault size. The selected plant is kept
-    // apart and painted last, in the accent. Heads batch by kind and four steps of
-    // age (x dimmed): at most 24 more calls, however many plants there are.
-    // Stems are plants, not UI lines, so they are a touch heavier than a hairline.
-    let stem_width = px(scale::HAIRLINE_PX * 1.5);
-    let mut stems: BTreeMap<usize, PathBuilder> = BTreeMap::new();
-    let mut leaves: BTreeMap<usize, PathBuilder> = BTreeMap::new();
-    let mut heads: BTreeMap<usize, PathBuilder> = BTreeMap::new();
-    let mut selected_stem = PathBuilder::stroke(stem_width);
-    let mut selected_leaves = PathBuilder::fill();
+    let mut plants = Plants::new();
     for &position in &layout.paint_order {
         let spot = &layout.spots[position];
         // Room for the lean, leaves and a bloom around the stem.
@@ -2588,131 +2219,22 @@ fn paint(
         let plant = &garden.plants[spot.index];
         let is_selected = selected == Some(spot.index);
         let dimmed = selected.is_some() && !is_selected && !connected[spot.index];
-        let bucket = age_bucket(plant, now) * 2 + dimmed as usize;
-        let stem = if is_selected {
-            &mut selected_stem
-        } else {
-            stems
-                .entry(bucket)
-                .or_insert_with(|| PathBuilder::stroke(stem_width))
+        let stand = Stand {
+            x: spot.x,
+            base: spot.base,
+            top: spot.top,
+            lean: (jitter(plant.seed, 0) - 0.5) * rem * 0.5,
+            seed: plant.seed,
+            kind: plant.kind,
+            in_refs: plant.in_refs,
+            bucket: age_bucket(plant, now) * 2 + dimmed as usize,
+            selected: is_selected,
         };
-        let lean = (jitter(plant.seed, 0) - 0.5) * rem * 0.5;
-        let height = spot.base - spot.top;
-        if day.is_on() {
-            // A taller plant throws a longer shadow, as a small pool at its foot.
-            let (sx, sy) = day.shadow_offset(height * 0.8);
-            let foot = spot.base;
-            blob(
-                &mut ground_halo,
-                spot.x + sx,
-                foot + sy,
-                rem * 0.5,
-                rem * 0.2,
-                plant.seed,
-                8,
-            );
-            blob(
-                &mut ground_core,
-                spot.x + sx,
-                foot + sy,
-                rem * 0.3,
-                rem * 0.11,
-                plant.seed,
-                6,
-            );
-        }
-        let top_y = spot.top;
-        let top_x = spot.x + lean;
-
-        stem.move_to(p(spot.x, spot.base));
-        stem.curve_to(
-            p(top_x, top_y),
-            p(spot.x + lean * 0.4, (spot.base + top_y) * 0.5),
-        );
-
-        // shortcut: drawn leaves cap at stem spacing so short stems stay readable,
-        // upgrade when leaf count on tiny plants needs to stay exact.
-        let leaf_count = plant
-            .in_refs
-            .min(12)
-            .min(((height / (rem * 0.5)) as usize).max(1));
-        let leaf_path = if is_selected {
-            &mut selected_leaves
-        } else {
-            leaves.entry(bucket).or_insert_with(PathBuilder::fill)
-        };
-        // A lily's leaves are long and slim, a sunflower's broad.
-        let (long, broad) = plant.kind.leaf();
-        for leaf in 0..leaf_count {
-            let t = (leaf + 1) as f32 / (leaf_count + 1) as f32;
-            // Follow the stem's curve so leaves sit on it, not beside it.
-            let attach_x = spot.x + lean * (0.8 * t * (1. - t) + t * t);
-            let attach_y = spot.base - height * t;
-            // Flat diamonds along the plot axes, alternating sides up the stem.
-            let (axis_x, axis_y) = if leaf % 2 == 0 { (1., 0.5) } else { (-1., 0.5) };
-            // Leaves alternate sides, so one may reach past the next attachment.
-            let spacing = height / (leaf_count + 1) as f32;
-            let length = (spacing * 1.6).clamp(rem * 0.3, rem * 0.8)
-                * (0.85 + jitter(plant.seed, leaf as u32 + 9) * 0.2)
-                * long;
-            let width = (length * 0.3).clamp(rem * 0.08, rem * 0.2) * broad;
-            let (mid_x, mid_y) = (
-                attach_x + axis_x * length * 0.5,
-                attach_y + axis_y * length * 0.5,
-            );
-            polygon(
-                leaf_path,
-                &[
-                    p(attach_x, attach_y),
-                    p(mid_x - axis_y * width, mid_y + axis_x * width),
-                    p(attach_x + axis_x * length, attach_y + axis_y * length),
-                    p(mid_x + axis_y * width, mid_y - axis_x * width),
-                ],
-            );
-        }
-        // The head sits on the stem's tip: a bud, which three references open to half
-        // as big again. The selected plant's is part of it, in the accent.
-        let radius = (height * 0.12).clamp(rem * 0.26, rem * 0.36)
-            * if plant.in_refs >= 3 { 1.5 } else { 1. };
-        let head = if is_selected {
-            &mut selected_leaves
-        } else {
-            heads
-                .entry(head_key(plant.kind, bucket))
-                .or_insert_with(PathBuilder::fill)
-        };
-        paint_head(head, plant.kind, (top_x, top_y - radius * 0.55), radius, &p);
+        shadows.plant(&stand, rem, &day, &p);
+        plants.add(&stand, rem, &p);
     }
-    for (path, color) in [(ground_halo, halo), (ground_core, shadow)] {
-        if day.is_on()
-            && let Ok(path) = path.build()
-        {
-            window.paint_path(path, color);
-        }
-    }
-    for (bucket, path) in stems {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, bucket_color(bucket, colors));
-        }
-    }
-    for (bucket, path) in leaves {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, bucket_color(bucket, colors));
-        }
-    }
-    for (key, path) in heads {
-        if let Ok(path) = path.build() {
-            window.paint_path(path, head_color(key, colors));
-        }
-    }
-    if selected.is_some() {
-        if let Ok(path) = selected_stem.build() {
-            window.paint_path(path, colors.accent);
-        }
-        if let Ok(path) = selected_leaves.build() {
-            window.paint_path(path, colors.accent);
-        }
-    }
+    shadows.paint(colors, window);
+    plants.paint(colors, selected.is_some(), window);
 
     // The selected tile outlined in accent: one marker, iso-native.
     if let Some(selected) = selected

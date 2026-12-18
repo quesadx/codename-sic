@@ -78,6 +78,8 @@ pub(crate) const MENU_VIEW: f32 = 3.5;
 pub(crate) const MENU_SETTINGS: f32 = 5.5;
 pub(crate) const MENU_HELP: f32 = 3.5;
 pub(crate) const MENU_STRIP: f32 = MENU_FILE + MENU_VIEW + MENU_SETTINGS + MENU_HELP;
+/// The Garden's Legend card: a 3.5rem picture, a gap and the longest meaning.
+pub(crate) const GARDEN_LEGEND: f32 = 16.0;
 /// The welcome guide's live stage height, stable across its four steps.
 pub(crate) const WELCOME_STAGE: f32 = 14.5;
 
@@ -156,6 +158,7 @@ mod tests {
             MENU_SETTINGS,
             MENU_HELP,
             WELCOME_STAGE,
+            GARDEN_LEGEND,
         ] {
             assert!((size / X1).fract() == 0., "{size} rem is not a 4px step");
         }

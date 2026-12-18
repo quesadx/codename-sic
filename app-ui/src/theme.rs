@@ -44,7 +44,11 @@ pub(crate) fn bevel(theme: &Theme) -> (Hsla, Hsla, Hsla) {
         (0.45, 0.14, 0.30)
     };
     let black = |alpha: f32| rgb(0x000000).opacity(alpha).into();
-    (rgb(0xffffff).opacity(top).into(), black(side), black(bottom))
+    (
+        rgb(0xffffff).opacity(top).into(),
+        black(side),
+        black(bottom),
+    )
 }
 
 /// The Live editor's Markdown palette, derived from the active theme.

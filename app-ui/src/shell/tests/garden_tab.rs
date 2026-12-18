@@ -86,7 +86,7 @@ fn the_garden_has_no_plumbing_plants() {
 }
 
 #[gpui_kit::test]
-fn the_garden_legend_starts_folded_and_opens_from_its_icon(cx: &mut TestAppContext) {
+fn the_garden_legend_starts_folded_and_opens_from_its_button(cx: &mut TestAppContext) {
     let temp = fixture_vault();
     let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
     cx.run_until_parked();
@@ -104,12 +104,17 @@ fn the_garden_legend_starts_folded_and_opens_from_its_icon(cx: &mut TestAppConte
     };
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert!(hidden(&shell, cx), "the legend starts folded to its icon");
+        assert!(hidden(&shell, cx), "the legend starts folded to its bar");
+        assert!(window.try_find("garden-arrange").is_some());
         assert!(window.try_find("garden-legend-toggle").is_some());
+        assert!(
+            window.try_find(garden::Specimen::Plant.id()).is_none(),
+            "folded, the card is the bar alone"
+        );
         window.click("garden-legend-toggle", cx);
         window.render_frame(cx);
-        assert!(!hidden(&shell, cx), "the icon opens it");
-        // Open, the same icon folds it again; a press on the card is not a click
+        assert!(!hidden(&shell, cx), "the button opens it");
+        // Open, the same button folds it again; a press on the card is not a click
         // on a plant.
         window.click("garden-legend-toggle", cx);
         window.render_frame(cx);
@@ -117,6 +122,51 @@ fn the_garden_legend_starts_folded_and_opens_from_its_icon(cx: &mut TestAppConte
         assert!(shell.read(cx).garden_selected());
     })
     .expect("garden legend");
+}
+
+#[gpui_kit::test]
+fn the_open_legend_pictures_every_mark_and_docks_in_the_corner(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("garden-legend-toggle", cx);
+        window.render_frame(cx);
+        let rem = f32::from(window.rem_size());
+        for specimen in garden::Specimen::ALL {
+            let row = window.find(specimen.id());
+            assert_eq!(
+                row.label(),
+                Some(format!("{} - {}", specimen.name(), specimen.meaning()).as_str())
+            );
+            // Each row is a picture beside two lines, 2.5rem high, on the 4px rhythm.
+            assert_eq!(f32::from(row.bounds().size.height), rem * scale::X10);
+        }
+        assert!(
+            window.try_find_by_label("Moving").is_none()
+                && window.try_find("garden-keys").is_none(),
+            "the key shows marks, not shortcuts"
+        );
+        // Flush against the pane's top and right edges, hairlines on its open sides.
+        let (pane, card) = (
+            window.find("garden").bounds(),
+            window.find("garden-legend").bounds(),
+        );
+        assert_eq!(card.top(), pane.top());
+        assert_eq!(card.right(), pane.right());
+        assert!(
+            card.bottom() <= pane.bottom(),
+            "a short window scrolls the rows"
+        );
+    })
+    .expect("open legend");
 }
 
 #[gpui_kit::test]

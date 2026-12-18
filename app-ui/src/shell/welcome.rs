@@ -569,26 +569,36 @@ impl WelcomeGuide {
                 theme.foreground,
                 theme.muted_foreground,
             ))
+            // The folded Legend as the real Garden docks it: Arrange and Legend, flush
+            // in the corner, cut by a full-height hairline.
             .child(
                 div()
                     .id("welcome-garden-legend")
                     .test_support()
+                    .aria_label("Legend")
                     .absolute()
-                    .right(rems(scale::X4))
-                    .top(rems(scale::X4))
+                    .right_0()
+                    .top_0()
                     .flex()
-                    .items_center()
-                    .h(rems(scale::X5))
-                    .px(rems(scale::X1))
+                    .items_stretch()
+                    .h(rems(scale::BAR))
                     .bg(theme.popover)
-                    .border_1()
+                    .border_l_1()
+                    .border_b_1()
                     .border_color(theme.border)
                     .text_xs()
                     .text_color(theme.foreground)
-                    .child("Legend"),
+                    .child(legend_cell("Arrange"))
+                    .child(super::format::divider(cx))
+                    .child(legend_cell("Legend")),
             )
             .into_any_element()
     }
+}
+
+/// One cell of the miniature's folded Legend bar.
+fn legend_cell(label: &'static str) -> impl IntoElement {
+    div().flex().items_center().px(rems(scale::X3)).child(label)
 }
 
 impl Render for WelcomeGuide {
