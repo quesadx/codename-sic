@@ -37,6 +37,10 @@ Out: any app change, new decisions, the web screenshot, Garden re-measurement.
   `VK_ICD_FILENAMES`, which skips the one-vendor Vulkan pin; `perf.sh` now unsets it. An A/B build of
   `ecd2f59` confirmed `HEAD` equals Run 14 (no regression).
 - 2026-12-17 agent: user decision: round the idle memory in prose to about 10 MB; the table keeps 9.8.
+- 2026-12-17 agent: the first Flatpak build failed on the runner (`Invalid cross-device link` while
+  installing the SDK); a re-run of the failed job passed. At the user's request the release was set
+  to Latest (`gh release edit --prerelease=false --latest`) and `release.yml` now creates releases with
+  `--latest` instead of `--prerelease`.
 
 ## Result
 
