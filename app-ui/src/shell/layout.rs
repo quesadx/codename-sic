@@ -255,6 +255,8 @@ pub(super) struct Layout {
     pub(super) smooth_scroll: bool,
     /// Show the Markdown and SVG suffixes that filename labels normally hide.
     pub(super) show_extensions: bool,
+    /// The Garden sways in the day's wind; off, it stands still.
+    pub(super) garden_wind: bool,
 }
 
 impl Default for Layout {
@@ -268,6 +270,7 @@ impl Default for Layout {
             props_open: true,
             smooth_scroll: true,
             show_extensions: false,
+            garden_wind: true,
         }
     }
 }
@@ -294,6 +297,7 @@ impl Layout {
                 ("props_open", value) => layout.props_open = value != "0",
                 ("smooth_scroll", value) => layout.smooth_scroll = value != "0",
                 ("show_extensions", value) => layout.show_extensions = value == "1",
+                ("garden_wind", value) => layout.garden_wind = value != "0",
                 ("sidebar_side", "right") => layout.sidebar_side = SidebarSide::Right,
                 ("sidebar_side", "left") => layout.sidebar_side = SidebarSide::Left,
                 _ => {}
@@ -308,7 +312,7 @@ impl Layout {
             SidebarSide::Right => "right",
         };
         format!(
-            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nprops_open={}\nsmooth_scroll={}\nshow_extensions={}\nsidebar_side={side}\n",
+            "sidebar={}\nstatus_bar={}\nreadable_width={}\nright_panel={}\nprops_open={}\nsmooth_scroll={}\nshow_extensions={}\ngarden_wind={}\nsidebar_side={side}\n",
             u8::from(self.sidebar),
             u8::from(self.status_bar),
             u8::from(self.readable_width),
@@ -316,6 +320,7 @@ impl Layout {
             u8::from(self.props_open),
             u8::from(self.smooth_scroll),
             u8::from(self.show_extensions),
+            u8::from(self.garden_wind),
         )
     }
 
@@ -447,6 +452,13 @@ impl Shell {
         cx.notify();
     }
 
+    /// The Garden's wind on or off.
+    pub(super) fn toggle_garden_wind(&mut self, cx: &mut Context<Self>) {
+        self.layout.garden_wind = !self.layout.garden_wind;
+        self.layout.save(self.layout_path.as_deref());
+        cx.notify();
+    }
+
     /// Show or hide the Markdown and SVG suffixes on filename labels.
     pub(super) fn toggle_show_extensions(&mut self, cx: &mut Context<Self>) {
         self.layout.show_extensions = !self.layout.show_extensions;
@@ -471,6 +483,7 @@ mod tests {
             props_open: false,
             smooth_scroll: false,
             show_extensions: true,
+            garden_wind: false,
         };
         assert_eq!(Layout::parse(&layout.encode()), layout);
         assert_eq!(Layout::parse("nonsense\nsidebar=1\n"), Layout::default());
@@ -487,5 +500,8 @@ mod tests {
         // Showing extensions is opt-in: an older file keeps them hidden.
         assert!(!Layout::parse("sidebar=1\n").show_extensions);
         assert!(Layout::parse("show_extensions=1\n").show_extensions);
+        // The Garden's wind is opt-out: an older file keeps it blowing.
+        assert!(Layout::parse("sidebar=1\n").garden_wind);
+        assert!(!Layout::parse("garden_wind=0\n").garden_wind);
     }
 }

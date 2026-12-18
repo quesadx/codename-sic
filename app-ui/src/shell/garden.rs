@@ -17,10 +17,12 @@ use gpui_kit::{
 #[cfg(test)]
 pub(super) use legend::Specimen;
 use marks::{Plants, Shadows, Soil, Stand, Wood};
+use wind::Wind;
 
 mod flowers;
 mod legend;
 mod marks;
+mod wind;
 
 /// A loaded garden, ordered bed by bed so a plant index is also its display order.
 #[derive(Clone)]
@@ -116,6 +118,8 @@ pub(super) struct GardenView {
     pub arranging: bool,
     bed_drag: Option<BedDrag>,
     pub legend_hidden: bool,
+    /// Keeps the frames coming while the wind moves the world.
+    wind_loop: motion::Ambient,
     /// How much the world is scaled; the Garden's own, not the window zoom.
     /// shortcut: not saved between sessions, upgrade if people want it kept.
     pub zoom: f32,
@@ -170,6 +174,7 @@ impl Default for GardenView {
             arranging: false,
             bed_drag: None,
             legend_hidden: true,
+            wind_loop: motion::Ambient::default(),
             zoom: 1.,
         }
     }
@@ -1103,11 +1108,38 @@ impl Shell {
         cx.notify();
     }
 
+    /// The wind the Garden stands in: the day's, now, unless it is switched off in View or
+    /// the platform asks for reduced motion, when the air is dead.
+    fn garden_wind(&self, cx: &App) -> Wind {
+        if self.layout.garden_wind && !cx.reduce_motion() {
+            Wind::now()
+        } else {
+            Wind::still()
+        }
+    }
+
+    /// What the Legend calls the wind: its strength, or why there is none.
+    fn wind_label(&self, wind: Wind) -> &'static str {
+        if self.layout.garden_wind {
+            wind.name()
+        } else {
+            "Off"
+        }
+    }
+
     /// The Garden surface: bed labels and a canvas that paints the rest.
     pub(super) fn garden_content(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(view) = self.garden_view() else {
             return div().into_any_element();
         };
+        // The wind this frame; while it moves a loaded world in a window someone is using,
+        // ask for the next frame. An inactive window keeps its last picture and costs
+        // nothing; the first render after it is active again starts the loop.
+        let wind = self.garden_wind(cx);
+        if wind.moving() && window.is_window_active() && matches!(view.state, GardenLoad::Loaded(_))
+        {
+            view.wind_loop.request(cx);
+        }
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let colors = PlantColors::of(theme, self.daylight()).graded();
@@ -1335,6 +1367,7 @@ impl Shell {
                                     Marks {
                                         selected,
                                         arrange: arrange.as_ref(),
+                                        wind,
                                     },
                                     origin,
                                     [-pan_x, -pan_y, -pan_x + w, -pan_y + h],
@@ -1419,6 +1452,7 @@ impl Shell {
                         view.arranging,
                         colors,
                         ui_rem,
+                        self.wind_label(wind),
                         cx,
                     ))
                     .into_any_element()
@@ -1847,6 +1881,12 @@ impl Shell {
 }
 
 impl GardenView {
+    /// Whether the wind has a repaint waiting.
+    #[cfg(test)]
+    pub(super) fn wind_pending(&self) -> bool {
+        self.wind_loop.pending()
+    }
+
     /// Take a load result. A reload can renumber plants (a new note, a rename),
     /// so the keyboard selection follows its note's path, not its old index;
     /// the next mouse move finds the hover again. The pan stays where it was.
@@ -2105,7 +2145,11 @@ fn paint(
     view: Rect,
     window: &mut Window,
 ) {
-    let Marks { selected, arrange } = marks;
+    let Marks {
+        selected,
+        arrange,
+        wind,
+    } = marks;
     // The rem the layout was made for, so a zoomed world paints at its own scale.
     let rem = layout
         .rem
@@ -2138,7 +2182,8 @@ fn paint(
     for (i, tree) in layout.trees.iter().enumerate() {
         let (x, y, r) = (tree.x, tree.y, tree.r);
         if overlaps(&[x - r * 1.3, y - r * 3., x + r * 1.3, y + r * 0.5], &view) {
-            wood.add(tree, i as u64, rem, &day, &p);
+            // Trees are heavy: they lean with the gusts and do not flutter.
+            wood.add(tree, i as u64, rem, &day, wind.lean(x, y, rem), &p);
         }
     }
     wood.paint(colors, window);
@@ -2154,7 +2199,14 @@ fn paint(
             plot.top_y + (plot.cols + plot.rows) as f32 * dy + dy * 0.5 + skirt + rem,
         ];
         if overlaps(&reach, &view) {
-            soil.add(plot, rem, &day, &mut shadows, &p);
+            soil.add(
+                plot,
+                rem,
+                &day,
+                &mut shadows,
+                wind.lean(plot.top_x, plot.top_y, rem),
+                &p,
+            );
         }
     }
     soil.paint(colors, window);
@@ -2217,6 +2269,7 @@ fn paint(
             in_refs: plant.in_refs,
             bucket: age_bucket(plant, now) * 2 + dimmed as usize,
             selected: is_selected,
+            sway: wind.sway(spot.x, spot.base, rem, plant.seed),
         };
         shadows.plant(&stand, rem, &day, &p);
         plants.add(&stand, rem, &p);
@@ -2246,6 +2299,8 @@ fn paint(
 struct Marks<'a> {
     selected: Option<usize>,
     arrange: Option<&'a Arrange>,
+    /// The wind the world stands in.
+    wind: Wind,
 }
 
 /// What arrange mode adds to the painted world.
@@ -2580,6 +2635,26 @@ fn polygon(path: &mut PathBuilder, points: &[Point<Pixels>]) {
         path.line_to(point);
     }
     path.close();
+}
+
+/// A steady wind of some level in place of the clock's for as long as the guard lives:
+/// tests see dead air otherwise, so none depends on the date.
+#[cfg(test)]
+pub(super) struct TestWind;
+
+#[cfg(test)]
+impl TestWind {
+    pub(super) fn blow(level: f32) -> Self {
+        wind::CLOCK.with(|clock| clock.set(Wind::steady(level)));
+        Self
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestWind {
+    fn drop(&mut self) {
+        wind::CLOCK.with(|clock| clock.set(Wind::still()));
+    }
 }
 
 #[cfg(test)]
@@ -3164,6 +3239,7 @@ mod tests {
                         in_refs,
                         bucket,
                         selected: false,
+                        sway: 0.,
                     };
                     plants.add(&stand, 16., &p);
                 }

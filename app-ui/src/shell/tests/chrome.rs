@@ -914,6 +914,53 @@ fn view_menu_readable_width_centers_notes_and_persists(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn view_menu_switches_the_garden_wind_and_persists(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("temp vault");
+    write(&temp.path().join("alpha.md"), "# Alpha\n");
+    let state = tempfile::tempdir().expect("state dir");
+    let layout_path = state.path().join("layout");
+    let (handle, shell) = open_shell_with_paths(
+        Some(temp.path().to_path_buf()),
+        ShellPaths {
+            zoom: Some(state.path().join("zoom")),
+            ..Default::default()
+        },
+        cx,
+    );
+    cx.run_until_parked();
+    assert!(
+        cx.update(|cx| shell.read(cx).layout.garden_wind),
+        "it blows by default"
+    );
+
+    reveal_menu_bar(handle, cx);
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("menu-view", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("menu-view-garden-wind").selected(), Some(true));
+        window.click("menu-view-garden-wind", cx);
+        window.render_frame(cx);
+    })
+    .expect("switch the wind off");
+    cx.run_until_parked();
+
+    assert!(!cx.update(|cx| shell.read(cx).layout.garden_wind));
+    let saved = fs::read_to_string(&layout_path).expect("saved layout");
+    assert!(saved.contains("garden_wind=0"), "{saved}");
+    assert!(!Layout::load(&layout_path).garden_wind);
+    cx.update(|cx| {
+        assert!(
+            shell
+                .read(cx)
+                .command_list()
+                .iter()
+                .any(|(label, _)| *label == "Toggle garden wind")
+        );
+    });
+}
+
+#[gpui_kit::test]
 fn view_menu_shows_file_extensions_and_persists(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().expect("temp vault");
     write(&temp.path().join("alpha.md"), "# Alpha\n");

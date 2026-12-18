@@ -314,16 +314,19 @@ fn corners(
 
 /// The six corners of a tapered stem: the old lean's curve sampled at its foot, middle and
 /// tip, each as wide as `half_base` to `half_tip` allows. Up the left side, down the right.
+/// `bend` is the wind's push on the tip, sideways and down; it grows with the square of the
+/// way up, so the foot stays rooted and the tip moves most.
 pub(super) fn stem_corners(
     (x, base): (f32, f32),
     top: f32,
     lean: f32,
+    bend: (f32, f32),
     (half_base, half_tip): (f32, f32),
 ) -> [(f32, f32); 6] {
     let at = |t: f32| {
         (
-            x + lean * (0.8 * t * (1. - t) + t * t),
-            base + (top - base) * t,
+            x + lean * (0.8 * t * (1. - t) + t * t) + bend.0 * t * t,
+            base + (top - base) * t + bend.1 * t * t,
             half_base + (half_tip - half_base) * t,
         )
     };
@@ -344,10 +347,11 @@ pub(super) fn stem(
     foot: (f32, f32),
     top: f32,
     lean: f32,
+    bend: (f32, f32),
     half: (f32, f32),
     p: &impl Fn(f32, f32) -> Point<Pixels>,
 ) {
-    let corners = stem_corners(foot, top, lean, half);
+    let corners = stem_corners(foot, top, lean, bend, half);
     polygon(path, &corners.map(|(x, y)| p(x, y)));
 }
 
@@ -473,7 +477,7 @@ mod tests {
     #[test]
     fn a_stem_tapers_to_its_tip_and_follows_the_lean() {
         let [foot_l, mid_l, tip_l, tip_r, mid_r, foot_r] =
-            stem_corners((50., 100.), 60., 8., (1., 0.5));
+            stem_corners((50., 100.), 60., 8., (0., 0.), (1., 0.5));
         let (base_width, tip_width) = (foot_r.0 - foot_l.0, tip_r.0 - tip_l.0);
         assert!((base_width - 2.).abs() < 1e-4 && (tip_width - 1.).abs() < 1e-4);
         // The middle of the stem has bent by the lean's curve, the tip by the whole lean.
@@ -490,6 +494,23 @@ mod tests {
             ((tip_l.0 + tip_r.0) / 2. - 58.).abs() < 1e-4,
             "the tip stands off by the lean"
         );
+    }
+
+    #[test]
+    fn the_wind_bends_the_tip_most_and_leaves_the_foot_rooted() {
+        let calm = stem_corners((50., 100.), 60., 8., (0., 0.), (1., 0.5));
+        let blown = stem_corners((50., 100.), 60., 8., (10., 2.), (1., 0.5));
+        // Left side: foot, middle, tip; the right side mirrors it.
+        let moved = |i: usize| (blown[i].0 - calm[i].0, blown[i].1 - calm[i].1);
+        assert_eq!(moved(0), (0., 0.), "the foot does not move");
+        let (middle, tip) = (moved(1), moved(2));
+        assert!(
+            (middle.0 - 2.5).abs() < 1e-4 && (tip.0 - 10.).abs() < 1e-4,
+            "a quarter at the middle, all at the tip"
+        );
+        assert!(tip.1 > 0., "and the tip sinks as it bends");
+        assert_eq!(moved(3), tip);
+        assert_eq!(moved(5), (0., 0.));
     }
 
     #[test]

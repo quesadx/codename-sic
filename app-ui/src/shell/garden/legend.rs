@@ -105,6 +105,7 @@ fn paint_specimen(
         in_refs,
         bucket,
         selected: false,
+        sway: 0.,
     };
     let put = |shadows: &mut Shadows, plants: &mut Plants, stand: Stand| {
         shadows.plant(&stand, rem, &day, p);
@@ -189,7 +190,7 @@ fn paint_specimen(
                 seed: 11,
             };
             let mut soil = Soil::new();
-            soil.add(&plot, half, &day, &mut shadows, p);
+            soil.add(&plot, half, &day, &mut shadows, 0., p);
             soil.paint(colors, window);
             shadows.paint(colors, window);
             return;
@@ -202,7 +203,7 @@ fn paint_specimen(
                 pine: matches!(specimen, Specimen::Pine),
             };
             let mut wood = Wood::new();
-            wood.add(&tree, 5, rem, &day, p);
+            wood.add(&tree, 5, rem, &day, 0., p);
             wood.paint(colors, window);
             return;
         }
@@ -237,6 +238,7 @@ impl Shell {
         arranging: bool,
         colors: PlantColors,
         rem: f32,
+        wind: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = cx.theme();
@@ -339,6 +341,23 @@ impl Shell {
                     .px(px(rem * scale::X3))
                     .py(px(rem * scale::X2))
                     .children(rows),
+            )
+            // The wind is the day's weather, not a mark: one quiet line under the rows,
+            // so a still garden says why it is still.
+            .child(
+                div()
+                    .id("garden-legend-wind")
+                    .role(gpui_kit::Role::Status)
+                    .test_support()
+                    .aria_label(format!("Wind - {wind}"))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(rem * scale::ROW))
+                    .px(px(rem * scale::X3))
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .child(format!("Wind - {wind}")),
             )
             .into_any_element()
     }

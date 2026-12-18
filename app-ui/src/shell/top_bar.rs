@@ -454,6 +454,14 @@ impl Shell {
             |this, _, cx| this.toggle_smooth_scroll(cx),
         ));
         rows.push(self.menu_item(
+            "menu-view-garden-wind",
+            "Garden wind",
+            self.vault.is_some(),
+            self.layout.garden_wind,
+            cx,
+            |this, _, cx| this.toggle_garden_wind(cx),
+        ));
+        rows.push(self.menu_item(
             "menu-view-file-extensions",
             "Show file extensions",
             true,

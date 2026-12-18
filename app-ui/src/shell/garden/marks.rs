@@ -5,6 +5,7 @@
 //! is the mark itself, never a drawing of it that could drift.
 
 use super::flowers::{self, HeadPaths, lit_leaf_tone, paint_head};
+use super::wind;
 use super::*;
 
 /// A slightly lumpy ellipse of `n` corners, at most 10: a canopy is not compass-drawn.
@@ -118,12 +119,16 @@ impl Wood {
     }
 
     /// One tree. The index, not the visible count, seeds the lumps: a tree keeps its shape.
+    /// `lean` is the wind's push on it, a signed share of a full bend (+1 to the right): a
+    /// canopy moves a fifth of its radius at most, and the higher a pine's tier the more.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn add(
         &mut self,
         tree: &Tree,
         seed: u64,
         rem: f32,
         day: &Daylight,
+        lean: f32,
         p: &impl Fn(f32, f32) -> Point<Pixels>,
     ) {
         let (x, y, r) = (tree.x, tree.y, tree.r);
@@ -151,21 +156,33 @@ impl Wood {
             );
         }
         let trunk = rem * 0.07;
+        // The trunk bends a little under its canopy, so the two stay joined.
+        let head = lean * r * 0.08;
         polygon(
             &mut self.trunks,
             &[
                 p(x - trunk, y),
                 p(x + trunk, y),
-                p(x + trunk * 0.7, y - r),
-                p(x - trunk * 0.7, y - r),
+                p(x + trunk * 0.7 + head, y - r),
+                p(x - trunk * 0.7 + head, y - r),
             ],
         );
         if !tree.pine {
-            blob(&mut self.canopies, p, x, y - r * 1.7, r, r * 0.9, seed, 10);
+            let swing = lean * r * 0.2;
+            blob(
+                &mut self.canopies,
+                p,
+                x + swing,
+                y - r * 1.7,
+                r,
+                r * 0.9,
+                seed,
+                10,
+            );
             blob(
                 &mut self.sunlit,
                 p,
-                x - r * 0.3,
+                x - r * 0.3 + swing,
                 y - r * 2.0,
                 r * 0.45,
                 r * 0.35,
@@ -178,45 +195,44 @@ impl Wood {
         // the fill) whose skirts sag a little, with the round tree's patch of
         // light as a lit left half. Each tier is `(height of its base, half width)`.
         const TIERS: [(f32, f32); 3] = [(1.85, 0.55), (1.15, 0.85), (0.45, 1.1)];
-        let pines = &mut self.pines;
         let sag = r * 0.12;
-        pines.move_to(p(x, y - r * 2.6));
+        // A point `dx` off the axis at `up` radii high and `down` lower, moved by the wind
+        // as far as its height: the tip sways most, the skirt hardly.
+        let at = |dx: f32, up: f32, down: f32| {
+            let reach = up / 2.6;
+            p(x + dx + lean * r * 0.28 * reach * reach, y - r * up + down)
+        };
+        let pines = &mut self.pines;
+        pines.move_to(at(0., 2.6, 0.));
         for (k, (up, half)) in TIERS.iter().enumerate() {
-            pines.line_to(p(x + r * half, y - r * up));
+            pines.line_to(at(r * half, *up, 0.));
             if k < 2 {
                 // In to the next tier's shoulder, along the skirt's sag.
-                pines.curve_to(
-                    p(x + r * half * 0.5, y - r * up),
-                    p(x + r * half * 0.75, y - r * up + sag),
-                );
+                pines.curve_to(at(r * half * 0.5, *up, 0.), at(r * half * 0.75, *up, sag));
             }
         }
         // A belly under the last tier, then up the left side the same way.
-        let (foot, spread) = (y - r * TIERS[2].0, r * TIERS[2].1);
-        pines.curve_to(p(x - spread, foot), p(x, foot + sag * 2.));
+        let (foot, spread) = (TIERS[2].0, r * TIERS[2].1);
+        pines.curve_to(at(-spread, foot, 0.), at(0., foot, sag * 2.));
         for (up, half) in TIERS.iter().take(2).rev() {
-            pines.line_to(p(x - r * half * 0.5, y - r * up));
-            pines.curve_to(
-                p(x - r * half, y - r * up),
-                p(x - r * half * 0.75, y - r * up + sag),
-            );
+            pines.line_to(at(-r * half * 0.5, *up, 0.));
+            pines.curve_to(at(-r * half, *up, 0.), at(-r * half * 0.75, *up, sag));
         }
         pines.close();
         // The lit half of each tier: the left, from the axis out. Below the top tier
         // it starts at the shoulder, where the tier above ends.
         let sunlit = &mut self.sunlit;
-        let mut top = y - r * 2.6;
+        let mut top = 2.6;
         for (k, (up, half)) in TIERS.iter().enumerate() {
-            let base = y - r * up;
             let shoulder = if k == 0 { 0. } else { TIERS[k - 1].1 * 0.5 };
-            sunlit.move_to(p(x - r * shoulder, top));
-            sunlit.line_to(p(x - r * half, base));
-            sunlit.line_to(p(x, base));
+            sunlit.move_to(at(-r * shoulder, top, 0.));
+            sunlit.line_to(at(-r * half, *up, 0.));
+            sunlit.line_to(at(0., *up, 0.));
             if k > 0 {
-                sunlit.line_to(p(x, top));
+                sunlit.line_to(at(0., top, 0.));
             }
             sunlit.close();
-            top = base;
+            top = *up;
         }
     }
 
@@ -265,13 +281,15 @@ impl Soil {
     }
 
     /// One bed: its slab with the pushed corners and skirt, its outline, a strip of
-    /// shadow along the two front edges and a tuft of grass for each note.
+    /// shadow along the two front edges and a tuft of grass for each note, leaning with
+    /// the wind (`lean`, a signed share of a full bend).
     pub(super) fn add(
         &mut self,
         plot: &Plot,
         rem: f32,
         day: &Daylight,
         shadows: &mut Shadows,
+        lean: f32,
         p: &impl Fn(f32, f32) -> Point<Pixels>,
     ) {
         let (dx, dy) = (rem * scale::ISO_DX, rem * scale::ISO_DY);
@@ -328,8 +346,10 @@ impl Soil {
             let (x, y) = plot.at(lane(i * 2) * cols, lane(i * 2 + 1) * rows, dx, dy);
             for (side, tall) in [(-0.12, 0.6), (0., 1.), (0.12, 0.7)] {
                 self.tufts.move_to(p(x + side * rem, y));
-                self.tufts
-                    .line_to(p(x + side * rem * 1.5, y - rem * 0.35 * tall));
+                self.tufts.line_to(p(
+                    x + side * rem * 1.5 + lean * rem * 0.18 * tall,
+                    y - rem * 0.35 * tall,
+                ));
             }
         }
     }
@@ -369,6 +389,8 @@ pub(super) struct Stand {
     pub(super) bucket: usize,
     /// The pointed-at plant is drawn apart, in the accent.
     pub(super) selected: bool,
+    /// The wind's push on it, a signed share of a full bend (+1 to the right).
+    pub(super) sway: f32,
 }
 
 /// What grows green on a plant, in two batches: stems and the leaves in the shade (one
@@ -433,6 +455,7 @@ impl Plants {
             in_refs,
             bucket,
             selected,
+            sway,
         } = *stand;
         let foliage = if selected {
             &mut self.selected
@@ -440,11 +463,15 @@ impl Plants {
             self.foliage.entry(bucket).or_insert_with(Foliage::new)
         };
         let height = base - top;
+        // The wind bends the tip sideways, and the tip sinks as the stem arcs.
+        let push = sway * height * wind::BEND;
+        let bend = (push, push * push / (2. * height.max(1.)));
         flowers::stem(
             &mut foliage.green,
             (x, base),
             top,
             lean,
+            bend,
             (rem * STEM.0, rem * STEM.1),
             p,
         );
@@ -486,7 +513,13 @@ impl Plants {
                 .entry(head_key(kind, bucket))
                 .or_insert_with(HeadPaths::new)
         };
-        paint_head(head, kind, (x + lean, top - radius * 0.55), radius, p);
+        paint_head(
+            head,
+            kind,
+            (x + lean + bend.0, top + bend.1 - radius * 0.55),
+            radius,
+            p,
+        );
     }
 
     pub(super) fn paint(self, colors: PlantColors, selected: bool, window: &mut Window) {

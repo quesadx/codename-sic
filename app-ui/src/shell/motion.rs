@@ -18,8 +18,8 @@ use web_time::Instant;
 
 use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::{
-    Animation, AnimationExt as _, App, ElementId, EntityId, InteractiveElement, IntoElement,
-    Pixels, Rems, ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
+    Animation, AnimationExt as _, App, Context, ElementId, EntityId, InteractiveElement,
+    IntoElement, Pixels, Rems, ScrollEvent, ScrollHandle, Styled, Window, point, px, rems,
 };
 
 /// The app's one entrance timing: the kit's dropdown duration, long enough to
@@ -230,6 +230,40 @@ fn follow_frame(window: &mut Window, last: Instant, tick: FollowTick) {
             follow_frame(window, now, tick);
         }
     });
+}
+
+/// The pace of an ambient figure, one that has no end: 20 frames a second, a timer and not
+/// the display's frame rate, so a high-refresh screen does not make the app work harder
+/// for the same picture. A slow sway reads as smooth at that pace, and every frame is a
+/// whole window's repaint.
+pub(super) const AMBIENT_FRAME: Duration = Duration::from_millis(50);
+
+/// Keeps an ambient figure (the Garden's wind) alive while its surface is rendered: each
+/// render that finds the figure moving asks for one more repaint a frame later. At most one
+/// request is pending, and a surface that stops being rendered (another tab, a hidden
+/// window) stops asking, so the loop ends by itself and a still figure never wakes the app.
+#[derive(Default)]
+pub(super) struct Ambient(Rc<Cell<bool>>);
+
+impl Ambient {
+    pub(super) fn request<T: 'static>(&self, cx: &mut Context<T>) {
+        if self.0.replace(true) {
+            return;
+        }
+        let pending = self.0.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AMBIENT_FRAME).await;
+            pending.set(false);
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// Whether a repaint is waiting on its timer.
+    #[cfg(test)]
+    pub(super) fn pending(&self) -> bool {
+        self.0.get()
+    }
 }
 
 /// Drop a row's content into its row on the one figure.

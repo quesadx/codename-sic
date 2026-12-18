@@ -467,6 +467,10 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_smooth_scroll(cx);
                     }
+                    CommandId::ToggleGardenWind => {
+                        self.close_palette(window, cx);
+                        self.toggle_garden_wind(cx);
+                    }
                     CommandId::ToggleShowExtensions => {
                         self.close_palette(window, cx);
                         self.toggle_show_extensions(cx);

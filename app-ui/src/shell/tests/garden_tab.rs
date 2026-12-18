@@ -22,7 +22,7 @@ fn the_garden_opens_from_its_rail_cell_and_from_the_palette(cx: &mut TestAppCont
             }
         });
         window.render_frame(cx);
-        assert_eq!(command_rows(window), ["Go to garden"]);
+        assert_eq!(command_rows(window), ["Go to garden", "Toggle garden wind"]);
         window.press("enter", cx);
     })
     .expect("garden from the palette");
@@ -357,4 +357,118 @@ fn the_time_of_day_command_cycles_and_pins_the_garden_light(cx: &mut TestAppCont
             assert!(!shell.daylight().is_on());
         });
     });
+}
+
+#[gpui_kit::test]
+fn the_wind_asks_for_frames_only_while_it_moves_the_garden(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    let frames = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let counter = frames.clone();
+    let _watch = cx.update(|cx| cx.observe(&shell, move |_, _| counter.set(counter.get() + 1)));
+    // Render, then whether the wind has a repaint waiting. A window nobody is using does
+    // not ask, so the test window is brought to the front first.
+    let asks = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            window.activate_window();
+            window.render_frame(cx);
+            shell
+                .read(cx)
+                .garden_view()
+                .is_some_and(|view| view.wind_pending())
+        })
+        .expect("a frame")
+    };
+
+    // A window nobody is using keeps its last picture, however hard the wind blows.
+    {
+        let _gale = garden::TestWind::blow(0.8);
+        let pending = cx
+            .update_window(handle, |_, window, cx| {
+                window.render_frame(cx);
+                shell
+                    .read(cx)
+                    .garden_view()
+                    .is_some_and(|view| view.wind_pending())
+            })
+            .expect("a frame");
+        assert!(!pending, "an inactive window does not ask for frames");
+    }
+
+    // A still day asks for nothing, however long the clock runs.
+    assert!(!asks(cx));
+    cx.executor().advance_clock(motion::AMBIENT_FRAME * 10);
+    cx.run_until_parked();
+    assert!(!asks(cx), "a still garden is never repainted by the wind");
+
+    // A windy one asks for one frame a frame time: a second render while it waits stacks
+    // nothing, and when the timer fires the shell repaints and the next render asks again.
+    let _gale = garden::TestWind::blow(0.8);
+    assert!(asks(cx));
+    assert!(asks(cx));
+    let before = frames.get();
+    cx.executor().advance_clock(motion::AMBIENT_FRAME);
+    cx.run_until_parked();
+    assert!(frames.get() > before, "the timer repaints the shell");
+    // That repaint renders the garden, which asks again: the loop runs while it moves.
+    assert!(shell.read_with(cx, |shell, _| {
+        shell.garden_view().is_some_and(|view| view.wind_pending())
+    }));
+    let before = frames.get();
+    cx.executor().advance_clock(motion::AMBIENT_FRAME);
+    cx.run_until_parked();
+    assert!(frames.get() > before, "frame after frame");
+
+    // Switched off in View, or under reduced motion, the air is dead.
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_garden_wind(cx)));
+    cx.executor().advance_clock(motion::AMBIENT_FRAME * 4);
+    cx.run_until_parked();
+    assert!(!asks(cx), "off, the wind does not repaint the garden");
+    cx.update(|cx| shell.update(cx, |shell, cx| shell.toggle_garden_wind(cx)));
+    cx.update(|cx| cx.set_reduce_motion(true));
+    cx.executor().advance_clock(motion::AMBIENT_FRAME * 4);
+    cx.run_until_parked();
+    assert!(!asks(cx), "reduced motion settles the wind at once");
+}
+
+#[gpui_kit::test]
+fn the_legend_names_the_wind_and_view_and_the_palette_switch_it(cx: &mut TestAppContext) {
+    let temp = fixture_vault();
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+
+    cx.update_window(handle, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("garden-legend-toggle", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("garden-legend-wind").label(),
+            Some("Wind - Still")
+        );
+        // The View menu row and the palette command are the same switch.
+        assert!(
+            shell.read(cx).layout.garden_wind,
+            "the wind blows by default"
+        );
+        shell.update(cx, |shell, cx| shell.toggle_garden_wind(cx));
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("garden-legend-wind").label(),
+            Some("Wind - Off")
+        );
+        assert!(!shell.read(cx).layout.garden_wind);
+    })
+    .expect("legend wind");
 }

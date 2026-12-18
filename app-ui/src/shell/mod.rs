@@ -100,7 +100,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 27] = [
+const COMMANDS: [(&str, CommandId); 28] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -126,6 +126,7 @@ const COMMANDS: [(&str, CommandId); 27] = [
     ("Toggle status bar", CommandId::ToggleStatusBar),
     ("Toggle readable line width", CommandId::ToggleReadableWidth),
     ("Toggle smooth scrolling", CommandId::ToggleSmoothScroll),
+    ("Toggle garden wind", CommandId::ToggleGardenWind),
     ("Toggle file extensions", CommandId::ToggleShowExtensions),
     ("Toggle dark theme", CommandId::ToggleTheme),
     ("Cycle time of day", CommandId::CycleGardenTime),
@@ -179,6 +180,7 @@ enum CommandId {
     ToggleStatusBar,
     ToggleReadableWidth,
     ToggleSmoothScroll,
+    ToggleGardenWind,
     ToggleShowExtensions,
     ToggleTheme,
     CycleGardenTime,

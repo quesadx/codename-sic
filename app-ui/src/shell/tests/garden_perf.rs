@@ -46,6 +46,17 @@ fn garden_frame_cost(cx: &mut TestAppContext) {
             window.render_frame(cx);
         }
         println!("garden pan frame:  {:?}", t.elapsed() / frames);
+        // The same still frame with a wind blowing: every stem, tree and tuft sways.
+        let _gale = garden::TestWind::blow(0.6);
+        for _ in 0..3 {
+            window.render_frame(cx);
+        }
+        let t = Instant::now();
+        for _ in 0..frames {
+            window.render_frame(cx);
+        }
+        println!("garden windy frame: {:?}", t.elapsed() / frames);
+        drop(_gale);
         window.press("escape", cx);
         for _ in 0..3 {
             window.render_frame(cx);
