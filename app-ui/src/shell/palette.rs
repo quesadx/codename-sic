@@ -86,6 +86,7 @@ impl Shell {
             return_to_editor,
             target: None,
             template: None,
+            themes: None,
         });
         cx.notify();
     }
@@ -269,7 +270,13 @@ impl Shell {
 
     pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let palette = self.palette.take();
-        let return_to_editor = palette.is_some_and(|palette| palette.return_to_editor);
+        let return_to_editor = palette
+            .as_ref()
+            .is_some_and(|palette| palette.return_to_editor);
+        // A theme previewed and not chosen goes back to the saved one.
+        if let Some(palette) = palette {
+            self.restore_theme_after_preview(palette.themes, cx);
+        }
         if return_to_editor {
             self.focus_active_note(window, cx);
         } else {
@@ -477,6 +484,11 @@ impl Shell {
                         self.close_palette(window, cx);
                         self.toggle_show_extensions(cx);
                     }
+                    CommandId::ChooseTheme => self.open_theme_picker(window, cx),
+                    CommandId::CreateTheme => {
+                        self.close_palette(window, cx);
+                        self.open_theme_guide(window, cx);
+                    }
                     CommandId::ToggleTheme => {
                         self.close_palette(window, cx);
                         self.toggle_theme(cx);
@@ -510,6 +522,7 @@ impl Shell {
                 }
             }
             PaletteMode::InsertEvent => self.insert_event_reference(index.row, window, cx),
+            PaletteMode::Themes => self.confirm_theme(index, window, cx),
             PaletteMode::Search => {
                 // Enter while the new query has no rows yet must not close the palette.
                 let Some(hit) = hit else {
@@ -729,6 +742,7 @@ impl Shell {
                         .into_iter()
                         .map(|(_, label)| CommandItem::new().label(label)),
                 ),
+            PaletteMode::Themes => self.theme_command(&palette.state, cx),
             PaletteMode::NewNote => {
                 let placeholder = match &palette.target {
                     Some(folder) => format!("Note name - in {folder}"),
@@ -834,6 +848,9 @@ impl Shell {
                 .status
                 .clone()
                 .map(|status| ("search-status", status)),
+            PaletteMode::Themes => self
+                .theme_problems()
+                .map(|notice| ("theme-problems", notice)),
             _ => None,
         };
         let command = if let Some((id, notice)) = footer {

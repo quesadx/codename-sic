@@ -5,10 +5,16 @@
 //! the text. Surfaces are solid (no blur, no translucency) and the single
 //! accent is reserved for state: focus, unsaved, today, selection text.
 
+pub(crate) mod scheme;
+pub(crate) mod user;
+
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use gpui_kit::component::{ActiveTheme as _, Theme, ThemeMode};
-use gpui_kit::{App, Hsla, font, px, rgb};
+use gpui_kit::{App, Global, Hsla, font, px, rgb};
+
+use scheme::{Palette, Rgb, Scheme};
 
 /// The bundled IBM Plex Sans faces, so the app does not depend on system fonts.
 const FONTS: &[&[u8]] = &[
@@ -23,13 +29,59 @@ const ACCENT: u32 = 0x5b9dff;
 /// The accent in the light theme, darkened to keep text contrast on white.
 const ACCENT_LIGHT: u32 = 0x2b63d9;
 
-/// The accent as text or a thin indicator, resolved for the active mode.
+/// The accent as text or a thin indicator. Every theme, built in or a scheme, paints
+/// its focus ring in it, so the ring is the one place to read it.
 pub(crate) fn accent(theme: &Theme) -> Hsla {
-    if theme.is_dark() {
-        rgb(ACCENT).into()
+    theme.colors.ring
+}
+
+/// The built-in themes' accent for a mode.
+pub(crate) fn builtin_accent(dark: bool) -> Hsla {
+    rgb(if dark { ACCENT } else { ACCENT_LIGHT }).into()
+}
+
+/// ksic's own two themes as schemes, for the picker's swatches and as the starting
+/// point of a theme file. The themes themselves are hand-tuned in `install_builtin`;
+/// these are their hues, not a rule that rebuilds them.
+pub(crate) fn builtin_scheme(dark: bool) -> Scheme {
+    let hex = |value: u32| [(value >> 16) as u8, (value >> 8) as u8, value as u8];
+    // Page, chrome, selection, quiet text, text, red, yellow, green, cyan, blue, magenta.
+    let colors = if dark {
+        [
+            0x24272e, 0x1b1e24, 0x35547f, 0xa6acb8, 0xe4e6ec, 0xf07178, 0xe5c07b, 0x98c379,
+            0x56b6c2, ACCENT, 0xc792ea,
+        ]
     } else {
-        rgb(ACCENT_LIGHT).into()
+        [
+            0xfcfcfd,
+            0xf2f2f4,
+            0xbcd4f7,
+            0x646a74,
+            0x21242a,
+            0xc0392b,
+            0xb7791f,
+            0x2f855a,
+            0x0f7c8a,
+            ACCENT_LIGHT,
+            0x8e44ad,
+        ]
+    };
+    Scheme {
+        id: if dark { "dark" } else { "light" }.to_owned(),
+        name: if dark { "ksic dark" } else { "ksic light" }.to_owned(),
+        colors: colors.map(hex),
     }
+}
+
+/// The theme in force, so a menu can check it and a preview can put it back.
+struct ActiveChoice(app_runtime::Theme);
+
+impl Global for ActiveChoice {}
+
+pub(crate) fn active(cx: &App) -> app_runtime::Theme {
+    cx.try_global::<ActiveChoice>()
+        .map(|active| active.0.clone())
+        .unwrap_or_default()
 }
 
 /// The raised edge of a filled button, as the logo's tile, lit from above:
@@ -90,37 +142,278 @@ pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
     }
 }
 
-pub fn init(cx: &mut App, preference: app_runtime::Theme) {
+/// Load the bundled fonts and apply the saved theme. A named theme looks first in the
+/// user's folders (`dirs`), then in the bundled set; one found nowhere is `dark`.
+pub(crate) fn init(cx: &mut App, preference: &app_runtime::Theme, dirs: &[PathBuf]) {
     let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::warn!(%error, "could not load the bundled IBM Plex Sans fonts");
     }
-    apply(cx, preference);
+    let user = match preference {
+        app_runtime::Theme::Named(id) => user::find(dirs, id),
+        _ => None,
+    };
+    apply(cx, preference, user.as_ref());
 }
 
-/// Switch the mode and reinstall ksic's palette for it.
-pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
-    let mode = match preference {
-        app_runtime::Theme::Dark => ThemeMode::Dark,
-        app_runtime::Theme::Light => ThemeMode::Light,
+/// Switch the theme and reinstall ksic's palette for it. `user` is the scheme a
+/// `Named` choice stands for when it is a user's file; without it the bundled set is
+/// searched. Returns what is now in force, which is `Dark` for a name nobody knows.
+pub(crate) fn apply(
+    cx: &mut App,
+    preference: &app_runtime::Theme,
+    user: Option<&Scheme>,
+) -> app_runtime::Theme {
+    let found = match preference {
+        app_runtime::Theme::Named(id) => user
+            .cloned()
+            .or_else(|| scheme::find_bundled(id))
+            .or_else(|| {
+                tracing::warn!(theme = %id, "unknown theme; using dark");
+                None
+            }),
+        _ => None,
+    };
+    let chosen = match (&found, preference) {
+        (None, app_runtime::Theme::Named(_)) => app_runtime::Theme::Dark,
+        _ => preference.clone(),
+    };
+    match found {
+        Some(scheme) => install_scheme(cx, &scheme),
+        None => install_builtin(cx, chosen == app_runtime::Theme::Dark),
+    }
+    cx.set_global(ActiveChoice(chosen.clone()));
+    chosen
+}
+
+/// The settings every theme shares: one font family, square corners, no shadow.
+fn common(theme: &mut Theme) {
+    // One family everywhere; bundle version 1.3.6 (OFL-1.1, see app-ui/assets/fonts).
+    theme.font_family = "IBM Plex Sans".into();
+    theme.mono_font_family = "IBM Plex Sans".into();
+    // The shell rescales both sizes for zoom and the editor font setting.
+    theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
+    // Sharp corners everywhere; only `format::raised` buttons round, by hand.
+    theme.radius = px(0.);
+    theme.radius_lg = px(0.);
+    theme.window_radius = px(0.);
+    theme.shadow = false;
+    // Focus is a tinted border; an outside ring would double it.
+    theme.focus_ring = false;
+}
+
+/// Ghost buttons (the pane rail, menus) hover and select in the palette's row fills;
+/// the kit's neutral defaults leave the gray ramp.
+fn ghost_fills(theme: &mut Theme) {
+    theme.tokens.secondary_hover = theme.colors.list_hover.into();
+    theme.tokens.secondary_active = theme.colors.list_active.into();
+}
+
+fn color(color: Rgb) -> Hsla {
+    rgb((u32::from(color[0]) << 16) | (u32::from(color[1]) << 8) | u32::from(color[2])).into()
+}
+
+/// A scheme's palette, written into every colour role the UI or the kit's components
+/// read. Nothing is left to the kit's neutral defaults, so no stock gray or blue
+/// shows through on any scheme.
+fn install_scheme(cx: &mut App, scheme: &Scheme) {
+    let p = scheme::derive(scheme);
+    Theme::change(
+        if p.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    Theme::update(cx, |theme| {
+        common(theme);
+        paint(&mut theme.colors, &p);
+        ghost_fills(theme);
+    });
+}
+
+fn paint(colors: &mut gpui_kit::component::ThemeColor, p: &Palette) {
+    use scheme::mix;
+    let (bg, text, accent) = (p.background, p.text, p.accent);
+    let toward_bg = |c: Rgb, t: f32| color(mix(c, bg, t));
+    let alpha = |c: Rgb, a: f32| color(c).opacity(a);
+
+    colors.background = color(bg);
+    colors.foreground = color(text);
+    colors.border = color(p.border);
+    colors.input = color(p.input);
+    colors.muted = color(p.hover);
+    colors.muted_foreground = color(p.muted_text);
+    colors.accordion = color(bg);
+    colors.group_box = color(p.hover);
+    colors.group_box_foreground = color(text);
+    colors.skeleton = color(p.hover);
+    colors.description_list_label = color(p.hover);
+    colors.description_list_label_foreground = color(p.muted_text);
+
+    // Rows and lists.
+    colors.list = color(bg);
+    colors.list_even = color(bg);
+    colors.list_head = color(p.chrome);
+    colors.list_hover = color(p.hover);
+    colors.list_active = color(p.active);
+    colors.list_active_border = color(accent);
+    colors.list_highlight_foreground = color(accent);
+    // `accent` is a background token in this kit (selected rows); the colour
+    // accent stays on `ring`, `caret` and explicit indicators.
+    colors.accent = color(p.active);
+    colors.accent_foreground = color(text);
+    colors.popover = color(p.popover);
+    colors.popover_foreground = color(text);
+    colors.selection = color(p.selection);
+    colors.caret = color(accent);
+    colors.ring = color(accent);
+    colors.link = color(accent);
+    colors.link_hover = color(accent);
+    colors.link_active = color(accent);
+    colors.drag_border = alpha(accent, 0.65);
+    colors.drop_target = alpha(accent, 0.2);
+
+    // Chrome.
+    colors.sidebar = color(p.chrome);
+    colors.sidebar_foreground = color(text);
+    colors.sidebar_border = color(p.border);
+    colors.sidebar_accent = color(p.chrome_hover);
+    colors.sidebar_accent_foreground = color(text);
+    colors.sidebar_primary = color(p.primary);
+    colors.sidebar_primary_foreground = color(p.on_primary);
+    colors.tab_bar = color(p.chrome);
+    colors.tab_bar_segmented = color(p.chrome);
+    colors.tab = color(p.chrome);
+    colors.tab_active = color(bg);
+    colors.tab_active_foreground = color(text);
+    colors.tab_foreground = color(p.muted_text);
+    colors.title_bar = color(p.chrome);
+    colors.title_bar_border = color(p.border);
+    colors.status_bar = color(p.chrome);
+    colors.status_bar_border = color(p.border);
+    colors.window_border = color(p.border);
+    colors.scrollbar = color(bg);
+    colors.scrollbar_thumb = color(p.thumb);
+    colors.scrollbar_thumb_hover = color(p.thumb_hover);
+    colors.overlay = gpui_kit::hsla(0., 0., 0., if p.dark { 0.45 } else { 0.2 });
+
+    // The filled button is the text colour with the page colour on it, as in the
+    // built-in themes.
+    colors.primary = color(p.primary);
+    colors.primary_foreground = color(p.on_primary);
+    colors.primary_hover = toward_bg(p.primary, 0.1);
+    colors.primary_active = toward_bg(p.primary, 0.2);
+    colors.button_primary = colors.primary;
+    colors.button_primary_foreground = colors.primary_foreground;
+    colors.button_primary_hover = colors.primary_hover;
+    colors.button_primary_active = colors.primary_active;
+    colors.progress_bar = color(p.primary);
+    colors.slider_bar = color(p.primary);
+    colors.slider_thumb = color(bg);
+    colors.switch = color(p.input);
+    colors.switch_thumb = color(bg);
+    colors.secondary = color(p.hover);
+    colors.secondary_hover = color(p.active);
+    colors.secondary_active = color(p.active);
+    colors.secondary_foreground = color(text);
+    colors.button_secondary = colors.secondary;
+    colors.button_secondary_hover = colors.secondary_hover;
+    colors.button_secondary_active = colors.secondary_active;
+    colors.button_secondary_foreground = colors.secondary_foreground;
+    colors.button = color(p.hover);
+    colors.button_hover = color(p.active);
+    colors.button_active = color(p.active);
+    colors.button_foreground = color(text);
+
+    // Status colours: text-safe, with the kit's tinted-fill buttons over them.
+    for (fill, c) in [
+        (&mut colors.danger, p.danger),
+        (&mut colors.success, p.success),
+        (&mut colors.warning, p.warning),
+        (&mut colors.info, p.info),
+    ] {
+        *fill = color(c);
+    }
+    colors.danger_foreground = color(p.danger);
+    colors.danger_hover = toward_bg(p.danger, 0.1);
+    colors.danger_active = toward_bg(p.danger, 0.2);
+    colors.success_foreground = color(p.on_primary);
+    colors.success_hover = toward_bg(p.success, 0.1);
+    colors.success_active = toward_bg(p.success, 0.2);
+    colors.warning_foreground = color(p.on_primary);
+    colors.warning_hover = toward_bg(p.warning, 0.1);
+    colors.warning_active = toward_bg(p.warning, 0.2);
+    colors.info_foreground = color(p.on_primary);
+    colors.info_hover = toward_bg(p.info, 0.1);
+    colors.info_active = toward_bg(p.info, 0.2);
+    colors.button_danger = alpha(p.danger, 0.2);
+    colors.button_danger_hover = alpha(p.danger, 0.3);
+    colors.button_danger_active = alpha(p.danger, 0.4);
+    colors.button_danger_foreground = color(p.danger);
+    colors.button_success = alpha(p.success, 0.2);
+    colors.button_success_hover = alpha(p.success, 0.3);
+    colors.button_success_active = alpha(p.success, 0.4);
+    colors.button_success_foreground = color(p.success);
+    colors.button_warning = alpha(p.warning, 0.2);
+    colors.button_warning_hover = alpha(p.warning, 0.3);
+    colors.button_warning_active = alpha(p.warning, 0.4);
+    colors.button_warning_foreground = color(p.warning);
+    colors.button_info = alpha(p.info, 0.2);
+    colors.button_info_hover = alpha(p.info, 0.3);
+    colors.button_info_active = alpha(p.info, 0.4);
+    colors.button_info_foreground = color(p.info);
+
+    // The scheme's own hues: the Garden's flowers and foliage, charts.
+    colors.red = color(p.red);
+    colors.red_light = color(Palette::light(p.red));
+    colors.green = color(p.green);
+    colors.green_light = color(Palette::light(p.green));
+    colors.blue = color(p.blue);
+    colors.blue_light = color(Palette::light(p.blue));
+    colors.yellow = color(p.yellow);
+    colors.yellow_light = color(Palette::light(p.yellow));
+    colors.magenta = color(p.magenta);
+    colors.magenta_light = color(Palette::light(p.magenta));
+    colors.cyan = color(p.cyan);
+    colors.cyan_light = color(Palette::light(p.cyan));
+    colors.chart_1 = color(mix(p.blue, [255, 255, 255], 0.4));
+    colors.chart_2 = color(mix(p.blue, [255, 255, 255], 0.2));
+    colors.chart_3 = color(p.blue);
+    colors.chart_4 = color(mix(p.blue, [0, 0, 0], 0.2));
+    colors.chart_5 = color(mix(p.blue, [0, 0, 0], 0.4));
+    colors.chart_bullish = color(p.green);
+    colors.chart_bearish = color(p.red);
+    colors.chart_grid = alpha(p.border, 0.6);
+
+    // Tables.
+    colors.table = color(bg);
+    colors.table_even = color(bg);
+    colors.table_head = color(p.chrome);
+    colors.table_head_foreground = color(p.muted_text);
+    colors.table_foot = color(p.chrome);
+    colors.table_foot_foreground = color(p.muted_text);
+    colors.table_hover = color(p.hover);
+    colors.table_active = color(p.active);
+    colors.table_active_border = color(accent);
+    colors.table_row_border = alpha(p.border, 0.7);
+}
+
+/// ksic's own two themes, hand-tuned.
+fn install_builtin(cx: &mut App, dark: bool) {
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
     };
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        // One family everywhere; bundle version 1.3.6 (OFL-1.1, see app-ui/assets/fonts).
-        theme.font_family = "IBM Plex Sans".into();
-        theme.mono_font_family = "IBM Plex Sans".into();
-        // The shell rescales both sizes for zoom and the editor font setting.
-        theme.mono_font_size = px(crate::scale::BASE_MONO_PX);
-        // Sharp corners everywhere; only `format::raised` buttons round, by hand.
-        theme.radius = px(0.);
-        theme.radius_lg = px(0.);
-        theme.window_radius = px(0.);
-        theme.shadow = false;
-        // Focus is a tinted border; an outside ring would double it.
-        theme.focus_ring = false;
+        common(theme);
 
-        let accent = accent(theme);
-        if mode.is_dark() {
+        let accent = builtin_accent(dark);
+        if dark {
             // A dark gray, not near-black: each layer steps up from the tab and
             // status bars, so panels read as separate surfaces and the hairlines
             // between them stay visible.
@@ -209,10 +502,7 @@ pub fn apply(cx: &mut App, preference: app_runtime::Theme) {
             colors.window_border = rgb(0xd9dbe0).into();
             colors.overlay = gpui_kit::hsla(0., 0., 0., 0.2);
         }
-        // Ghost buttons (the pane rail, menus) hover and select in the palette's
-        // row fills; the kit's neutral defaults leave the gray ramp.
-        theme.tokens.secondary_hover = theme.colors.list_hover.into();
-        theme.tokens.secondary_active = theme.colors.list_active.into();
+        ghost_fills(theme);
     });
 }
 
@@ -224,7 +514,7 @@ mod tests {
     fn one_bundled_font_and_the_editor_match_the_ui_size(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
-            init(cx, app_runtime::Theme::Dark);
+            init(cx, &app_runtime::Theme::Dark, &[]);
             let theme = cx.theme();
             assert_eq!(theme.font_family.as_ref(), "IBM Plex Sans");
             assert_eq!(theme.mono_font_family.as_ref(), "IBM Plex Sans");

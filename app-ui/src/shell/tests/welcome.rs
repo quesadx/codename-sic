@@ -41,7 +41,7 @@ fn welcome_opens_once_marks_seen_and_help_replays_it(cx: &mut TestAppContext) {
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_some());
-        assert_eq!(progress(window), "Step 1 of 3");
+        assert_eq!(progress(window), "Step 1 of 4");
         assert!(!app.welcome_seen());
         window.click("welcome-skip", cx);
         window.render_frame(cx);
@@ -69,14 +69,14 @@ fn welcome_opens_once_marks_seen_and_help_replays_it(cx: &mut TestAppContext) {
         window.render_frame(cx);
         window.click("menu-help", cx);
         window.render_frame(cx);
-        assert_eq!(menu_rows(window), ["Show welcome guide"]);
+        assert_eq!(menu_rows(window), ["Show welcome guide", "Create a theme"]);
         window.click("menu-help-welcome", cx);
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_some());
-        assert_eq!(progress(window), "Step 1 of 3");
+        assert_eq!(progress(window), "Step 1 of 4");
         window.click("welcome-next", cx);
         window.render_frame(cx);
-        assert_eq!(progress(window), "Step 2 of 3");
+        assert_eq!(progress(window), "Step 2 of 4");
     })
     .expect("help replays the guide");
 }
@@ -92,7 +92,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        assert_eq!(progress(window), "Step 1 of 3");
+        assert_eq!(progress(window), "Step 1 of 4");
         assert_eq!(window.find("welcome-step-title").label(), Some("Notes"));
         assert_eq!(window.find("welcome-note-mode").label(), Some("Live"));
         window.click("welcome-note-mode", cx);
@@ -104,7 +104,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
 
         window.click("welcome-next", cx);
         window.render_frame(cx);
-        assert_eq!(progress(window), "Step 2 of 3");
+        assert_eq!(progress(window), "Step 2 of 4");
         assert_eq!(window.find("welcome-step-title").label(), Some("Calendar"));
         let today = jiff::ZonedDateTime::now().date();
         let tomorrow = today.tomorrow().expect("tomorrow");
@@ -127,7 +127,7 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
 
         window.click("welcome-next", cx);
         window.render_frame(cx);
-        assert_eq!(progress(window), "Step 3 of 3");
+        assert_eq!(progress(window), "Step 3 of 4");
         assert_eq!(window.find("welcome-step-title").label(), Some("Garden"));
         assert!(
             window
@@ -137,6 +137,24 @@ fn welcome_steps_are_live_and_nothing_writes_the_vault(cx: &mut TestAppContext) 
             "the garden miniature is painted"
         );
         assert!(window.try_find("welcome-garden-legend").is_some());
+
+        window.click("welcome-next", cx);
+        window.render_frame(cx);
+        assert_eq!(progress(window), "Step 4 of 4");
+        assert_eq!(window.find("welcome-step-title").label(), Some("Themes"));
+        // The first click is a real choice: the whole app, guide included, takes it.
+        window.click("welcome-theme-nord", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("welcome-theme-nord").selected(), Some(true));
+        assert_eq!(
+            crate::theme::active(cx),
+            app_runtime::Theme::Named("nord".to_owned())
+        );
+        window.click("welcome-theme-light", cx);
+        window.render_frame(cx);
+        assert_eq!(crate::theme::active(cx), app_runtime::Theme::Light);
+        assert!(!cx.theme().is_dark());
+        assert_eq!(window.find("welcome-theme-light").selected(), Some(true));
         window.click("welcome-next", cx);
         window.render_frame(cx);
         assert!(window.try_find("welcome-guide").is_none());
@@ -161,10 +179,10 @@ fn welcome_enter_advances_and_escape_marks_it_seen(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| {
         window.render_frame(cx);
-        for step in 2..=3 {
+        for step in 2..=4 {
             window.press("enter", cx);
             window.render_frame(cx);
-            assert_eq!(progress(window), format!("Step {step} of 3"));
+            assert_eq!(progress(window), format!("Step {step} of 4"));
         }
         window.press("enter", cx);
         window.render_frame(cx);

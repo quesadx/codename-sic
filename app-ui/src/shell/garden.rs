@@ -3874,7 +3874,7 @@ mod tests {
         cx.update(|cx| {
             gpui_kit::init(cx);
             for mode in [app_runtime::Theme::Dark, app_runtime::Theme::Light] {
-                crate::theme::init(cx, mode);
+                crate::theme::init(cx, &mode, &[]);
                 for minutes in (0..1440).step_by(30) {
                     let colors = PlantColors::of(
                         gpui_kit::component::Theme::global(cx),

@@ -108,20 +108,42 @@ impl GardenTime {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+/// The colour theme: ksic's own `dark` and `light`, or the id of a scheme (a bundled
+/// base16 scheme, or a file in a `themes/` folder). The runtime does not know the
+/// scheme list; the UI resolves the id and falls back to `dark` for one it cannot find.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(from = "String")]
 pub enum Theme {
     #[default]
     Dark,
     Light,
+    Named(String),
+}
+
+impl From<String> for Theme {
+    fn from(id: String) -> Self {
+        Self::from_id(&id)
+    }
 }
 
 impl Theme {
+    /// The theme a `settings.json` spelling names. Ids are lower case, so a hand-typed
+    /// `"Nord"` finds `nord`.
+    pub fn from_id(id: &str) -> Self {
+        let id = id.trim().to_ascii_lowercase();
+        match id.as_str() {
+            "" | "dark" => Self::Dark,
+            "light" => Self::Light,
+            _ => Self::Named(id),
+        }
+    }
+
     /// The spelling `settings.json` uses.
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Self::Dark => "dark",
             Self::Light => "light",
+            Self::Named(id) => id,
         }
     }
 }
@@ -172,9 +194,37 @@ impl AppPaths {
     /// Write the theme into the settings file in effect for `vault`, keeping every
     /// other field. A vault never gets a `.ksic/settings.json` from this call: without
     /// one, the config directory's file is the one written.
-    pub fn save_theme(&self, vault: Option<&Path>, theme: Theme) -> Result<(), SaveSettingsError> {
+    pub fn save_theme(&self, vault: Option<&Path>, theme: &Theme) -> Result<(), SaveSettingsError> {
         let path = self.vault_file(vault, "settings.json");
         save_setting(&path, "theme", Value::String(theme.as_str().to_owned()))
+    }
+
+    /// The folders a user's theme files live in, the vault's first: its `.ksic/themes/`
+    /// (shared with the vault) and the config directory's `themes/`.
+    pub fn theme_dirs(&self, vault: Option<&Path>) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = vault
+            .map(|root| crate::workspace::ksic_dir(root).join("themes"))
+            .into_iter()
+            .collect();
+        dirs.push(self.config_dir().join("themes"));
+        dirs
+    }
+
+    /// Write `text` as a new theme file in the config directory's `themes/`, named
+    /// `<stem>.yaml`, or `<stem>-2.yaml` and on when that is taken: an existing file is
+    /// never touched. Returns the path written.
+    pub fn create_theme_file(&self, stem: &str, text: &str) -> std::io::Result<PathBuf> {
+        let dir = self.config_dir().join("themes");
+        fs::create_dir_all(&dir)?;
+        let mut path = dir.join(format!("{stem}.yaml"));
+        for n in 2.. {
+            if !app_core::fs::path_exists(&path) {
+                break;
+            }
+            path = dir.join(format!("{stem}-{n}.yaml"));
+        }
+        write_atomic(&path, text.as_bytes())?;
+        Ok(path)
     }
 
     /// Write the Garden's time into the settings file in effect for `vault`, as
@@ -769,7 +819,7 @@ mod tests {
         let temp = fixture();
         fs::write(
             temp.path().join("settings.json"),
-            r#"{"theme":"Light","daily_folder":7}"#,
+            r#"{"theme":7,"daily_folder":7}"#,
         )
         .expect("settings fixture");
 
@@ -778,12 +828,7 @@ mod tests {
         assert_eq!(config.settings.theme, Theme::Dark);
         assert_eq!(config.settings.daily_folder, DEFAULT_DAILY_FOLDER);
         assert_eq!(config.warnings.len(), 2, "{:?}", config.warnings);
-        assert!(
-            config
-                .warnings
-                .iter()
-                .any(|w| w.contains("theme \"Light\""))
-        );
+        assert!(config.warnings.iter().any(|w| w.contains("theme 7")));
     }
 
     #[test]
@@ -791,7 +836,7 @@ mod tests {
         let temp = fixture();
         fs::write(
             temp.path().join("settings.json"),
-            r#"{"vault":"./vault","theme":"system","caldav":42,"sync":{"provider":"webdav","endpoint":"https://cloud.example/dav"}}"#,
+            r#"{"vault":"./vault","theme":false,"caldav":42,"sync":{"provider":"webdav","endpoint":"https://cloud.example/dav"}}"#,
         )
         .expect("settings fixture");
 
@@ -873,12 +918,50 @@ mod tests {
         .expect("settings fixture");
 
         paths(temp.path())
-            .save_theme(None, Theme::Light)
+            .save_theme(None, &Theme::Light)
             .expect("save theme");
 
         let config = Config::load(&paths(temp.path()));
         assert_eq!(config.settings.theme, Theme::Light);
         assert_eq!(config.settings.vault, Some(PathBuf::from("/vaults/notes")));
+    }
+
+    #[test]
+    fn a_scheme_id_round_trips_through_settings() {
+        let temp = fixture();
+        let saved = Theme::from_id(" Nord ");
+        assert_eq!(saved, Theme::Named("nord".to_owned()));
+        paths(temp.path())
+            .save_theme(None, &saved)
+            .expect("save theme");
+        let config = Config::load(&paths(temp.path()));
+        assert_eq!(config.settings.theme, saved);
+        assert_eq!(config.settings.theme.as_str(), "nord");
+        assert_eq!(Theme::from_id("DARK"), Theme::Dark);
+        assert_eq!(Theme::from_id(""), Theme::Dark);
+        assert_eq!(Theme::from_id("light").as_str(), "light");
+    }
+
+    #[test]
+    fn theme_files_never_overwrite_each_other() {
+        let temp = fixture();
+        let paths = paths(temp.path());
+        let first = paths.create_theme_file("mine", "one").expect("first");
+        let second = paths.create_theme_file("mine", "two").expect("second");
+        assert_eq!(
+            first.file_name().and_then(|n| n.to_str()),
+            Some("mine.yaml")
+        );
+        assert_eq!(
+            second.file_name().and_then(|n| n.to_str()),
+            Some("mine-2.yaml")
+        );
+        assert_eq!(fs::read_to_string(first).expect("first text"), "one");
+        let vault = temp.path().join("vault");
+        let dirs = paths.theme_dirs(Some(&vault));
+        assert_eq!(dirs[0], vault.join(".ksic").join("themes"));
+        assert_eq!(dirs[1], temp.path().join("themes"));
+        assert_eq!(paths.theme_dirs(None).len(), 1);
     }
 
     #[test]
@@ -1006,7 +1089,7 @@ mod tests {
 
         // A save refuses instead of replacing the file the user must fix.
         assert!(matches!(
-            paths(config.path()).save_theme(Some(vault.path()), Theme::Light),
+            paths(config.path()).save_theme(Some(vault.path()), &Theme::Light),
             Err(SaveSettingsError::NotAnObject)
         ));
         let ksic = vault.path().join(".ksic");
@@ -1030,7 +1113,7 @@ mod tests {
 
         // Without a vault file the old one is written, and no `.ksic/` appears.
         paths
-            .save_theme(Some(plain.path()), Theme::Light)
+            .save_theme(Some(plain.path()), &Theme::Light)
             .expect("save to config file");
         assert_eq!(
             Config::load_for(&paths, Some(plain.path())).settings.theme,
@@ -1040,7 +1123,7 @@ mod tests {
 
         // With one, that file is written and keeps its other fields.
         paths
-            .save_theme(Some(owned.path()), Theme::Light)
+            .save_theme(Some(owned.path()), &Theme::Light)
             .expect("save to vault file");
         let loaded = Config::load_for(&paths, Some(owned.path()));
         assert_eq!(loaded.settings.theme, Theme::Light);

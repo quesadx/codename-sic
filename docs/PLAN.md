@@ -65,6 +65,11 @@ keystroke 47 -> 35 ms (200 KB 9.9 -> 7.9 ms) and replays every provider in that 
 
 **0.1.3-preview ([M54-001](tasks/M54-001-release-0.1.3.md))** re-measured the release (60 ms to first frame, 9.8 MB idle, 6 wake-ups a second, unchanged from M53-001), regenerates the README screenshots with `scripts/screenshots.sh` and the Performance table with `scripts/perf.sh`.
 
+**[M55-001](tasks/M55-001-custom-themes.md) (custom themes)** adds 373 bundled base16
+schemes (17.7 KB, read by offset), a user's own base16 files, a live-preview picker (View >
+Theme…, `Choose theme`), a fourth welcome step and Help > Create a theme; every scheme's
+contrast is derived and tested.
+
 **M39 is open** on an unmerged branch: [M39-001](tasks/M39-001-cut-projects-tasks.md)
 cut projects, tasks and capture (D-0064). ksic is now notes, a plain `.ics` calendar
 whose events link to notes, and the Garden; the branch waits for the user's review.
@@ -152,5 +157,6 @@ Every phase below is done. The task files are the evidence.
 | M47 | PDF viewer: lazy hayro rendering, bounded cache, fit width, zoom and page indicator (D-0068) | 2026-12-16 |
 | M48 | Split view, tab drag between panes and tear-off windows | 2026-12-16 |
 | M49 | PDF viewer and tab drag performance pass: streamed page jobs, visible-only caches, carried tear-off state, background workspace saves | 2026-12-16 |
+| M55 | Custom themes: 373 bundled base16 schemes and user files, live-preview picker, welcome step, Create a theme guide | 2026-12-18 |
 
 Finished plans and spikes are in [archive/](archive/).

@@ -292,12 +292,12 @@ fn window_close_with_unsaved_changes_opens_the_quit_prompt(cx: &mut TestAppConte
 fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::theme::init(cx, app_runtime::Theme::Dark);
+        crate::theme::init(cx, &app_runtime::Theme::Dark, &[]);
 
         let theme = Theme::global(cx);
         assert_eq!(theme.mode, ThemeMode::Dark);
-        assert_eq!(theme.colors.ring, crate::theme::accent(theme));
-        assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+        assert_eq!(theme.colors.ring, crate::theme::builtin_accent(true));
+        assert_eq!(theme.colors.caret, crate::theme::builtin_accent(true));
         assert_eq!(theme.radius, px(0.));
         assert_eq!(theme.radius_lg, px(0.));
     });
@@ -307,12 +307,12 @@ fn theme_is_dark_with_the_single_accent(cx: &mut TestAppContext) {
 fn light_theme_keeps_the_single_accent(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::theme::init(cx, app_runtime::Theme::Light);
+        crate::theme::init(cx, &app_runtime::Theme::Light, &[]);
 
         let theme = Theme::global(cx);
         assert_eq!(theme.mode, ThemeMode::Light);
-        assert_eq!(theme.colors.ring, crate::theme::accent(theme));
-        assert_eq!(theme.colors.caret, crate::theme::accent(theme));
+        assert_eq!(theme.colors.ring, crate::theme::builtin_accent(false));
+        assert_eq!(theme.colors.caret, crate::theme::builtin_accent(false));
         assert_eq!(theme.radius, px(0.));
         assert_eq!(theme.radius_lg, px(0.));
     });
@@ -775,6 +775,7 @@ fn top_bar_view_menu_exposes_panes(cx: &mut TestAppContext) {
                 "Sidebar",
                 "Status bar",
                 "Sidebar on the right",
+                "Theme…",
                 "Dark theme",
                 "Full screen",
                 "Zoom in",
@@ -1254,10 +1255,7 @@ fn palette_commands_show_their_key(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn settings_and_keymap_mistakes_show_a_warning_toast(cx: &mut TestAppContext) {
     let temp = note_fixture();
-    write(
-        &temp.path().join(".ksic/settings.json"),
-        r#"{"theme": "Light"}"#,
-    );
+    write(&temp.path().join(".ksic/settings.json"), r#"{"theme": 7}"#);
     write(
         &temp.path().join(".ksic/keymap.json"),
         r#"{"palette::OpenNotez": "ctrl-k"}"#,

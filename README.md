@@ -357,7 +357,7 @@ never rewrites one it cannot parse.
 // settings.json
 {
   "vault": "~/notes",
-  "theme": "light",
+  "theme": "light",               // or a scheme id such as "nord" (View > Theme…, 373 bundled)
   "daily_folder": "Daily",        // daily notes: Daily/YYYY-MM-DD.md, ctrl-alt-d
   "editor_font_size": 14,         // editor text size in px (8-32)
   "garden_time": "auto",          // Garden light: auto (clock), dawn, day, golden, dusk, night or "18:30"
@@ -452,3 +452,7 @@ like with it (it's MIT). For anything big, open an issue first so we can talk it
 MIT, see [LICENSE](LICENSE). Use, modify and sell it freely, but keep the copyright notice
 and licence text in every copy or substantial portion. If you build on ksic, I'd also
 appreciate a mention and a link back to this repository.
+
+The bundled colour themes are the base16 schemes of
+[tinted-theming/schemes](https://github.com/tinted-theming/schemes) (MIT); their authors
+and licence are in [app-ui/assets/themes/CREDITS.md](app-ui/assets/themes/CREDITS.md).

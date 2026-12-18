@@ -315,11 +315,12 @@ fn startup(
     let vault = startup_vault(cli_vault, &config.settings);
     let keymap = config.keymap;
     let theme = config.settings.theme;
+    let theme_dirs = paths.theme_dirs(vault.as_deref());
     move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
         gpui_kit::init(cx);
         shell::init(cx, &keymap);
-        theme::init(cx, theme);
+        theme::init(cx, &theme, &theme_dirs);
 
         // A first run never builds the shell: the vault form owns its own
         // small window, then hands over to the workspace window.

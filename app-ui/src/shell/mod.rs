@@ -100,7 +100,7 @@ const SIDEBAR_MAX_WIDTH: f32 = crate::scale::SIDEBAR_MAX;
 /// Fixed command set; label and action travel together so reordering is safe.
 /// Navigation comes first: the palette is also how a keyboard user reaches every
 /// pane, not only the ten original note actions.
-const COMMANDS: [(&str, CommandId); 28] = [
+const COMMANDS: [(&str, CommandId); 30] = [
     ("Go to note", CommandId::Notes),
     ("Go to home", CommandId::Home),
     ("Search notes", CommandId::SearchNotes),
@@ -128,6 +128,8 @@ const COMMANDS: [(&str, CommandId); 28] = [
     ("Toggle smooth scrolling", CommandId::ToggleSmoothScroll),
     ("Toggle garden wind", CommandId::ToggleGardenWind),
     ("Toggle file extensions", CommandId::ToggleShowExtensions),
+    ("Choose theme", CommandId::ChooseTheme),
+    ("Create a theme", CommandId::CreateTheme),
     ("Toggle dark theme", CommandId::ToggleTheme),
     ("Cycle time of day", CommandId::CycleGardenTime),
     ("Toggle full screen", CommandId::ToggleFullScreen),
@@ -182,6 +184,8 @@ enum CommandId {
     ToggleSmoothScroll,
     ToggleGardenWind,
     ToggleShowExtensions,
+    ChooseTheme,
+    CreateTheme,
     ToggleTheme,
     CycleGardenTime,
     ToggleFullScreen,
@@ -1230,6 +1234,8 @@ struct Palette {
     target: Option<String>,
     /// New note only: the template whose text the note starts from.
     template: Option<String>,
+    /// `Themes` only: the rows, and what to put back if none is chosen.
+    themes: Option<themes::ThemePicker>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1248,6 +1254,8 @@ enum PaletteMode {
     Templates,
     /// Pick a calendar event to reference at the caret.
     InsertEvent,
+    /// Pick a colour theme, previewing each as the highlight moves.
+    Themes,
 }
 
 impl Shell {
@@ -2042,6 +2050,7 @@ mod strip;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod themes;
 mod top_bar;
 mod tree;
 mod vault;

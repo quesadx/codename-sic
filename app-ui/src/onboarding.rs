@@ -656,7 +656,7 @@ mod tests {
         tempfile::TempDir,
     ) {
         cx.update(gpui_kit::init);
-        cx.update(|cx| crate::theme::init(cx, app_runtime::Theme::Dark));
+        cx.update(|cx| crate::theme::init(cx, &app_runtime::Theme::Dark, &[]));
         let app = tempfile::tempdir().expect("app dirs");
         let paths = AppPaths::from_dirs(
             app.path().join("config"),

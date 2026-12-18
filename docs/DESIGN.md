@@ -11,7 +11,7 @@ reachability are the craft.
 
 ## Tokens
 
-Implemented in `app-ui/src/theme.rs`; values are the dark theme.
+Implemented in `app-ui/src/theme.rs`; values are the built-in dark theme (see Themes below for the rest).
 
 | Role | Value | Used for |
 |---|---|---|
@@ -31,9 +31,54 @@ The dark theme is a layered gray, not near-black: content, sidebar and chrome ea
 get their own step so panels read as separate surfaces and hairlines stay visible.
 Light mode mirrors the roles (`#fcfcfd` content, `#f2f2f4` chrome, `#d9dbe0` hairline,
 accent `#2b63d9`). Radius is `0` for every control and surface, `radius_lg` included;
-shadows are off; surfaces stay solid. The one exception is the raised button (below). The View menu's checkable **Dark theme** row switches modes
-at runtime and writes `theme` back to `settings.json`; the app does not follow the OS
-appearance.
+shadows are off; surfaces stay solid. The one exception is the raised button (below). The View menu's checkable **Dark theme** row flips between ksic's own
+dark and light at runtime and writes `theme` back to `settings.json`; the app does not
+follow the OS appearance.
+
+### Themes
+
+`ksic dark` and `ksic light` (above) are hand-tuned. Beside them ship 373 base16
+schemes (`app-ui/assets/themes/`, packed by `scripts/themes.py`, credits in
+`CREDITS.md`) and any base16 YAML in a user's themes folder (`<config>/themes/` and
+`<vault>/.ksic/themes/`). A scheme supplies eleven colours (base00 page, 01 chrome, 02
+selection, 03 quiet text, 05 text, 08/0A/0B/0C/0D/0E red, yellow, green, cyan, blue,
+magenta) and `theme::scheme::derive` turns them into every role in the table, so the
+anatomy never changes, only the colours:
+
+- Surfaces step from the page by fixed contrast ratios, whatever the scheme: popover
+  1.06 (dark) or a wash toward white (light), hover 1.12, active 1.25, hairline 1.3
+  from the nearer of page and chrome, field edge 1.9 dark / 1.5 light. Chrome (tab
+  strip, title and status bars, sidebar) is base01 when it sits within 1.04-1.9 of the
+  page, else a step from the text.
+- Text roles (text, muted, accent and links, danger, success, warning, info) are moved
+  toward white or black only as far as needed to reach 4.5:1 on every surface they sit
+  on (page, chrome, sidebar hover, popover, hover, active, selection). A scheme that
+  already reads is untouched. Selection is base02 when it shows (1.2-2.2 against the
+  page) and text can reach AA on it, else a tint of the blue.
+- The accent is base0D; `ring`, `caret` and `theme::accent` carry it. A filled button is
+  the text colour with the page colour on it, as in the built-ins; danger, success,
+  warning and info buttons are the kit's tinted fills over the adjusted hues. The
+  Garden keeps each scheme's own red, yellow, magenta and green (lightened for heads).
+- Light or dark follows the page's luminance (under 0.179 is dark), so the kit's mode
+  and the raised edge always match.
+
+A test holds all of this for every bundled scheme. Swatch strips in the picker and the
+welcome step are the one place literal colours are drawn: they are the data, six flat
+12px squares (page, text, red, green, blue, magenta) in a hairline.
+
+**Picker** (`PaletteMode::Themes`, from View > Theme…, the `Choose theme` command and
+the welcome guide's Browse all): the command palette with groups Built in, Your themes,
+Dark, Light; each row is the name, its swatch strip and a 14px Lucide check on the saved
+theme. The highlight starts on the saved theme. Moving it previews that theme at once
+(the editors' palette follows after 60 ms of stillness); Enter saves it to `theme`;
+Escape or any other way out restores the saved one. Typing filters by name, id, `dark`
+or `light`. Empty: `No themes match.`; theme files that could not be read are named in
+the footer (`Skipped x.yaml: base0D is missing. (+1 more)`).
+
+**Create a theme** (Help, and the palette command): a 32rem dialog with the format, the
+eleven keys in a two-column hairline table, and the three steps. `Start from this theme`
+(primary) writes the theme in use to `my-theme.yaml` in the config themes folder (never
+overwriting) and opens it; `Open themes folder` and `Close` are ghost.
 
 ## Type
 
@@ -82,7 +127,7 @@ so zoom scales the whole app.
   outside the top bar, folds it back behind the trigger. File carries the create
   actions (note, folder, from template, daily note), the note
   actions, then Go to note, Search notes, Find in note and Command palette, so every
-  keyboard entry point also has a pointer path. Help carries Show welcome guide. The strip is an overlay, so the vault name at the right (12px
+  keyboard entry point also has a pointer path. Help carries Show welcome guide and Create a theme. The strip is an overlay, so the vault name at the right (12px
   from the edge) and, when a vault is open, the `Search` + **Go to note** control that
   opens the quick switcher stay put: the side regions take equal width to keep the
   control on the window's midline. The bar's bottom hairline paints over the labels, so
@@ -94,15 +139,19 @@ so zoom scales the whole app.
   bar stays and the app shows no window controls unless `run-with-toolbar` forces the bar. There is no `ksic` wordmark in the
   working chrome; the window title carries the app name.
 - Welcome guide: the first-run dialog uses the shared 32rem modal shape and a 14.5rem
-  live stage inside a hairline border. Three steps (notes, calendar, garden)
+  live stage inside a hairline border. Four steps (notes, calendar, garden, themes)
   each draw a miniature from the app's own tokens, icons and controls: notes uses the
   real tab strip and one mode cell that cycles Live/Source/Reading;
   calendar draws the month grid with its day strip of event rows; garden
   paints the real isometric beds, plants, labels and trees over a fixed demo vault,
-  with the Legend folded at the top right. Each stage sits above its 12px muted step label (Notes,
-  Calendar, Garden) and one concise 14px line that names what the stage
+  with the Legend folded at the top right; themes is a real choice: a Dark | Light bar of
+  two 32px cells cut by a full-height hairline (ksic dark and light), twelve named
+  themes in two columns of 24px rows (name and swatch strip, the saved one filled), and a
+  32px footer with the theme count and a `Browse all` cell that closes the guide and opens
+  the picker. A click applies and saves at once, and the guide repaints in it. Each stage sits above its 12px muted step label (Notes,
+  Calendar, Garden, Themes) and one concise 14px line that names what the stage
   shows; no shortcut text appears in the guide. Nothing in it writes to the vault.
-  The footer carries `Skip` and `Step n of 3` at the leading edge, `Back` and `Next`
+  The footer carries `Skip` and `Step n of 4` at the leading edge, `Back` and `Next`
   (or `Done`) at the trailing edge; Enter advances, Escape or the backdrop dismisses,
   and every dismissal records the state marker so Help > Show welcome guide is how it
   returns.
@@ -502,7 +551,7 @@ extends it instead of restating it:
 
 | Need | Use |
 |---|---|
-| Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb |
+| Colours | `cx.theme()` roles and `crate::theme::accent(theme)`; never literal hex/rgb (the picker's swatch strips are the one exception: they are theme data) |
 | Sizes | `scale.rs` constants and 4px-rem helpers (`scale::X*`, `ROW`, `BAR`, `ICON`, `ICON_SM`, `MARK`); 1px seams `px(scale::HAIRLINE_PX)` |
 | Seam / group divider | `format::divider(cx)`, full-height in its flex row; never a partial stub |
 | Rows | `item_row::item_row` for item rows, `rows::backlink_row` and the tree rows in `tree.rs`; 24px high, `text_sm`, `px_3`, hover `list_hover`, selected `list_active` |

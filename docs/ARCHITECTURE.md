@@ -135,8 +135,16 @@ and its visual editor), `tree.rs` and
 files with drag-to-move, a shared context menu and edge autoscroll), `drawing.rs` (the drawing tab: canvas, input, autosave,
 context panel, export popover), `drawing_tiles.rs` (cached 512 px raster tiles for heavy
 boards), `pdf.rs` (the PDF viewer: lazy hayro rendering, bounded page cache, toolbar),
-`welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog). `src/theme.rs` holds the design
-tokens from [DESIGN.md](DESIGN.md). Shell tests live in `src/shell/tests/`, one file per
+`welcome.rs` (the first-run welcome guide), `dialogs.rs` (every dialog), `themes.rs` (the
+theme picker with live preview, switching and the Create a theme guide). `src/theme.rs` holds the design
+tokens from [DESIGN.md](DESIGN.md); `src/theme/scheme.rs` is the GPUI-free scheme core
+(the packed base16 set, base16 YAML in and out, and the contrast-guaranteeing palette
+derivation) and `src/theme/user.rs` reads a user's theme folders. The 373 bundled
+schemes are two read-only assets, `assets/themes/colors.bin` (33 fixed bytes each) and
+`names.txt`, so a lookup is an offset: no parsing, no heap, and pages the kernel loads
+only when a theme is touched. `settings.json`'s `theme` is `dark`, `light` or a scheme
+id (`app-runtime`'s `Theme::Named`); the UI resolves it, user files first, and falls
+back to dark for an id it cannot find. Shell tests live in `src/shell/tests/`, one file per
 surface.
 
 ## The browser build

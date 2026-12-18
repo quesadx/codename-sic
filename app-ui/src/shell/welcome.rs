@@ -1,15 +1,36 @@
-//! The first-run welcome guide: three short steps with live, clickable stages
+//! The first-run welcome guide: four short steps with live, clickable stages
 //! built from the app's own primitives. Nothing here writes to the vault.
 // shortcut: the stages mirror the panes with shared tokens and primitives instead
 // of extracting production pane widgets; upgrade if those become shared components.
 
 use super::dialogs::dialog_footer;
+use super::themes::{ThemeApply, swatch, swatch_strip};
 use super::*;
+use crate::theme::scheme::{self, Scheme};
 use garden::{GardenPreview, PlantColors};
 use gpui_kit::{HighlightStyle, StyledText};
 use std::cell::Cell;
 
-const STEP_COUNT: usize = 3;
+type Choice = app_runtime::Theme;
+
+const STEP_COUNT: usize = 4;
+
+/// The themes the guide offers by name: a spread of dark and light looks. The rest
+/// are one click away in the picker.
+const FEATURED: [&str; 12] = [
+    "nord",
+    "github",
+    "gruvbox-dark-hard",
+    "solarized-light",
+    "dracula",
+    "catppuccin-latte",
+    "tokyo-night-dark",
+    "rose-pine-dawn",
+    "catppuccin-mocha",
+    "ayu-light",
+    "everforest",
+    "one-light",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NoteMode {
@@ -110,9 +131,13 @@ impl WelcomeGuide {
                 "Calendar",
                 "Events are plain .ics files in calendar/, and each can link to a note.",
             ),
-            _ => (
+            2 => (
                 "Garden",
                 "Every note grows a plant: links are leaves and edits are colour.",
+            ),
+            _ => (
+                "Themes",
+                "Pick a look for the whole app, or just switch between dark and light. View > Theme has hundreds more.",
             ),
         }
     }
@@ -169,7 +194,8 @@ impl WelcomeGuide {
         let stage = match self.step {
             0 => self.notes_stage(cx),
             1 => self.calendar_stage(cx),
-            _ => self.garden_stage(window, cx),
+            2 => self.garden_stage(window, cx),
+            _ => self.theme_stage(cx),
         };
         div()
             .id(format!("welcome-stage-{}", self.step))
@@ -546,6 +572,165 @@ impl WelcomeGuide {
                     .child(day_items),
             )
             .into_any_element()
+    }
+
+    /// Choose a theme here and now: dark or light, a few named looks, or the whole
+    /// picker. Each click is the real choice, saved like any other; the guide around
+    /// it repaints in the theme as it changes.
+    fn theme_stage(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (border, muted, foreground) = (theme.border, theme.muted_foreground, theme.foreground);
+        let (hover, active_fill) = (theme.list_hover, theme.list_active);
+        let accent = crate::theme::accent(theme);
+        let chosen = crate::theme::active(cx);
+
+        let cell =
+            |id: String, label: String, selected: bool, choice: Choice, scheme: Option<Scheme>| {
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .test_support()
+                    .aria_label(label.clone())
+                    .aria_selected(selected)
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .text_sm()
+                    .when(selected, move |cell| {
+                        cell.bg(active_fill).text_color(foreground)
+                    })
+                    .when(!selected, move |cell| {
+                        cell.text_color(muted)
+                            .hover(move |cell| cell.bg(hover).text_color(foreground))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.choose(&choice, scheme.as_ref(), cx);
+                    }))
+            };
+
+        let mode = |dark: bool| {
+            let choice = if dark { Choice::Dark } else { Choice::Light };
+            let selected = chosen == choice;
+            cell(
+                format!("welcome-theme-{}", choice.as_str()),
+                if dark { "Dark" } else { "Light" }.to_owned(),
+                selected,
+                choice,
+                None,
+            )
+            .flex_1()
+            .justify_center()
+            .h_full()
+            .child(if dark { "Dark" } else { "Light" })
+            .when(selected, move |cell| {
+                cell.child(div().size(rems(scale::MARK * 2.0)).bg(accent))
+            })
+        };
+        let modes = div()
+            .flex()
+            .flex_none()
+            .h(rems(scale::BAR))
+            .border_b_1()
+            .border_color(border)
+            .child(mode(true))
+            .child(super::format::divider(cx))
+            .child(mode(false));
+
+        let chips = FEATURED
+            .iter()
+            .filter_map(|id| scheme::find_bundled(id))
+            .map(|scheme| {
+                let choice = Choice::Named(scheme.id.clone());
+                let selected = chosen == choice;
+                cell(
+                    format!("welcome-theme-{}", scheme.id),
+                    scheme.name.clone(),
+                    selected,
+                    choice,
+                    None,
+                )
+                .w_1_2()
+                .h(rems(scale::ROW))
+                .px_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(scheme.name.clone()),
+                )
+                .child(swatch_strip(swatch(&scheme), border))
+            });
+        let chips = div().flex().flex_wrap().flex_1().min_h_0().children(chips);
+
+        let browse = div()
+            .id("welcome-theme-browse")
+            .role(Role::Button)
+            .test_support()
+            .aria_label("Browse all themes")
+            .flex()
+            .items_center()
+            .h_full()
+            .px_3()
+            .border_l_1()
+            .border_color(border)
+            .text_sm()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |cell| cell.bg(hover).text_color(foreground))
+            .on_click(cx.listener(|this, _, window, cx| this.browse_themes(window, cx)))
+            .child("Browse all");
+        let footer = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
+            .h(rems(scale::BAR))
+            .border_t_1()
+            .border_color(border)
+            .child(
+                div()
+                    .id("welcome-theme-count")
+                    .test_support()
+                    .aria_label(format!("{} themes", scheme::bundled_count() + 2))
+                    .px_3()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(format!(
+                        "{} themes, and your own",
+                        scheme::bundled_count() + 2
+                    )),
+            )
+            .child(browse);
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(modes)
+            .child(chips)
+            .child(footer)
+            .into_any_element()
+    }
+
+    /// Keep a theme the guide offered: it is the real choice, saved like any other.
+    fn choose(&mut self, choice: &Choice, scheme: Option<&Scheme>, cx: &mut Context<Self>) {
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |shell, cx| {
+                shell.set_theme(choice, scheme, ThemeApply::Save, cx);
+            });
+        }
+        cx.notify();
+    }
+
+    /// The guide steps aside for the full picker.
+    fn browse_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss(window, cx);
+        if let Some(shell) = self.shell.upgrade() {
+            shell.update(cx, |shell, cx| shell.open_theme_picker(window, cx));
+        }
     }
 
     fn garden_stage(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

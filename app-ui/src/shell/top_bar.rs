@@ -503,6 +503,14 @@ impl Shell {
             |this, _, cx| this.toggle_sidebar_side(cx),
         ));
         rows.push(self.menu_item(
+            "menu-view-themes",
+            "Theme…",
+            true,
+            false,
+            cx,
+            |this, window, cx| this.open_theme_picker(window, cx),
+        ));
+        rows.push(self.menu_item(
             "menu-view-theme",
             "Dark theme",
             true,
@@ -572,50 +580,6 @@ impl Shell {
         rows
     }
 
-    /// Switch light/dark from the View menu and remember it in settings.json.
-    pub(super) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        let next = if cx.theme().is_dark() {
-            app_runtime::Theme::Light
-        } else {
-            app_runtime::Theme::Dark
-        };
-        crate::theme::apply(cx, next);
-        // A mode change reloads the registered theme, so restore the zoomed sizes.
-        let zoom = self.zoom;
-        let editor_font = self.editor_font_size;
-        gpui_kit::component::Theme::update(cx, |theme| {
-            theme.font_size = px(BASE_FONT_SIZE * zoom);
-            theme.mono_font_size = px(editor_font as f32 * zoom);
-        });
-        self.refresh_math_look(cx);
-        // Zorite keeps its palette per editor, so every Live tab takes the new one.
-        let style = crate::theme::syntax_style(cx);
-        for tab in self.notes() {
-            if tab.preview || !tab.live {
-                continue;
-            }
-            if let NoteBody::Loaded { editor, .. } = &tab.body {
-                editor.update(cx, |editor, cx| {
-                    editor.set_markdown_style(style.clone(), cx)
-                });
-            }
-        }
-        if let Some(Err(error)) = self
-            .app_paths
-            .as_ref()
-            .map(|paths| paths.save_theme(self.vault_root(), next))
-        {
-            tracing::warn!(%error, "theme changed, but settings.json was not updated");
-            self.show_notice(
-                Notice::danger(format!(
-                    "Theme changed for now, but settings.json was not updated: {error}"
-                )),
-                cx,
-            );
-        }
-        cx.notify();
-    }
-
     fn settings_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folder = self.config_dir.as_deref().map(file_url);
         let has_paths = self.app_paths.is_some();
@@ -672,14 +636,24 @@ impl Shell {
     }
 
     fn help_menu(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![self.menu_item(
-            "menu-help-welcome",
-            "Show welcome guide",
-            true,
-            false,
-            cx,
-            |this, window, cx| this.open_welcome(window, cx),
-        )]
+        vec![
+            self.menu_item(
+                "menu-help-welcome",
+                "Show welcome guide",
+                true,
+                false,
+                cx,
+                |this, window, cx| this.open_welcome(window, cx),
+            ),
+            self.menu_item(
+                "menu-help-theme-guide",
+                "Create a theme",
+                true,
+                false,
+                cx,
+                |this, window, cx| this.open_theme_guide(window, cx),
+            ),
+        ]
     }
 
     /// Open a settings file in the user's editor, writing a commented starter first when
@@ -712,7 +686,7 @@ impl Shell {
 }
 
 /// A new `settings.json`: every setting commented out, so opening it never changes behaviour.
-pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",            // or \"light\"\n  // \"daily_folder\": \"Daily\",    // daily notes\n  // \"editor_font_size\": 14,      // editor text size in px (8-32)\n}\n";
+pub(super) const SETTINGS_STARTER: &str = "{\n  // \"theme\": \"dark\",            // or \"light\", or a scheme id such as \"nord\" (View > Theme)\n  // \"daily_folder\": \"Daily\",    // daily notes\n  // \"editor_font_size\": 14,      // editor text size in px (8-32)\n}\n";
 
 /// A new `keymap.json`: the rebindable actions with their built-in keys left to the app.
 pub(super) fn keymap_starter() -> String {

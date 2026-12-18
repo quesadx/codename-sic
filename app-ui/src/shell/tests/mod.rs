@@ -482,5 +482,6 @@ mod shape_reuse;
 mod split_windows;
 mod tab_model;
 mod tab_motion;
+mod themes;
 mod vault_tree;
 mod welcome;
