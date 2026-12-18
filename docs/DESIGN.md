@@ -270,7 +270,11 @@ so zoom scales the whole app.
   and out of Arrange and then does nothing: the tab is closed with its x or Ctrl+W, never
   by a key a hand reaches for while looking around (M37-012). A reload keeps the keyboard
   selection on the same note, and a wheel turn drops the hover so the status bar never
-  names a plant that has left the pointer. The world is read and laid out in the
+  names a plant that has left the pointer. An arranged bed that grows (new notes) into
+  another one (M37-014) keeps its cell; of two beds on one spot the bigger stays, the
+  other takes the nearest free cell, and no bed nobody clashes with moves. The
+  arrangement file is not rewritten for it, so the bed goes home if the notes go, and a
+  reload never slides the world on screen: the pan follows the world's origin. The world is read and laid out in the
   background, once per change of the vault: a return to the tab, a split pane and a
   window the tab is dragged into paint it at once, with its pan, zoom and selection. The status bar carries the name, reference count
   and last edit, and the empty garden offers New note. The Legend docks flush in the

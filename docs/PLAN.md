@@ -27,7 +27,8 @@ since: the shell is 1.9% of a core on a windy day, so it is likely to close). M3
 Garden open at once: a return to its tab, a split pane and a window the tab is dragged into read
 nothing again (a vault epoch decides; the live view travels with a torn-off tab), the world is laid
 out in the background, a layout drops from 543 to 35 ms and a zoom step from 543 to 0.6 ms for
-5,000 notes (PERFORMANCE.md Run 18), and Escape no longer closes the Garden tab. M41-001 gives
+5,000 notes (PERFORMANCE.md Run 18), and Escape no longer closes the Garden tab. M37-014 makes a bed that grows into a neighbour (new
+notes in the root) move only what is in its way, and a reload no longer slides the world. M41-001 gives
 the Notes tree type icons for notes, drawings and other vault files, and opens
 unsupported files on a quiet tab that says the type is not supported; M41-002 adds
 View > Show file extensions (and the `Toggle file extensions` palette command).

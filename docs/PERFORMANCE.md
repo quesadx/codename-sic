@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 18 is the
+Append-only record of measured performance work, the newest runs first (Run 19 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,13 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 19 - 2026-12-17 (task M37-014): the placement rewrite costs nothing
+
+M37-014 moved `place` into a `Placer` with three steps so a bed that grows into a neighbour moves
+only what is in its way. Same opt build, fixture and command as Run 18 (`garden_load_phases`,
+median of 5, quiet host): `Layout::compute` 34.65 ms (Run 18: 34.4), `Layout::rescaled` 0.60 ms
+(0.59). No change beyond noise; nothing else was measured.
 
 ## Run 18 - 2026-12-17 (task M37-012): the Garden opens at once, and a zoom step costs 0.6 ms, not 543
 

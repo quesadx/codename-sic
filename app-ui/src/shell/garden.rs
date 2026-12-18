@@ -509,12 +509,21 @@ fn clear(a: &[i32; 4], b: &[i32; 4]) -> bool {
     a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]
 }
 
-/// Every bed's cell. A bed the user placed keeps its cell unless another bed's
-/// cells are in the way (it grew, or the file was edited by hand); then, like a bed
-/// with no saved cell, it takes the nearest free cell round its start. Placed beds
-/// go first, so a new folder never bumps one. Only cells decide for a placed bed,
-/// so beds can be packed tight by hand; a bed placed here also keeps its `reach`
-/// (slab, headroom, name and a margin for the wood) clear of the others.
+/// Every bed's cell. A bed the user placed keeps its cell unless another bed's cells are
+/// in the way (it grew, or the file was edited by hand). Only cells decide for a placed
+/// bed, so beds can be packed tight by hand; a bed with no saved cell also keeps its
+/// `reach` (slab, headroom, name and a margin for the wood) clear of the others.
+///
+/// A bed that grows into a neighbour is the case this is built for, and it goes in three
+/// steps so that only the beds in the way move, and each by the least it can:
+///
+/// 1. Placed beds claim their own cells, the biggest first (a bed that grew is more often
+///    than not the bigger of the two, and a big bed is dearer to move), the earlier in
+///    the listing on a tie. One whose cells are already claimed is set aside.
+/// 2. Each bed set aside takes the nearest free cell round the one it was given. Every
+///    bed that stayed already holds its cells, so it never lands on one nobody touched.
+/// 3. Beds with no saved cell take the nearest free cell round the origin, in listing
+///    order, so a new folder never bumps a bed the user placed.
 ///
 /// A bed with no saved cell starts at the origin, and the cells round it are the same
 /// for every such bed, so they are listed once and each bed resumes where the cells
@@ -529,80 +538,134 @@ fn clear(a: &[i32; 4], b: &[i32; 4]) -> bool {
 /// 100 folders; upgrade to a spatial grid over the placed reaches when a vault of
 /// several hundred folders shows it.
 fn place(garden: &Garden, sizes: &[(usize, usize)], reach: &[Rect], dx: f32, dy: f32) -> Vec<Cell> {
-    let mut order: Vec<usize> = (0..garden.beds.len()).collect();
-    order.sort_by_key(|&i| !garden.positions.contains_key(&garden.beds[i].folder));
-    let mut rooms: Vec<Rect> = Vec::new();
-    let mut held: Vec<[i32; 4]> = Vec::new();
-    let mut cells = vec![(0, 0); garden.beds.len()];
-    // The cells round the origin, nearest first, grown a band at a time; `dead[k]` says no
-    // unplaced bed can stand on `ring[k]`; `at` finds a cell's `k`; `marked` holds the dead
-    // cells the ring has not reached yet.
-    let mut ring: Vec<Cell> = Vec::new();
-    let mut dead: Vec<bool> = Vec::new();
-    let mut at: HashMap<Cell, usize> = HashMap::new();
-    let mut marked: HashSet<Cell> = HashSet::new();
-    let mut bands = 0;
-    let mut first = 0;
-    for i in order {
-        let saved = garden.positions.get(&garden.beds[i].folder).copied();
-        let free = |cell: Cell| {
-            let mine = claim(cell, sizes[i]);
-            held.iter().rev().all(|other| clear(&mine, other))
-                && (saved.is_some()
-                    || !rooms
-                        .iter()
-                        .rev()
-                        .any(|other| overlaps(other, &reach_at(&reach[i], cell, dx, dy))))
-        };
-        let cell = match saved {
-            // A saved bed asks for its own cell and only walks on when it is taken.
-            Some(start) => (0..)
-                .flat_map(band)
-                .map(|(a, b)| (start.0 + a, start.1 + b))
-                .find(|&cell| free(cell))
-                .unwrap_or(start),
-            None => {
-                let mut k = first;
-                let mut leading = true;
-                loop {
-                    while k >= ring.len() {
-                        for cell in band(bands) {
-                            at.insert(cell, ring.len());
-                            dead.push(marked.contains(&cell));
-                            ring.push(cell);
-                        }
-                        bands += 1;
-                    }
-                    if dead[k] {
-                        if leading {
-                            first = k + 1;
-                        }
-                    } else {
-                        leading = false;
-                        if free(ring[k]) {
-                            break ring[k];
-                        }
-                    }
-                    k += 1;
+    let mut placer = Placer::new(sizes, reach, dx, dy);
+    let (mut saved, unsaved): (Vec<usize>, Vec<usize>) = (0..garden.beds.len())
+        .partition(|&bed| garden.positions.contains_key(&garden.beds[bed].folder));
+    saved.sort_by_key(|&bed| (std::cmp::Reverse(claim_area(sizes[bed])), bed));
+    let given = |bed: usize| garden.positions[&garden.beds[bed].folder];
+    let mut set_aside = Vec::new();
+    for bed in saved {
+        if placer.free(bed, given(bed), true) {
+            placer.settle(bed, given(bed));
+        } else {
+            set_aside.push(bed);
+        }
+    }
+    for bed in set_aside {
+        let cell = placer.nearest(bed, given(bed));
+        placer.settle(bed, cell);
+    }
+    for bed in unsaved {
+        let cell = placer.nearest_the_origin(bed);
+        placer.settle(bed, cell);
+    }
+    placer.cells
+}
+
+/// The cells a bed claims: its slab and the margin tile on its front sides.
+fn claim_area((cols, rows): (usize, usize)) -> usize {
+    (cols + 1) * (rows + 1)
+}
+
+/// The beds placed so far and what they rule out for the rest.
+struct Placer<'a> {
+    sizes: &'a [(usize, usize)],
+    reach: &'a [Rect],
+    dx: f32,
+    dy: f32,
+    rooms: Vec<Rect>,
+    held: Vec<[i32; 4]>,
+    cells: Vec<Cell>,
+    /// The cells round the origin, nearest first, grown a band at a time; `dead[k]` says no
+    /// bed without a saved cell can stand on `ring[k]`; `at` finds a cell's `k`; `marked`
+    /// holds the dead cells the ring has not reached yet.
+    ring: Vec<Cell>,
+    dead: Vec<bool>,
+    at: HashMap<Cell, usize>,
+    marked: HashSet<Cell>,
+    bands: i32,
+    /// Every cell of `ring` before it is dead.
+    first: usize,
+}
+
+impl<'a> Placer<'a> {
+    fn new(sizes: &'a [(usize, usize)], reach: &'a [Rect], dx: f32, dy: f32) -> Self {
+        Self {
+            sizes,
+            reach,
+            dx,
+            dy,
+            rooms: Vec::new(),
+            held: Vec::new(),
+            cells: vec![(0, 0); sizes.len()],
+            ring: Vec::new(),
+            dead: Vec::new(),
+            at: HashMap::new(),
+            marked: HashSet::new(),
+            bands: 0,
+            first: 0,
+        }
+    }
+
+    /// Whether `bed` may stand on `cell`: its claim is clear of every placed bed's, and,
+    /// unless it was given the cell, so is its reach.
+    fn free(&self, bed: usize, cell: Cell, given: bool) -> bool {
+        let mine = claim(cell, self.sizes[bed]);
+        self.held.iter().rev().all(|other| clear(&mine, other))
+            && (given
+                || !self.rooms.iter().rev().any(|other| {
+                    overlaps(other, &reach_at(&self.reach[bed], cell, self.dx, self.dy))
+                }))
+    }
+
+    /// The nearest cell to `start` a bed that was given a cell may stand on instead.
+    fn nearest(&self, bed: usize, start: Cell) -> Cell {
+        (0..)
+            .flat_map(band)
+            .map(|(a, b)| (start.0 + a, start.1 + b))
+            .find(|&cell| self.free(bed, cell, true))
+            .unwrap_or(start)
+    }
+
+    /// The nearest cell to the origin a bed with no cell may stand on.
+    fn nearest_the_origin(&mut self, bed: usize) -> Cell {
+        let mut k = self.first;
+        let mut leading = true;
+        loop {
+            while k >= self.ring.len() {
+                for cell in band(self.bands) {
+                    self.at.insert(cell, self.ring.len());
+                    self.dead.push(self.marked.contains(&cell));
+                    self.ring.push(cell);
+                }
+                self.bands += 1;
+            }
+            if self.dead[k] {
+                if leading {
+                    self.first = k + 1;
+                }
+            } else {
+                leading = false;
+                if self.free(bed, self.ring[k], false) {
+                    return self.ring[k];
                 }
             }
-        };
-        let room = reach_at(&reach[i], cell, dx, dy);
-        let claimed = claim(cell, sizes[i]);
-        let mut kill = |cell: Cell| {
-            if marked.insert(cell)
-                && let Some(&k) = at.get(&cell)
-            {
-                dead[k] = true;
-            }
-        };
+            k += 1;
+        }
+    }
+
+    /// Put `bed` on `cell` for good.
+    fn settle(&mut self, bed: usize, cell: Cell) {
+        let room = reach_at(&self.reach[bed], cell, self.dx, self.dy);
+        let claimed = claim(cell, self.sizes[bed]);
         for a in claimed[0]..claimed[2] {
             for b in claimed[1]..claimed[3] {
-                kill((a, b));
+                self.kill((a, b));
             }
         }
         // The cells whose top corner is strictly inside the reach, by their screen
         // position: `down` is u + v and `side` is u - v, which share a parity.
+        let (dx, dy) = (self.dx, self.dy);
         let (down_lo, down_hi) = ((room[1] / dy).floor() as i32, (room[3] / dy).ceil() as i32);
         let (side_lo, side_hi) = ((room[0] / dx).floor() as i32, (room[2] / dx).ceil() as i32);
         for down in down_lo..=down_hi {
@@ -613,15 +676,22 @@ fn place(garden: &Garden, sizes: &[(usize, usize)], reach: &[Rect], dx: f32, dy:
                 let corner = ((down + side) / 2, (down - side) / 2);
                 let (x, y) = cell_top(corner, dx, dy);
                 if room[0] < x && x < room[2] && room[1] < y && y < room[3] {
-                    kill(corner);
+                    self.kill(corner);
                 }
             }
         }
-        rooms.push(room);
-        held.push(claimed);
-        cells[i] = cell;
+        self.rooms.push(room);
+        self.held.push(claimed);
+        self.cells[bed] = cell;
     }
-    cells
+
+    fn kill(&mut self, cell: Cell) {
+        if self.marked.insert(cell)
+            && let Some(&k) = self.at.get(&cell)
+        {
+            self.dead[k] = true;
+        }
+    }
 }
 
 /// A bed's reach with its top corner on `cell`.
@@ -2051,26 +2121,46 @@ impl GardenView {
                 .map(|plant| plant.path.clone()),
             _ => None,
         };
+        // Where the world stood on screen, for as long as it is the same world at the same
+        // scale: a bed that grows (a new note) can reach further left or up, and the origin
+        // of the whole world moves with it.
+        let stood = match &self.state {
+            GardenLoad::Loaded(_) => {
+                let layout = self.layout.borrow();
+                layout.rem.map(|rem| (rem, layout.shift))
+            }
+            _ => None,
+        };
+        let stood = stood.map(|(rem, shift)| (rem, shift, self.pan()));
         self.hover = None;
         self.focus = None;
         self.drag = None;
         self.bed_drag = None;
-        self.state = match result {
-            Ok((garden, layout)) => {
-                self.focus = focused
-                    .and_then(|path| garden.plants.iter().position(|plant| plant.path == path));
-                // Laid out with the load; if the zoom moved meanwhile the render's rem no
-                // longer matches and it lays out again.
-                *self.layout.borrow_mut() = layout;
-                self.epoch = Some(epoch);
-                GardenLoad::Loaded(Rc::new(garden))
-            }
-            Err(error) => {
-                self.layout.borrow_mut().rem = None;
-                self.epoch = None;
-                GardenLoad::Error(error)
-            }
-        };
+        self.state =
+            match result {
+                Ok((garden, layout)) => {
+                    self.focus = focused
+                        .and_then(|path| garden.plants.iter().position(|plant| plant.path == path));
+                    // Laid out with the load; if the zoom moved meanwhile the render's rem no
+                    // longer matches and it lays out again.
+                    let slide = stood.filter(|(rem, ..)| layout.rem == Some(*rem)).map(
+                        |(_, shift, pan)| (shift.0 - layout.shift.0, shift.1 - layout.shift.1, pan),
+                    );
+                    *self.layout.borrow_mut() = layout;
+                    if let Some((x, y, pan)) = slide {
+                        // Every bed keeps its place on screen, and so does the glide's goal.
+                        self.pan_to((pan.0 + x, pan.1 + y));
+                        self.target = self.target.map(|to| (to.0 + x, to.1 + y));
+                    }
+                    self.epoch = Some(epoch);
+                    GardenLoad::Loaded(Rc::new(garden))
+                }
+                Err(error) => {
+                    self.layout.borrow_mut().rem = None;
+                    self.epoch = None;
+                    GardenLoad::Error(error)
+                }
+            };
     }
 
     /// This view as a torn-off window takes it: the loaded world, pan, zoom and
@@ -2961,8 +3051,9 @@ mod tests {
         );
     }
 
-    /// The plain search `place` replaced: every bed walks every cell from its start and
-    /// tests it against every placed bed. Kept to prove the fast one picks the same cells.
+    /// The plain search `place` replaced: the same three steps, but every bed walks every
+    /// cell from its start and tests it against every placed bed. Kept to prove the fast
+    /// one picks the same cells.
     fn place_reference(
         garden: &Garden,
         sizes: &[(usize, usize)],
@@ -2970,116 +3061,149 @@ mod tests {
         dx: f32,
         dy: f32,
     ) -> Vec<Cell> {
-        let mut order: Vec<usize> = (0..garden.beds.len()).collect();
-        order.sort_by_key(|&i| !garden.positions.contains_key(&garden.beds[i].folder));
         let mut rooms: Vec<Rect> = Vec::new();
         let mut held: Vec<[i32; 4]> = Vec::new();
         let mut cells = vec![(0, 0); garden.beds.len()];
-        for i in order {
-            let saved = garden.positions.get(&garden.beds[i].folder).copied();
-            let start = saved.unwrap_or((0, 0));
-            let free = |cell: Cell| {
-                let mine = claim(cell, sizes[i]);
-                held.iter().all(|other| clear(&mine, other))
-                    && (saved.is_some()
-                        || !rooms
-                            .iter()
-                            .any(|other| overlaps(other, &reach_at(&reach[i], cell, dx, dy))))
-            };
+        let (mut saved, unsaved): (Vec<usize>, Vec<usize>) = (0..garden.beds.len())
+            .partition(|&bed| garden.positions.contains_key(&garden.beds[bed].folder));
+        saved.sort_by_key(|&bed| (std::cmp::Reverse(claim_area(sizes[bed])), bed));
+        let given = |bed: usize| garden.positions[&garden.beds[bed].folder];
+        let mut set_aside = Vec::new();
+        for bed in saved {
+            let mine = claim(given(bed), sizes[bed]);
+            if held.iter().all(|other| clear(&mine, other)) {
+                rooms.push(reach_at(&reach[bed], given(bed), dx, dy));
+                held.push(mine);
+                cells[bed] = given(bed);
+            } else {
+                set_aside.push(bed);
+            }
+        }
+        let mut walk = |bed: usize, start: Cell, given: bool, held: &mut Vec<[i32; 4]>| {
             let cell = (0..)
                 .flat_map(band)
                 .map(|(a, b)| (start.0 + a, start.1 + b))
-                .find(|&cell| free(cell))
+                .find(|&cell| {
+                    let mine = claim(cell, sizes[bed]);
+                    held.iter().all(|other| clear(&mine, other))
+                        && (given
+                            || !rooms
+                                .iter()
+                                .any(|other| overlaps(other, &reach_at(&reach[bed], cell, dx, dy))))
+                })
                 .unwrap_or(start);
-            rooms.push(reach_at(&reach[i], cell, dx, dy));
-            held.push(claim(cell, sizes[i]));
-            cells[i] = cell;
+            rooms.push(reach_at(&reach[bed], cell, dx, dy));
+            held.push(claim(cell, sizes[bed]));
+            cells[bed] = cell;
+        };
+        for bed in set_aside {
+            walk(bed, given(bed), true, &mut held);
+        }
+        for bed in unsaved {
+            walk(bed, (0, 0), false, &mut held);
         }
         cells
     }
 
+    /// A random garden for placement tests: folders of every size, a third of them saved
+    /// (some onto each other); the small ones crowd the frontier, where a wrongly skipped
+    /// cell would show.
+    #[allow(clippy::type_complexity)]
+    fn random_garden(round: u64) -> (Garden, Vec<(usize, usize)>, Vec<Rect>, f32, f32) {
+        let (dx, dy) = (14. * scale::ISO_DX, 14. * scale::ISO_DY);
+        let beds = 3 + (round as usize * 7) % 70;
+        let notes: Vec<_> = (0..beds)
+            .flat_map(|bed| {
+                let most = if round.is_multiple_of(2) { 30. } else { 6. };
+                let count = 1 + (jitter(round, bed as u32) * most) as usize;
+                (0..count).map(move |n| note(&format!("f{bed:02}/n{n}.md")))
+            })
+            .collect();
+        let mut garden = Garden::build(notes, Vec::new());
+        for (index, bed) in garden.beds.iter().enumerate() {
+            if jitter(round + 100, index as u32) < 0.33 {
+                let cell =
+                    |lane: u32| (jitter(round + 200, index as u32 * 2 + lane) * 12.) as i32 - 6;
+                garden
+                    .positions
+                    .insert(bed.folder.clone(), (cell(0), cell(1)));
+            }
+        }
+        let mut sizes = Vec::new();
+        let mut reach = Vec::new();
+        for (index, bed) in garden.beds.iter().enumerate() {
+            let (cols, rows) = bed_size(bed.len);
+            sizes.push((cols, rows));
+            let wide = (cols + rows) as f32 * dx;
+            let tall = (cols + rows) as f32 * dy + jitter(round + 300, index as u32) * 6. * dy;
+            reach.push([-wide * 0.6, -tall * 0.4, wide * 0.6, tall * 0.9]);
+        }
+        (garden, sizes, reach, dx, dy)
+    }
+
     #[test]
     fn the_fast_placement_picks_the_cells_the_plain_search_does() {
-        let (dx, dy) = (14. * scale::ISO_DX, 14. * scale::ISO_DY);
-        for round in 0..30u64 {
-            // Folders of every size, a third of them saved (some onto each other); the
-            // small ones crowd the frontier, where a wrongly skipped cell would show.
-            let beds = 3 + (round as usize * 7) % 70;
-            let notes: Vec<_> = (0..beds)
-                .flat_map(|bed| {
-                    let count = 1
-                        + (jitter(round, bed as u32) * if round % 2 == 0 { 30. } else { 6. })
-                            as usize;
-                    (0..count).map(move |n| note(&format!("f{bed:02}/n{n}.md")))
-                })
-                .collect();
-            let mut garden = Garden::build(notes, Vec::new());
-            for (index, bed) in garden.beds.iter().enumerate() {
-                if jitter(round + 100, index as u32) < 0.33 {
-                    let cell =
-                        |lane: u32| (jitter(round + 200, index as u32 * 2 + lane) * 12.) as i32 - 6;
-                    garden
-                        .positions
-                        .insert(bed.folder.clone(), (cell(0), cell(1)));
-                }
-            }
-            let mut sizes = Vec::new();
-            let mut reach = Vec::new();
-            for (index, bed) in garden.beds.iter().enumerate() {
-                let (cols, rows) = bed_size(bed.len);
-                sizes.push((cols, rows));
-                let wide = (cols + rows) as f32 * dx;
-                let tall = (cols + rows) as f32 * dy + jitter(round + 300, index as u32) * 6. * dy;
-                reach.push([-wide * 0.6, -tall * 0.4, wide * 0.6, tall * 0.9]);
-            }
+        for round in 0..30 {
+            let (garden, sizes, reach, dx, dy) = random_garden(round);
             assert_eq!(
                 place(&garden, &sizes, &reach, dx, dy),
                 place_reference(&garden, &sizes, &reach, dx, dy),
-                "round {round}, {beds} beds"
+                "round {round}, {} beds",
+                garden.beds.len()
             );
         }
     }
 
     #[test]
-    fn a_zoom_keeps_every_bed_on_its_cell_and_scales_the_world() {
-        let notes: Vec<_> = (0..40)
-            .flat_map(|bed| (0..1 + bed % 9).map(move |n| note(&format!("f{bed:02}/n{n}.md"))))
-            .collect();
-        let mut garden = Garden::build(notes, Vec::new());
-        garden.positions.insert("f03".to_owned(), (4, -2));
-        let base = Layout::compute(&garden, 14., None);
-        let zoomed = base.rescaled(&garden, 35.);
-        let cells = |layout: &Layout| {
-            layout
-                .plots
+    fn placement_leaves_no_two_beds_overlapping_and_moves_only_beds_that_clash() {
+        for round in 0..30 {
+            let (garden, sizes, reach, dx, dy) = random_garden(round);
+            let cells = place(&garden, &sizes, &reach, dx, dy);
+            let claims: Vec<_> = cells
                 .iter()
-                .map(|plot| plot.cell)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            cells(&zoomed),
-            cells(&base),
-            "no bed moves when the world scales"
-        );
-        assert_eq!(zoomed.rem, Some(35f32.to_bits()));
-        let factor = 35. / 14.;
-        assert!((zoomed.width - base.width * factor).abs() < 0.01 * zoomed.width);
-        let (a, b) = (&base.spots[7], &zoomed.spots[7]);
-        assert!((b.x - a.x * factor).abs() < 0.5 && (b.base - a.base * factor).abs() < 0.5);
-        // The wood is the one a fresh layout at that zoom would grow, tree for tree.
-        let fresh = Layout::compute(&garden, 35., None);
-        assert!(!fresh.trees.is_empty());
-        assert_eq!(zoomed.trees.len(), fresh.trees.len());
-        for (kept, grown) in zoomed.trees.iter().zip(&fresh.trees) {
-            assert!((kept.x - grown.x).abs() < 1. && (kept.y - grown.y).abs() < 1.);
-            assert!((kept.r - grown.r).abs() < 0.1 && kept.pine == grown.pine);
+                .zip(&sizes)
+                .map(|(&cell, &size)| claim(cell, size))
+                .collect();
+            for (a, b) in (0..claims.len()).flat_map(|a| (0..a).map(move |b| (a, b))) {
+                assert!(
+                    clear(&claims[a], &claims[b]),
+                    "round {round}: beds {a} and {b} overlap"
+                );
+            }
+            // A saved bed whose cells nobody else was given stays exactly where it was put.
+            let given: Vec<Option<Cell>> = garden
+                .beds
+                .iter()
+                .map(|bed| garden.positions.get(&bed.folder).copied())
+                .collect();
+            for (bed, cell) in given.iter().enumerate() {
+                let Some(cell) = *cell else { continue };
+                let mine = claim(cell, sizes[bed]);
+                let alone = given.iter().enumerate().all(|(other, cell)| {
+                    other == bed || cell.is_none_or(|cell| clear(&mine, &claim(cell, sizes[other])))
+                });
+                if alone {
+                    assert_eq!(
+                        cells[bed], cell,
+                        "round {round}: bed {bed} moved with no one in its way"
+                    );
+                }
+            }
         }
+    }
 
-        // A bed the user moved is a different world: the cells are searched again.
-        garden.positions.insert("f05".to_owned(), (30, 30));
-        let moved = base.rescaled(&garden, 35.);
-        assert_eq!(moved.plots[5].cell, (30, 30));
-        assert_eq!(cells(&moved), cells(&Layout::compute(&garden, 35., None)));
+    #[test]
+    fn of_two_saved_beds_on_one_spot_the_bigger_stays_whatever_the_listing_order() {
+        // `a` sorts first but is one note; `z` is nine. Both were put on the same cell.
+        let mut notes = vec![note("a/n.md")];
+        notes.extend((0..9).map(|k| note(&format!("z/n{k}.md"))));
+        let mut garden = Garden::build(notes, Vec::new());
+        garden.positions = BTreeMap::from([("a".to_owned(), (2, 2)), ("z".to_owned(), (2, 2))]);
+        let layout = Layout::compute(&garden, 16., None);
+        let cells = cells_of(&garden, &layout);
+        assert_eq!(cells["z"], (2, 2), "the big bed keeps its cell");
+        assert_ne!(cells["a"], (2, 2), "the small one gives way");
+        assert!(layout.fits(0, cells["a"]) && layout.fits(1, cells["z"]));
     }
 
     #[test]
@@ -3466,6 +3590,58 @@ mod tests {
         assert_eq!(kept, [(0, 0), (9, -9)]);
     }
 
+    /// A garden with the root bed `""` of `root` notes and three one-folder beds of 4
+    /// notes, arranged by hand side by side with a tile between them.
+    fn arranged_beside_the_root(root: usize) -> Garden {
+        let mut notes: Vec<_> = (0..root).map(|k| note(&format!("r{k}.md"))).collect();
+        for folder in ["b", "c", "d"] {
+            notes.extend((0..4).map(|k| note(&format!("{folder}/n{k}.md"))));
+        }
+        let mut garden = Garden::build(notes, Vec::new());
+        garden.positions = BTreeMap::from([
+            (String::new(), (0, 0)),
+            ("b".to_owned(), (3, 0)),
+            ("c".to_owned(), (6, 0)),
+            ("d".to_owned(), (9, 0)),
+        ]);
+        garden
+    }
+
+    fn cells_of(garden: &Garden, layout: &Layout) -> BTreeMap<String, Cell> {
+        garden
+            .beds
+            .iter()
+            .zip(&layout.plots)
+            .map(|(bed, plot)| (bed.folder.clone(), plot.cell))
+            .collect()
+    }
+
+    #[test]
+    fn a_root_bed_that_grows_into_a_neighbour_moves_only_that_neighbour() {
+        // Four notes: a 2x2 slab, a tile clear of `b`. Nothing clashes.
+        let small = arranged_beside_the_root(4);
+        let before = cells_of(&small, &Layout::compute(&small, 16., None));
+        assert_eq!(
+            before, small.positions,
+            "an arranged garden stands as arranged"
+        );
+
+        // Nine notes: a 3x3 slab, which now covers the tile `b` stood on.
+        let grown = arranged_beside_the_root(9);
+        let layout = Layout::compute(&grown, 16., None);
+        let after = cells_of(&grown, &layout);
+        assert_eq!(
+            after[""],
+            (0, 0),
+            "the bed that grew stays where it was put"
+        );
+        assert_ne!(after["b"], (3, 0), "the bed it covers gives way");
+        // The giving way must not land on, and so bump, a bed nobody touched.
+        assert_eq!(after["c"], (6, 0));
+        assert_eq!(after["d"], (9, 0));
+        assert!((0..grown.beds.len()).all(|bed| layout.fits(bed, after[&grown.beds[bed].folder])));
+    }
+
     #[test]
     fn a_bed_only_fits_cells_clear_of_the_others() {
         let garden = Garden::build(
@@ -3754,6 +3930,42 @@ mod tests {
         // A failed read has no epoch, so the next visit tries again.
         view.set(Err("no index".to_owned()), 4);
         assert_eq!(view.epoch, None);
+    }
+
+    #[test]
+    fn a_reload_that_grows_the_leftmost_bed_does_not_slide_the_world_on_screen() {
+        let load = |count: usize| {
+            let notes = (0..count).map(|k| note(&format!("n{k}.md"))).collect();
+            let garden = Garden::build(notes, Vec::new());
+            let layout = Layout::compute(&garden, 16., None);
+            Ok((garden, layout))
+        };
+        let mut view = GardenView::default();
+        view.set(load(4), 1);
+        // A pane smaller than the world, so the pan is the user's own.
+        *view.bounds.borrow_mut() =
+            Some(Bounds::new(point(px(0.), px(0.)), size(px(80.), px(80.))));
+        view.pan_to((-10., -10.));
+        view.target = Some((-30., -20.));
+        let corner = |view: &GardenView| {
+            let (x, y) = view.pan();
+            let layout = view.layout.borrow();
+            (x + layout.plots[0].top_x, y + layout.plots[0].top_y)
+        };
+        let before = corner(&view);
+
+        // Nine notes: a taller slab, which reaches further left and moves the world's origin.
+        let old_shift = view.layout.borrow().shift;
+        view.set(load(9), 2);
+        let new_shift = view.layout.borrow().shift;
+        assert_ne!(new_shift, old_shift, "the world's origin did move");
+        let after = corner(&view);
+        assert!(
+            (after.0 - before.0).abs() < 0.01 && (after.1 - before.1).abs() < 0.01,
+            "the bed stands where it stood: {before:?} then {after:?}"
+        );
+        let target = view.target.expect("the glide's target");
+        assert!((target.0 - (-30. + old_shift.0 - new_shift.0)).abs() < 0.01);
     }
 
     #[test]

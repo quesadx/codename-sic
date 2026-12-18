@@ -575,3 +575,74 @@ fn a_torn_off_garden_opens_loaded_with_its_view_and_reads_nothing(cx: &mut TestA
         "the source window no longer holds it"
     );
 }
+
+#[gpui_kit::test]
+fn new_root_notes_grow_the_root_bed_and_only_the_bed_in_its_way_gives_way(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().expect("vault");
+    let fill = |folder: &str, from: usize, to: usize| {
+        for k in from..to {
+            write(&temp.path().join(folder).join(format!("n{k}.md")), "# n\n");
+        }
+    };
+    // The root and three folders of four notes: 2x2 slabs, arranged a tile apart.
+    fill("", 0, 4);
+    for folder in ["b", "c", "d"] {
+        fill(folder, 0, 4);
+    }
+    let arranged = std::collections::BTreeMap::from([
+        (String::new(), (0, 0)),
+        ("b".to_owned(), (3, 0)),
+        ("c".to_owned(), (6, 0)),
+        ("d".to_owned(), (9, 0)),
+    ]);
+    app_runtime::garden::save(temp.path(), &arranged).expect("arrangement");
+    let (handle, shell) = open_shell(Some(temp.path().to_path_buf()), cx);
+    cx.run_until_parked();
+    cx.update_window(handle, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.show_garden(window, cx));
+    })
+    .expect("open the garden");
+    cx.run_until_parked();
+    let cells = |cx: &mut TestAppContext| {
+        cx.update(|cx| shell.read(cx).garden_view().expect("garden tab").cells())
+    };
+    let reload = |cx: &mut TestAppContext| {
+        cx.update_window(handle, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.load_garden(window, cx));
+        })
+        .expect("reload");
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.render_frame(cx))
+            .expect("frame");
+    };
+    // Bed order is the folder order: the root, then b, c, d.
+    assert_eq!(
+        cells(cx),
+        [(0, 0), (3, 0), (6, 0), (9, 0)],
+        "arranged, so as arranged"
+    );
+
+    // Five more root notes (nine: a 3x3 slab) cover the tile `b` stands on.
+    fill("", 4, 9);
+    reload(cx);
+    let grown = cells(cx);
+    assert_eq!(grown[0], (0, 0), "the root bed grew where it was put");
+    assert_ne!(grown[1], (3, 0), "`b` gave way");
+    assert_eq!(
+        &grown[2..],
+        &[(6, 0), (9, 0)],
+        "`c` and `d` were never in the way"
+    );
+    assert_eq!(
+        app_runtime::garden::load(temp.path()),
+        arranged,
+        "the file keeps what the user arranged; the room is made on screen only"
+    );
+
+    // The notes go again: `b` is back on its own tile.
+    for k in 4..9 {
+        fs::remove_file(temp.path().join(format!("n{k}.md"))).expect("remove");
+    }
+    reload(cx);
+    assert_eq!(cells(cx), [(0, 0), (3, 0), (6, 0), (9, 0)]);
+}
