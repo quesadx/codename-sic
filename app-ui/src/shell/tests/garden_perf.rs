@@ -105,7 +105,10 @@ fn garden_open_cost(cx: &mut TestAppContext) {
         let loaded = t.elapsed();
         cx.update_window(handle, |_, window, cx| window.render_frame(cx))
             .expect("frame");
-        println!("{what}: loaded {loaded:?}, first frame after {:?}", t.elapsed() - loaded);
+        println!(
+            "{what}: loaded {loaded:?}, first frame after {:?}",
+            t.elapsed() - loaded
+        );
     };
     open(cx, "first open (cold index)");
     for _ in 0..2 {
@@ -130,7 +133,9 @@ fn garden_open_cost(cx: &mut TestAppContext) {
     let t = Instant::now();
     cx.update_window(handle, |_, window, cx| {
         let index = shell.read(cx).garden_index().expect("garden tab");
-        shell.update(cx, |shell, cx| shell.tear_off_tab_by_index(index, false, window, cx));
+        shell.update(cx, |shell, cx| {
+            shell.tear_off_tab_by_index(index, false, window, cx)
+        });
     })
     .expect("tear off");
     cx.run_until_parked();

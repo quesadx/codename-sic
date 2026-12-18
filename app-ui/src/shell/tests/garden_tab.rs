@@ -501,13 +501,24 @@ fn a_current_garden_is_not_read_again_until_the_vault_changes(cx: &mut TestAppCo
         let shell = shell.read(cx);
         let view = shell.garden_view().expect("garden tab");
         assert!(matches!(view.state, garden::GardenLoad::Loaded(_)));
-        assert!(view.laid_out(), "the load laid the world out, not the first frame");
+        assert!(
+            view.laid_out(),
+            "the load laid the world out, not the first frame"
+        );
     });
-    assert_eq!(visit(cx), first, "a return to a current garden reads nothing");
+    assert_eq!(
+        visit(cx),
+        first,
+        "a return to a current garden reads nothing"
+    );
 
     // A save, rename, delete or change on disk all move the one epoch.
     cx.update(|cx| Shell::garden_changed(cx));
-    assert_eq!(visit(cx), first + 1, "a changed vault is read on the next visit");
+    assert_eq!(
+        visit(cx),
+        first + 1,
+        "a changed vault is read on the next visit"
+    );
     assert_eq!(visit(cx), first + 1, "and only once");
 }
 
@@ -553,7 +564,10 @@ fn a_torn_off_garden_opens_loaded_with_its_view_and_reads_nothing(cx: &mut TestA
         let view = shell.garden_view().expect("garden tab");
         assert!(matches!(view.state, garden::GardenLoad::Loaded(_)));
         assert_eq!(view.zoom, zoom, "the zoom travels with the world");
-        assert!(window.try_find("garden").is_some(), "the first frame paints it");
+        assert!(
+            window.try_find("garden").is_some(),
+            "the first frame paints it"
+        );
     })
     .expect("torn-off frame");
     assert!(
