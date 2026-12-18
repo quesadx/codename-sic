@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 14 is the
+Append-only record of measured performance work, the newest runs first (Run 15 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,44 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 15 - 2026-12-17 (task M37-007): the Garden's new light, pines and plant kinds cost 1.3% of a frame
+
+`cargo test -p app-ui --lib garden_frame_cost -- --ignored --nocapture`: the headless harness
+in `shell/tests/garden_perf.rs` (5,000 notes in 100 folders, two links each, 60 idle and 60 pan
+frames). Test profile, so the numbers are relative, not a release measurement. Two runs per
+column, same host, the clock in the golden hour so daylight (shadows, bed strips) was on.
+
+| Measure | original (`e983f4b`) | + palette, pines, kinds | + Vec-free polygons | + fewer vertices |
+|---|---:|---:|---:|---:|
+| Garden idle frame | 14.20, 14.10 ms | 14.62, 14.50 ms | 14.63, 14.61 ms | 14.36, 14.32 ms |
+| Garden pan frame | 14.21, 14.13 ms | 14.51, 14.54 ms | 14.70, 14.68 ms | 14.34, 14.31 ms |
+| Home frame (shell baseline) | 9.80, 9.76 ms | 9.71, 9.78 ms | 9.83, 9.87 ms | 9.73, 9.68 ms |
+
+The Garden's own share (idle frame minus the Home baseline) went from 4.37 ms to 4.63 ms
+(+6%), a whole frame +1.3%.
+
+Where a Garden frame goes (section timers around `paint`, taken out again; per frame, in the
+third column's code): trees 0.69 ms, bed slabs 0.98, plant geometry 0.30, then building and
+painting the plant paths: ground shadows 0.78, stems 0.43, leaves 0.35, heads 0.77. Cost
+follows vertices, not paths: this fixture has 1 stems batch, 1 leaves batch and 3 heads
+batches (every note is fresh).
+
+Applied:
+
+- A plant's ground shadow (halo and core under every plant) has 8 and 6 corners where a
+  canopy keeps 10. The pools are about 10 x 3 px, so the facets do not show.
+- A head under 3.2 px radius (the garden zoomed out, when most plants are on screen) is a
+  plain diamond; above it, a star of 10 to 24 vertices.
+- Heads batch by kind, four ages and dimmed: at most 24 paint calls, however many plants.
+- Pine outlines are path commands and their lit halves join the existing `sunlit` batch:
+  no new call and no `Vec` per pine.
+- `polygon()` builds a closed polygon with path commands. `PathBuilder::add_polygon`
+  collects each polygon's points into a `Vec`, and a frame paints thousands. No measurable
+  change in this profile (third column); kept because it is allocation-free and not slower.
+
+Not measured: a release build on a real GPU (the section timers and `perf` were taken in
+the test profile; `perf record` cannot open events inside the agent sandbox).
 
 ## Run 14 - 2026-12-17 (task M53-001): an idle window wakes six times a second, not thirty-two
 

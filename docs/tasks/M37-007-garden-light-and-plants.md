@@ -2,7 +2,7 @@
 id: M37-007
 title: Garden light, pines and plant kinds
 phase: M37
-status: doing
+status: done
 depends_on: [M37-006]
 branch: task/M37-007-garden-palette
 ---
@@ -59,7 +59,7 @@ README screenshots (they show the old look).
 - [x] Frame cost stays within 2% of the original on the 5,000-note harness (+1.3%, see
       Log); no extra work per mark in the paint loops beyond the new heads.
 - [x] Xephyr: dark and light, dawn, day, golden, dusk and night look warm, vivid, soft.
-- [ ] `./scripts/check.sh` passes.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -110,15 +110,46 @@ copy's `.ksic/settings.json`, sidebar hidden, zoomed to 64% (overview) and 195% 
   `add_polygon` with path commands changed nothing in this build). Cost follows vertices,
   so a plant's pool now has 8 and 6 corners where a canopy has 10 (invisible at 10x3 px)
   and small heads are diamonds: 14.32 and 14.36 ms, +1.3% on the original frame (the
-  Garden's own share, 4.4 ms over the 9.8 ms shell baseline, rose about 4%). A debug
-  build; not a release measurement.
+  Garden's own share, 4.37 ms over the 9.8 ms shell baseline, rose to 4.63 ms, about 6%).
+  A debug build; not a release measurement. Logged in PERFORMANCE.md Run 15.
 - 2026-12-17 agent: light theme at golden hour still has a strong rose band along the bed
   fronts and mauve pools; shadow alphas were cut to 0.8x of the first values (0.34 at
   golden hour, original 0.30). Left as is: soft enough in the close-ups.
+- 2026-12-17 agent: gate on `2ed7551` (the last code commit; the commit after it changes
+  docs only): `./scripts/check.sh` green, 900 tests run, 900 passed, 16 skipped; clippy,
+  the web build, machete, deny and the task board pass; the audit's 10 warnings are the
+  existing warn-only advisories (no dependency changed, `Cargo.lock` untouched).
+- 2026-12-17 agent: user, after the gate: merge to local `main` and finish the workflow,
+  but do not push to GitHub yet. The main tree holds another agent's uncommitted button
+  work in two files this branch also changes (`welcome.rs`, `docs/DESIGN.md`), so
+  `git merge --ff-only` there would be refused; the merge keeps their edits (see Result).
 - 2026-12-17 agent: `graphify . --update` (AGENTS.md, after doc edits) not run here:
   `graphify-out/` is untracked and lives only in the main tree, so a run in this
   worktree would rebuild from scratch for nobody. Run it after the merge.
 
 ## Result
 
-Filled when done.
+The Garden's pane now takes 12% of the hour; beds, trunks and outlines take 90% and plants
+and flower heads 55%. Each hour is a three-tone light filter (golden hour red, orange and
+yellow; dusk indigo, magenta and pink; night blue; dawn plum, coral and peach) that
+changes a mark's hue and keeps its brightness, and the day eases between keys with no step
+and no kink. Pines are chubby with sagging skirts and a lit left half, like the round
+trees' patch. Each note grows a rose, a lily or a sunflower, chosen by a hash of its file
+name, and the head fades to gray with the note's last edit like the rest of the plant.
+
+Evidence: 11 daylight and 4 new Garden tests (the pane against the beds, the three tones
+by hue, the easing with a mutation check, two of 255 levels a minute, brightness bounds,
+pastel faces, kinds by file name only, heads' batching and fade, a welcome demo with more
+than one kind); the 48 garden and daylight tests, clippy `-D warnings` and
+`./scripts/check.sh` (900 passed) all green; Xephyr shots of the whole day on both themes
+(before: a brown pane at golden hour and nearly invisible beds). Frame cost +1.3% on the
+5,000-note harness in the test profile (PERFORMANCE.md Run 15).
+
+Limits: the lit half of a pine is always the left, not the sun's side. Kinds come from a
+hash; the user cannot set one. At golden hour the light theme still has a fairly strong
+rose band along the bed fronts. Heads under 3.2 px are plain diamonds. Evidence is a debug
+build under Xephyr's software Vulkan, not a release build on a real GPU. The README's
+Garden screenshots show the old look.
+
+Follow-ups: refresh the README Garden screenshots from a release build; run
+`/graphify . --update` in the main tree after the merge; push `main` when the user says so.
