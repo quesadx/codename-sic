@@ -46,7 +46,7 @@ appearance.
   its own emphasis. The kit's `DialogTitle` is the one exception: it stays the kit's
   16px semibold (and `Dialog::title` stays plain text) because overriding either drops
   the accessible name (M26-001).
-- Section labels (Home sections, the Garden Legend) use the 12px metadata size, so they
+- Section labels (Home sections) use the 12px metadata size, so they
   read as headings while staying quieter than a row title. Item-row markers (an event's
   time) are 12px muted: state, not title text.
 - Reading headings follow the Live editor's 1.8 / 1.5 / 1.3 / 1.15 scale, so toggling
@@ -263,21 +263,24 @@ so zoom scales the whole app.
   the note, and ctrl-click opens it in a new tab. A reload keeps the keyboard selection
   on the same note, and a wheel turn drops the hover so the status bar never names a
   plant that has left the pointer. The status bar carries the name, reference count
-  and last edit, and the empty garden offers New note. A Legend card in the top-right
-  corner (popover fill, hairline, 12px, a 32px header bar with Arrange and an
-  Info/legend toggle cut by a full-height hairline, then Ground, Plants, Moving and Arranging
-  sections of one 24px row a mark: swatch, name, meaning) names bed, grass, tree, pine,
-  plant, kind (rose, lily or sunflower, by the note's name), leaf, bloom, gray and roots
-  and the keys that move and arrange; the Info toggle
-  folds it to one 32px button, and presses on the card never reach the world. The card
-  sits 16px from the top and right edges. The garden uses only theme colours;
+  and last edit, and the empty garden offers New note. The Legend docks flush in the
+  pane's top-right corner (popover fill, hairlines on its left and bottom, 12px): one
+  32px bar with `Arrange` and a `Legend` toggle cut by a full-height hairline, and, open,
+  nine 40px rows under it, each a 56px picture beside a name (foreground) and one muted
+  line of meaning: plant (a note, taller if longer), flower (rose, lily or sunflower, by
+  the note's name), leaf, bloom, gray, roots, bed, tree and pine. A picture is painted by
+  the world's own plant, tree and bed pieces, graded by the same hour, so it is the mark
+  itself and never a swatch that could drift. The card is 16rem wide, folds to the bar
+  alone, scrolls its rows in a short window, and presses on it never reach the world.
+  It lists no keys: shortcuts stay in tooltips and the keymap. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
 - Garden daylight: the world takes the time of day (M37-006, repainted by M37-007). Each
   hour is a light filter of three tones (shade, mid, light). A mark takes the tone that
   matches its own brightness, multiplies it in, and is brought back to its own
   brightness times the hour's glow, so the hour changes hue and never contrast, a
   green mark goes olive or teal and never gray, and any theme works. Chrome (labels,
-  chip, Legend, status bar) keeps theme colours and is never graded. Keys over 24
+  chip, the Legend's card and text, status bar) keeps theme colours and is never graded;
+  the Legend's pictures are marks and take the hour. Keys over 24
   hours, eased with a smoothstep between them (no kink at a key) and wrapping at
   midnight: night (blue, 0:00 to 4:30 and from 21:30), dawn (plum, coral and peach,
   6:00), morning (cool slate to cream, 8:30), day (no filter, 12:00), afternoon (warm
