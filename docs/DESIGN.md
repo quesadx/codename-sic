@@ -224,19 +224,31 @@ so zoom scales the whole app.
   tiles out and within 15% of one size, each spot drawn from the folder's hash (redrawn
   up to 12 times if it would land on a bed, in front of one, on a label or under
   another canopy), so a busy folder has its own grove that never shuffles and a small
-  one has at least one. A pine (three tiers) is a folder with no note edited in
-  30 days, a round tree (with a sunlit patch) one in use; both stand on a flat shadow
+  one has at least one. A pine is a folder with no note edited in 30 days, a round tree
+  one in use. Both read in two tones: a round tree has a sunlit patch, a pine three
+  chubby tiers (skirts sagging a little, 2.6 tree radii tall) with the left half of each
+  tier lit, both in the same batched sunlit path. Both stand on a flat shadow
   and are quieter than plants (40 to 50% success green). A tree never stands on or in
   front of a bed or on a label, and the floor between beds is empty. One plant per note
   on a 2:1 dimetric grid (96px by 48px tile), drawn in code and nudged up to a quarter
   tile off its cell centre by a hash of its path, so no row is ruled and a note keeps
-  its place. Resting plants carry no text, so nothing paints over a plant; the hovered
-  or selected plant gets one name chip (popover fill, hairline) above its tip, as wide
-  as the pane allows around it. The stem scales with note length on a log curve (capped
-  at 3rem), leaves are flat diamonds along the stem and count incoming references (at
-  most 12, fewer on short stems), three references open the tip into a four-petal
-  bloom, and the colour fades from success green to muted gray over 30 days without an
-  edit, batched into eight age buckets per frame. A bed carries one grass tuft per note,
+  its place. A note grows a rose, a lily or a sunflower, picked by a hash of its file
+  name alone (the folder and the extension do not count, so a move keeps the kind and a
+  rename grows another). Resting plants carry no text, so nothing paints over a plant;
+  the hovered or selected plant gets one name chip (popover fill, hairline) above its
+  tip, as wide as the pane allows around it. The stem scales with note length on a log
+  curve (capped at 3rem), leaves are flat diamonds along the stem (a lily's long and
+  slim, a sunflower's broad) and count incoming references (at most 12, fewer on short
+  stems). The head on the tip is a star polygon of 0.26 to 0.36 rem radius: a rose's
+  puffy five points round a small hollow heart, a lily's slim six points, a sunflower's
+  spiky eight points round a hollow dark centre (the ground shows through a heart);
+  three references open the bud half as big again, and below 3 px (zoomed far out) every
+  head is a plain diamond. Heads take the theme's red (rose), light magenta (lily) and
+  light yellow (sunflower). The colour fades from success green to muted gray over 30
+  days without an edit, and a head fades from its own flower colour to the same gray, so
+  a stale garden is gray whatever grew in it; stems and leaves batch into eight age
+  buckets per frame, heads into three kinds by four ages, so at most 24 more calls. A
+  bed carries one grass tuft per note,
   placed by the bed's hash so it never shuffles. The garden
   opens undimmed; hover, or the first arrow key, draws accent roots along the plot
   axes to every connected plant, outlines the selection's tile with a 1px accent
@@ -255,29 +267,38 @@ so zoom scales the whole app.
   corner (popover fill, hairline, 12px, a 32px header bar with Arrange and an
   Info/legend toggle cut by a full-height hairline, then Ground, Plants, Moving and Arranging
   sections of one 24px row a mark: swatch, name, meaning) names bed, grass, tree, pine,
-  plant, leaf, bloom, gray and roots and the keys that move and arrange; the Info toggle
+  plant, kind (rose, lily or sunflower, by the note's name), leaf, bloom, gray and roots
+  and the keys that move and arrange; the Info toggle
   folds it to one 32px button, and presses on the card never reach the world. The card
   sits 16px from the top and right edges. The garden uses only theme colours;
   slab lines are 1px and stems 1.5px.
-- Garden daylight: the world takes the time of day (M37-006). The grade multiplies a
-  colour by the hour's tint, so it works on any theme; chrome (labels, chip, Legend,
-  status bar) keeps theme colours and is never graded. Keys over 24 hours, linear
-  between them, wrapping at midnight: night (blue-violet, 0:00 to 6:00 and 22:00 on),
-  dawn (pink, 6:00), day (no tint, 9:00 to 16:00), golden hour (orange, 18:00), dusk
-  (purple, 20:00). Roles set how much of the tint a mark takes: the ground fill 100%,
-  foliage and stale gray 85%, accent 15%, and soil (slab faces and outlines, which sit
-  translucent over the already-tinted ground and would otherwise tint twice) 55%. Bright
-  colours take up to 65% less, so a light theme lands on pastel (cream, lilac,
-  periwinkle) while a dark one keeps its full mood. The pane gets one graded ground fill under the world. Shadows
-  are tiny soft pools in two layers (a halo at half the core's alpha) in the hour's
-  tint darkened to 30% (55% on a bright ground, and fainter), never flat black: under every tree and plant, and a strip along
-  each bed's two front edges, never under a slab's see-through faces. They lean away
-  from the sun (east at dawn, west at golden hour), short at noon, taller plants
-  throw longer ones. Settings: `garden_time` (`auto`, `dawn`, `day`, `golden`,
-  `dusk`, `night` or `HH:MM`) and `garden_daylight` (0 to 100, 0 off); the command
-  `Cycle time of day` steps the preset. `auto` repaints once a minute while the Garden is
-  in front; a pinned time never ticks. The first-run welcome preview stays in plain
-  daylight.
+- Garden daylight: the world takes the time of day (M37-006, repainted by M37-007). Each
+  hour is a light filter of three tones (shade, mid, light). A mark takes the tone that
+  matches its own brightness, multiplies it in, and is brought back to its own
+  brightness times the hour's glow, so the hour changes hue and never contrast, a
+  green mark goes olive or teal and never gray, and any theme works. Chrome (labels,
+  chip, Legend, status bar) keeps theme colours and is never graded. Keys over 24
+  hours, eased with a smoothstep between them (no kink at a key) and wrapping at
+  midnight: night (blue, 0:00 to 4:30 and from 21:30), dawn (plum, coral and peach,
+  6:00), morning (cool slate to cream, 8:30), day (no filter, 12:00), afternoon (warm
+  brown, amber, gold, 15:30), golden hour (red, orange and yellow at full strength and
+  1.3 glow, 18:00), dusk (indigo, magenta, pink, 20:00). Between golden hour and dusk
+  the tones pass through crimson and rose. Roles set how much of the hour a mark takes:
+  beds, outlines and trunks 90%, foliage and flower heads 55%, the accent and the
+  pane's own fill 12%, so the pane barely moves and the world carries the mood. Bright
+  colours take up to 65% less, so a light theme lands on pastel (cream, peach, lilac)
+  while a dark one keeps its mood. A minute of the clock moves no mark by two of 255
+  levels. The pane gets one graded ground fill under the world. Shadows are tiny soft
+  pools in two layers (a halo at half the core's alpha) in the hour's shade tone
+  darkened to 30% (55% on a bright ground, and fainter), red at golden hour and navy
+  at night, never flat black: under every tree and plant, and a strip along each bed's
+  two front edges, never under a slab's see-through faces. They lean away from the sun
+  (east at dawn, west at golden hour), short at noon and at midnight, taller plants
+  throw longer ones; a plant's pool has eight and six corners where a canopy has ten.
+  Settings: `garden_time` (`auto`, `dawn`, `day`, `golden`, `dusk`, `night` or `HH:MM`)
+  and `garden_daylight` (0 to 100, 0 off); the command `Cycle time of day` steps the
+  preset. `auto` repaints once a minute while the Garden is in front; a pinned time
+  never ticks. The first-run welcome preview stays in plain daylight.
 - Every view header (the Calendar's) is the same 32px bar on
   the content fill, 12px side inset, so it joins its view tab; none carries a Close cell,
   because the tab's close control closes the view. Other toolbars, pane headers and the

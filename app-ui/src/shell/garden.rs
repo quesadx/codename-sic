@@ -2288,16 +2288,18 @@ fn paint(
     let dy = rem * scale::ISO_DY;
     let skirt = rem * scale::X2;
     let p = |x: f32, y: f32| point(px(x + ox), px(y + oy));
-    // A slightly lumpy ellipse: a canopy is not compass-drawn.
-    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64| {
-        // An array and `polygon`, not a Vec and `add_polygon`: daylight paints up to
-        // four blobs per plant per frame.
-        let ring: [_; 10] = std::array::from_fn(|k| {
-            let angle = k as f32 * std::f32::consts::TAU / 10.;
+    // A slightly lumpy ellipse of `n` corners, at most 10: a canopy is not
+    // compass-drawn. An array and `polygon`, not a Vec and `add_polygon`: daylight
+    // paints up to four blobs per plant per frame, and a plant's pool is a few pixels
+    // across, so it gets fewer corners than a canopy.
+    let blob = |path: &mut PathBuilder, x: f32, y: f32, rx: f32, ry: f32, seed: u64, n: usize| {
+        let mut ring = [point(px(0.), px(0.)); 10];
+        for (k, corner) in ring.iter_mut().enumerate().take(n) {
+            let angle = k as f32 * std::f32::consts::TAU / n as f32;
             let lump = 0.9 + jitter(seed, 40 + k as u32) * 0.2;
-            p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin())
-        });
-        polygon(path, &ring);
+            *corner = p(x + rx * lump * angle.cos(), y + ry * lump * angle.sin());
+        }
+        polygon(path, &ring[..n]);
     };
 
     let day = colors.day;
@@ -2337,6 +2339,7 @@ fn paint(
             r * 0.9,
             r * 0.32,
             seed,
+            10,
         );
         if day.is_on() {
             blob(
@@ -2346,6 +2349,7 @@ fn paint(
                 r * 1.25,
                 r * 0.5,
                 seed,
+                10,
             );
         }
         let trunk = rem * 0.07;
@@ -2402,7 +2406,7 @@ fn paint(
                 top = base;
             }
         } else {
-            blob(&mut canopies, x, y - r * 1.7, r, r * 0.9, seed);
+            blob(&mut canopies, x, y - r * 1.7, r, r * 0.9, seed, 10);
             blob(
                 &mut sunlit,
                 x - r * 0.3,
@@ -2410,6 +2414,7 @@ fn paint(
                 r * 0.45,
                 r * 0.35,
                 seed ^ 1,
+                10,
             );
         }
     }
@@ -2604,6 +2609,7 @@ fn paint(
                 rem * 0.5,
                 rem * 0.2,
                 plant.seed,
+                8,
             );
             blob(
                 &mut ground_core,
@@ -2612,6 +2618,7 @@ fn paint(
                 rem * 0.3,
                 rem * 0.11,
                 plant.seed,
+                6,
             );
         }
         let top_y = spot.top;
@@ -3090,7 +3097,7 @@ fn paint_head(
         }
         path.close();
     };
-    if r < 2.5 {
+    if r < 3.2 {
         ring(4, 1., &|_| r);
         return;
     }

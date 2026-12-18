@@ -77,8 +77,9 @@ captured under X11.
   library: pages render lazily off the UI thread, only the visible pages at the current
   zoom, with keyboard zoom and scrolling, a page indicator, and an error + Retry for bad
   files. Read-only; no text selection/search or password prompt yet.
-- **Garden:** the vault as a garden: each note grows a plant in its folder's bed, links
-  are leaves and edits are colour, with a time-of-day light (`garden_time`).
+- **Garden:** the vault as a garden: each note grows a plant in its folder's bed (a
+  rose, a lily or a sunflower, by its name), links are leaves and edits are colour, with
+  a time-of-day light (`garden_time`).
 - **Habits:** a daily note (`ctrl-alt-d`, `daily_folder`), notes from a `Templates/`
   folder (`{{title}}`, `{{date}}`), and a note's right panel lists its upcoming events, and a note can reference an event
   from the right-click menu (`Insert event reference`).

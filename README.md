@@ -188,7 +188,7 @@ anything. Drawing screenshots are under [Screenshots](#screenshots).
 | **Calendar** | Plain `.ics` files: month and week grids, repeats, reminders, time zones, ICS import and export. An event can link to the note it belongs to |
 | **Drawings** | Shapes, attached arrows, pen, text, layers; every drawing is a plain `.svg` any viewer shows and ksic reopens for editing; PNG and SVG export. [More](#drawings) |
 | **PDF viewer** | `.pdf` files open in a native tab: pure-Rust lazy page rendering off the UI thread, fit width, zoom, page indicator and bounded page cache; read-only |
-| **Garden** | Your vault as isometric beds of plants, arranged on a grid, graded by time of day |
+| **Garden** | Your vault as isometric beds of roses, lilies and sunflowers (one per note, by its name), arranged on a grid, graded by time of day |
 
 ## Screenshots
 
