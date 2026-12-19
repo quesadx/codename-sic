@@ -31,4 +31,4 @@ Out: starting any of them, and any measurement.
 
 ## Result
 
-Thirteen task files written (M61-001 to M61-012, plus the M59-001 context line). Nothing started.
+Twelve task files written (M61-001 to M61-012) and a context line added to M59-001. Nothing started.
