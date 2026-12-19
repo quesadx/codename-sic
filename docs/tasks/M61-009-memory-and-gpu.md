@@ -2,9 +2,9 @@
 id: M61-009
 title: Memory and GPU: what each surface costs
 phase: M61
-status: todo
+status: doing
 depends_on: [M59-001]
-branch: ""
+branch: task/M61-009-memory-and-gpu
 ---
 
 ## Goal
