@@ -142,13 +142,18 @@ pub(crate) fn syntax_style(cx: &App) -> zorite_editor::SyntaxStyle {
     }
 }
 
-/// Load the bundled fonts and apply the saved theme. A named theme looks first in the
-/// user's folders (`dirs`), then in the bundled set; one found nowhere is `dark`.
-pub(crate) fn init(cx: &mut App, preference: &app_runtime::Theme, dirs: &[PathBuf]) {
+/// Register the bundled IBM Plex Sans faces. Before `gpui_kit::init`, whose monospace
+/// probe resolves a family and needs one font to fall back on.
+pub(crate) fn load_fonts(cx: &mut App) {
     let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
         tracing::warn!(%error, "could not load the bundled IBM Plex Sans fonts");
     }
+}
+
+/// Apply the saved theme. A named theme looks first in the
+/// user's folders (`dirs`), then in the bundled set; one found nowhere is `dark`.
+pub(crate) fn init(cx: &mut App, preference: &app_runtime::Theme, dirs: &[PathBuf]) {
     let user = match preference {
         app_runtime::Theme::Named(id) => user::find(dirs, id),
         _ => None,

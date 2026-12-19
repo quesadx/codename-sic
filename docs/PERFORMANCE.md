@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 23 is the
+Append-only record of measured performance work, the newest runs first (Run 24 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,75 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 24 - 2026-12-19 (task M61-001): the system font scan leaves the start path
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U, RADV. `scripts/perf.sh 5` (Run 14 method: private
+headless sway 1280x720, 5-note vault, `MALLOC_ARENA_MAX=1`, fat-LTO release build, medians of 5).
+Rust 1.100.0, `gpui-kit` 0.13.0.
+
+Baseline (`main` cacfe74): 59 ms (57-61) to first frame, `RssAnon` 9.8 MB, `RssFile` 73.9 MB,
+CPU 80 ms in the first 6 s, 6 wake-ups a second, 21 threads, 57.4 MB stripped.
+
+Where 59 ms goes (probes, not kept in the tree; `perf` is not installed, so one-off
+`eprintln!` timing in the vendored crate, `strace -f --seccomp-bpf -ttt` for the order of
+events, `perf record -F 20000 -e cpu-clock:u` through `nix shell nixpkgs#perf` for the user-space
+profile; the app logs `starting`, the GPU hint, adapter selection and `first shell render` with
+microsecond stamps):
+
+| Phase | ms |
+|---|---:|
+| exec, loader, `vulkan_pin` re-exec, `app_runtime::init` | ~5 |
+| `CosmicTextSystem::new`: scan of 614 system font faces (`FontSystem::new`, measured 19.7-20.7 ms in 3 runs) | **20** |
+| Wayland platform, `gpui_kit::init`, theme init, window request | ~4 |
+| Vulkan instance + adapter enumeration (RADV and its LLVM loaded here) | ~21 |
+| Device and surface test | ~5 |
+| First frame | ~2 |
+
+The `perf` samples of the first 4 s put 18% of user CPU in `ld.so` (symbol lookup and
+relocation of the Vulkan driver and LLVM), 29% in libc (malloc, memmove, `readlink` and path
+canonicalisation from the font scan), the rest in the app.
+
+Change (D-0073, approved by the user): `CosmicTextSystem::new` starts with no system fonts.
+ksic's UI font is the bundled IBM Plex Sans in every role, so nothing it draws needs them. The
+scan runs once, on the first printable glyph no loaded font covers (the line is shaped again),
+on `all_font_names`, or at once with `KSIC_SYSTEM_FONTS=1`. `app-ui` registers the bundled
+fonts before `gpui_kit::init` so the kit's monospace probe has a font to fall back on (without
+it GPUI panics: `failed to resolve font 'DejaVu Sans Mono'`).
+
+Same fat-LTO build, the env var toggling the old behaviour (so only the change differs), 5 runs:
+
+| Idle, 5-note vault | Eager scan (`KSIC_SYSTEM_FONTS=1`) | On demand | Change |
+|---|---:|---:|---:|
+| Launch to first frame | 59 ms (58-59) | **37 ms (36-38)** | **-37%** |
+| `RssAnon` | 9.8 MB (9.77-9.81) | **9.3 MB (9.25-9.46)** | -0.5 MB |
+| `RssFile` | 74.2 MB | 68.3 MB | -5.9 MB |
+| Total resident | 84.0 MB | 77.6 MB | -6.4 MB |
+| CPU, first 6 s | 80 ms | 50 ms | -30 ms |
+| Threads, idle wake-ups | 21, 6 /s | 21, 6 /s | none |
+
+A non-LTO build of the same two gave 62 -> 39 ms, so the saving does not depend on LTO. A
+vault whose note names hold Japanese and an emoji (`日本語のノート`, `Rocket 🚀`) shows both
+rendered, with one `loaded 614 system font faces in 21 ms` log line, on the first frame that
+holds them. A Latin vault logs none.
+
+Idle wake-ups, per thread over 20 s: the two `blocking` pool threads wake twice a second each
+(`blocking` 1.7.0 keeps idle threads and re-waits 500 ms; they exit only above
+`BLOCKING_MAX_THREADS`, whose minimum is 1) and the notify debouncer twice: 6 /s, no other
+source. Tried and rejected: `BLOCKING_MAX_THREADS=1` would stop one thread, but the pool is
+also what the D-Bus tasks run on, so a limit of 1 can starve them; not measured, not kept.
+
+Measured, not kept: setting `GLIBC_TUNABLES`, `VK_LOADER_DRIVERS_SELECT` and `KSIC_VK_PINNED`
+before launch (no re-exec) gives 57 ms against 59, so the self re-exec in `vulkan_pin.rs`
+costs about 2 ms; it cannot go without `unsafe` or a packaged wrapper, so it stays.
+
+Not done, filed: overlapping the ~21 ms Vulkan init with the start (the instance needs the
+window's display handle, so it cannot start before the window) and the in-use CPU scenarios
+(part 2 of the task) are [M61-015](tasks/M61-015-start-vulkan-overlap.md) and
+[M61-016](tasks/M61-016-cpu-in-use.md).
+
+Commands: `nix develop -c ./scripts/perf.sh 5` (with and without `KSIC_SYSTEM_FONTS=1`);
+check: `nix develop -c ./scripts/check.sh`.
 
 ## Run 23 - 2026-12-19 (task M59-001): a scenario harness, and the head-to-head dropped
 

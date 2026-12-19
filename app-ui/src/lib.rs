@@ -318,6 +318,7 @@ fn startup(
     let theme_dirs = paths.theme_dirs(vault.as_deref());
     move |cx: &mut App| {
         cx.set_global(AppRuntime { _runtime: runtime });
+        theme::load_fonts(cx);
         gpui_kit::init(cx);
         shell::init(cx, &keymap);
         theme::init(cx, &theme, &theme_dirs);

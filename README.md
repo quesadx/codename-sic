@@ -37,8 +37,8 @@
 
 - **GPU-accelerated.** The whole interface is drawn on the GPU through Vulkan by GPUI. No
   Electron, no browser engine.
-- **Light.** Idles at about **10 MB** of private memory and under 0.1% CPU, with 6 wake-ups a second.
-- **Fast.** The first frame is on screen **60 ms** after launch. Every change is measured
+- **Light.** Idles at about **9 MB** of private memory and under 0.1% CPU, with 6 wake-ups a second.
+- **Fast.** The first frame is on screen **37 ms** after launch. Every change is measured
   against these numbers before it ships ([Performance](#performance)).
 - **Files first.** Notes are plain `.md`, events are `.ics`, drawings are `.svg`. The SQLite
   index is disposable and your vault is never locked in.
@@ -122,10 +122,10 @@ private headless Wayland session on an AMD GPU with Vulkan, warm shader cache, m
 
 | | First build measured | Now |
 |---|---:|---:|
-| Launch to first frame | 137 ms | **60 ms** (-56%) |
-| Private memory (`RssAnon`) | 16.8 MB | **9.8 MB**, about 10 MB (-42%) |
-| Total resident, private plus file-backed | about 95 MB | **about 83 MB** |
-| CPU to start (first 6 s) | 190-240 ms | **80 ms** |
+| Launch to first frame | 137 ms | **37 ms** (-73%) |
+| Private memory (`RssAnon`) | 16.8 MB | **9.3 MB**, about 9 MB (-45%) |
+| Total resident, private plus file-backed | about 95 MB | **about 78 MB** |
+| CPU to start (first 6 s) | 190-240 ms | **50 ms** |
 | CPU at idle | under 0.2% | **under 0.1%**, 6 wake-ups a second |
 
 Big notes and big vaults stay quick (release, steady frame and one typed character):
@@ -157,6 +157,9 @@ measurement and a decision record:
   every start, and each patched page becomes private memory. Linking at a fixed address made
   those pages clean file pages: -3.4 MB of private memory
   ([D-0070](docs/decisions/0070-fixed-address-executable.md)).
+- **No font scan at start.** ksic draws everything in its bundled IBM Plex Sans, so the
+  machine's 600 fonts are scanned only when a note shows a glyph Plex lacks (CJK, emoji):
+  59 to 37 ms ([D-0073](docs/decisions/0073-scan-system-fonts-on-demand.md)).
 - **Fewer threads, one allocator arena.** At most four background workers instead of one per
   CPU (about 41 KB each), a single glibc malloc arena and two-chunk tcache bins
   ([D-0071](docs/decisions/0071-cap-background-workers.md),

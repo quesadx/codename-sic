@@ -69,7 +69,8 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
   and the `[patch.crates-io]` entry when upstream covers it.
 - `vendor/gpui-pre-wgpu/` is `gpui-pre-wgpu 0.3.16` with ksic patches: a Vulkan-only wgpu
   instance (GL only when Vulkan has no adapter), one precompiled shader module, smaller
-  atlases and instance buffer (D-0050, D-0066, D-0067, D-0069, `docs/RAM.md`). Re-apply its
+  atlases and instance buffer, and no system font scan until a glyph needs one (D-0050,
+  D-0066, D-0067, D-0069, D-0073, `docs/RAM.md`). Re-apply its
   `PATCH.md` on a `gpui-kit` bump.
 - `vendor/wgpu-hal/` is `wgpu-hal 30.0.2` with ksic patches: Vulkan command buffers in
   batches of 1, not 16 (D-0057, M53-001), and 4 MB memory blocks (D-0069). Re-apply its

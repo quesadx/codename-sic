@@ -5,6 +5,15 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 16 - 2026-12-19 (task M61-001): no system font database at start
+
+`scripts/perf.sh 5`, fat-LTO release, same build with `KSIC_SYSTEM_FONTS=1` (the old eager scan)
+against the default (D-0073): `RssAnon` 9.8 -> 9.3 MB (9,812 -> 9,288 KiB median, raw 9,248-9,460),
+`RssFile` 74.2 -> 68.3 MB, total resident 84.0 -> 77.6 MB. 614 `FaceInfo` records, their path
+strings and the font files' mapped pages are no longer touched until a glyph needs them. A note
+with CJK or emoji scans once and pays it back (the scan allocates what it did before). Details
+and the 59 -> 37 ms start: PERFORMANCE.md Run 24.
+
 ## Run 15 - 2026-12-17 (task M54-001): re-measured for 0.1.3-preview
 
 No memory change. `scripts/perf.sh` (the Run 14 method) gives `RssAnon` 9.8 MB (9,792 to 9,856 KiB over

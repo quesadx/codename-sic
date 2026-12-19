@@ -27,3 +27,13 @@ set configurable or lazy.
 - `src/wgpu_atlas.rs` `DEFAULT_ATLAS_SIZE` is 512x512 (was 1024x1024; the subpixel atlas
   went from 4 MB to 1 MB), and `src/wgpu_renderer.rs` starts the instance buffer or texture at
   512 KB (was 2 MB). Both grow on demand through the existing paths (D-0069).
+
+- `src/cosmic_text_system.rs`, `CosmicTextSystem::new` (D-0073): starts with an
+  empty font database instead of scanning the system fonts (20 ms and 0.5 MB private on a
+  614-face host). `load_system_fonts` scans once, on the first printable glyph no loaded
+  font covers (`layout_line_no_separators` shapes the line again afterwards), on
+  `all_font_names`, or at once with `KSIC_SYSTEM_FONTS=1`. It builds upstream's
+  `FontSystem::new()`, appends its faces after the loaded ones (ids kept) and rebuilds the
+  `FontSystem` with the same locale and the three default families. Test:
+  `system_fonts_load_once_and_on_demand` (the vendored tests need the upstream workspace
+  layout for their font paths, so they do not run in this tree).

@@ -59,6 +59,9 @@ struct CosmicTextSystemState {
     font_ids_by_family_cache: FxHashMap<FontKey, SmallVec<[FontId; 4]>>,
     system_font_fallback: String,
     missing_glyph_sink: Option<Arc<dyn MissingGlyphSink>>,
+    /// ksic patch: false until the machine's fonts are scanned, which `new` defers
+    /// (about 20 ms of the 60 ms start on a desktop with 600 faces).
+    system_fonts_loaded: bool,
 }
 
 struct LoadedFont {
@@ -128,20 +131,19 @@ impl CosmicTextSystem {
             .missing_glyphs(text, font_runs, missing_text_indices)
     }
 
+    /// ksic patch: starts with no system fonts. They are scanned once, on the first
+    /// line that has a glyph no loaded font covers (CJK, emoji, symbols), or when the
+    /// families are listed; `KSIC_SYSTEM_FONTS=1` scans at once. Upstream scans here.
     pub fn new(system_font_fallback: &str) -> Self {
-        let font_system = FontSystem::new();
-
-        Self(RwLock::new(CosmicTextSystemState {
-            font_system,
-            scratch: ShapeBuffer::default(),
-            swash_scale_context: ScaleContext::new(),
-            pending_glyph_images: FxHashMap::default(),
-            loaded_fonts: Vec::new(),
-            loaded_font_ids_by_key: FxHashMap::default(),
-            font_ids_by_family_cache: FxHashMap::default(),
-            system_font_fallback: system_font_fallback.to_string(),
-            missing_glyph_sink: None,
-        }))
+        let this = Self::new_without_system_fonts(system_font_fallback);
+        {
+            let mut state = this.0.write();
+            state.system_fonts_loaded = false;
+            if std::env::var_os("KSIC_SYSTEM_FONTS").is_some() {
+                state.load_system_fonts();
+            }
+        }
+        this
     }
 
     pub fn new_without_system_fonts(system_font_fallback: &str) -> Self {
@@ -160,6 +162,7 @@ impl CosmicTextSystem {
             font_ids_by_family_cache: FxHashMap::default(),
             system_font_fallback: system_font_fallback.to_string(),
             missing_glyph_sink: None,
+            system_fonts_loaded: true,
         }))
     }
 }
@@ -174,6 +177,7 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     fn all_font_names(&self) -> Vec<String> {
+        self.0.write().load_system_fonts();
         let mut result = self
             .0
             .read()
@@ -284,6 +288,35 @@ impl PlatformTextSystem for CosmicTextSystem {
 }
 
 impl CosmicTextSystemState {
+    /// Scan the machine's fonts once and add them after the faces already loaded, which
+    /// keep their ids. Builds the same `FontSystem` upstream's `new` builds (locale,
+    /// default families, monospace fallbacks) on a database that holds both.
+    fn load_system_fonts(&mut self) {
+        if std::mem::replace(&mut self.system_fonts_loaded, true) {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let (locale, system) = FontSystem::new().into_locale_and_db();
+        let (_, mut db) = std::mem::replace(
+            &mut self.font_system,
+            FontSystem::new_with_locale_and_db(String::new(), cosmic_text::fontdb::Database::new()),
+        )
+        .into_locale_and_db();
+        for face in system.faces() {
+            db.push_face_info(face.clone());
+        }
+        db.set_monospace_family("Noto Sans Mono");
+        db.set_sans_serif_family("Open Sans");
+        db.set_serif_family("DejaVu Serif");
+        self.font_system = FontSystem::new_with_locale_and_db(locale, db);
+        self.font_ids_by_family_cache.clear();
+        log::info!(
+            "loaded {} system font faces in {:?}",
+            system.len(),
+            started.elapsed()
+        );
+    }
+
     fn loaded_font(&self, font_id: FontId) -> &LoadedFont {
         &self.loaded_fonts[font_id.0]
     }
@@ -752,6 +785,22 @@ impl CosmicTextSystemState {
             None,
             cosmic_text::Hinting::Disabled,
         );
+
+        // A glyph no loaded font covers: scan the system fonts once and shape again.
+        if !self.system_fonts_loaded
+            && layout_lines.first().is_some_and(|layout| {
+                layout.glyphs.iter().any(|glyph| {
+                    glyph.glyph_id == 0
+                        && text[glyph.start..]
+                            .chars()
+                            .next()
+                            .is_some_and(|c| !c.is_control() && !c.is_whitespace())
+                })
+            })
+        {
+            self.load_system_fonts();
+            return self.layout_line_no_separators(text, font_size, font_runs);
+        }
 
         let Some(layout) = layout_lines.first() else {
             return LineLayout {
@@ -1225,6 +1274,20 @@ mod tests {
         ])?;
         assert_eq!(text_system.all_font_names(), ["IBM Plex Sans", "Lilex"]);
         Ok(())
+    }
+
+    /// ksic patch: `new` scans no system fonts; listing the families does, once.
+    #[test]
+    fn system_fonts_load_once_and_on_demand() {
+        let text_system = CosmicTextSystem::new("IBM Plex Sans");
+        assert!(!text_system.0.read().system_fonts_loaded);
+        assert!(text_system.0.read().font_system.db().is_empty());
+
+        text_system.all_font_names();
+        assert!(text_system.0.read().system_fonts_loaded);
+        let faces = text_system.0.read().font_system.db().len();
+        text_system.all_font_names();
+        assert_eq!(text_system.0.read().font_system.db().len(), faces);
     }
 
     #[test]
