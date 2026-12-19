@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 22 is the
+Append-only record of measured performance work, the newest runs first (Run 23 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,63 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 23 - 2026-12-19 (task M59-001): a scenario harness, and the head-to-head dropped
+
+The task was a head-to-head against VS Code, Zed, Obsidian and Logseq. The user dropped it
+the same day ("let's just maximize"), so no competitor number is recorded and none was
+estimated. What stays is `scripts/compare.sh` (+ `compare.py`): ksic alone by default, one
+private headless sway (1280x720, real GPU), a generated 5,000-note vault (50 folders,
+~20 MB) plus a 1 MB and a 200 KB note, the same keys through `wtype` and screen captures
+through `grim`, memory/CPU/context switches summed over the whole process tree from
+`/proc`. One discarded warm-up launch, then each run restarts from that warm snapshot (index
+built, no open tabs). A step whose effect is not on screen is "unverified", never a number.
+Other installed editors can be added with `COMPARE_APPS=ksic,vscode,zed`; they were only
+smoke-tested once each (no medians), which is why no numbers are kept.
+
+Method grounding (official sources): memory fields `RssAnon`/`RssFile`/`RssShmem`, `VmRSS`
+as their sum, and `Pss` from `smaps_rollup` are defined in the kernel's
+`filesystems/proc` documentation and `ABI/testing/procfs-smaps_rollup`. VS Code's own
+documented tools (Startup Performance, `--prof-startup`, Process Explorer, `code --status`;
+github.com/microsoft/vscode/wiki/Performance-Issues) are in-app, so they cannot be compared
+across apps; that is why the harness watches from outside. Setting names used for the
+smoke runs: Zed `telemetry`, `auto_update`, `session.trust_all_worktrees` (zed.dev/docs);
+VS Code `chat.disableAIFeatures` (code.visualstudio.com/docs/supporting/faq), without
+which VS Code 1.148 focuses its Copilot chat and a Return starts a GitHub sign-in.
+Obsidian is closed source and free to use (obsidian.md/license); Logseq is AGPL-3.0 and its
+desktop app is installed by a script (github.com/logseq/logseq). Neither was installed here.
+
+`scripts/compare.sh 5`, ksic `032f116` (same code as 0.1.4-preview; docs-only commits since),
+release build, host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U, 16 GB; host busy 1.0-1.2% before
+every run (the harness waits for <= 4%). Medians of 5 (min-max):
+
+| ksic, 5,000-note vault | Value |
+|---|---:|
+| Launch to window mapped (sway event) | 104 ms (103-111) |
+| Launch to first painted frame (grim, ~25 ms steps) | 174 ms (171-192) |
+| Idle `RssAnon` / PSS | 14.1 MB (14.0-14.1) / 63.3 MB |
+| Threads, wake-ups idle | 21, 6 /s |
+| CPU, first 6 s / idle per 20 s | 170 ms / 0-10 ms |
+| `RssAnon` / PSS after opening the 1 MB note | 79.4 MB (79.4-79.9) / 135 MB |
+| CPU to type 1,000 characters in a 200 KB note | 4,040 ms (3,870-4,070), 6,968 context switches |
+| CPU to move the caret down 300 lines there | 1,610 ms (1,590-1,660) |
+| Search 5,000 notes (3 hits), last key to settled results | 75.5 ms (74.0-90.9), 80 ms CPU |
+| Open the 1 MB note, Enter to settled | not measured: the screen kept changing for the whole 3 s watch (first reading 3,016 ms was the cap; the harness now reports "unverified") |
+
+Read these with care. They are not comparable with `perf.sh` (5-note vault, 61 ms from the
+app's own log, 9.9 MB): the vault is 1,000x bigger and "painted" is seen from outside, about
+a capture step after the app's own line (a cross-check line from the log came out at 73 ms
+in the smoke run). Typing costs include `wtype`'s 2 ms key pacing; the number is for tracking
+ksic against itself. Findings, each filed or logged where it will be worked:
+
+- The 1 MB note costs +65 MB `RssAnon` (goal +20 MB) - M61-009.
+- 1,000 typed characters in a 200 KB note cost ~4 s of CPU (~4 ms per character) - M61-001 part 2.
+- Page Down / Page Up do nothing in the editor (ten presses, caret stays on Ln 1) - M61-014.
+- Opening a 1 MB note keeps repainting for 3 s or more - needs a finer probe, M61-001 part 2.
+
+Tried and dropped: head-to-head against VS Code 1.148.0 and Zed 1.30.2 (one smoke run each:
+they launch and the scenarios run, VS Code needed the setting above); dropped by the user,
+not by a result.
 
 ## Run 22 - 2026-12-18 (task M57-001): 0.1.4-preview re-measured after the themes
 

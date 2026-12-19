@@ -27,7 +27,7 @@ for the user's sign-off instead of closing it.
 Launch to first frame, idle wake-ups and CPU, binary and install size (Nix closure, Flatpak). Idle and in-use memory belong to [M61-009](M61-009-memory-and-gpu.md), which owns the RAM goal; this task must not raise it.
 
 **Context.** Headline task: one of the three claims (fastest to open, lightest on RAM, lightest on CPU).
-The claim goes in the README only if M59-001 shows a win over every competitor measured.
+The README states the measured numbers and makes no comparative claim (M59-001).
 
 Runs 14, 20 and 22, `docs/RAM.md`, D-0050, D-0066, D-0067, D-0069 to D-0071, `app-ui/build.rs`, `vulkan_pin.rs`, `wake.rs`. Start from today's 60 ms, 9.8 MB, 6 wake-ups a second; most easy wins are taken, so profile before touching anything.
 
@@ -51,7 +51,7 @@ reference. Battery use follows CPU time and wake-ups, so both are reported.
 - Fixed scripted scenarios (type 1,000 characters, scroll a long note, switch 20 tabs,
   search, save a note with the watcher on, 10 minutes with the Garden open) and the
   harness from [M59-001](M59-001-head-to-head-performance.md) measuring CPU time per
-  scenario with `/proc/<pid>/stat` ticks and wake-ups, ksic and the competitors.
+  scenario with `/proc/<pid>/stat` ticks and wake-ups, ksic only.
 - Remove the largest costs found: repaints that do not change pixels, work done per
   frame that could be cached, timers that could be events, background threads that spin.
 - A PERFORMANCE.md run with the scenario table; the README table gains the CPU rows that
@@ -62,7 +62,7 @@ reference. Battery use follows CPU time and wake-ups, so both are reported.
 In:
 
 - Measure first with the PERFORMANCE.md method (release build, median of 5, host and versions noted) and the harness from [M59-001](M59-001-head-to-head-performance.md); record the starting numbers.
-- Set a budget per metric: at least as good as the best competitor measured in M59-001, or a stated reason it cannot be.
+- Set a budget per metric: beat today's number by a stated margin, or give the reason it cannot be (no competitor benchmarks, M59-001).
 - Optimise one change at a time, re-measuring each; keep only what the numbers support.
 - A new PERFORMANCE.md run per part (and the README table if a headline moves).
 
@@ -84,5 +84,7 @@ nix develop -c ./scripts/check.sh
 ```
 
 ## Log
+
+- 2026-12-19 M59-001: `scripts/compare.sh 5` (ksic only) is the scenario harness for part 2; Run 23 in PERFORMANCE.md is its first baseline (type 1,000 chars in a 200 KB note: 4,040 ms CPU; caret down 300 lines: 1,610 ms; search 5,000 notes: 80 ms CPU). Open a 1 MB note kept repainting for the whole 3 s watch: find out what repaints.
 
 ## Result

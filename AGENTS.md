@@ -23,17 +23,18 @@ your task touches. Do not re-litigate settled decisions.
 ## Main focus: ultra performance
 
 The project's top priority (the user, 2026-12-19) is to be **the fastest to open, the
-lightest on RAM and the lightest on CPU**, and to be able to say so with measured proof.
+lightest on RAM and the lightest on CPU**: drive our own numbers as low as they go, and
+record each one measured. We do not benchmark other apps (the user, 2026-12-19, M59-001).
 "Ultra" means ultra: no stopping at micro-tuning.
 
-- The campaign is [docs/PLAN.md](docs/PLAN.md) "Next": M59-001 (the head-to-head harness),
-  then M61-001, M61-009, M61-002, M61-005, M61-006 and M61-011 in that order. Take work from there before any feature unless the user names a
+- The campaign is [docs/PLAN.md](docs/PLAN.md) "Next": M61-001, M61-009, M61-002, M61-005, M61-006 and M61-011 in that order. Take work from there before any feature unless the user names a
   task. Goals live in the task files (RAM: idle `RssAnon` 9.8 MB today, goal 6.0 MB,
   stretch 4.0 MB, in M61-009).
 - Measure first, with `scripts/perf.sh` and the method in `docs/PERFORMANCE.md` and
   `docs/RAM.md`; record the run (host, versions, median of 5) before and after. A number
-  that was not measured is not written down, and the README claims "fastest" or "lightest"
-  only where the head-to-head run shows a win over every competitor measured.
+  that was not measured is not written down, and the README states measured numbers and
+  makes no comparative claim. `scripts/compare.sh` drives the typing, search and scroll
+  scenarios for CPU and memory per scenario (ksic only by default).
 - Every change, in any task, must not regress start time, idle `RssAnon`, idle CPU or
   wake-ups beyond noise. Re-check them when a change touches startup, a timer, a thread,
   a cache, an allocation on the first frame or a vendored crate.

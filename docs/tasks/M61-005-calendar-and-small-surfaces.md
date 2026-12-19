@@ -47,7 +47,7 @@ Every surface not covered above: Home, the math form and gallery (`ratex`), dial
 In:
 
 - Measure first with the PERFORMANCE.md method (release build, median of 5, host and versions noted) and the harness from [M59-001](M59-001-head-to-head-performance.md); record the starting numbers.
-- Set a budget per metric: at least as good as the best competitor measured in M59-001, or a stated reason it cannot be.
+- Set a budget per metric: beat today's number by a stated margin, or give the reason it cannot be (no competitor benchmarks, M59-001).
 - Optimise one change at a time, re-measuring each; keep only what the numbers support.
 - A new PERFORMANCE.md run per part (and the README table if a headline moves).
 

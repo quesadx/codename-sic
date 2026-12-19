@@ -50,7 +50,7 @@ about 83 MB because `libLLVM` alone is about 23 MB of clean file pages loaded by
 ## Context
 
 Headline task: one of the three claims (fastest to open, lightest on RAM, lightest on CPU).
-The claim goes in the README only if M59-001 shows a win over every competitor measured.
+The README states the measured numbers and makes no comparative claim (M59-001).
 
 `docs/RAM.md` (Runs 1 to 14, "What is left"), D-0056, D-0069 to D-0071,
 `vendor/gpui-pre-wgpu/PATCH.md`, `vendor/wgpu-hal/PATCH.md`. The editor's cost is about 22 B
@@ -93,5 +93,7 @@ nix develop -c ./scripts/check.sh
 Plus the probes this task adds, kept in the tree only if they are cheap and stable.
 
 ## Log
+
+- 2026-12-19 M59-001: `scripts/compare.sh 5` on the 5,000-note vault (Run 23): idle `RssAnon` 14.1 MB, PSS 63.3 MB; after opening the 1 MB note `RssAnon` 79.4 MB (+65 MB, goal +20 MB), PSS 135 MB.
 
 ## Result

@@ -1,8 +1,8 @@
 ---
 id: M59-001
-title: Head-to-head performance against big note apps
+title: Scenario harness (the head-to-head was dropped)
 phase: M59
-status: doing
+status: done
 depends_on: []
 branch: task/M59-001-head-to-head-performance
 ---
@@ -44,11 +44,14 @@ Out: the optimisations themselves (follow-up tasks); any claim without a measure
 
 ## Acceptance criteria
 
-- [ ] `scripts/compare.sh` runs end to end on this host and is documented.
-- [ ] PERFORMANCE.md has the run with versions and raw medians of 5.
-- [ ] README table updated with measured values only; each "fastest/lightest" line follows the claims rule.
-- [ ] A follow-up `todo` task exists for each metric ksic does not lead.
-- [ ] `./scripts/check.sh` passes.
+Rescoped on 2026-12-19 by the user: no benchmarking of other apps, only maximising our own
+numbers. The competitor items are void; the rest stands.
+
+- [x] `scripts/compare.sh` runs end to end on this host and is documented (ksic by default).
+- [x] PERFORMANCE.md has the run with the raw medians of 5 (Run 23).
+- [x] ~~README table updated~~ void: the README makes no comparative claim; no headline moved.
+- [x] ~~A follow-up task for each metric ksic does not lead~~ void; follow-ups for what the run found: [M61-014](M61-014-editor-page-up-down.md), and log lines in M61-001 and M61-009.
+- [x] `./scripts/check.sh` passes.
 
 ## Verification
 
@@ -59,4 +62,23 @@ nix develop -c ./scripts/check.sh
 
 ## Log
 
+- 2026-12-19 agent: built `scripts/compare.sh` + `compare.py`. Smoke runs found three harness
+  traps, now fixed: each `wtype` process needs a 300 ms head start or the first key is lost;
+  an app pointed at the fixture vault writes `.ksic/` into it (the script now checks); VS Code
+  1.148 focuses a Copilot chat unless `chat.disableAIFeatures` is set (a Return there started
+  a GitHub sign-in in the private sway; nothing was submitted, no account involved).
+- 2026-12-19 user: drop the head-to-head, "just maximize". Competitor smoke runs (VS Code
+  1.148.0, Zed 1.30.2) kept no numbers. AGENTS.md, PLAN and the M61 tasks lose the competitor
+  budgets and claims rule; budgets are now "beat today's number".
+- 2026-12-19 agent: `scripts/compare.sh 5`, ksic only: Run 23. The open-1-MB-note settle time
+  read the 3 s cap, so `settled()` now reports unverified when the screen is still changing at the end.
+
 ## Result
+
+Scope changed by the user mid-task: no competitor comparison. Delivered: a documented
+scenario harness (typing, caret movement, search, 1 MB note memory, idle CPU and wake-ups,
+whole process tree), a ksic baseline on a 5,000-note vault (PERFORMANCE.md Run 23), official
+sources for the method, and three findings: Page Up/Down missing (M61-014), +65 MB for a
+1 MB note (M61-009), ~4 ms CPU per typed character in a 200 KB note (M61-001). Not done:
+a re-run after the last harness edit (`settled()` cap rule); the open-note settle time is
+unmeasured. Next: M61-001.
