@@ -2,7 +2,7 @@
 id: M34-005
 title: The browser opens a Nextcloud vault over WebDAV
 phase: M34
-status: todo
+status: blocked
 depends_on: [M34-004]
 branch: ""
 ---
@@ -44,5 +44,7 @@ manual: Nextcloud on the same origin as the bundle; record the steps in the log
 ```
 
 ## Log
+
+- 2026-12-19 agent: shelved by [D-0072](../decisions/0072-nextcloud-not-planned.md). The web build stays a demo on the sample vault; a later "connect to a remote vault" with options needs its own decision and task.
 
 ## Result

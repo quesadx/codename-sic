@@ -11,29 +11,30 @@ math and a native PDF viewer (projects, tasks and capture were cut, D-0064). Tab
 and tear off into windows (M48, M50). Per-phase detail is in the History table and each
 task file.
 
-**M34 is open, as the web build only**: the same app in the browser, compiled to WebAssembly.
-The file seam, the `app-web` entry and `run-web` are done (M34-001 to M34-004, M34-008);
-the browser vault is in memory. Nextcloud is not planned
-([D-0072](decisions/0072-nextcloud-not-planned.md)); work so far is on
+**The web build is a demo** (M34-001 to M34-004, M34-008 done): the same app in the browser,
+compiled to WebAssembly, on the sample vault in memory. Nextcloud is not planned
+([D-0072](decisions/0072-nextcloud-not-planned.md)); a later "connect to a remote vault"
+with options is wanted but undecided. M34-005 to M34-007 are shelved; the WIP is on
 `task/M34-005-web-webdav-vault` in its own worktree. All remote sync stays dormant (D-0034).
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
 ## Next
 
-1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens and keeps a vault.
-   Its Nextcloud goal is withdrawn (D-0072): re-scope the task, with no credentials form
-   and the storage backend chosen first, before work starts.
+Chosen 2026-12-19, in this order:
 
-Then:
+1. [M59-001](tasks/M59-001-head-to-head-performance.md) — head-to-head performance
+   against big note apps; a follow-up task for every metric ksic does not lead.
+2. [M59-002](tasks/M59-002-mcp-server.md) — `ksic mcp`, the vault as a local MCP server (ADR first).
+3. [M59-003](tasks/M59-003-garden-export-recap.md) — export the Garden as an image, and a semester recap.
+4. [M59-004](tasks/M59-004-pdf-quote-to-note.md) — PDF text selection and quote to note.
+5. [M60-001](tasks/M60-001-windows-build.md) — Windows build.
+6. [M60-002](tasks/M60-002-macos-build.md) — macOS build.
 
-- [M30-009](tasks/M30-009-audit-follow-ups.md) — rough edges from the second preview
-  audit (calendar and flow). Split it into tasks if one item grows.
-- [M38-001](tasks/M38-001-flatpak-test-build.md) — Flatpak test build; the Flatpak ships
-  already, so check its boxes and close it.
-- [M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md)
-  — Garden repaint and Arrange relayout; M37-011 will likely close (wind costs 1.9% of a core).
-- [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) — split tear-off and tab swap motion.
+Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
+[M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
+[M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md),
+[M50-002](tasks/M50-002-split-tearoff-swap-motion.md).
 
 Backlog, unscheduled (each needs a task file before work starts):
 
@@ -41,8 +42,8 @@ Backlog, unscheduled (each needs a task file before work starts):
 - A time-zone picker for new events.
 - Screen-reader text for the editors.
 - Exports (HTML, PDF, DOCX, CSV), an updater, AppImage and platform installers.
-- Sync between the desktop app and the browser: possible, backend undecided (needs a
-  decision record). Shelved: [M34-006](tasks/M34-006-ksic-serve.md) and
+- Connect the web build to a remote vault, with options; and sync: backend undecided, no
+  sync planned (needs a decision record). Shelved: [M34-006](tasks/M34-006-ksic-serve.md) and
   [M34-007](tasks/M34-007-desktop-nextcloud-sync.md). Google Drive and CalDAV: post-v1, decide keep or delete.
 - Markdown span highlighter instead of syntect:
   [proposal](archive/spikes/markdown-highlighter.md) (needs an ADR).

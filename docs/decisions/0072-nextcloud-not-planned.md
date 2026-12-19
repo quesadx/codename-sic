@@ -21,8 +21,9 @@ is independent of it: the `app_core::fs` seam, the `app-web` entry and the wasm 
 - **Sync is possible, not decided.** If sync returns, its backend is chosen by a new
   decision; WebDAV is one candidate, not a commitment. Until then all remote sync is
   dormant under D-0034, WebDAV included, so no setting, command, keybinding or UI may call it.
-- **Web vault storage is open.** M34-005 must be re-scoped (no Nextcloud, no credentials
-  form) before work starts. The browser vault is in memory until then.
+- **The web build is a demo.** The browser runs on the sample vault in memory. A later
+  "connect to a remote vault" with several backend options is wanted but undecided; it
+  gets its own decision record and tasks. M34-005 is shelved until then.
 
 ## Consequences
 
