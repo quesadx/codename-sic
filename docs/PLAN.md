@@ -21,42 +21,33 @@ with options is wanted but undecided. M34-005 to M34-007 are shelved; the WIP is
 
 ## Next
 
-**Campaign, first: ultra performance, part by part** (the user's priority, 2026-12-19).
-The focus is three headline claims, each earned by a measured head-to-head win: **the
-fastest to open, the lightest on RAM, the lightest on CPU**. Every surface gets a measured
-before and after, a budget set by the best competitor, and a follow-up task for what is
-left. Nothing else starts until M61-001 to M61-011 and M61-013 are done or blocked;
-M61-012 then locks the numbers in. Gate: every surface has a budget and a run, and the
-three claims are proven or dropped.
+**Campaign, first: ultra performance** (the user's priority, 2026-12-19). The focus is three
+headline claims, each earned by a measured head-to-head win: **the fastest to open, the
+lightest on RAM, the lightest on CPU**. Seven sessions, each one task, in this order. Every
+part gets a measured before and after and a budget set by the best competitor. Nothing else
+starts until all seven are done or blocked. Gate: every surface has a budget and a run, and
+the three claims are proven or dropped.
 
 **Ultra rule.** No task stops at micro-tuning. If a budget cannot be met inside the current
 stack, the task measures a prototype and writes a `proposed` decision record (a stack change
 needs the user's sign-off) instead of closing, and lists every idea tried and rejected with
-its number. Start time and CPU budgets are set by M59-001 as "beat the best competitor", and
-each of those tasks is held to the same rule.
-
-The three headline tasks come first, right after the harness:
+its number. A part that runs long is finished as far as it got and the rest is filed as a
+new `todo` task.
 
 1. [M59-001](tasks/M59-001-head-to-head-performance.md) — the harness and the head-to-head
-   numbers that set the budgets (do this first; it also sets the claims rule).
-2. [M61-001](tasks/M61-001-cold-start-and-idle.md) — cold start, idle, install size.
-3. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface. **RAM goal:
-   idle `RssAnon` 6.0 MB (stretch 4.0) from 9.8, total resident 60 MB (stretch 40) from 83,
-   a 1 MB note +20 MB (stretch +12) from +51.**
-4. [M61-013](tasks/M61-013-cpu-per-interaction.md) — CPU time and wake-ups while in use.
-
-Then the surfaces, in any order:
-
-5. [M61-002](tasks/M61-002-editor-speed.md) — editor: open, typing, scroll, Live Preview, find.
-6. [M61-003](tasks/M61-003-vault-index-search.md) — vault open, index and search at 5,000 and 50,000 notes.
-7. [M61-004](tasks/M61-004-tree-tabs-split.md) — sidebar tree, tabs, split panes and windows (includes M50-002).
-8. [M61-005](tasks/M61-005-calendar-speed.md) — calendar grids, recurrence, ICS, reminders.
-9. [M61-006](tasks/M61-006-garden-speed.md) — Garden (takes over M37-011 and M37-013).
-10. [M61-007](tasks/M61-007-drawing-speed.md) — drawings: big boards, editing, export.
-11. [M61-008](tasks/M61-008-pdf-speed.md) — PDF viewer.
-12. [M61-010](tasks/M61-010-remaining-surfaces.md) — Home, math, dialogs, settings, themes.
-13. [M61-011](tasks/M61-011-web-size-and-load.md) — web build size and first load.
-14. [M61-012](tasks/M61-012-budgets-and-regression-gate.md) — budgets and a regression gate.
+   numbers that set the budgets and the claims rule (first, alone).
+2. [M61-001](tasks/M61-001-start-and-cpu.md) — start time, then CPU idle and in use.
+3. [M61-009](tasks/M61-009-memory-and-gpu.md) — RAM and GPU memory. **RAM goal: idle
+   `RssAnon` 6.0 MB (stretch 4.0) from 9.8, total resident 60 MB (stretch 40) from 83, a 1 MB
+   note +20 MB (stretch +12) from +51.**
+4. [M61-002](tasks/M61-002-daily-use-paths.md) — editor, vault index and search, tree, tabs
+   and windows (includes M50-002).
+5. [M61-005](tasks/M61-005-calendar-and-small-surfaces.md) — calendar and reminders, then
+   Home, math, dialogs, settings and themes.
+6. [M61-006](tasks/M61-006-garden-drawings-pdf.md) — Garden (takes over M37-011 and M37-013),
+   drawings, PDF viewer.
+7. [M61-011](tasks/M61-011-web-and-gate.md) — web bundle size and load, then budgets and a
+   regression gate (last).
 
 Then, in this order:
 
@@ -69,7 +60,7 @@ Then, in this order:
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
 [M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it).
 [M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md)
-and [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) move into M61-006 and M61-004.
+and [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) move into M61-006 and M61-002.
 
 Backlog, unscheduled (each needs a task file before work starts):
 

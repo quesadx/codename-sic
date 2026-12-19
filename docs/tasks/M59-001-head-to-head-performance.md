@@ -29,7 +29,7 @@ In:
 - A fixed vault fixture (the 5,000-note vault from M8-008 plus the example vault) and a
   metric list: cold start to first interactive frame, idle memory, memory after opening a
   1 MB note, opening a note, keystroke latency in a 200 KB note, full-text search over
-  5,000 notes, scroll frame time, and CPU time and wake-ups for the scripted scenarios of M61-013.
+  5,000 notes, scroll frame time, and CPU time and wake-ups for the scripted scenarios of M61-001 (part 2).
 - `scripts/compare.sh`: runs each app under the same private session, records the numbers;
   apps that are unfree or absent are skipped with a note, never guessed.
 - A PERFORMANCE.md run with the table, the host, versions and method, and a README table

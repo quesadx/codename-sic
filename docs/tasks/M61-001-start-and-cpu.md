@@ -1,0 +1,88 @@
+---
+id: M61-001
+title: Start time and CPU, idle and in use
+phase: M61
+status: todo
+depends_on: [M59-001]
+branch: ""
+---
+
+## Goal
+
+The first two headline claims: the fastest to open and the lightest on CPU. ULTRA, not tuning (see AGENTS.md "Main focus"): each part below is measured before
+and after and held to a budget.
+
+## How to run this task
+
+One session, parts in the order below. Each part is finished (measured, optimised or
+ruled out with its numbers) before the next starts. A part that runs long is not a reason
+to hold the merge: record where it stopped and file the rest as a new `todo` task. If a
+budget cannot be met in the current stack, measure a prototype and write a `proposed` ADR
+for the user's sign-off instead of closing it.
+
+## Parts
+
+### 1. Cold start and idle: first frame, wake-ups, install size (was M61-001)
+
+Launch to first frame, idle wake-ups and CPU, binary and install size (Nix closure, Flatpak). Idle and in-use memory belong to [M61-009](M61-009-memory-and-gpu.md), which owns the RAM goal; this task must not raise it.
+
+**Context.** Headline task: one of the three claims (fastest to open, lightest on RAM, lightest on CPU).
+The claim goes in the README only if M59-001 shows a win over every competitor measured.
+
+Runs 14, 20 and 22, `docs/RAM.md`, D-0050, D-0066, D-0067, D-0069 to D-0071, `app-ui/build.rs`, `vulkan_pin.rs`, `wake.rs`. Start from today's 60 ms, 9.8 MB, 6 wake-ups a second; most easy wins are taken, so profile before touching anything.
+
+**Work.**
+
+- A profile of startup (time per phase from process start to first frame, page faults, file-backed pages touched) and of idle (every wake-up source). Remove or defer the largest remaining items; try smaller binary and fewer touched pages first.
+
+### 2. CPU: the lightest app while you use it (was M61-013)
+
+ksic uses the least CPU of its class, idle and in use: CPU time (not only frame time) for
+typing, scrolling, switching tabs, searching, indexing a changed file, Garden wind, the
+reminder timer and the file watcher, and the wake-ups they cause.
+
+**Context.** M61-001 covers idle and start. This task covers everything after start. Idle today is
+under 0.1% of a core with 6 wake-ups a second (README Performance table, Run 14, Run 22);
+M53-001 and M37-011 (1.9% of a core on a windy Garden day, now in M61-006) are the
+reference. Battery use follows CPU time and wake-ups, so both are reported.
+
+**Work.**
+
+- Fixed scripted scenarios (type 1,000 characters, scroll a long note, switch 20 tabs,
+  search, save a note with the watcher on, 10 minutes with the Garden open) and the
+  harness from [M59-001](M59-001-head-to-head-performance.md) measuring CPU time per
+  scenario with `/proc/<pid>/stat` ticks and wake-ups, ksic and the competitors.
+- Remove the largest costs found: repaints that do not change pixels, work done per
+  frame that could be cached, timers that could be events, background threads that spin.
+- A PERFORMANCE.md run with the scenario table; the README table gains the CPU rows that
+  were measured.
+
+## Common scope
+
+In:
+
+- Measure first with the PERFORMANCE.md method (release build, median of 5, host and versions noted) and the harness from [M59-001](M59-001-head-to-head-performance.md); record the starting numbers.
+- Set a budget per metric: at least as good as the best competitor measured in M59-001, or a stated reason it cannot be.
+- Optimise one change at a time, re-measuring each; keep only what the numbers support.
+- A new PERFORMANCE.md run per part (and the README table if a headline moves).
+
+Out: Features, behaviour, data formats and the non-negotiables do not change: no `unsafe`, atomic writes, `app_core::fs` only, wasm-safe paths, no new dependency without a reason, no pin or vendored-crate change without its decision record and `PATCH.md`.
+
+## Acceptance criteria
+
+- [ ] For every part: before and after numbers in a PERFORMANCE.md run (host, versions, median of 5).
+- [ ] Every metric meets its budget, or the log says what was tried and why no more is possible (or points at the `proposed` ADR).
+- [ ] No other surface regresses beyond noise; start, idle `RssAnon`, idle CPU and wake-ups are re-checked.
+- [ ] Unfinished or newly found slow cases each have their own `todo` task.
+- [ ] `./scripts/check.sh` passes.
+
+## Verification
+
+```
+scripts/perf.sh 5
+nix develop -c ./scripts/check.sh
+```
+
+## Log
+
+## Result

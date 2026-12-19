@@ -27,7 +27,7 @@ lightest on RAM and the lightest on CPU**, and to be able to say so with measure
 "Ultra" means ultra: no stopping at micro-tuning.
 
 - The campaign is [docs/PLAN.md](docs/PLAN.md) "Next": M59-001 (the head-to-head harness),
-  then M61-001 to M61-013. Take work from there before any feature unless the user names a
+  then M61-001, M61-009, M61-002, M61-005, M61-006 and M61-011 in that order. Take work from there before any feature unless the user names a
   task. Goals live in the task files (RAM: idle `RssAnon` 9.8 MB today, goal 6.0 MB,
   stretch 4.0 MB, in M61-009).
 - Measure first, with `scripts/perf.sh` and the method in `docs/PERFORMANCE.md` and
