@@ -9,7 +9,7 @@ branch: ""
 
 ## Goal
 
-Make this part of ksic as fast as it can be, measured, not guessed: Launch to first frame, private and resident memory at idle, idle wake-ups and CPU, binary and install size (Nix closure, Flatpak).
+Make this part of ksic as fast as it can be, measured, not guessed: Launch to first frame, idle wake-ups and CPU, binary and install size (Nix closure, Flatpak). Idle and in-use memory belong to [M61-009](M61-009-memory-and-gpu.md), which owns the RAM goal; this task must not raise it.
 
 ## Context
 

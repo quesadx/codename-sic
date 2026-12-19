@@ -34,7 +34,8 @@ The three headline tasks come first, right after the harness:
 1. [M59-001](tasks/M59-001-head-to-head-performance.md) — the harness and the head-to-head
    numbers that set the budgets (do this first; it also sets the claims rule).
 2. [M61-001](tasks/M61-001-cold-start-and-idle.md) — cold start, idle, install size.
-3. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface.
+3. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface. **RAM goal:
+   idle `RssAnon` 7.0 MB (stretch 6.0) from 9.8, a 1 MB note +30 MB (stretch +20) from +51.**
 4. [M61-013](tasks/M61-013-cpu-per-interaction.md) — CPU time and wake-ups while in use.
 
 Then the surfaces, in any order:
