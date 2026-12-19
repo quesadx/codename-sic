@@ -2,9 +2,9 @@
 id: M61-001
 title: Start time and CPU, idle and in use
 phase: M61
-status: todo
+status: doing
 depends_on: [M59-001]
-branch: ""
+branch: task/M61-001-start-and-cpu
 ---
 
 ## Goal
