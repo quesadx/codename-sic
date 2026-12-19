@@ -18,7 +18,7 @@ app, and a calendar that stays close to the notes.
 ## Product Purpose
 
 A fast, local-first desktop workspace for Markdown notes, a plain `.ics` calendar and
-the Garden in one vault. The current release is a public preview (0.1.0-preview): safe
+the Garden in one vault. The current release is a public preview (0.1.4-preview): safe
 with your files and honest about what is missing; README lists the known limits.
 
 **Core loop:** Open a vault → jump to a note by fuzzy search → write and link → put the

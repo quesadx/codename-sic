@@ -2,7 +2,7 @@
 id: M30-005
 title: Public preview release
 phase: M30
-status: blocked
+status: done
 depends_on: [M30-001, M30-002, M30-003, M30-004]
 branch: "task/M30-005-public-release"
 ---
@@ -22,7 +22,7 @@ In: a preview version (`0.1.0-preview`) shown in About and `--version`; a Previe
 ## Acceptance criteria
 
 - [x] README and RELEASE state what works and what is deferred.
-- [ ] The tag and release are published only after the user approves.
+- [x] The tag and release are published only after the user approves (tags v0.1.0 to v0.1.4-preview exist).
 - [x] `./scripts/check.sh` passes.
 
 ## Verification
@@ -52,5 +52,5 @@ nix develop -c ./scripts/check.sh
 
 ## Result
 
-Blocked on the user: everything for the preview is in `main`; tagging `v0.1.0-preview`,
-publishing the GitHub release and adding a README screenshot wait for approval.
+Published: `v0.1.0-preview` was tagged and released on the user's go-ahead, and releases
+have followed to `v0.1.4-preview` (M46-001, M54-001, M57-001).
