@@ -5,6 +5,104 @@ pay are listed with why. A run that moves the idle number updates the README's
 Performance table. Companion to [PERFORMANCE.md](PERFORMANCE.md) (speed). Decision
 record: [D-0050](decisions/0050-ram-diet.md).
 
+## Run 17 - 2026-12-19 (task M61-009): a large note's first frame stops keeping every row
+
+Host: NixOS Linux 7.3.6-zen1, Ryzen 5 7530U, RADV (Mesa 26.3.1, LLVM 21.1.8), Rust 1.100.0,
+`gpui-kit` 0.13.0. Large-note rows: release test profile (LTO off), `MALLOC_ARENA_MAX=1` and the
+app's own `GLIBC_TUNABLES` (tcache 2 / 256), `RssAnon` before opening a note against after four
+frames (`open`) and after closing it plus three more frames (`close`). Probe (ignored, in the tree):
+`KSIC_BENCH_SIZES=200000,1000000 cargo test --release -p app-ui --lib open_note_memory -- --ignored --nocapture`,
+two runs agree to a few KiB. Two fixtures: the old one repeats one 170-byte block, so every per-line
+cache sees about ten distinct lines; `KSIC_BENCH_UNIQUE=1` numbers every block, like a real note, and
+costs 2.3x more. Idle: `scripts/perf.sh 5`, fat-LTO release, medians of 5.
+
+| Note (RssAnon, KiB) | Before open | After open | Before close | After close |
+|---|---:|---:|---:|---:|
+| 200 KB, repeated block | +12,100 | **+8,076** (-33%) | +7,640 | +5,012 |
+| 1 MB, repeated block | +42,460 | **+32,108** (-24%) | +37,820 | +10,384 |
+| 200 KB, unique lines | +26,200 | **+12,172** (-54%) | +26,200 | +12,172 |
+| 1 MB, unique lines | +97,348 | **+46,184** (-53%) | +85,816 | +35,204 |
+| Idle, 5 notes (`perf.sh 5`) | 9.3 MB | 9.3 MB | | |
+
+The goal rows (200 KB +4 MB, 1 MB +20 MB, close within 0.3 MB of idle) are **not met**. The probe now
+renders three frames after the close so GPUI releases the closed note's layouts; the "before" column was
+re-measured with it (the old probe gave the same numbers, to 50 KiB).
+
+Where it went. heaptrack on the 1 MB unique note (`heaptrack` from the Nix store, peak by site): 78.6 MB
+at the peak with only change 1 below, 63.5 MB with all three. The first frame has no shaping band yet, so it shaped every
+row and kept the shaped line, the run-cache entry and the layout of each; a 1 MB note has about 66,000
+rows. Nothing is live at exit, so the +85 MB that stays after closing is freed memory glibc keeps
+(fragmented small blocks), not data. Three changes in `vendor/zorite-editor` (`PATCH.md`, "First-frame
+memory"), each measured on top of the one before (1 MB unique, open): shared empty row 97.3 -> 92.7,
+provisional band 92.7 -> 58.7, short-line measure 58.7 -> 46.2 MB.
+
+1. **`Lines`: a windowed-out row is `None`.** `WrappedLine::default()` allocates two `Arc`s (about 160
+   bytes), and every row outside the shaping band held one: 10 MB at 66,000 rows. The rows now read back
+   as one shared empty line. 1 MB repeated, open +42.4 -> +35.5 MB.
+2. **A provisional band.** With no band published, a markdown note of 400+ rows assumes it opens at
+   its top: a plain row more than two viewports down is measured (its height and wrap rows are cached,
+   so every row top is exact) and its shaped line, run cache entry and display map are dropped at once.
+   `prepaint` asks for another frame if the real viewport is not inside the assumed band.
+3. **Measure a short ASCII row without shaping it.** A line whose bytes at 1.2 em fit the wrap width is
+   one row of the plain row height (ASCII glyphs advance under 1.2 em). Blank and short lines are most
+   rows; this also skips their layout-cache entries.
+
+Same change, speed (`typing_frame_cost` and `open_note_cost`, 3 rounds, medians; test profile): 1 MB
+keystroke 26.9 -> 23.9 ms (-11%), 200 KB 5.7 -> 4.8 ms (-17%), first frame of a 1 MB note 31.4 -> 27.4
+ms, "load and editor" 48.0 -> 34.7 ms; a steady frame of a 1 MB note 6.35 -> 6.70 ms (+5%, the `Lines`
+indirection; PERFORMANCE.md Run 25).
+
+### Where the idle 9.3 MB is (nothing to cut cheaply)
+
+`smaps` and heaptrack on the idle app (private headless sway, 5-note vault, this build):
+
+| Part | `RssAnon` |
+|---|---:|
+| `libLLVM` relocations (RADV links it) | 2.12 MB |
+| `[heap]` | 4.07 MB: arenas see below, driver (RADV, NIR, cache) about 1.45, SQLite 0.77, taffy node vectors 0.62, ksic 0.40, gpui other 0.36, fonts 0.22, zbus/async 0.15, jiff zone list 0.11 |
+| Anonymous mappings | 1.94 MB: GPUI element arenas 1.3 (824 KB and 492 KB touched of two 1 MB chunks), thread stacks about 0.6 |
+| `libvulkan_radeon` relocations | 0.44 MB |
+| Main stack | 0.27 MB |
+
+The first frame's element tree is 400 elements at about 1.25 KB (500 KB used per frame, 0.82 MB at the
+first frame's peak; a patched `gpui-pre` printing the arena at each clear). `Div` plus `Style` is
+GPUI's size, so only fewer elements help: that is the Home view's work (M61-005). The fallback arena
+(used outside a draw) is never touched. SQLite's 0.77 MB is mostly pages written by the first index
+build in a fresh data directory (`perf.sh` creates one per run; an existing index starts lower) and
+an in-memory journal; a page-cache cap cannot help a 5-note index.
+
+### Per-driver idle (what a driver costs)
+
+| Driver | Idle `RssAnon` private part of the driver | `RssFile` of the driver |
+|---|---|---:|
+| RADV, Mesa 26.3.1 + LLVM 21.1.8 (Nix, this host) | `libLLVM` 2,124 KiB, `libvulkan_radeon` 436 KiB, driver heap about 1.45 MB | `libLLVM` 25.3 MB, `libvulkan_radeon` 5.4 MB, `libvulkan` 0.6 MB |
+| RADV, Mesa 26.2.8 (freedesktop 25.08 Flatpak runtime, installed ksic build of an older commit, PIE, 29 threads) | `libLLVM` **1,072 KiB**, `libvulkan_radeon` 420 KiB | `RssFile` 65.6 MB in all |
+| Intel, NVIDIA, macOS, Windows | not measured: no such hardware on this host | |
+
+The Flatpak run (`flatpak run io.github.quesadx.ksic` against a private headless sway) shows the
+runtime's `libLLVM` pays half the relocation memory of the Nix one, so the 2.1 MB is a property of how
+that LLVM is linked, not of ksic. The driver stack is about 32 MB of the 77.5 MB idle total; the
+`ksic` binary's own text is another 32.5 MB of `RssFile`.
+
+### Tier 3 (a renderer with no GPU driver)
+
+Measured, not prototyped: a CPU raster path would drop the driver's private memory (libLLVM 2.1,
+libvulkan_radeon 0.44, driver heap about 1.45: about 4 MB) and its 32 MB of file pages, and would add a
+framebuffer in shared memory: 1280x720x4 is 3.7 MB, 1920x1080x4 is 8.3 MB, 4K is 33 MB, and a
+compositor needs two to three of them. So it does **not** pay for `RssAnon` at 1080p and above, and it
+pays about 32 MB of the 77.5 MB total resident. That is a stack change (a new rasteriser under
+`gpui-pre`) and a month of work for one of three numbers; recorded as a follow-up task, no decision
+requested.
+
+### Tried and rejected (this run)
+
+| Idea | Result | Why not |
+|---|---|---|
+| Static glibc thresholds in the re-exec (`trim_threshold=131072`, `top_pad=0`; any one disables the dynamic mmap threshold) | 1 MB repeated open +32.2 -> +24.6 MB, after close +10.5 -> +3.5 MB; idle 9.26 -> 9.22 MB | 1 MB keystroke 22.5 -> 37 ms (+65%), 200 KB 4.6 -> 6.9 ms, a steady 1 MB frame 6.7 -> 12.9 ms: every frame builds 14 MB of per-row vectors, which now mmap and fault each time. Revisit after the dense per-frame channels go (M61-017) |
+| `malloc_trim(0)` | an `LD_PRELOAD` shim trimming every 20 ms returned a closed 1 MB unique note to +0 MB | needs `unsafe`; proposed as [D-0074](decisions/0074-trim-the-heap-after-large-notes.md) |
+| Estimate the wrap rows of rows outside the band, refine when they scroll in | not built | a jump to a far row (Ctrl+End, find, outline) would land on an estimated position and the exact shaping then moves it; the exact measure above keeps every top identical |
+| `PRAGMA cache_size` cap | not built | the 5-note index touches about 100 pages, below any cap |
+
 ## Run 16 - 2026-12-19 (task M61-001): no system font database at start
 
 `scripts/perf.sh 5`, fat-LTO release, same build with `KSIC_SYSTEM_FONTS=1` (the old eager scan)

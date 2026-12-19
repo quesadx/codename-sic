@@ -80,3 +80,4 @@ names the newer one.
 | [D-0071](0071-cap-background-workers.md) | Cap GPUI's background workers at four | accepted |
 | [D-0072](0072-nextcloud-not-planned.md) | Nextcloud is not planned; the web build stays, sync is open | accepted |
 | [D-0073](0073-scan-system-fonts-on-demand.md) | Scan the system fonts on demand, not at start | accepted |
+| [D-0074](0074-trim-the-heap-after-large-notes.md) | Give freed heap back to the OS after a large note | proposed |

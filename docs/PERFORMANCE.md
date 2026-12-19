@@ -1,6 +1,6 @@
 # ksic — performance log
 
-Append-only record of measured performance work, the newest runs first (Run 24 is the
+Append-only record of measured performance work, the newest runs first (Run 25 is the
 latest). Earlier run entries are kept below. Each run starts by re-measuring, verifies
 ideas against the current code, and never deletes an entry. A run that moves a headline
 number updates the README's Performance table too.
@@ -21,6 +21,43 @@ number updates the README's Performance table too.
   (preview, pane switch or note open). These are single-host measurements, not medians;
   the differences are far above the ~1 MB run-to-run spread. X11 key injection loses a
   first key now and then, so a run is only accepted once the UI change is visible.
+
+## Run 25 - 2026-12-19 (task M61-009): a large note's first frame measures, it does not keep
+
+Host as Run 24. Headless `#[gpui_kit::test]` probes, release test profile (LTO off),
+`MALLOC_ARENA_MAX=1`, the app's `GLIBC_TUNABLES`, 3 rounds, medians; `main` 5337e08 against this
+branch, same probe files, the old editor with `git stash push vendor/zorite-editor`:
+
+```
+KSIC_BENCH_SIZES=2000,20000,200000,1000000 cargo test --release -p app-ui --lib typing_frame_cost -- --ignored --nocapture
+KSIC_BENCH_SIZES=2000,20000,200000,1000000 cargo test --release -p app-ui --lib open_note_cost -- --ignored --nocapture
+```
+
+| Mixed-Markdown note | Before | After | Change |
+|---|---:|---:|---:|
+| 200 KB, keystroke (edit and frame) | 5.71 ms | 4.76 ms | -17% |
+| 1 MB, keystroke | 26.9 ms | 23.9 ms | -11% |
+| 200 KB, load and editor | 11.8 ms | 7.7 ms | -35% |
+| 200 KB, first frame | 6.94 ms | 5.58 ms | -20% |
+| 1 MB, load and editor | 48.0 ms | 34.7 ms | -28% |
+| 1 MB, first frame | 31.4 ms | 27.4 ms | -13% |
+| 1 MB, steady frame | 6.35 ms | 6.70 ms | +5% |
+| 2 KB / 20 KB keystroke, steady frames | 0.75 / 1.16 ms | 0.76 / 1.12 ms | within noise |
+
+What changed (`vendor/zorite-editor`, `PATCH.md`): the first frame of a note of 400+ rows has no shaping
+band yet and shaped and kept every row. It now measures rows below two viewports without keeping
+their lines, and a short ASCII row is measured without shaping it (the bytes at 1.2 em fit the wrap
+width: one row). The saving is the shaping and layout of the rows nobody sees (RAM.md Run 17 has the
+memory). The steady frame is 5% slower: the shaped lines sit behind `Lines::get`, a branch per row read.
+Idle is untouched: `scripts/perf.sh 5` on the fat-LTO build gives 37 ms, `RssAnon` 9.3 MB, 77.5 MB
+resident, 21 threads, 6 wake-ups a second, CPU in the first 6 s 50 ms (a first run read 60 ms; the
+same binary read 50 ms, raw ticks 5 and 6, on a rerun of 8).
+
+Tried and rejected, with the number: static glibc `trim_threshold` / `top_pad` in the re-exec, which
+cut the 1 MB note's memory by 8 MB, made a 1 MB keystroke 22.5 -> 37 ms (+65%), a 200 KB one 4.6 -> 6.9
+ms and a steady 1 MB frame 6.7 -> 12.9 ms (RAM.md Run 17). Open: every frame of a large note builds
+about 14 MB of dense per-row vectors (`PackedDoc::unpack`, `shape_with`); making them sparse or shared
+is the next speed and memory step for large notes (M61-017).
 
 ## Run 24 - 2026-12-19 (task M61-001): the system font scan leaves the start path
 

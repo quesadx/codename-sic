@@ -3,7 +3,7 @@
 ## Where we are
 
 **0.1.4-preview is released** ([M57-001](tasks/M57-001-release-0.1.4.md)): 375 themes and
-the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24). Ships
+the instant picker, 61 ms to first frame, 9.9 MB idle (PERFORMANCE.md Run 22, RAM.md); since then M61-001 took the start to 37 ms and 9.3 MB (Run 24) and M61-009 cut a large note's memory by half (RAM.md Run 17). Ships
 as a Nix build and a Flatpak ([M46-001](tasks/M46-001-release-packaging.md)).
 
 ksic is notes, a plain `.ics` calendar whose events link to notes, the Garden, drawings,
@@ -36,9 +36,13 @@ its number. A part that runs long is finished as far as it got and the rest is f
 new `todo` task.
 
 1. [M61-001](tasks/M61-001-start-and-cpu.md) — **done**: start 59 -> 37 ms (D-0073). Left over: [M61-015](tasks/M61-015-start-vulkan-overlap.md) (start) and [M61-016](tasks/M61-016-cpu-in-use.md) (CPU in use), taken after M61-009.
-2. [M61-009](tasks/M61-009-memory-and-gpu.md) — RAM and GPU memory. **RAM goal: idle
-   `RssAnon` 6.0 MB (stretch 4.0) from 9.8, total resident 60 MB (stretch 40) from 83, a 1 MB
-   note +20 MB (stretch +12) from +51.**
+2. [M61-009](tasks/M61-009-memory-and-gpu.md) — **done, no goal row met**: a 1 MB note opens at
+   +46 MB (unique lines; was +97) and +32 MB (repeated lines; was +42), its keystroke -11%; idle stays
+   9.3 MB (the driver is 4 MB of it, RAM.md Run 17). Left over: [M61-017](tasks/M61-017-large-note-dense-channels.md)
+   (per-frame row vectors), [M61-018](tasks/M61-018-first-frame-elements.md) (first-frame element tree),
+   [M61-019](tasks/M61-019-cpu-raster-prototype.md) (binary text order, driver-free renderer), and
+   [D-0074](decisions/0074-trim-the-heap-after-large-notes.md) (`proposed`: one `unsafe` `malloc_trim`)
+   waiting for the user.
 3. [M61-002](tasks/M61-002-daily-use-paths.md) — editor, vault index and search, tree, tabs
    and windows (includes M50-002).
 4. [M61-005](tasks/M61-005-calendar-and-small-surfaces.md) — calendar and reminders, then
