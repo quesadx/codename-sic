@@ -29,13 +29,20 @@ left. Nothing else starts until M61-001 to M61-011 and M61-013 are done or block
 M61-012 then locks the numbers in. Gate: every surface has a budget and a run, and the
 three claims are proven or dropped.
 
+**Ultra rule.** No task stops at micro-tuning. If a budget cannot be met inside the current
+stack, the task measures a prototype and writes a `proposed` decision record (a stack change
+needs the user's sign-off) instead of closing, and lists every idea tried and rejected with
+its number. Start time and CPU budgets are set by M59-001 as "beat the best competitor", and
+each of those tasks is held to the same rule.
+
 The three headline tasks come first, right after the harness:
 
 1. [M59-001](tasks/M59-001-head-to-head-performance.md) — the harness and the head-to-head
    numbers that set the budgets (do this first; it also sets the claims rule).
 2. [M61-001](tasks/M61-001-cold-start-and-idle.md) — cold start, idle, install size.
 3. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface. **RAM goal:
-   idle `RssAnon` 7.0 MB (stretch 6.0) from 9.8, a 1 MB note +30 MB (stretch +20) from +51.**
+   idle `RssAnon` 6.0 MB (stretch 4.0) from 9.8, total resident 60 MB (stretch 40) from 83,
+   a 1 MB note +20 MB (stretch +12) from +51.**
 4. [M61-013](tasks/M61-013-cpu-per-interaction.md) — CPU time and wake-ups while in use.
 
 Then the surfaces, in any order:

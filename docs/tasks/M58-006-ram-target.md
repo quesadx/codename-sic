@@ -29,6 +29,9 @@ not M61-001) in the task files; PLAN. Out: any measurement or code.
   needs the driver's 2.5 MB of relocations gone. The README must not quote either number
   until a run reaches it.
 
+- 2026-12-19 agent: superseded the same day by M58-007: the user asked for ultra, so the
+  goal is 6.0 MB and the stretch 4.0 MB.
+
 ## Result
 
 Goal set. Nothing measured or changed.
