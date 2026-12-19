@@ -20,6 +20,28 @@ is next lives in [docs/PLAN.md](docs/PLAN.md) and `./scripts/status.sh`.
 Read this file, PLAN, your task file, then only the ARCHITECTURE sections and decisions
 your task touches. Do not re-litigate settled decisions.
 
+## Main focus: ultra performance
+
+The project's top priority (the user, 2026-12-19) is to be **the fastest to open, the
+lightest on RAM and the lightest on CPU**, and to be able to say so with measured proof.
+"Ultra" means ultra: no stopping at micro-tuning.
+
+- The campaign is [docs/PLAN.md](docs/PLAN.md) "Next": M59-001 (the head-to-head harness),
+  then M61-001 to M61-013. Take work from there before any feature unless the user names a
+  task. Goals live in the task files (RAM: idle `RssAnon` 9.8 MB today, goal 6.0 MB,
+  stretch 4.0 MB, in M61-009).
+- Measure first, with `scripts/perf.sh` and the method in `docs/PERFORMANCE.md` and
+  `docs/RAM.md`; record the run (host, versions, median of 5) before and after. A number
+  that was not measured is not written down, and the README claims "fastest" or "lightest"
+  only where the head-to-head run shows a win over every competitor measured.
+- Every change, in any task, must not regress start time, idle `RssAnon`, idle CPU or
+  wake-ups beyond noise. Re-check them when a change touches startup, a timer, a thread,
+  a cache, an allocation on the first frame or a vendored crate.
+- If a goal cannot be met inside the current stack, measure a prototype and write a
+  `proposed` ADR for the user's sign-off; do not close the task as "good enough" and do
+  not change the stack without that sign-off.
+- Features, data safety and the non-negotiables below never trade against speed.
+
 ## Knowledge graph
 
 `graphify-out/` (untracked) holds a generated map of the workspace: `graph.json`,
