@@ -29,12 +29,16 @@ In:
 - A fixed vault fixture (the 5,000-note vault from M8-008 plus the example vault) and a
   metric list: cold start to first interactive frame, idle memory, memory after opening a
   1 MB note, opening a note, keystroke latency in a 200 KB note, full-text search over
-  5,000 notes, scroll frame time.
+  5,000 notes, scroll frame time, and CPU time and wake-ups for the scripted scenarios of M61-013.
 - `scripts/compare.sh`: runs each app under the same private session, records the numbers;
   apps that are unfree or absent are skipped with a note, never guessed.
 - A PERFORMANCE.md run with the table, the host, versions and method, and a README table
   that states only what was measured.
 - One new task file per metric where ksic is behind or within 20% of the best.
+
+Claims rule: the README may say "fastest to open", "lightest on RAM" or "lightest on CPU"
+only for a metric where ksic beat every competitor that was measured, naming the host and
+versions; otherwise it states the numbers and nothing more.
 
 Out: the optimisations themselves (follow-up tasks); any claim without a measurement.
 
@@ -42,7 +46,7 @@ Out: the optimisations themselves (follow-up tasks); any claim without a measure
 
 - [ ] `scripts/compare.sh` runs end to end on this host and is documented.
 - [ ] PERFORMANCE.md has the run with versions and raw medians of 5.
-- [ ] README table updated with measured values only.
+- [ ] README table updated with measured values only; each "fastest/lightest" line follows the claims rule.
 - [ ] A follow-up `todo` task exists for each metric ksic does not lead.
 - [ ] `./scripts/check.sh` passes.
 

@@ -13,6 +13,9 @@ Make this part of ksic as fast as it can be, measured, not guessed: Private and 
 
 ## Context
 
+Headline task: one of the three claims (fastest to open, lightest on RAM, lightest on CPU).
+The claim goes in the README only if M59-001 shows a win over every competitor measured.
+
 `docs/RAM.md`, D-0069, `vendor/gpui-pre-wgpu/PATCH.md`, `vendor/wgpu-hal/PATCH.md`. Total resident is about 83 MB, mostly file-backed.
 
 ## Scope

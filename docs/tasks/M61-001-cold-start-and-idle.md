@@ -13,6 +13,9 @@ Make this part of ksic as fast as it can be, measured, not guessed: Launch to fi
 
 ## Context
 
+Headline task: one of the three claims (fastest to open, lightest on RAM, lightest on CPU).
+The claim goes in the README only if M59-001 shows a win over every competitor measured.
+
 Runs 14, 20 and 22, `docs/RAM.md`, D-0050, D-0066, D-0067, D-0069 to D-0071, `app-ui/build.rs`, `vulkan_pin.rs`, `wake.rs`. Start from today's 60 ms, 9.8 MB, 6 wake-ups a second; most easy wins are taken, so profile before touching anything.
 
 ## Scope

@@ -22,24 +22,33 @@ with options is wanted but undecided. M34-005 to M34-007 are shelved; the WIP is
 ## Next
 
 **Campaign, first: ultra performance, part by part** (the user's priority, 2026-12-19).
-Every surface gets a measured before and after, a budget set by the best competitor, and a
-follow-up task for what is left. Nothing else starts until M61-001 to M61-011 are done or
-blocked; M61-012 then locks the numbers in. Gate: every surface has a budget and a run.
+The focus is three headline claims, each earned by a measured head-to-head win: **the
+fastest to open, the lightest on RAM, the lightest on CPU**. Every surface gets a measured
+before and after, a budget set by the best competitor, and a follow-up task for what is
+left. Nothing else starts until M61-001 to M61-011 and M61-013 are done or blocked;
+M61-012 then locks the numbers in. Gate: every surface has a budget and a run, and the
+three claims are proven or dropped.
+
+The three headline tasks come first, right after the harness:
 
 1. [M59-001](tasks/M59-001-head-to-head-performance.md) — the harness and the head-to-head
-   numbers that set the budgets (do this first).
+   numbers that set the budgets (do this first; it also sets the claims rule).
 2. [M61-001](tasks/M61-001-cold-start-and-idle.md) — cold start, idle, install size.
-3. [M61-002](tasks/M61-002-editor-speed.md) — editor: open, typing, scroll, Live Preview, find.
-4. [M61-003](tasks/M61-003-vault-index-search.md) — vault open, index and search at 5,000 and 50,000 notes.
-5. [M61-004](tasks/M61-004-tree-tabs-split.md) — sidebar tree, tabs, split panes and windows (includes M50-002).
-6. [M61-005](tasks/M61-005-calendar-speed.md) — calendar grids, recurrence, ICS, reminders.
-7. [M61-006](tasks/M61-006-garden-speed.md) — Garden (takes over M37-011 and M37-013).
-8. [M61-007](tasks/M61-007-drawing-speed.md) — drawings: big boards, editing, export.
-9. [M61-008](tasks/M61-008-pdf-speed.md) — PDF viewer.
-10. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface.
-11. [M61-010](tasks/M61-010-remaining-surfaces.md) — Home, math, dialogs, settings, themes.
-12. [M61-011](tasks/M61-011-web-size-and-load.md) — web build size and first load.
-13. [M61-012](tasks/M61-012-budgets-and-regression-gate.md) — budgets and a regression gate.
+3. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface.
+4. [M61-013](tasks/M61-013-cpu-per-interaction.md) — CPU time and wake-ups while in use.
+
+Then the surfaces, in any order:
+
+5. [M61-002](tasks/M61-002-editor-speed.md) — editor: open, typing, scroll, Live Preview, find.
+6. [M61-003](tasks/M61-003-vault-index-search.md) — vault open, index and search at 5,000 and 50,000 notes.
+7. [M61-004](tasks/M61-004-tree-tabs-split.md) — sidebar tree, tabs, split panes and windows (includes M50-002).
+8. [M61-005](tasks/M61-005-calendar-speed.md) — calendar grids, recurrence, ICS, reminders.
+9. [M61-006](tasks/M61-006-garden-speed.md) — Garden (takes over M37-011 and M37-013).
+10. [M61-007](tasks/M61-007-drawing-speed.md) — drawings: big boards, editing, export.
+11. [M61-008](tasks/M61-008-pdf-speed.md) — PDF viewer.
+12. [M61-010](tasks/M61-010-remaining-surfaces.md) — Home, math, dialogs, settings, themes.
+13. [M61-011](tasks/M61-011-web-size-and-load.md) — web build size and first load.
+14. [M61-012](tasks/M61-012-budgets-and-regression-gate.md) — budgets and a regression gate.
 
 Then, in this order:
 
