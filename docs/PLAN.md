@@ -21,20 +21,38 @@ with options is wanted but undecided. M34-005 to M34-007 are shelved; the WIP is
 
 ## Next
 
-Chosen 2026-12-19, in this order:
+**Campaign, first: ultra performance, part by part** (the user's priority, 2026-12-19).
+Every surface gets a measured before and after, a budget set by the best competitor, and a
+follow-up task for what is left. Nothing else starts until M61-001 to M61-011 are done or
+blocked; M61-012 then locks the numbers in. Gate: every surface has a budget and a run.
 
-1. [M59-001](tasks/M59-001-head-to-head-performance.md) — head-to-head performance
-   against big note apps; a follow-up task for every metric ksic does not lead.
-2. [M59-002](tasks/M59-002-mcp-server.md) — `ksic mcp`, the vault as a local MCP server (ADR first).
-3. [M59-003](tasks/M59-003-garden-export-recap.md) — export the Garden as an image, and a semester recap.
-4. [M59-004](tasks/M59-004-pdf-quote-to-note.md) — PDF text selection and quote to note.
-5. [M60-001](tasks/M60-001-windows-build.md) — Windows build.
-6. [M60-002](tasks/M60-002-macos-build.md) — macOS build.
+1. [M59-001](tasks/M59-001-head-to-head-performance.md) — the harness and the head-to-head
+   numbers that set the budgets (do this first).
+2. [M61-001](tasks/M61-001-cold-start-and-idle.md) — cold start, idle, install size.
+3. [M61-002](tasks/M61-002-editor-speed.md) — editor: open, typing, scroll, Live Preview, find.
+4. [M61-003](tasks/M61-003-vault-index-search.md) — vault open, index and search at 5,000 and 50,000 notes.
+5. [M61-004](tasks/M61-004-tree-tabs-split.md) — sidebar tree, tabs, split panes and windows (includes M50-002).
+6. [M61-005](tasks/M61-005-calendar-speed.md) — calendar grids, recurrence, ICS, reminders.
+7. [M61-006](tasks/M61-006-garden-speed.md) — Garden (takes over M37-011 and M37-013).
+8. [M61-007](tasks/M61-007-drawing-speed.md) — drawings: big boards, editing, export.
+9. [M61-008](tasks/M61-008-pdf-speed.md) — PDF viewer.
+10. [M61-009](tasks/M61-009-memory-and-gpu.md) — memory and GPU per surface.
+11. [M61-010](tasks/M61-010-remaining-surfaces.md) — Home, math, dialogs, settings, themes.
+12. [M61-011](tasks/M61-011-web-size-and-load.md) — web build size and first load.
+13. [M61-012](tasks/M61-012-budgets-and-regression-gate.md) — budgets and a regression gate.
+
+Then, in this order:
+
+1. [M59-002](tasks/M59-002-mcp-server.md) — `ksic mcp`, the vault as a local MCP server (ADR first).
+2. [M59-003](tasks/M59-003-garden-export-recap.md) — export the Garden as an image, and a semester recap.
+3. [M59-004](tasks/M59-004-pdf-quote-to-note.md) — PDF text selection and quote to note.
+4. [M60-001](tasks/M60-001-windows-build.md) — Windows build.
+5. [M60-002](tasks/M60-002-macos-build.md) — macOS build.
 
 Open tasks not chosen (kept as `todo`, no order): [M30-009](tasks/M30-009-audit-follow-ups.md),
-[M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it),
-[M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md),
-[M50-002](tasks/M50-002-split-tearoff-swap-motion.md).
+[M38-001](tasks/M38-001-flatpak-test-build.md) (the Flatpak already ships; close it).
+[M37-011](tasks/M37-011-garden-canvas-view.md), [M37-013](tasks/M37-013-garden-arrange-relayout.md)
+and [M50-002](tasks/M50-002-split-tearoff-swap-motion.md) move into M61-006 and M61-004.
 
 Backlog, unscheduled (each needs a task file before work starts):
 

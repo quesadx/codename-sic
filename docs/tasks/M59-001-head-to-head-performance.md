@@ -16,6 +16,9 @@ Performance can always be better; this task finds where.
 
 ## Context
 
+Step 1 of the ultra performance campaign (M61, see PLAN): its harness and numbers set the
+budget for every M61 task.
+
 `docs/PERFORMANCE.md` (Runs 1 to 22, `scripts/perf.sh`), `docs/RAM.md`. Own numbers today:
 61 ms to first frame, 9.9 MB idle. No competitor numbers exist; do not estimate any.
 
