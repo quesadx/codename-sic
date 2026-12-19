@@ -2,9 +2,9 @@
 id: M59-001
 title: Head-to-head performance against big note apps
 phase: M59
-status: todo
+status: doing
 depends_on: []
-branch: ""
+branch: task/M59-001-head-to-head-performance
 ---
 
 ## Goal
