@@ -11,7 +11,7 @@ pub(crate) struct EditorElement {
 }
 
 pub(crate) struct PrepaintState {
-    wrapped: std::rc::Rc<Vec<WrappedLine>>,
+    wrapped: std::rc::Rc<Lines>,
     /// Per-line wrap-row count (see [`EditorState::wrap_rows`]).
     wrap_rows: Vec<usize>,
     /// The hovered line's gutter drag grip (line, rect) + its cursor hitbox.
@@ -344,6 +344,7 @@ impl Element for EditorElement {
             inline_maths,
             wrap_rows,
             rtl_rows: rtl_layout,
+            provisional,
         } = if let Some(m) = memo {
             m.shaped
         } else if editor.content.is_empty() {
@@ -358,7 +359,7 @@ impl Element for EditorElement {
             let n = w.len();
             let rows: Vec<usize> = w.iter().map(|l| l.wrap_boundaries().len() + 1).collect();
             ShapedDoc {
-                wrapped: std::rc::Rc::new(w),
+                wrapped: std::rc::Rc::new(Lines::from(w)),
                 heights: vec![base_lh; n],
                 widgets: vec![None; n],
                 backgrounds: vec![None; n],
@@ -369,6 +370,7 @@ impl Element for EditorElement {
                 wrap_rows: rows,
                 // The placeholder is the host's own string; no RTL layout.
                 rtl_rows: (0..n).map(|_| None).collect(),
+                provisional: None,
             }
         } else {
             shape_for(
@@ -395,6 +397,12 @@ impl Element for EditorElement {
             let lo = (((top - vh) / q).floor() * q).max(0.);
             let hi = ((top + 2. * vh) / q).ceil() * q;
             editor.shape_band.set(Some((lo, hi)));
+            // A provisional shaping (see `shape_document`) assumed the note's top; if the real
+            // viewport reaches past it, rows there have no shaped line yet: draw again, now
+            // that the real band is published.
+            if provisional.is_some_and(|p| top.max(0.) + vh > f32::from(p)) {
+                window.request_animation_frame();
+            }
         }
 
         // Top offset of each logical line (running sum of variable wrap heights),
@@ -2959,6 +2967,19 @@ fn shape_document(
 ) -> ShapedDoc {
     let lines = lines_from_starts(content, &scan.starts);
     let mut out = ShapedDoc::with_capacity(lines.len());
+    // First frame of a large note: no band is published yet, so every row would be shaped and
+    // KEPT (a 1 MB note held about 90 MB at its peak, which glibc never gives back). Assume the
+    // note opens at its top: rows below two viewports are still measured (their height and wrap
+    // rows are cached for later frames) but their shaped line is dropped at once, and `prepaint`
+    // asks for another frame if the real viewport is not inside this band. ksic patch.
+    let provisional = band.is_none() && md.is_some() && lines.len() >= crate::DOC_CACHE_MIN_ROWS;
+    let band = band.or_else(|| {
+        provisional.then(|| {
+            let vh = f32::from(window.viewport_size().height).max(1.);
+            (px(0.), px(((2. * vh) / 512.).ceil() * 512.))
+        })
+    });
+    out.provisional = provisional.then(|| band.map_or(px(0.), |(_, hi)| hi));
     // Ordered items paint their computed CommonMark position, not their
     // literal source digits (the reader renumbers the same way).
     let ordered_nums = &scan.ordered;
@@ -3730,6 +3751,10 @@ fn shape_document(
         // per-line height cache — its (row height, wrap rows) get recorded at
         // push time so a later frame can window it out without shaping.
         let mut plain_hkey: Option<u64> = None;
+        // Provisional first frame, row below the band: measure, then drop (see `provisional`).
+        let transient = provisional
+            && caret_row != Some(idx)
+            && band.is_some_and(|(_, hi)| y_acc > hi);
         let (shaped_text, runs, bg, map) = if collapse_fence || collapse_marker {
             // Hidden ``` fence line or table-style marker: nothing, zero height.
             (
@@ -3893,6 +3918,25 @@ fn shape_document(
                     }
                 }
             }
+            // Provisional first frame (see `provisional`): a row that cannot wrap is measured
+            // without shaping. ASCII glyphs advance under 1.2 em in any text face, so a line of
+            // `len * 1.2 em` that fits the wrap width is one row of the plain row height.
+            // Blank and short lines are most of a note's rows. ksic patch.
+            if transient
+                && let (Some(hk), Some(w)) = (skip_key, line_wrap_plain)
+                && line.is_ascii()
+                && !line.contains('\t')
+                && f32::from(fs) * 1.2 * line.len() as f32 <= f32::from(w)
+            {
+                let mut h = fs * LINE_HEIGHT_RATIO;
+                if markdown_syntax::list_prefix(line).is_some() {
+                    h += px(LIST_ROW_GAP);
+                }
+                caches.line_heights.borrow_mut().insert(hk, (h, 1));
+                out.push_offscreen(h, mark, 1);
+                line_start = line_end + 1;
+                continue;
+            }
             plain_hkey = skip_key;
             let cached = caches
                 .line_runs
@@ -3921,16 +3965,18 @@ fn shape_document(
                         std::rc::Rc::new(runs),
                         std::rc::Rc::new(m),
                     );
-                    caches.line_runs.borrow_mut().insert(
-                        key,
-                        CachedLineRuns {
-                            src: line.to_string(),
-                            line_base,
-                            disp: v.0.clone(),
-                            runs: v.1.clone(),
-                            map: v.2.clone(),
-                        },
-                    );
+                    if !transient {
+                        caches.line_runs.borrow_mut().insert(
+                            key,
+                            CachedLineRuns {
+                                src: line.to_string(),
+                                line_base,
+                                disp: v.0.clone(),
+                                runs: v.1.clone(),
+                                map: v.2.clone(),
+                            },
+                        );
+                    }
                     v
                 }
             };
@@ -4169,13 +4215,18 @@ fn shape_document(
                 caches.line_heights.borrow_mut().insert(hk, (h, span));
             }
             out.wrap_rows.push(span);
+            let drop_line = transient && plain_hkey.is_some() && rtl_rows.is_none();
             out.rtl_rows.push(rtl_rows.map(|rows| (line_rtl, rows)));
-            out.wrapped_mut().push(wl);
+            if drop_line {
+                out.wrapped_mut().push_empty();
+            } else {
+                out.wrapped_mut().push(wl);
+            }
             out.heights.push(h);
             out.widgets.push(widget.map(Box::new));
             out.backgrounds.push(bg);
             out.tables.push(table.map(Box::new));
-            out.maps.push(map);
+            out.maps.push(if drop_line { None } else { map });
             out.marks.push(mark);
             out.inline_maths.push(line_inline_math);
             // Track a (visible) code line + its width so the block's box can be

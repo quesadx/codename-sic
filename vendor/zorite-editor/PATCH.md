@@ -81,3 +81,16 @@ https://github.com/packetThrower/zorite-editor
   SipHash in the per-row cache keys and the three `u64`-keyed maps. `src/element.rs`:
   `shape_document` builds its lines from `scan.starts`; the hasher swap touches every
   `DefaultHasher::new()` site. Re-apply with the other deltas on a zorite bump.
+- **First-frame memory (M61-009).** A 1 MB note held about 90 MB at its first frame's peak because the
+  first shaping (no shaping band published yet) kept every row's shaped line, run cache entry and layout, and
+  glibc never gives such a peak back. `src/lib.rs`: `Lines` replaces `Vec<WrappedLine>` for
+  `ShapedDoc::wrapped`, `EditorState::wrapped` and `PackedDoc::wrapped`: a windowed-out row is `None` and
+  reads back as one shared empty `WrappedLine` (each `WrappedLine::default()` allocated two `Arc`s, about 160
+  bytes); `ShapedDoc::provisional` / `PackedDoc::provisional` carry the band a provisional shaping assumed.
+  `src/element.rs` `shape_document`: with no band, a markdown note of 400+ rows assumes one at the top (two
+  viewports); a plain row below it is measured and its shaped line, run cache entry and display map are
+  dropped at once (`transient`), and a plain ASCII row whose bytes at 1.2 em fit the wrap width is measured
+  without shaping (`push_offscreen(h, mark, 1)`); heights and wrap rows are cached as before, so every row
+  top is exact. `prepaint` calls `window.request_animation_frame()` when the real viewport reaches past a
+  provisional band. Tests: `app-ui` `shell::tests::shape_reuse::the_first_frame_of_a_large_note_measures_every_row`.
+  Re-apply with the other deltas on a zorite bump.

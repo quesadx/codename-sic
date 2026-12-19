@@ -9,6 +9,10 @@ fn note_text() -> String {
     let mut text = String::new();
     for i in 0..1_200 {
         text.push_str(&format!("line {i}\n"));
+        if i % 50 == 0 {
+            // Heading, list and blank rows: their heights differ from a plain line's.
+            text.push_str(&format!("# Heading {i}\n\n- item {i}\n"));
+        }
         if i == 600 {
             text.push_str("\n![](pic.png)\n\n```rust\nlet x = 1;\n```\n");
         }
@@ -163,4 +167,30 @@ fn a_chip_or_highlight_that_changes_between_frames_is_shaped_again(cx: &mut Test
         before,
         "a new highlight must be shaped again"
     );
+}
+
+/// The first frame of a large note drops the shaped lines far below the viewport
+/// (`shape_document`'s provisional band) but must still measure every row: the rows' tops,
+/// and with them the scroll extent, are identical to the frames that follow.
+#[gpui_kit::test]
+fn the_first_frame_of_a_large_note_measures_every_row(cx: &mut TestAppContext) {
+    let (handle, shell, _temp) = open_large(cx);
+    let editor = cx.update(|cx| active_editor(shell.read(cx)));
+    let text = cx.update(|cx| editor.read(cx).text().to_owned());
+    let picture_row = text.find("![](pic.png)").expect("picture row");
+    let tail = text.find("line 1199").expect("last row");
+    let tops = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let editor = editor.read(cx);
+            (
+                editor.offset_screen_top(picture_row),
+                editor.offset_screen_top(tail),
+            )
+        })
+    };
+    frames(cx, handle, 1);
+    let first = tops(cx);
+    assert!(first.0.is_some() && first.1.is_some(), "rows are laid out");
+    frames(cx, handle, 3);
+    assert_eq!(first, tops(cx), "later frames move no row");
 }

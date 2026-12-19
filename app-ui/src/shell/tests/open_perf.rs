@@ -6,6 +6,22 @@ use std::time::Instant;
 
 /// Mixed Markdown (headings, prose, lists, a fence, links, emphasis) of about `bytes`.
 fn markdown(bytes: usize) -> String {
+    // `KSIC_BENCH_UNIQUE=1`: every block differs (a counter in each line), like a real note;
+    // the default repeats one block, so the editor's per-line caches see few distinct lines.
+    if std::env::var_os("KSIC_BENCH_UNIQUE").is_some() {
+        let mut out = String::with_capacity(bytes + 256);
+        let mut n = 0;
+        while out.len() < bytes {
+            out.push_str(&format!(
+                "## Section {n}\n\nSome **bold** and *italic* prose with a [[link {n}]] and `code {n}`, \
+                 enough words to wrap across a line or two of the editor.\n\n\
+                 - one {n}\n- [ ] two {n}\n- three {n}\n\n```rust\nfn main_{n}() {{}}\n```\n\n"
+            ));
+            n += 1;
+        }
+        out.truncate(bytes);
+        return out;
+    }
     let block = "## Section\n\nSome **bold** and *italic* prose with a [[link]] and `code`, \
                  enough words to wrap across a line or two of the editor.\n\n\
                  - one\n- [ ] two\n- three\n\n```rust\nfn main() {}\n```\n\n";
@@ -128,6 +144,13 @@ fn open_note_memory(cx: &mut TestAppContext) {
         })
         .expect("close");
         cx.run_until_parked();
+        // GPUI keeps the last two frames' text layouts; frames after the close let them go.
+        cx.update_window(handle, |_, window, cx| {
+            for _ in 0..3 {
+                window.render_frame(cx);
+            }
+        })
+        .expect("frames after close");
         println!(
             "{size:>8} B: open +{} KiB ({:.1} B per byte), after close +{} KiB",
             open.saturating_sub(before),

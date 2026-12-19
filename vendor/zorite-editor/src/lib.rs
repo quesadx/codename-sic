@@ -873,7 +873,7 @@ pub struct EditorState {
     /// Last paint's wrapped lines (one per logical line) and each line's top
     /// offset relative to the editor's top — both used for hit-testing and
     /// cursor/IME positioning.
-    wrapped: std::rc::Rc<Vec<WrappedLine>>,
+    wrapped: std::rc::Rc<Lines>,
     line_tops: Vec<Pixels>,
     /// Per-logical-line wrap-row count (from the last paint). Geometry reads
     /// this, not `wrapped[i].wrap_boundaries()` — a windowed-out line's entry
@@ -7186,6 +7186,64 @@ impl LineMark {
     }
 }
 
+/// The shaped lines of a document, one slot per row. A windowed-out row is `None` and reads back
+/// as the one shared empty line: `WrappedLine::default()` allocates two `Arc`s (about 160 bytes),
+/// which a 66,000-row note paid per row for 10 MB. ksic patch.
+#[derive(Default)]
+pub(crate) struct Lines {
+    slots: Vec<Option<WrappedLine>>,
+    empty: WrappedLine,
+}
+
+impl Lines {
+    fn with_capacity(n: usize) -> Self {
+        Self {
+            slots: Vec::with_capacity(n),
+            empty: WrappedLine::default(),
+        }
+    }
+
+    fn push(&mut self, line: WrappedLine) {
+        self.slots.push(Some(line));
+    }
+
+    fn push_empty(&mut self) {
+        self.slots.push(None);
+    }
+
+    fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    fn get(&self, row: usize) -> Option<&WrappedLine> {
+        self.slots.get(row).map(|s| s.as_ref().unwrap_or(&self.empty))
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &WrappedLine> {
+        self.slots.iter().map(|s| s.as_ref().unwrap_or(&self.empty))
+    }
+}
+
+impl From<Vec<WrappedLine>> for Lines {
+    fn from(lines: Vec<WrappedLine>) -> Self {
+        Self {
+            slots: lines.into_iter().map(Some).collect(),
+            empty: WrappedLine::default(),
+        }
+    }
+}
+
+impl std::ops::Index<usize> for Lines {
+    type Output = WrappedLine;
+    fn index(&self, row: usize) -> &WrappedLine {
+        self.slots[row].as_ref().unwrap_or(&self.empty)
+    }
+}
+
 /// Per-logical-line shaping output — parallel vecs of equal length: the shaped
 /// source line, its row height, an optional inline-image widget, an optional
 /// fenced-code-block background, an optional table-row grid, the display→source
@@ -7195,7 +7253,7 @@ impl LineMark {
 /// the only writers, so the lockstep invariant lives here.
 #[derive(Default)]
 struct ShapedDoc {
-    wrapped: std::rc::Rc<Vec<WrappedLine>>,
+    wrapped: std::rc::Rc<Lines>,
     heights: Vec<Pixels>,
     widgets: Vec<Option<Box<Block>>>,
     backgrounds: Vec<Option<CodeBg>>,
@@ -7217,11 +7275,14 @@ struct ShapedDoc {
     /// which keep gpui's own wrapping. Drives that line's paint, caret,
     /// selection and hit-testing.
     rtl_rows: Vec<Option<(bool, Vec<gpui_bidi::paragraph::Row>)>>,
+    /// `Some(bottom of the band)` when this was shaped before any band was published: rows
+    /// below it hold no shaped line. See `shape_document`.
+    provisional: Option<Pixels>,
 }
 
 impl ShapedDoc {
     /// The lines under construction (the `Rc` is unshared until shaping returns).
-    fn wrapped_mut(&mut self) -> &mut Vec<WrappedLine> {
+    fn wrapped_mut(&mut self) -> &mut Lines {
         std::rc::Rc::get_mut(&mut self.wrapped).expect("wrapped lines are unshared while shaping")
     }
 
@@ -7237,6 +7298,7 @@ impl ShapedDoc {
                 .collect()
         }
         self.rtl_rows.iter().all(Option::is_none).then(|| PackedDoc {
+            provisional: self.provisional,
             rows: self.heights.len(),
             wrapped: self.wrapped.clone(),
             heights: self.heights.clone(),
@@ -7261,7 +7323,7 @@ impl ShapedDoc {
     /// ksic patch.
     fn with_capacity(n: usize) -> Self {
         Self {
-            wrapped: std::rc::Rc::new(Vec::with_capacity(n)),
+            wrapped: std::rc::Rc::new(Lines::with_capacity(n)),
             heights: Vec::with_capacity(n),
             widgets: Vec::with_capacity(n),
             backgrounds: Vec::with_capacity(n),
@@ -7271,6 +7333,7 @@ impl ShapedDoc {
             inline_maths: Vec::with_capacity(n),
             wrap_rows: Vec::with_capacity(n),
             rtl_rows: Vec::with_capacity(n),
+            provisional: None,
         }
     }
 
@@ -7316,7 +7379,7 @@ impl ShapedDoc {
     /// geometry reads `heights`/`wrap_rows`. ksic patch: shaping the empty line cost
     /// about 1,300 instructions per row, a tenth of a large note's frame.
     fn push_offscreen(&mut self, h: Pixels, mark: Option<LineMark>, rows: usize) {
-        self.wrapped_mut().push(WrappedLine::default());
+        self.wrapped_mut().push_empty();
         self.heights.push(h);
         self.widgets.push(None);
         self.backgrounds.push(None);
@@ -7764,8 +7827,9 @@ struct DocCache {
 
 /// A [`ShapedDoc`] with its mostly-empty per-row slots stored sparsely.
 struct PackedDoc {
+    provisional: Option<Pixels>,
     rows: usize,
-    wrapped: std::rc::Rc<Vec<WrappedLine>>,
+    wrapped: std::rc::Rc<Lines>,
     heights: Vec<Pixels>,
     wrap_rows: Vec<usize>,
     widgets: Vec<(usize, Box<Block>)>,
@@ -7800,6 +7864,7 @@ impl PackedDoc {
             inline_maths,
             wrap_rows: self.wrap_rows.clone(),
             rtl_rows: (0..self.rows).map(|_| None).collect(),
+            provisional: self.provisional,
         }
     }
 }
