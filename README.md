@@ -181,8 +181,8 @@ To reproduce the table: `cargo build --release -p app-ui && scripts/perf.sh` (ne
 
 The same app, running as WebAssembly. No server renders it and no web UI is rewritten: the
 Rust and GPUI code is compiled to `wasm32-unknown-unknown`, bound with `wasm-bindgen`, and
-drawn on one `<canvas>` through WebGPU (WebGL2 fallback). Your vault opens over WebDAV from
-your own Nextcloud. Work in progress: a sample vault today (see [Web build](#web-build)).
+drawn on one `<canvas>` through WebGPU (WebGL2 fallback). Work in progress: a sample vault
+today (see [Web build](#web-build)).
 
 <p align="center">
   <img src="docs/screenshots/web.png" alt="ksic running in Chromium at localhost:8765, compiled to WebAssembly" width="900">
@@ -292,8 +292,7 @@ nix develop -c ./scripts/check.sh
 
 ### Web build
 
-The workspace also runs in a browser (D-0058, work in progress: a sample vault today, your
-Nextcloud next). In the dev shell:
+The workspace also runs in a browser (D-0058, work in progress: a sample vault today). In the dev shell:
 
 ```sh
 run-web                    # build the bundle and serve http://localhost:8765/
@@ -372,7 +371,7 @@ a screen reader cannot read the note body; keyboard-first actions remain the
 accessible path, and the reading view is a visual fallback rather than a screen-reader
 one (M9 known limit).
 
-Remote sync (WebDAV/Nextcloud, Google Drive, CalDAV) is not available in this build.
+Remote sync (WebDAV, Google Drive, CalDAV) is not available in this build.
 Old `sync` and `caldav` settings are ignored with a warning; see
 [D-0034](docs/decisions/0034-remote-sync-dormant.md).
 

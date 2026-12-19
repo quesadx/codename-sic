@@ -11,19 +11,19 @@ math and a native PDF viewer (projects, tasks and capture were cut, D-0064). Tab
 and tear off into windows (M48, M50). Per-phase detail is in the History table and each
 task file.
 
-**M34 is open**: the same app in the browser on a Nextcloud vault, and desktop Nextcloud
-sync ([D-0058](decisions/0058-web-build-nextcloud.md)). Gate: one vault edited in the
-desktop app and in a browser, round-tripping through Nextcloud. Work is on
-`task/M34-005-web-webdav-vault` in its own worktree. Google Drive and CalDAV stay
-dormant (D-0034).
+**M34 is open, as the web build only**: the same app in the browser, compiled to WebAssembly.
+The file seam, the `app-web` entry and `run-web` are done (M34-001 to M34-004, M34-008);
+the browser vault is in memory. Nextcloud is not planned
+([D-0072](decisions/0072-nextcloud-not-planned.md)); work so far is on
+`task/M34-005-web-webdav-vault` in its own worktree. All remote sync stays dormant (D-0034).
 
 `./scripts/status.sh` is the live board; this file holds only what it cannot.
 
 ## Next
 
-1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens a Nextcloud vault.
-2. [M34-006](tasks/M34-006-ksic-serve.md) — `ksic serve`: bundle plus Nextcloud proxy.
-3. [M34-007](tasks/M34-007-desktop-nextcloud-sync.md) — desktop Nextcloud sync (independent of 005 and 006).
+1. [M34-005](tasks/M34-005-web-webdav-vault.md) — the browser opens and keeps a vault.
+   Its Nextcloud goal is withdrawn (D-0072): re-scope the task, with no credentials form
+   and the storage backend chosen first, before work starts.
 
 Then:
 
@@ -41,7 +41,9 @@ Backlog, unscheduled (each needs a task file before work starts):
 - A time-zone picker for new events.
 - Screen-reader text for the editors.
 - Exports (HTML, PDF, DOCX, CSV), an updater, AppImage and platform installers.
-- Google Drive and CalDAV sync: post-v1, decide keep or delete (Nextcloud is M34).
+- Sync between the desktop app and the browser: possible, backend undecided (needs a
+  decision record). Shelved: [M34-006](tasks/M34-006-ksic-serve.md) and
+  [M34-007](tasks/M34-007-desktop-nextcloud-sync.md). Google Drive and CalDAV: post-v1, decide keep or delete.
 - Markdown span highlighter instead of syntect:
   [proposal](archive/spikes/markdown-highlighter.md) (needs an ADR).
 

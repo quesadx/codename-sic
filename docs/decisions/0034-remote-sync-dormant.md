@@ -1,6 +1,6 @@
 # D-0034: Remote sync is dormant until after v1
 
-- Status: accepted; narrowed by D-0058 (Nextcloud and the web build are live again)
+- Status: accepted; narrowed by D-0058, restored in full by D-0072
 - Date: 2026-12-08
 - Task: none (product scope change requested by the user)
 

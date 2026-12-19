@@ -1,6 +1,6 @@
 # D-0058: ksic in the browser, and Nextcloud wakes up
 
-- Status: accepted
+- Status: accepted; Nextcloud, proxy, credential and desktop-sync clauses superseded by D-0072
 - Date: 2026-12-15
 - Task: M34-001
 

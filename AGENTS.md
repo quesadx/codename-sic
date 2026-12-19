@@ -65,9 +65,9 @@ and rebase. Doc edits are not hooked: a task that changes `AGENTS.md` or `docs/`
   fallback only (D-0032); never log or print them.
 - `jiff` for time in our crates; `chrono` types appear only across the `calcard`
   boundary inside `app-calendar`.
-- Google Drive and CalDAV sync are dormant until after v1 (D-0034): the code and tests
-  stay, but no app setting, command, keybinding or UI may call them. WebDAV/Nextcloud
-  is live again for the desktop sync and the web build (D-0058).
+- All remote sync (WebDAV, Google Drive, CalDAV) is dormant (D-0034, D-0072): the code and
+  tests stay, but no app setting, command, keybinding or UI may call it. Nextcloud is not
+  planned; the web build (D-0058 seam and entry) is.
 - All file access goes through `app_core::fs`, never `std::fs` (D-0058); on the web
   build `std::fs` compiles but fails at run time.
 - `unsafe` is forbidden in our crates.

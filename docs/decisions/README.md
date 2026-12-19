@@ -40,7 +40,7 @@ names the newer one.
 | [D-0031](0031-vault-sync.md) | Three-way vault sync, merge limits and conflict copies | accepted |
 | [D-0032](0032-keyring-secrets.md) | OS keyring storage for CalDAV, WebDAV and GitHub secrets | accepted; amended by D-0037 |
 | [D-0033](0033-oauth-drive.md) | PKCE loopback OAuth, keyring tokens and the Google Drive backend | accepted |
-| [D-0034](0034-remote-sync-dormant.md) | Remote sync is dormant until after v1 | accepted; narrowed by D-0058 |
+| [D-0034](0034-remote-sync-dormant.md) | Remote sync is dormant until after v1 | accepted; narrowed by D-0058, restored in full by D-0072 |
 | [D-0035](0035-live-preview-editor.md) | Live Preview editor path | accepted; amended by D-0044 |
 | [D-0036](0036-project-folders.md) | Projects are folders | accepted; amended by D-0038, D-0046 |
 | [D-0037](0037-no-task-metadata.md) | No task metadata, forge follow-ups or GitHub token | accepted |
@@ -64,7 +64,7 @@ names the newer one.
 | [D-0055](0055-events-on-the-viewers-clock.md) | Events show and edit on the viewer's clock | accepted |
 | [D-0056](0056-one-malloc-arena.md) | One glibc malloc arena for the packaged app | accepted |
 | [D-0057](0057-vendored-wgpu-hal.md) | Vendored wgpu-hal with smaller command-buffer batches | accepted |
-| [D-0058](0058-web-build-nextcloud.md) | ksic in the browser on one `fs` seam; Nextcloud sync wakes up | accepted |
+| [D-0058](0058-web-build-nextcloud.md) | ksic in the browser on one `fs` seam; Nextcloud sync wakes up | accepted; Nextcloud clauses superseded by D-0072 |
 | [D-0059](0059-drawing-format.md) | Drawings are SVG files with the scene embedded | accepted |
 | [D-0060](0060-math-rendering.md) | Math typeset with ratex-svg, edited in a pane-scoped form | accepted |
 | [D-0061](0061-png-export-image-dependency.md) | `image` as a direct `app-ui` dependency, for PNG export | accepted |
@@ -78,3 +78,4 @@ names the newer one.
 | [D-0069](0069-smaller-gpu-blocks.md) | Smaller GPU memory blocks, atlases and instance buffer | accepted |
 | [D-0070](0070-fixed-address-executable.md) | Link the desktop binary at a fixed address | accepted |
 | [D-0071](0071-cap-background-workers.md) | Cap GPUI's background workers at four | accepted |
+| [D-0072](0072-nextcloud-not-planned.md) | Nextcloud is not planned; the web build stays, sync is open | accepted |

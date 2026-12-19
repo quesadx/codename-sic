@@ -2,7 +2,7 @@
 id: M34-006
 title: ksic serve hosts the bundle and proxies Nextcloud
 phase: M34
-status: todo
+status: blocked
 depends_on: [M34-005]
 branch: ""
 ---
@@ -40,5 +40,7 @@ nix develop -c cargo test -p app-cli
 ```
 
 ## Log
+
+- 2026-12-19 agent: shelved by [D-0072](../decisions/0072-nextcloud-not-planned.md); Nextcloud is not planned. Reopen only if a sync backend is chosen.
 
 ## Result

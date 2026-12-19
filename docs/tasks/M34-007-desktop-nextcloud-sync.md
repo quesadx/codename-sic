@@ -2,7 +2,7 @@
 id: M34-007
 title: Desktop syncs a vault with Nextcloud
 phase: M34
-status: todo
+status: blocked
 depends_on: [M34-001]
 branch: ""
 ---
@@ -43,5 +43,7 @@ nix develop -c cargo test -p app-sync --all-features
 ```
 
 ## Log
+
+- 2026-12-19 agent: shelved by [D-0072](../decisions/0072-nextcloud-not-planned.md); Nextcloud is not planned. Reopen only if a sync backend is chosen.
 
 ## Result
